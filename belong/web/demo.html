@@ -943,7 +943,8 @@ const SCREENS = {
   },
 
   belong(slot, p, L) {
-    const shown = p.listings.filter(l => !untouched(l));
+    // A listing an opportunity made live is the match's, not one of theirs to manage: it is shown in Opportunities.
+    const shown = p.listings.filter(l => !untouched(l) && !(l.from_opportunity && l.listed));
     if (!shown.length) {
       return `<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
         <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
@@ -1146,8 +1147,13 @@ function opportunitiesHtml(slot, p) {
       onclick="local['${slot}'].oppsTip=!local['${slot}'].oppsTip; renderPhone('${slot}')">i</button>
       ${tip ? `<span class="opps-tip" role="note">Listings by other people looking for what you could offer, based on your interests and skillset.</span>` : ""}</span></div>`;
   if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
-  const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
-  return `<section class="opps" aria-labelledby="opps-${slot}">${head}
+  const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active && !l.from_opportunity);
+  // Matches sent from a card: who, and whether they've said yes yet (a connection is in Found, as any match is).
+  const sent = (p.listings || []).filter(l => l.from_opportunity && l.listed).flatMap(l => l.intros || []);
+  const sentHtml = sent.length ? `<div class="stack" style="margin-bottom: var(--space-3)">${sent.map(i => `<div class="card sm row opp-sent">
+      <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")}</span><span class="caption secondary" style="display:block">${
+        i.status === "connected" ? "You're connected. Say hello in Found." : i.status === "closed" ? "They passed this time." : "Match sent with your yes. Waiting for theirs."}</span></span></div>`).join("")}</div>` : "";
+  return `<section class="opps" aria-labelledby="opps-${slot}">${head}${sentHtml}
     ${cards.length ? oppGroups(slot, p, cards)
       : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;

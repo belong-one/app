@@ -661,6 +661,21 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         # Coral is the one action colour: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])
 
+    def test_a_match_from_a_card_is_shown_in_opportunities_not_as_a_listing(self):
+        """Interested is a direct match: the listing made for it isn't among theirs to manage; the match is shown in
+        Opportunities, with whether the other person has said yes."""
+        s = session()
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        card = s.phone_state("A")["opportunities"][0]
+        lid = s.take_opportunity("A", card["id"])
+        html = self.page(json.loads(json.dumps(s.state())))
+        self.assertNotIn(f"openListing('A','{lid}')", html)  # not under Your listings
+        section = html[html.index('class="opps"'):]
+        self.assertIn("opp-sent", section)
+        self.assertTrue("Waiting for theirs" in section or "You're connected" in section or "passed" in section)
+
     def test_your_info_shows_hidden_items_in_the_red_band(self):
         html = self.page(self.on, "openView('A', 'info'); var out = phone('A');")
         self.assertIn("Your info", html)

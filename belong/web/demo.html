@@ -41,6 +41,9 @@
   .home-btn { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: inline-flex; justify-content: center;
               align-items: center; cursor: pointer; border-radius: var(--radius-md); margin-left: auto; color: var(--text-primary); }
   .home-btn:hover { background: var(--surface-raised); }
+  .home-btn { position: relative; }
+  /* Your agent has a message you haven't seen: the same pure red dot as the tabs (the user's choice). */
+  .home-btn .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--notify); }
   .home-btn:focus-visible { outline: 2px solid var(--focus-ring); }
   .page-title { margin: 0 0 var(--space-4); }  /* a menu page's name; home is in the top bar */
   .home-btn + .menu-btn { margin-left: calc(-1 * var(--space-2)); }  /* close beside the menu */
@@ -151,6 +154,12 @@
           background: var(--surface-raised); border-top: 1px solid var(--border-subtle); box-sizing: border-box; }
   /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
   .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); min-height: 0; }
+  /* Opportunities first (a display preference the person set through their agent): at the top, the listings after. */
+  .opps.first { margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-6); min-height: 0;
+                border-top: 0; border-bottom: 1px solid var(--border-subtle); }
+  /* A compact match list (a display preference): each match its name, reason line and answer. */
+  .compact .intro .intro-facts, .compact .intro .intro-wishes { display: none; }
+  .compact .intro .reason { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .opps-head { gap: var(--space-3); }
   .icon-btn { all: unset; box-sizing: border-box; display: inline-flex; padding: 2px; border-radius: var(--radius-pill);
               color: var(--text-secondary); cursor: pointer; }
@@ -762,7 +771,11 @@ function screenFor(slot) {
   return L.view || L.tab || "belong";
 }
 
-function needsAnswer(l) { return l.intros.filter(i => i.status === "pending").length + l.followups.length; }
+// The matches a listing shows, as the person's own layout asks: close matches can be hidden from view (a display
+// preference set through their agent: nothing changes on the server).
+const viewOf = p => (p && p.view) || {};
+const shownIntros = (p, l) => (viewOf(p).hide || []).includes("close_matches") ? l.intros.filter(i => !i.close) : l.intros;
+function needsAnswer(l, p) { return shownIntros(p, l).filter(i => i.status === "pending").length + l.followups.length; }
 // A listing someone opened but never wrote anything in isn't shown in the list.
 // A message of theirs, or one their main agent passed on for them ("main").
 const fromThem = m => m.from === "me" || m.from === "main";
@@ -788,7 +801,12 @@ function renderPhone(slot) {
     document.title = `${p.name} in the Belong demo`;
   }
   if (screen === "thread") { const i = connected(p).find(x => x.intro_id === L.thread); if (i) L.seen[i.intro_id] = (i.thread || []).length; }
-  const pending = p.listings.reduce((n, l) => n + needsAnswer(l), 0);
+  const pending = p.listings.reduce((n, l) => n + needsAnswer(l, p), 0);
+  // Your agent's messages since the person last had its chat open (counted on the page, as the tabs' dots are; its
+  // opening message aside).
+  const mainSaid = (p.main_chat || []).filter((m, n) => n > 0 && m.from === "agent").length;
+  if (screen === "agent") L.seenMain = mainSaid;
+  const mainDot = mainSaid > (L.seenMain || 0);
   if (screen === "found" || screen === "thread") for (const i of connected(p)) L.seenFound[i.intro_id] = true;
   const newMessages = connected(p).some(i => unread(slot, i) || !L.seenFound[i.intro_id]);
   const onTab = screen === "belong" || screen === "found";
@@ -825,7 +843,7 @@ function renderPhone(slot) {
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
-    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
+    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
     <div class="screen${split || screen === "info" || screen === "agent" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
@@ -958,13 +976,16 @@ const SCREENS = {
   belong(slot, p, L) {
     // A listing an opportunity made live is the match's, not one of theirs to manage: it is shown in Opportunities.
     const shown = p.listings.filter(l => !untouched(l) && !(l.from_opportunity && l.listed));
+    // The person's own layout (set through their agent; the usual one by default): opportunities first or last, and a
+    // compact match list.
+    const first = viewOf(p).order === "opportunities_first", opps = opportunitiesHtml(slot, p, first);
     if (!shown.length) {
-      return `<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
+      return `${first ? opps : ""}<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
         <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
-        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${opportunitiesHtml(slot, p)}`;
+        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${first ? "" : opps}`;
     }
-    return `<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
-      <div class="stack">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${opportunitiesHtml(slot, p)}`;
+    return `${first ? opps : ""}<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
+      <div class="stack${viewOf(p).compact ? " compact" : ""}">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${first ? "" : opps}`;
   },
 
   // Your info: what your listings say about you, gathered in one place, and your chat with your agent about it. Only
@@ -978,6 +999,9 @@ const SCREENS = {
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
+      ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
+          <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
       ${hiddenItems.length ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
           <div style="margin-top: var(--space-2)">${hiddenItems.map(row).join("")}</div>
           <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}</div>
@@ -993,11 +1017,14 @@ const SCREENS = {
     const lastMine = [...chat].reverse().find(m => m.from === "me");
     const sending = L.mainSending && !(p.main_busy && lastMine && lastMine.text === L.mainSending) ? L.mainSending : null;
     const titled = id => p.listings.find(l => l.id === id);
+    // Its one question before opportunities are on, answered with a tap (or in words): never the coral button.
+    const asked = m => m.ask && !busy ? `<div class="bubble-note"><button class="btn secondary sm" onclick="answerAsk('${slot}',true)">Yes, show me</button>
+        <button class="btn ghost sm" onclick="answerAsk('${slot}',false)">No thanks</button></div>` : "";
     const opens = m => (m.listings || []).map(titled).filter(Boolean).map(l =>
       `<div class="bubble-note"><button class="btn secondary sm" onclick="openListing('${slot}','${l.id}')">Open ${esc(l.title || "listing")}</button></div>`).join("");
     return `<div class="chat-sheet full"><div class="sheet-head static"><span class="eyebrow">Your agent</span>
         <span class="caption secondary">It can do what you can here, through the same checks. It answers a match or takes an opportunity only when you ask.</span></div>
-      <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+      <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) + asked(m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
         ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
       <div class="composer-bar"><textarea class="textarea" id="main-${slot}" aria-label="Message to your agent" placeholder="What would you like to do?" oninput="local['${slot}'].mainText=this.value"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendMain('${slot}')}">${esc(L.mainText || "")}</textarea>
@@ -1112,8 +1139,9 @@ function popRow(label, note, on, change, disabled, id = "") {
 }
 function listingCard(slot, p, l) {
   const c = local[slot].ls[l.id] ||= { draft: null, draftFrom: null, chatText: "", editing: false, chatMin: false, seenChat: 0, sending: null };
-  const waiting = needsAnswer(l), asks = l.followups.filter(q => q.question_id !== "broaden");
-  const broaden = l.followups.find(q => q.question_id === "broaden"), total = l.intros.length + asks.length;
+  const intros = shownIntros(p, l);
+  const waiting = needsAnswer(l, p), asks = l.followups.filter(q => q.question_id !== "broaden");
+  const broaden = l.followups.find(q => q.question_id === "broaden"), total = intros.length + asks.length;
   // Open the matches when something new needs an answer, not only the first time the card is drawn.
   if (c.open === undefined || waiting > (c.seenWaiting || 0)) c.open = waiting > 0 || !!c.open;
   c.seenWaiting = waiting;
@@ -1125,7 +1153,7 @@ function listingCard(slot, p, l) {
     : total
       ? `<details class="matches" ${c.open ? "open" : ""} ontoggle="local['${slot}'].ls['${l.id}'].open=this.open">
           <summary>${waiting ? "Matches and questions" : "Matches"} (${total})</summary>
-          <div class="stack" style="margin-top: var(--space-3)">${asks.map(q => followupCard(slot, l, q)).join("")}${l.intros.map(i => introCard(slot, l, i)).join("")}</div></details>`
+          <div class="stack" style="margin-top: var(--space-3)">${asks.map(q => followupCard(slot, l, q)).join("")}${intros.map(i => introCard(slot, l, i)).join("")}</div></details>`
       : broaden ? broadenCard(slot, l) : "";
   const pr = shownPrefs(slot, l), open = local[slot].gear === l.id, active = l.listed && l.active !== false;
   // Deleting asks first, in the same place: it can't be undone. What it says is true of the listing as it is now:
@@ -1166,20 +1194,23 @@ function suggestionLine(slot, p) {
 }
 // The lower half of the tab, on the sunken grey: off until you turn it on. On, the listings by other people looking for
 // what your info says you could offer, each showing only what that listing shows to anyone it's matched with.
-function opportunitiesHtml(slot, p) {
+function opportunitiesHtml(slot, p, first = false) {
   const on = shownTab(slot, p).opportunities;
-  // Shown from the start; Your info (and its agent) is there before any listing, so a profile can be built first. On or
-  // off is the switch beside the name (the user's choice).
+  // Not on the tab at all, not even its name, until the person has said yes (to their agent's question, or in
+  // Settings), and not while their own layout hides it.
+  if (!on || (viewOf(p).hide || []).includes("opportunities")) return "";
   const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2></div>`;
-  if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active && !l.from_opportunity);
   // Matches sent from a card: who, and whether they've said yes yet (a connection is in Found, as any match is).
   const sent = (p.listings || []).filter(l => l.from_opportunity && l.listed).flatMap(l => l.intros || []);
   const sentHtml = sent.length ? `<div class="stack" style="margin-bottom: var(--space-3)">${sent.map(i => `<div class="card sm row opp-sent">
       <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")}</span><span class="caption secondary" style="display:block">${
         i.status === "connected" ? "You're connected. Say hello in Found." : i.status === "closed" ? "They passed this time." : "Match sent with your yes. Waiting for theirs."}</span></span></div>`).join("")}</div>` : "";
-  return `<section class="opps" aria-labelledby="opps-${slot}">${head}${sentHtml}
-    ${cards.length ? oppGroups(slot, p, cards)
+  // By category (grouped, the usual layout), or one list in the order the person chose (sorted on the server).
+  const listed = (viewOf(p).sort_opportunities || "category") === "category" ? oppGroups(slot, p, cards)
+    : `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`;
+  return `<section class="opps${first ? " first" : ""}" aria-labelledby="opps-${slot}">${head}${sentHtml}
+    ${cards.length ? listed
       : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;
 }
@@ -1291,6 +1322,7 @@ async function infoDelete(slot) {
 }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
 async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
+async function answerAsk(slot, yes) { await api("opportunity_ask", { slot, yes }); renderPhone(slot); }
 async function sendMain(slot) {
   const L = local[slot], text = (L.mainText || "").trim();
   if (!text || L.mainSending || S.phones[slot].main_busy) return;
@@ -2041,8 +2073,8 @@ function introCard(slot, l, i) {
   return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match: not exactly what you asked for</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
-    <div style="margin-top: var(--space-3)">${tags(facts)}</div>
-    ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}
+    <div class="intro-facts" style="margin-top: var(--space-3)">${tags(facts)}</div>
+    ${wishes.length ? `<div class="intro-wishes"><p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div></div>` : ""}
     ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${action}</div>`;
 }
 function connectedBlock(slot, l, i) {
@@ -2063,7 +2095,11 @@ function connectedBlock(slot, l, i) {
 // actions
 async function verify(slot) {
   local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value };
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age })) go(slot, "belong");
+  // The first sign-in opens their agent, which greets them and asks about them for Your info.
+  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age })) {
+    go(slot, "belong");
+    if (S.phones[slot].greeted) openView(slot, "agent");
+  }
 }
 // Shown or hidden choices made in the editor and not saved yet, as the server's "visibility" action takes
 // them: every detail switched since the server's copy, and a new row only when it was hidden (a new row's

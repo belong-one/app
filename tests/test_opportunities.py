@@ -641,6 +641,9 @@ class TheSimulation(unittest.TestCase):
         self.assertGreater(tab["opportunities"], 0)
         self.assertTrue(tab["leak_report"]["ok"], tab["leak_report"]["findings"][:5])
         self.assertEqual(tab["leak_report"]["checked"]["opportunities"], tab["opportunities"])
+        # And the main agent's questions before opportunities are on (A11, TRUST.md #52).
+        self.assertGreater(tab["asks"], 0)
+        self.assertEqual(tab["leak_report"]["checked"]["asks"], tab["asks"])
 
 
 class OnThePhone(_Page, unittest.TestCase):
@@ -657,21 +660,18 @@ class OnThePhone(_Page, unittest.TestCase):
         return self.run_page(f"""S = {json.dumps(state)}; go("A", "belong"); {then}
 console.log(JSON.stringify({{ out }}));""")["out"]
 
-    def test_the_belong_tab_has_the_footnote_and_the_grey_section_off(self):
+    def test_the_belong_tab_has_no_opportunities_at_all_until_they_say_yes(self):
+        """Off (they haven't said yes to their agent's question, or in Settings), the section isn't on the Belong tab at
+        all: not its name, not a bar (the owner's choice)."""
         html = self.page(self.off)
         self.assertNotIn("suggest-line", html)  # no suggestions line under the listings (the owner's choice)
-        section = html[html.index('class="opps off"'):]
-        self.assertIn(">Opportunities</h2>", section)
-        self.assertNotIn('role="switch"', section)  # no switch and no i on its bar (the owner's choice)
-        self.assertNotIn("opps-i", section)
+        self.assertNotIn('class="opps', html)
+        self.assertNotIn(">Opportunities</h2>", html)
         self.assertNotIn("Interested?", html)
-        # Off, it is the title bar alone: no See your info, no text, no cards.
-        self.assertNotIn("openView('A','info')", section)
-        self.assertNotIn("<p ", section[:section.index("</section>")])
 
-    def test_shown_from_the_start_and_your_info_before_any_listing_once_on(self):
-        """The section shows from the start, off, as its title bar; Your info and its agent are there before any listing,
-        from the profile icon in the top bar, on or off."""
+    def test_your_info_before_any_listing_and_the_section_once_on(self):
+        """Your info and its agent are there before any listing, from the profile icon in the top bar, on or off; the
+        section shows once they turn it on."""
         s = session()
         off = self.page(json.loads(json.dumps(s.state())))
         self.assertIn("openView('A','info')", off[:off.index('class="screen')])

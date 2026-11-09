@@ -295,14 +295,15 @@ def _proposal_row(pr, personas) -> dict:
 
 def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 15) -> dict:
     """The Belong tab's own outputs, audited (SPEC §6.1): suggestions and opportunity cards, from a board of n synthetic
-    people whose listings last changed days ago, so the leak report's audits of them (A9, A10) read real outputs.
+    people whose listings last changed days ago, so the leak report's audits of them (A9, A10, A11) read real outputs.
 
     Each person's info is gathered from their live listing (your_info.absorb), and a share (TOLD_SHARE) tell their agent
     about one more interest: the topic of someone else's listing, as a detail about them (synthetic, like the rest).
     Every person's one suggestion is chosen by the product's own fit rule (your_info.suggestion) from the Warden's Demand
     and let out by Warden.exit_suggestion; a share (OPPORTUNITIES_SHARE) turn opportunities on, and theirs are found by
     the demo's own search (your_info.looks, your_info.opportunity), the Matchmaker's rules and Warden.exit_opportunity,
-    with its daily caps. Returns the leak report and how many of each were let out."""
+    with its daily caps; the rest are asked by their main agent whether they'd like them (your_info.opportunity_ask,
+    Warden.exit_opportunity_ask). Returns the leak report and how many of each were let out."""
     rng = random.Random(seed + 2)
     personas = {p.person.id: p for p in generate(n, seed)}
     clock = Clock()
@@ -314,7 +315,7 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     clock.advance(days=1)
     live = [l for l in board.listings() if l.active]
     topics = sorted({t for l in live for t in (l.shown().get("topics") or ()) if isinstance(t, str)})
-    suggestions, opportunities = [], []
+    suggestions, opportunities, asks = [], [], []
     demand = warden.demand(board)
     for listing in live:
         p = personas[listing.owner]
@@ -329,9 +330,15 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
             made = warden.exit_suggestion(p.person.id, chosen, your_info.places(info), board)
             if made is not None:
                 suggestions.append(made.to_dict())
-        if rng.random() >= OPPORTUNITIES_SHARE:
-            continue
         name = listing.shown().get("first_name") or "Sam"
+        if rng.random() >= OPPORTUNITIES_SHARE:
+            # Opportunities still off: their main agent's one question about them, by the demo's own search
+            # (your_info.opportunity_ask), let out by Warden.exit_opportunity_ask.
+            found = your_info.opportunity_ask(warden, board, p.person, name, info, offering, {listing.person_id},
+                                              k_crowd)
+            if found is not None:
+                asks.append(found[1])
+            continue
         cards = 0
         for pid in your_info.looks(board, p.person.id, info, offering, {listing.person_id}):
             found = your_info.opportunity(warden, board, p.person, name, info, board.listing(pid),
@@ -343,5 +350,6 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
                 break
     receipts = [r.to_dict() for r in warden.receipts]
     report = leak_report(board, [], [], [], receipts, [], set(), {}, k_crowd, approach_limit,
-                         suggestions=suggestions, opportunities=opportunities)
-    return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "leak_report": report}
+                         suggestions=suggestions, opportunities=opportunities, asks=asks)
+    return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
+            "leak_report": report}

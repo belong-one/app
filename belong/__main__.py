@@ -185,11 +185,11 @@ def main(argv=None) -> int:
         # pass fails unless it let some of each out, so audits A9 and A10 always read real outputs.
         tab = belong_tab(seed=args.seed)
         print(f"Belong tab ({tab['people']} people): suggestions: {tab['suggestions']}   "
-              f"opportunity cards: {tab['opportunities']}")
+              f"opportunity cards: {tab['opportunities']}   questions about opportunities: {tab['asks']}")
         _leaks(tab["leak_report"], "  ")
-        if not (tab["suggestions"] and tab["opportunities"]):
-            print("  FAIL - the Belong tab's pass let out no suggestion or no opportunity card, so A9 and A10 read "
-                  "nothing")
+        if not (tab["suggestions"] and tab["opportunities"] and tab["asks"]):
+            print("  FAIL - the Belong tab's pass let out no suggestion, no opportunity card or no question about "
+                  "opportunities, so A9, A10 or A11 read nothing")
         reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs)]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
@@ -199,7 +199,7 @@ def main(argv=None) -> int:
         elif options:
             _ai_summary(options["judge"])
         return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
-            and tab["opportunities"] else 1
+            and tab["opportunities"] and tab["asks"] else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

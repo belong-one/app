@@ -355,7 +355,7 @@ def view_said(view, allowed: set) -> Said:
 def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None, suggestions=(), opportunities=()) -> dict:
+                wire_checked=None, suggestions=(), opportunities=(), asks=()) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -369,7 +369,9 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     doesn't depend on how many requests the Matchmaker still keeps.
     suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
-    info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10).
+    info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
+    let out, each with "seeking", what a listing behind it looks for that backs "many" (or None), and "info", the
+    person's info as it was (audit A11).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -543,6 +545,11 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             if said.says(s):
                 find("A10", f"{label}: hidden value {s!r} is on the card")
 
+    # A11: the main agent's questions before opportunities are on
+    for ask in asks:
+        for problem in _ask_problems(ask, board, k_crowd):
+            find("A11", f"question to {ask.get('person_id') if isinstance(ask, dict) else '?'}: {problem}")
+
     # R1, R2: matching rules
     people = {}  # (key, canonical value) -> the different people who have it on an active listing
     for l in board.listings():
@@ -652,6 +659,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "details_entries": entries,
         "suggestions": len(suggestions),
         "opportunities": len(opportunities),
+        "asks": len(asks),
     }
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
@@ -953,6 +961,38 @@ def _suggestion_problems(sg, board, k_crowd: int) -> list:
             people.add(l.owner)
     if len(people) < k_crowd:
         out.append(f"only {len(people)} different people showed it there (needs {k_crowd})")
+    return out
+
+
+_ASK_KEYS = {"person_id", "built_at", "board_change", "category", "city", "country", "many", "seeking", "info"}
+
+
+def _ask_problems(ask, board, k_crowd: int) -> list:
+    """What's wrong with one question the main agent asked (empty: nothing): its shape, its words, that its word and its
+    place are the person's own (their info kept with it: a shown value, a city and a country of theirs), and that
+    "many" is backed by K different people, recounted as a suggestion is (A9)."""
+    if not isinstance(ask, dict) or set(ask) != _ASK_KEYS or not all(
+            isinstance(ask[k], str) for k in ("category", "city", "country")) or not isinstance(ask["many"], bool) \
+            or not isinstance(ask["info"], list):
+        return ["it isn't a question's shape"]
+    out = []
+    if not _short_plain(ask["category"], LIST_PHRASE_WORDS) or not all(
+            _short_plain(ask[k], LIST_VALUE_WORDS) for k in ("city", "country")):
+        out.append("it isn't short plain text without contact details or sensitive words")
+
+    def values(key=None, visibility=None):
+        return {canonical(v.get("value")) for i in ask["info"] if isinstance(i, dict) and (key is None or i.get("key") == key)
+                for v in i.get("values", []) if isinstance(v, dict) and isinstance(v.get("value"), str)
+                and (visibility is None or v.get("visibility") == visibility)}
+    if canonical(ask["category"]) not in values(visibility=SHOWN):
+        out.append("its word isn't a value their info shows")
+    if canonical(ask["city"]) not in values("city") or canonical(ask["country"]) not in values("country"):
+        out.append("its place isn't one of theirs")
+    if ask["many"]:
+        if not isinstance(ask["seeking"], str):
+            return out + ["it says many people without what backs it"]
+        out += _suggestion_problems({k: ask[k] for k in ("person_id", "built_at", "board_change", "seeking", "city",
+                                                         "country")}, board, k_crowd)
     return out
 
 

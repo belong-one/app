@@ -99,6 +99,9 @@ DEMAND_CAP = 300
 # introduction limit, once per person a day.
 OPPORTUNITIES_MAX = 9  # a few in each of a few categories (the owner's choice), the phone gathering them by category
 OPPORTUNITIES_PER_DAY = 2 * OPPORTUNITIES_MAX
+# Before opportunities are on, the person's main agent asks whether they'd like them at most this often (a question in
+# 24 hours, Warden.exit_opportunity_ask), so asking can never say more about who is looking than cards would.
+OPPORTUNITY_ASKS_PER_DAY = 1
 # A person's own info ("Your info", SPEC §6.1): the built-ins that say something about them (never what a request is
 # for, who they'd like to meet, or what the ID check gave), and their open details about themselves (about "me"). It is
 # theirs alone: only their own phone sees it. At most INFO_ITEMS_MAX items, each with at most INFO_VALUES_MAX values.

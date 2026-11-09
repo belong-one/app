@@ -62,6 +62,11 @@ def two_people(agent=None) -> DemoSession:
     return s
 
 
+def answer_greeting(s, slot="A", text="I live in Leuven, Belgium."):
+    """Their first message after signing in answers the main agent's greeting (it goes to Your info)."""
+    s.main_message(slot, text)
+
+
 def last(s, slot="A"):
     return s.phone_state(slot)["main_chat"][-1]
 
@@ -207,7 +212,9 @@ class OnlyTheirOwn(unittest.TestCase):
                 self.assertIn(f"intro {i['intro_id']}", ctx)
         # B's hidden details never reach A's main agent; A's own hidden ones may (it is their agent).
         self.assertNotIn("ADHD", ctx)
-        self.assertEqual(main_agent.context(s.phone_state("A")), ctx)
+        # The same as their phone now shows, but for the line about the greeting they have now answered.
+        self.assertEqual(main_agent.context(s.phone_state("A")),
+                         "\n".join(l for l in ctx.split("\n") if not l.startswith("You have just greeted them")))
 
 
 class OnlyWhenAsked(unittest.TestCase):
@@ -243,12 +250,14 @@ class PhonesSeeOnlyTheirOwn(unittest.TestCase):
         self.assertIn("My secret plan is to learn the theremin", json.dumps(s.phone_state("A")["main_chat"]))
         self.assertNotIn("theremin", json.dumps(s.phone_state("B")))
         self.assertNotIn("theremin", json.dumps(s.room_state()))
-        self.assertEqual(s.phone_state("B")["main_chat"], [{"from": "agent", "text": main_agent.MAIN_CHAT_START}])
+        self.assertEqual(s.phone_state("B")["main_chat"],
+                         [{"from": "agent", "text": main_agent.greeting("Tomas"), "greeting": True}])
 
 
 class WithoutAModel(unittest.TestCase):
     def test_the_rule_based_agent_starts_a_listing_from_the_message_and_says_so(self):
         s = two_people(None)
+        answer_greeting(s)
         s.main_message("A", "Looking for someone to repair a vintage radio in Leuven")
         st = s.slots["A"]
         self.assertEqual(len(st.listings), 1)
@@ -512,6 +521,7 @@ class OnThePhone(_Page, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         s = two_people(None)
+        answer_greeting(s)
         s.main_message("A", "Looking for someone to repair a vintage radio in Leuven")
         cls.state = json.loads(json.dumps(s.state()))
 
@@ -538,7 +548,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
                      'class="chat-pane"', 'class="composer-bar"', 'class="bubble agent"', 'class="bubble me"',
                      "sendMain('A')"):
             self.assertIn(part, html)
-        self.assertIn(main_agent.MAIN_CHAT_START.replace("'", "&#39;")[:40], html.replace("&#x27;", "&#39;"))
+        self.assertIn(main_agent.greeting("Ines").replace("'", "&#39;")[:40], html.replace("&#x27;", "&#39;"))
         self.assertIn("Open ", html)  # the listing it started can be opened from its reply
         # One coral primary on the screen: Send. The Open button is secondary.
         screen = html[html.index('class="screen'):]

@@ -83,7 +83,7 @@ from collections import deque
 from datetime import datetime, timezone
 from dataclasses import replace
 
-from . import agent, main_agent, persona_chat, your_info
+from . import agent, main_agent, persona_chat, preferences, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -364,6 +364,15 @@ class _Slot:
         # call: only their phone ever shows it.
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
         self.main_conversation, self.main_busy = [], False
+        # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
+        self.greeted = False
+        # The main agent's one question before opportunities are on (_opportunity_ask): what each was about (canonical,
+        # never asked again), the one waiting on their answer (its words for it, or None), and the categories they said
+        # no to; and what the last search for it was worked out from.
+        self.asked, self.asking, self.declined, self.ask_key = set(), None, set(), None
+        # Their own opportunity scope and display preferences (preferences.py), set by telling their main agent.
+        self.scope, self.scope_rev, self.view = preferences.empty_scope(), 0, preferences.default_view()
+        self.card_seen = {}  # card id -> when it first showed on their phone (sorting newest first)
         self.dismissed_suggestions, self.dismissed_opportunities = set(), set()
         self.suggestion = (None, None)  # (what it was worked out from, the Suggestion's dict or None)
         self.opportunities = (None, [])  # (what they were worked out from, the cards)
@@ -536,7 +545,8 @@ class DemoSession:
         for p in self.personas.values():
             self.warden.admit(p.person, draft_listing(p, self.clock.now()), self.board, history=True)
         self.events = []
-        self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": []}
+        self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": [],
+                        "asks": []}
         self._event("inside", "Matching service started",
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
@@ -749,11 +759,17 @@ class DemoSession:
         if not 18 <= age <= 99:
             raise DemoError("You must be 18 or older.")
         band = AGE_BANDS[age_band_index(age)]
+        first = st.person is None
         st.person = Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now())
         st.name = name
         self._event("in", f"Identity check for phone {slot}",
                     "The KYC provider saw the ID document. Belong received only these two facts:",
                     payload={"verified": True, "age_band": band}, slots=[slot])
+        if first:
+            # Their first sign-in: the phone opens their main agent on its greeting, which asks about them for Your
+            # info (main_message reads their answer as that).
+            st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
+            st.greeted = True
 
     def update_profile(self, slot: str, name: str) -> None:
         """Change the first name shown on all of this person's listings. Live listings are
@@ -846,6 +862,8 @@ class DemoSession:
         st.tab = {k: settings[k] is True if k in settings else st.tab[k] for k in TAB_SETTINGS}
         if not st.tab["opportunities"]:
             st.opportunities = (None, [])
+        elif st.asking is not None:
+            self._asked_answered(st)  # turned on another way: that is their yes
         self._event("in", f"{st.name} changed their suggestions or opportunities",
                     f"Suggestions {'on' if st.tab['suggestions'] else 'off'}, opportunities "
                     f"{'on' if st.tab['opportunities'] else 'off'}.", slots=[slot])
@@ -2568,11 +2586,15 @@ class DemoSession:
                 raise DemoError("Say what you'd like to do.")
             if st.main_busy:
                 raise DemoError("Your agent is still replying.")
+            ctx = main_agent.context(self.phone_state(slot))  # before their message: the question they answer is in it
             st.main_chat.append({"from": "me", "text": text})
             st.main_busy = True
             generation, llm = self.generation, self.llm
             name, conversation = st.name, st.main_conversation
-            ctx = main_agent.context(self.phone_state(slot))
+            greeted, st.greeted = st.greeted, False
+            if not conversation and st.main_chat and st.main_chat[0].get("greeting"):
+                # The model's own record of the chat starts with the greeting it is continuing from.
+                conversation.append({"role": "assistant", "content": st.main_chat[0]["text"]})
         done, refused, opened = [], [], []
 
         def run(tool, args):
@@ -2587,6 +2609,10 @@ class DemoSession:
                     # Only this turn failed: nothing is guessed from their words, and the listing agents stay as they
                     # are (each falls back on its own if it can't be reached).
                     reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
+            elif greeted:
+                # The rule-based agent, answering its greeting: what it can read about them goes to Your info, by its
+                # own rules (your_info.items_from_rules), and it says what it added in fixed words.
+                reply = self._main_greeted_rules(slot, generation, text)
             else:
                 # The rule-based agent (no model agent this turn): a new listing from their message, said so.
                 try:
@@ -2606,10 +2632,21 @@ class DemoSession:
                         entry["listings"] = list(dict.fromkeys(opened))
                     st.main_chat.append(entry)
 
+    def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:
+        with self.lock:
+            st = self._main_check(slot, generation)
+            self._absorb_info(st)
+            rows = your_info.items_from_rules(text, st.name, st.person.age_band,
+                                              agent.words_in_use(self.details_in_use()))
+            added, _ = self._apply_info(st, rows, [])
+        return main_agent.greeted_reply(added)
+
     _MAIN_WHAT = {"create_listing": "start that listing", "message_listing": "pass that on",
                   "set_listing_active": "change that listing", "delete_listing": "delete that listing",
                   "update_info": "change your info", "set_settings": "change your settings",
-                  "answer_match": "answer that match", "take_opportunity": "take that opportunity"}
+                  "answer_match": "answer that match", "take_opportunity": "take that opportunity",
+                  "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
+                  "you get", "set_view": "change your layout"}
 
     def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list,
                    typed: str = "") -> tuple:
@@ -2809,6 +2846,110 @@ class DemoSession:
                         "Its agent asks you something first: answer it in that listing."))
         return "A listing was made, but no match went out: no yes was sent."
 
+    def _main_answer_opportunity_question(self, slot, generation, args, done, refused, opened, typed) -> str:
+        if not isinstance(args.get("yes"), bool):
+            raise DemoError("Say yes or no.")
+        with self.lock:
+            self._main_check(slot, generation)
+            said = self._answer_ask(slot, args["yes"])
+        done.append(said)
+        return said
+
+    def _main_set_opportunity_scope(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """The person's own scope, read strictly (preferences.scope_from_model): each filter one of the fixed kinds,
+        each reading only what the other listing shows. What isn't one is refused, and the rest is kept."""
+        scope, problems = preferences.scope_from_model(args)
+        with self.lock:
+            st = self._main_check(slot, generation)
+            changed = scope != st.scope
+            st.scope, st.scope_rev = scope, st.scope_rev + changed
+            self._event("in", f"{st.name} changed which opportunities they get",
+                        "Their own filters, kept on their account; each reads only what other listings show.",
+                        slots=[slot])
+        words = preferences.scope_words(scope)
+        done.append(f"Opportunities now: {words}" if words else "Opportunities now: no filters, everything that fits.")
+        refused += [("filter by all of that", f"{p[:1].upper()}{p[1:]}.") for p in problems]
+        return (f"Scope kept: {words or 'no filters'}" + (f" Refused: {'; '.join(problems)}." if problems else ""))
+
+    def _main_set_view(self, slot, generation, args, done, refused, opened, typed) -> str:
+        with self.lock:
+            st = self._main_check(slot, generation)
+            view, problems = preferences.view_from_model(args, st.view)
+            st.view = view
+        words = preferences.view_words(view)
+        done.append(f"Your layout: {words}")
+        refused += [("change your layout that way", f"{p[:1].upper()}{p[1:]}.") for p in problems]
+        return f"Layout: {words}" + (f" Refused: {'; '.join(problems)}." if problems else "")
+
+    # -- the main agent's one question before opportunities are on (SPEC §6.2) ---------------------------------
+
+    def _opportunity_ask(self, st: _Slot) -> None:
+        """Before opportunities are on, the main agent asks once per category whether they'd like them: when a card
+        would pass now for a listing that fits a value of their own shown info (your_info.opportunity_possible, which
+        shows nothing and counts nothing against the daily cap or any listing's limit) and their scope keeps it. The
+        question is let out only by the Warden's check (exit_opportunity_ask: their own word and place, "many" only
+        when its Demand backs it), each one kept for the leak audit (A11), and said in fixed words
+        (main_agent.ask_text). One at a time, at most one a day (the Warden's ask_daily_cap), never while they're
+        replying or still answering the greeting."""
+        if st.person is None or st.tab["opportunities"] or st.asking is not None or st.main_busy or st.greeted:
+            return
+        places = your_info.places(st.info)
+        taken = self._taken(st)
+        offering = tuple(self._offering_texts(st))
+        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
+               len(st.asked), self.clock.now()[:10])
+        if st.ask_key == key:
+            return
+        st.ask_key = key
+        if not places or not your_info.has_live_listing(self.board, st.person_id):
+            return
+        skip = taken | {l.id for l in st.listings}
+        start = len(self.warden.receipts)
+        found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
+                                          st.asked, lambda shown: preferences.keeps(st.scope, shown, places))
+        self._receipts_since(start, st.slot)
+        if found is None:
+            return  # tried again once anything it reads changes, or the next day
+        made, record = found
+        st.asked.add(canonical(made.category))
+        self.outputs["asks"].append(record)
+        st.asking = made.category
+        st.main_chat.append({"from": "agent", "text": main_agent.ask_text(made.category, made.city, made.many),
+                             "ask": True})
+        self._event("out", f"{st.name}'s agent asked about opportunities",
+                    "One question in their own chat, from a word of their own info and their own place, let out by the "
+                    "Warden's check; nothing about anyone in particular, and no card counted.", slots=[st.slot])
+
+    def _asked_answered(self, st: _Slot) -> None:
+        st.asking = None
+        for m in st.main_chat:
+            m.pop("ask", None)  # its buttons go
+
+    def _answer_ask(self, slot: str, yes) -> str:
+        """Call with the lock held: their answer to the main agent's question. Yes turns opportunities on (set_tab, as
+        Settings does); no keeps that category from being asked about again. What the chat says, in fixed words."""
+        st = self._verified(slot)
+        if st.asking is None:
+            raise DemoError("There's no question about opportunities waiting.")
+        if not isinstance(yes, bool):
+            raise DemoError("Say yes or no.")
+        category = st.asking
+        self._asked_answered(st)
+        if yes:
+            self.set_tab(slot, {"opportunities": True})
+            return main_agent.ASK_YES
+        st.declined.add(canonical(category))
+        return main_agent.ask_no(category)
+
+    def answer_ask(self, slot: str, yes) -> None:
+        """The person answers the main agent's question with a button on their phone (the model's tool does the same:
+        _main_answer_opportunity_question): their answer, and its reply, go in their chat."""
+        st = self._verified(slot)
+        if st.main_busy:
+            raise DemoError("Your agent is still replying.")
+        said = self._answer_ask(slot, yes)
+        st.main_chat += [{"from": "me", "text": "Yes, show me" if yes else "No thanks"}, {"from": "agent", "text": said}]
+
     def dismiss_suggestion(self, slot: str) -> None:
         """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""
         st = self._verified(slot)
@@ -2922,9 +3063,11 @@ class DemoSession:
             return []
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
-        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, self.clock.now()[:10])
+        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
+               self.clock.now()[:10])
         if st.opportunities[0] == key:
             return st.opportunities[1]
+        places = your_info.places(st.info)
         cards = []
         if your_info.has_live_listing(self.board, st.person_id):
             tag = (self.generation, st.info_rev, offering, self.clock.now()[:10])
@@ -2934,6 +3077,10 @@ class DemoSession:
             skip = taken | {l.id for l in st.listings}
             for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip):
                 other = self.board.listing(pid)
+                # Their own scope first, strictly, from what that listing shows alone (preferences.keeps): a listing
+                # it leaves out is never tested, so it is never shown and never counted.
+                if not preferences.keeps(st.scope, other.shown(), places):
+                    continue
                 was = tested.get(pid)
                 if was is None or was[0] is not other:
                     tested[pid] = was = (other, self._opportunity(st, other))
@@ -2943,6 +3090,8 @@ class DemoSession:
                     break
         before = {c[0]["id"] for c in st.opportunities[1]}
         st.opportunities = (key, cards)
+        for c in cards:
+            st.card_seen.setdefault(c[0]["id"], self.clock.now())
         if {c[0]["id"] for c in cards} != before and cards:
             self._event("out", f"Opportunities for {st.name}",
                         f"{len(cards)} real listing(s) looking for what their info says they could offer, each passed "
@@ -3246,6 +3395,13 @@ class DemoSession:
                 "followups": [{"question_id": q["question_id"], "question_text": q["question_text"],
                                "answer": self._answer_type(q["question_id"])} for q in mine.followups]}
 
+    def _my_place(self, listing_id: str) -> tuple:
+        """Where this listing of theirs shows it is (city, country), for sorting its matches nearest first."""
+        if listing_id not in self.board:
+            return None, None
+        shown = self.board.listing(listing_id).shown()
+        return shown.get("city"), shown.get("country")
+
     @staticmethod
     def _ready(draft) -> bool:
         """Can this draft go live (agent.ready: what it's for, and where unless it can meet online). Counted as the
@@ -3278,7 +3434,12 @@ class DemoSession:
             self._absorb_info(st)
         suggestion = self._suggestion(st)
         cards = self._opportunities(st)
+        self._opportunity_ask(st)
         listings = [self._listing_state(l) for l in st.listings]
+        for l in listings:  # in their own chosen order (preferences.sort_intros: shown fields only)
+            l["intros"] = preferences.sort_intros(l["intros"], st.view["sort_matches"], self._my_place(l["id"]),
+                                                  {i["intro_id"]: len(self.intro_reasons.get(i["intro_id"]) or ())
+                                                   for i in l["intros"]})
         current = next((l for l in listings if l["id"] == st.current), None) or \
             {"id": None, "listed": False, "draft": None, "chat": [], "agent_busy": False, "entry": None,
              "followups": [], "intros": [], "hidden_keys": []}
@@ -3293,7 +3454,13 @@ class DemoSession:
                 "main_chat": st.main_chat, "main_busy": st.main_busy,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},
-                "opportunities": [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"]} for c in cards],
+                "opportunities": preferences.sort_cards(
+                    [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"]} for c in cards],
+                    st.view["sort_opportunities"], st.card_seen),
+                # Their own opportunity scope (filters, and in plain words for Your info), layout, and the main agent's
+                # question waiting on their answer (its category word, their own) and whether it just greeted them.
+                "scope": {"filters": copy.deepcopy(st.scope), "words": preferences.scope_words(st.scope)},
+                "view": copy.deepcopy(st.view), "asking": st.asking, "greeted": st.greeted,
                 # What their own agent runs on, for Settings: a model, or rules (also once a model fell back). Never
                 # which Matchmaker runs: matching internals are only for the presenter's panel.
                 "agent_kind": "model" if self.llm is not None else "rules",
@@ -3329,7 +3496,7 @@ class DemoSession:
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
                len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
-               len(self.outputs["opportunities"]), len(self.warden.receipts),
+               len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
                len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count())
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
@@ -3360,7 +3527,8 @@ class DemoSession:
                              self.last_proposals if current else [], self.connections, self.consents, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
-                             suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"])
+                             suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
+                             asks=self.outputs["asks"])
         if current or not self.last_proposals:
             return report
         then = Marketboard()

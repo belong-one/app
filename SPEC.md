@@ -422,6 +422,27 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so. A model
   that can't be reached part-way starts nothing, and the listing agents stay as they are.
 - **A single-phone page** gets only its own phone's state, from its GET and from every POST (`?phone=`).
+- **The first sign-in** opens the main agent on a fixed greeting (`main_agent.greeting`) that asks where they live,
+  what they do, hobbies, skills and languages, as much or as little as they want; what they answer goes to Your info by
+  its own rules (`update_info`, or `your_info.items_from_rules` without a model). Its icon shows the phone's red dot
+  while it has a message they haven't seen.
+- **Opportunities hidden until asked.** The Opportunities section isn't on the Belong tab until the person says yes.
+  When a card would pass for them now, the agent asks once per word of their own shown info (`main_agent.ask_text`:
+  fixed words, their word, their place, "many people" only when the Warden's Demand backs what one listing behind it
+  looks for in that place, otherwise "some"). Working it out shows no card and counts nothing
+  (`Warden.check_opportunity`); the question goes out only through `Warden.exit_opportunity_ask` (at most one a day)
+  and is audited (A11). A yes turns opportunities on; a no keeps that word from being asked again. Turning them on in
+  Settings is a yes too.
+- **Their own scope.** What they tell the agent about which opportunities they want becomes fixed kinds of filter on
+  their account (`preferences.scope_from_model`): words of what the other listing looks for (only, not), its shown age
+  band, its shown gender, how it shows it meets, the distance to its shown place, and the values of a detail it shows.
+  Applied strictly in code before a card is made (`preferences.keeps`, handed only `Listing.shown()`): "only" keeps a
+  listing when what it shows says so, "not" drops one when what it shows says so. The agent repeats it back; Your info
+  shows it under "Opportunities". Anything else: the agent says it can't filter by that.
+- **Display preferences** (`set_view`, `preferences.VIEW_CHOICES`): listings or opportunities first; matches sorted
+  (newest, waiting on you, youngest or oldest, nearest, most in common); opportunities by category, newest or age;
+  hide opportunities or close matches; a compact match list; reset. The usual layout is the default; it changes only
+  that person's phone, and sorting reads only what a match shows.
 
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 

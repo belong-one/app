@@ -125,6 +125,8 @@ ACTIONS = {
     "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
     "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
+    # A yes or no to the main agent's one question before opportunities are on (its buttons in the chat).
+    "opportunity_ask": lambda s, b: s.answer_ask(b.get("slot"), b.get("yes")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}

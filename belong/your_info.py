@@ -555,13 +555,9 @@ def rules_reasons(proposal, cand: Listing, other: Listing):
     return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
 
 
-def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int):
-    """One opportunity, or None: the listing this person would make from their info for that listing (candidate),
-    tested by the Matchmaker's own rules (rules_pair) and let out only by the Warden's checks (exit_opportunity). When
-    the other listing wishes for something their info lacks (missing_wishes), the rules are run as if they'd said it;
-    the Warden checks the listing as their info has it, with the reasons it gives. (the sealed Opportunity, the
-    candidate, its draft rows, the wishes missing, the leak audit's record of it)."""
-    now = warden.clock.now()
+def _tested(board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int, now: str):
+    """The would-be listing for that listing and the pair the rules decide for it: (candidate, rows, missing, proposal
+    or None), as opportunity reads it."""
     missing = missing_wishes(other, info)
     cand, rows = candidate(other, info, person.id, first_name, person.age_band, listing_id, now)
     tested = cand if not missing else candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
@@ -569,6 +565,82 @@ def opportunity(warden, board, person, first_name: str, info: list, other: Listi
     proposal = rules_pair(tested, other, person, board, k_crowd)
     if proposal is not None and missing:  # the reasons as the listing they have stands (the Warden accepts no other)
         proposal = rules_reasons(proposal, cand, other)
+    return cand, rows, missing, proposal
+
+
+def opportunity_possible(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str,
+                         k_crowd: int) -> bool:
+    """Would a card about that listing pass now (the same rules and the Warden's same checks as opportunity), without
+    showing it or counting it (Warden.check_opportunity): what the main agent's one question before opportunities are
+    on asks behind (DemoSession._opportunity_ask)."""
+    cand, _, _, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd, warden.clock.now())
+    return proposal is not None and warden.check_opportunity(proposal, cand, person, board)
+
+
+def fitting_value(wanted: str, info: list):
+    """The value of the person's own shown info that what someone is looking for fits (fit's own rule, one value at a
+    time): the word their info gives for it, or None."""
+    roles = values_at(find(info, "offering"), SHOWN) if find(info, "offering") else []
+    for role in roles:
+        if covered(wanted, [role]):
+            return role
+    longer = agent.SHORT_WORD + 1
+    want = _words(wanted)
+    for v in fitted_values(info):
+        words = _words(v)
+        if any(agent.same_word(w, x) and (len(w) > longer and len(x) > longer or len(words) == 1 and w == x)
+               for w in want for x in words):
+            return v
+    return None
+
+
+def opportunity_ask(warden, board, person, first_name: str, info: list, offering, skip, k_crowd: int, asked=frozenset(),
+                    keep=None):
+    """The main agent's one question before opportunities are on, shared by the demo (DemoSession._opportunity_ask) and
+    the simulation (sim.belong_tab), or None: the first value of the person's own shown info (fitting_value, not one
+    already asked about) that a listing worth testing (looks, kept by keep(shown fields), the person's own scope) fits,
+    with every such listing a card about would pass now (opportunity_possible: nothing shown, nothing counted); one of
+    their own places; "many" when the Warden's Demand has what one of them looks for there. Let out only by
+    Warden.exit_opportunity_ask. (the sealed OpportunityAsk, the leak audit's record of it: A11)."""
+    places_ = places(info)
+    if not places_:
+        return None
+    category, backing = None, []
+    for pid in looks(board, person.id, info, offering, skip):
+        other = board.listing(pid)
+        if keep is not None and not keep(other.shown()):
+            continue
+        word = fitting_value(other.shown()["seeking"], info)
+        if word is None or canonical(word) in asked or (category and canonical(word) != canonical(category)):
+            continue
+        if opportunity_possible(warden, board, person, first_name, info, other, f"{person.id}-opportunity", k_crowd):
+            category = category or word
+            backing.append(pid)
+    if category is None:
+        return None
+    city, country = places_[0]
+    demand = {(canonical(e["seeking"]), canonical(e["city"]), canonical(e["country"]))
+              for e in warden.demand(board).wanted()}
+    backed_by = next((board.listing(b).shown()["seeking"] for b in backing
+                      if (canonical(board.listing(b).shown()["seeking"]), canonical(city), canonical(country)) in demand),
+                     None)
+    role = find(info, "offering")
+    words = fitted_values(info) + (values_at(role, SHOWN) if role else [])
+    made = warden.exit_opportunity_ask(person, {"category": category, "city": city, "country": country,
+                                                "many": backed_by is not None}, places_, words, backing, board)
+    if made is None:
+        return None
+    return made, {**made.to_dict(), "seeking": backed_by if made.many else None, "info": snapshot(info)}
+
+
+def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int):
+    """One opportunity, or None: the listing this person would make from their info for that listing (candidate),
+    tested by the Matchmaker's own rules (rules_pair) and let out only by the Warden's checks (exit_opportunity). When
+    the other listing wishes for something their info lacks (missing_wishes), the rules are run as if they'd said it;
+    the Warden checks the listing as their info has it, with the reasons it gives. (the sealed Opportunity, the
+    candidate, its draft rows, the wishes missing, the leak audit's record of it)."""
+    cand, rows, missing, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd,
+                                            warden.clock.now())
     if proposal is None:
         return None
     made = warden.exit_opportunity(proposal, cand, person, board)

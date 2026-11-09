@@ -44,7 +44,7 @@ from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
-                     MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
+                     MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      TRAVEL, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_between, meeting_format, meets, mentions_sensitive,
                      name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
@@ -197,6 +197,25 @@ class Opportunity(_Sealed):
 
     def to_dict(self) -> dict:
         return {"person_id": self.person_id, "about": self.about, "version": self.version, "view": self.view}
+
+
+class OpportunityAsk(_Sealed):
+    """The main agent's one question before opportunities are on (SPEC §6.2), for one person: a value of their own
+    shown info (category), one of their own places, and whether "many people" may be said (many: the day's Demand has
+    what a listing behind it looks for, in that place, so K_CROWD different people show it) or only "some". Nothing
+    else: nobody named, no count, no one else's words. Built only by Warden.exit_opportunity_ask, and only once this
+    Warden's own opportunity checks passed a card for that person about every listing behind it (check_opportunity),
+    without counting it as shown."""
+
+    def __init__(self, seal, person_id: str, built_at: str, board_change: int, category: str, city: str, country: str,
+                 many: bool):
+        super().__init__(seal)
+        self.person_id, self.built_at, self.board_change = person_id, built_at, board_change
+        self.category, self.city, self.country, self.many = category, city, country, many
+
+    def to_dict(self) -> dict:
+        return {"person_id": self.person_id, "built_at": self.built_at, "board_change": self.board_change,
+                "category": self.category, "city": self.city, "country": self.country, "many": self.many}
 
 
 @dataclass(frozen=True)
@@ -1283,6 +1302,10 @@ class Warden:
         # person sees at most OPPORTUNITIES_PER_DAY different listings a day, and each counts once against that
         # listing's daily introduction limit.
         self._opportunity_views: dict[str, dict[str, str]] = {}
+        # (person id, listing id) -> that listing's version when check_opportunity last passed a card about it for that
+        # person without showing it: what exit_opportunity_ask asks behind.
+        self._opportunity_checked: dict[tuple, int] = {}
+        self._asks: dict[str, list[str]] = {}  # person id -> when the main agent's question was let out to them
         self._decisions: dict[str, dict[str, bool]] = {}
         self._intros: dict[str, Introduction] = {}
         self._intro_owners: dict[str, tuple] = {}  # intro id -> the two listings' owners when it was sent
@@ -1784,6 +1807,61 @@ class Warden:
         return Suggestion(_SEAL, person_id, demand.built_at, demand.board_change, suggestion["seeking"],
                           suggestion["city"], suggestion["country"])
 
+    def check_opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard) -> bool:
+        """Every check of exit_opportunity, without showing anything or counting anything (SPEC §6.2): nothing is let
+        out, the person's daily cap and the other listing's introduction limit stay as they were. Only what the main
+        agent's one question asks behind (exit_opportunity_ask): True if a card would pass now, and then that is kept
+        for that person and that version of the listing."""
+        made = self._opportunity(proposal, candidate, person, board, count=False)
+        if made is None:
+            return False
+        self._opportunity_checked[(person.id, made.about)] = made.version
+        return True
+
+    def exit_opportunity_ask(self, person: Person, ask, places, words, backing, board: Marketboard):
+        """EXIT (SPEC §6.2): the main agent's one question before opportunities are on, for one person, or None.
+        ask: exactly {"category", "city", "country", "many"}; places: the person's own (city, country) pairs and words
+        the values of their own shown info, both from their own info; backing: the listings it asks behind. Fixed
+        rules: the shape exactly (nothing can ride along: a name, a count, an id), short plain text; the category one
+        of their own words and the place one of their own places; every listing behind it on the board and active, with
+        a card about it for this person passed by this Warden's own checks at its current version (check_opportunity,
+        nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
+        that place (K_CROWD different people); and at most OPPORTUNITY_ASKS_PER_DAY questions to one person in 24 hours
+        (ask_daily_cap), so asking about word after word says no more about who is looking than the capped cards would.
+        The Warden never decides what fits a person: it only checks."""
+        subject = {"ask": getattr(person, "id", ""), "ask_about": list(backing or ())[:OPPORTUNITIES_PER_DAY]}
+        shaped = (isinstance(ask, dict) and set(ask) == {"category", "city", "country", "many"}
+                  and all(isinstance(ask[k], str) for k in ("category", "city", "country"))
+                  and isinstance(ask["many"], bool) and _listable(ask["category"], LIST_PHRASE_WORDS)
+                  and _listable(ask["city"], LIST_VALUE_WORDS) and _listable(ask["country"], LIST_VALUE_WORDS))
+        if not self._receipt("ask_shape", shaped and isinstance(person, Person) and person.verified, subject):
+            return None
+        now = self.clock.now()
+        recent = [t for t in self._asks.get(person.id, []) if _parse(now) - _parse(t) < timedelta(days=1)]
+        if not self._receipt("ask_daily_cap", len(recent) < OPPORTUNITY_ASKS_PER_DAY, subject):
+            return None
+        mine = {(canonical(c), canonical(k)) for c, k in places or () if isinstance(c, str) and isinstance(k, str)}
+        own = {canonical(w) for w in words or () if isinstance(w, str)}
+        if not self._receipt("ask_own", canonical(ask["category"]) in own
+                             and (canonical(ask["city"]), canonical(ask["country"])) in mine, subject):
+            return None
+        backing = [b for b in backing or () if isinstance(b, str)]
+        backed = bool(backing) and all(
+            b in board and board.listing(b).active and board.listing(b).owner != person.id
+            and self._opportunity_checked.get((person.id, b)) == board.listing(b).version for b in backing)
+        if not self._receipt("ask_backed", backed, subject):
+            return None
+        demand = self.demand(board)
+        wanted = {_demand_identity(e) for e in demand.wanted()}
+        place = (canonical(ask["city"]), canonical(ask["country"]))
+        many = any(isinstance(s, str) and (canonical(s), *place) in wanted
+                   for s in (board.listing(b).shown().get("seeking") for b in backing))
+        if not self._receipt("ask_many", many or not ask["many"], subject):
+            return None
+        self._asks[person.id] = recent + [now]
+        return OpportunityAsk(_SEAL, person.id, demand.built_at, demand.board_change, ask["category"], ask["city"],
+                              ask["country"], ask["many"])
+
     def exit_opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard):
         """EXIT (SPEC §6.1): a real listing on the board looking for what this person could offer, for them alone, or
         None. candidate: the listing they would make from their own info (never on the board); proposal: the pair of it
@@ -1802,12 +1880,16 @@ class Warden:
         per person a day (approach_limit), so neither rewriting one's info nor dismissing cards lists more people.
         Showing the same card to the same person again that day counts nothing more. Nothing is sent to the other
         person, and nobody is introduced: that takes a real introduction."""
+        return self._opportunity(proposal, candidate, person, board, count=True)
+
+    def _opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard, count: bool):
+        """exit_opportunity's checks; count False (check_opportunity) records nothing as shown."""
         if not self._receipt("proposal_well_formed", _well_formed(proposal),
                              {"a": str(getattr(proposal, "person_a", ""))[:64], "b": str(getattr(proposal, "person_b", ""))[:64]}):
             return None
         mine = getattr(candidate, "person_id", None)
         other_id = proposal.person_b if proposal.person_a == mine else proposal.person_a
-        subject = {"opportunity": getattr(person, "id", ""), "about": other_id}
+        subject = {"opportunity": getattr(person, "id", ""), "about": other_id, **({} if count else {"shown": False})}
         if not self._receipt("opportunity_mutual", not proposal.close and proposal.a_intent_met
                              and proposal.b_intent_met, subject):
             return None
@@ -1853,7 +1935,7 @@ class Warden:
         views = self._checked_views(candidate, other, reasons, subject)
         if views is None:
             return None
-        if not again:
+        if not again and count:
             now = self.clock.now()
             seen[other_id] = now
             self._approaches.setdefault(other_id, []).append(now)

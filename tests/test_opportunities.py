@@ -594,7 +594,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         section = html[html.index('class="opps off"'):]
         self.assertIn(">Opportunities</h2>", section)
         self.assertIn('role="switch"', section)  # on or off is the switch beside the name
-        self.assertNotIn(" checked", section[:section.index("</label>")])
+        self.assertNotIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn("Interested?", html)
         # Where cards come from: their info, from their listings and what they tell their agent.
         self.assertIn("what your listings say about you and what you tell your agent", section)
@@ -620,7 +620,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
                                                                     if not c["missing"]))
         self.assertIn("See your info", section)
         self.assertIn("onchange=\"setTab('A','opportunities',this.checked)\"", section)
-        self.assertIn(" checked", section[:section.index("</label>")])
+        self.assertIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn(SECRET, html)
         # Coral is the one action colour: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])

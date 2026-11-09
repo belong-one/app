@@ -528,6 +528,11 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         # Where cards come from: their info, from their listings and what they tell their agent.
         self.assertIn("what your listings say about you and what you tell your agent", section)
 
+    def test_nothing_of_it_before_a_listing_or_any_info(self):
+        """The whole section shows only once there's something to go on: a listing, or something in their info."""
+        s = session()
+        self.assertNotIn('class="opps', self.page(json.loads(json.dumps(s.state()))))
+
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
         html = self.page(self.on)
         section = html[html.index('class="opps"'):]

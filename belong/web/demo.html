@@ -917,7 +917,7 @@ const SCREENS = {
     if (!shown.length) {
       return `<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
         <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
-        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${suggestionLine(slot, p)}${opportunitiesHtml(slot, p)}`;
+        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${suggestionLine(slot, p)}${(p.info || []).length ? opportunitiesHtml(slot, p) : ""}`;
     }
     return `<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
       <div class="stack">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${suggestionLine(slot, p)}${opportunitiesHtml(slot, p)}`;
@@ -1110,6 +1110,7 @@ function suggestionLine(slot, p) {
 }
 // The lower half of the tab, on the sunken grey: off until you turn it on. On, the listings by other people looking for
 // what your info says you could offer, each showing only what that listing shows to anyone it's matched with.
+// Shown only once there's something to go on: a listing, or something in their info (SCREENS.belong).
 function opportunitiesHtml(slot, p) {
   const on = shownTab(slot, p).opportunities;
   const head = `<div class="row"><h2 class="heading-s grow" id="opps-${slot}">Opportunities</h2>${on ? `<button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button>` : ""}</div>`;
@@ -1123,7 +1124,7 @@ function opportunitiesHtml(slot, p) {
     ${cards.length ? `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`
       : !live ? `<p class="body-s secondary">Opportunities show once one of your listings is live.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}
-    <div class="actions-row"><span class="caption tertiary grow">Only you see these, a few new ones a day.</span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
+    <div class="actions-row"><span class="grow"></span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
 }
 function opportunityCard(slot, o) {
   const f = o.view.fields, { facts, wishes } = matchFacts(f, false);

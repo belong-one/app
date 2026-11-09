@@ -862,6 +862,19 @@ def _list_problems(d: dict, board, k_crowd: int) -> list:
 _WOULD_BE_OWN = ("first_name", "age_band")  # their own name and age band: on every listing they make
 
 
+def _audit_words(text) -> set:
+    """The audit's own reading of a text's words: lower-case runs of letters and digits."""
+    return set(re.findall(r"\w+", canonical(text))) if isinstance(text, str) else set()
+
+
+def _shown_detail(listing, key):
+    """The other listing's shown values of a detail, or None (the audit's own read of the listing)."""
+    for f in getattr(listing, "fields", ()):
+        if f.key == key and f.visibility == SHOWN:
+            return [x for x in (f.value if isinstance(f.value, (list, tuple)) else [f.value]) if isinstance(x, str)]
+    return None
+
+
 def _would_be_problems(mine: dict, info: list, theirs) -> list:
     """What is wrong with the would-be listing's shown fields (mine): every value of a field that comes from the
     person's info must be one their info shows (each value with its own shown or hidden); what it offers and looks for
@@ -887,6 +900,15 @@ def _would_be_problems(mine: dict, info: list, theirs) -> list:
                 out.append(f"its kind {v!r} isn't one an opportunity can be")
             continue
         values = v.get("values", []) if isinstance(v, dict) else v if isinstance(v, list) else [v]
+        if isinstance(k, str) and k.startswith("both:"):
+            # What both people share (the other request's own value, its subject say): it is the other listing's
+            # shown value, and every word of it must be a word of something their info shows, never of what it hides.
+            theirs_v = {canonical(x) for x in (_shown_detail(theirs, k) or [])}
+            words = {w for vals in shown.values() for x in vals for w in _audit_words(x)}
+            for x in values:
+                if not isinstance(x, str) or canonical(x) not in theirs_v or not _audit_words(x) <= words:
+                    out.append(f"their {k!r} value {x!r} isn't the other listing's, said in words their info shows")
+            continue
         for x in values:
             if not isinstance(x, str) or canonical(x) not in shown.get(k, ()):
                 out.append(f"their {k!r} value {x!r} isn't one their info shows")

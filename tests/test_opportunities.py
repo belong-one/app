@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from belong import your_info
@@ -138,6 +139,23 @@ class AboutMe(unittest.TestCase):
         self.assertEqual(your_info.find(info, your_info.ABOUT_ME)["values"], ["kayaking"])
         self.assertTrue(your_info.fit("a kayaking partner", info))
         self.assertFalse(any(f["key"] == your_info.ABOUT_ME for f in draft["fields"]))  # never on the listing
+
+
+class WhatTheRequestShares(unittest.TestCase):
+    def test_a_shared_detail_their_info_says_is_carried_and_one_it_doesnt_is_asked(self):
+        """A listing whose request both people share something ("both", e.g. its subject): the would-be listing shares
+        it when the person's info says that value in their own words, and otherwise their agent asks for it first."""
+        other = Listing(person_id="o1", intent_text="Looking for a harp tutor.", exactness=0.5, owner_id="o1",
+                        updated_at="2026-10-01T00:00:00Z", fields=(
+            Field("city", "Oslo", SHOWN, False), Field("country", "Norway", SHOWN, False),
+            Field("seeking", "a harp tutor", SHOWN, False), Field("offering", "a harp student", SHOWN, False),
+            Field("both:subject", ("harp",), SHOWN, False, "same", (), True)))
+        plays = [{"key": "me:about me", "label": "About me", "values": ["plays harp"], "sensitive": False, "vis": {}}]
+        cand, _ = your_info.candidate(other, plays, "me1", "Ines", "30-34", "c1", "2026-10-20T09:00:00Z")
+        self.assertEqual([list(f.strings()) for f in cand.fields if f.key == "both:subject"], [["harp"]])
+        self.assertEqual(your_info.missing_wishes(other, plays), [])
+        cooks = [{"key": "me:about me", "label": "About me", "values": ["cooks"], "sensitive": False, "vis": {}}]
+        self.assertEqual([f.key for f in your_info.missing_wishes(other, cooks)], ["both:subject"])
 
 
 class YourInfo(unittest.TestCase):
@@ -516,6 +534,20 @@ class TheAuditOfWouldBeListings(unittest.TestCase):
         swapped = json.loads(json.dumps(good))
         swapped["mine"]["offering"] = "a lute maker"
         self.assertIn("A10", [x["audit"] for x in audit([swapped])["findings"]])
+
+    def test_a10_reads_a_shared_value_against_what_their_info_shows(self):
+        """A shared ("both") value on the would-be listing must be the other listing's own, and every word of it a word
+        of something the person's info shows: said only in what they hid, or not the other's value, it is a finding."""
+        from belong.leaks import _would_be_problems
+        theirs = Listing(person_id="o1", intent_text="Looking for a harp tutor.", exactness=0.5, owner_id="o1",
+                         updated_at="2026-10-01T00:00:00Z", fields=(
+            Field("seeking", "a harp tutor", SHOWN, False), Field("offering", "a harp student", SHOWN, False),
+            Field("both:subject", ("harp",), SHOWN, False, "same", (), True)))
+        mine = {"seeking": "a harp student", "offering": "a harp tutor", "both:subject": ["harp"]}
+        info = lambda vis: [{"key": "me:about me", "values": [{"value": "plays harp", "visibility": vis}]}]
+        self.assertEqual(_would_be_problems(mine, info(SHOWN), theirs), [])
+        self.assertTrue(_would_be_problems(mine, info(HIDDEN), theirs))  # said only in what they hid
+        self.assertTrue(_would_be_problems({**mine, "both:subject": ["lute"]}, info(SHOWN), theirs))  # not theirs
 
     def test_a10_catches_a_bug_that_would_show_what_the_person_hid(self):
         s = session()

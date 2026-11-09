@@ -378,7 +378,15 @@ def missing_wishes(other: Listing, info: list) -> list:
         if about == "them" and f.visibility == SHOWN and f.required and not says_nothing(f) \
                 and find(info, f"me:{name}") is None:
             out.append(f)
+        elif about == "both" and f.visibility == SHOWN and not says_nothing(f) and not _shares(f, info):
+            out.append(f)  # what the request shares (its subject, say), that nothing in their info says
     return out
+
+
+def _shares(f, info: list) -> bool:
+    """Does the person's info say one of the values of what the other listing's request shares (a "both" detail), in
+    their own fitted, shown words (fit): then the would-be listing shares it too."""
+    return any(fit(v, info) for v in f.strings())
 
 
 def candidate(other: Listing, info: list, owner: str, first_name: str, age_band: str, listing_id: str, now: str,
@@ -412,8 +420,14 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             values = values_at(item, vis)
             values = values[:1] if f.compare == "steps" else values[:MAX_VALUES["me"]]
             rows.append(agent.detail_row("me", name, f.compare, f.steps, values, vis))
+    for f in other.fields:  # what the request shares, when their info says it: always shown, as a shared detail is
+        about, name = split_key(f.key)
+        if about == "both" and f.visibility == SHOWN and not says_nothing(f) and _shares(f, info):
+            rows.append(agent.detail_row("both", name, f.compare, f.steps, list(f.strings()), SHOWN))
     for f in assume:
-        rows.append(agent.detail_row("me", split_key(f.key)[1], f.compare, f.steps, list(f.strings())[:1], SHOWN))
+        about, name = split_key(f.key)
+        rows.append(agent.detail_row("both" if about == "both" else "me", name, f.compare, f.steps,
+                                     list(f.strings())[:1], SHOWN))
     fields = []
     for r in rows:
         if is_detail_key(r["key"]):

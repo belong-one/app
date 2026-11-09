@@ -662,14 +662,9 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertNotIn("suggest-line", html)  # no suggestions line under the listings (the owner's choice)
         section = html[html.index('class="opps off"'):]
         self.assertIn(">Opportunities</h2>", section)
-        self.assertIn('role="switch"', section)  # on or off is the switch beside the name
-        self.assertNotIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
+        self.assertNotIn('role="switch"', section)  # no switch and no i on its bar (the owner's choice)
+        self.assertNotIn("opps-i", section)
         self.assertNotIn("Interested?", html)
-        # What it is, in a small popup from the i beside its name.
-        self.assertIn('aria-label="What are opportunities?"', section)
-        tipped = self.page(self.off, "local['A'].oppsTip = true; var out = opportunitiesHtml('A', S.phones.A);")
-        self.assertIn("Listings by other people looking for what you could offer, based on your interests and skillset.",
-                      tipped)
         # Off, it is the title bar alone: no See your info, no text, no cards.
         self.assertNotIn("openView('A','info')", section)
         self.assertNotIn("<p ", section[:section.index("</section>")])
@@ -679,7 +674,6 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         from the profile icon in the top bar, on or off."""
         s = session()
         off = self.page(json.loads(json.dumps(s.state())))
-        self.assertIn('role="switch"', off[off.index('class="opps off"'):])
         self.assertIn("openView('A','info')", off[:off.index('class="screen')])
         s.set_tab("A", {"opportunities": True})
         on = self.page(json.loads(json.dumps(s.state())))
@@ -698,8 +692,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
                                                                     if not c["missing"]))
         self.assertNotIn('aria-label="Your info"', section)  # the profile icon is in the top bar, on every screen
         self.assertIn('aria-label="Your info"', html[:html.index('class="screen')])
-        self.assertIn("onchange=\"setTab('A','opportunities',this.checked)\"", section)
-        self.assertIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
+        self.assertNotIn('role="switch"', section)
         self.assertNotIn(SECRET, html)
         # Coral is the one action colour: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])

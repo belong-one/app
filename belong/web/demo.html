@@ -1142,13 +1142,7 @@ function opportunitiesHtml(slot, p) {
   const on = shownTab(slot, p).opportunities;
   // Shown from the start; Your info (and its agent) is there before any listing, so a profile can be built first. On or
   // off is the switch beside the name (the user's choice).
-  const tip = local[slot].oppsTip;
-  const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2>
-    <input type="checkbox" class="switch" role="switch" aria-labelledby="opps-${slot}" ${on ? "checked" : ""}
-      onchange="setTab('${slot}','opportunities',this.checked)"><span class="grow"></span>
-    <span class="opps-tip-wrap"><button class="opps-i" aria-label="What are opportunities?" aria-expanded="${!!tip}"
-      onclick="local['${slot}'].oppsTip=!local['${slot}'].oppsTip; renderPhone('${slot}')">i</button>
-      ${tip ? `<span class="opps-tip" role="note">Listings by other people looking for what you could offer, based on your interests and skillset.</span>` : ""}</span></div>`;
+  const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2></div>`;
   if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active && !l.from_opportunity);
   // Matches sent from a card: who, and whether they've said yes yet (a connection is in Found, as any match is).

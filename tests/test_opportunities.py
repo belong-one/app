@@ -310,29 +310,28 @@ class Opportunities(unittest.TestCase):
         s.set_tab("A", {"opportunities": True})
         self.assertEqual(s.phone_state("A")["opportunities"], [])
 
-    def test_taking_one_makes_a_listing_of_theirs_and_the_other_person_still_says_yes(self):
+    def test_taking_one_is_a_direct_match_and_the_other_person_still_says_yes(self):
+        """"Interested?" makes a listing of theirs live through the entry check, sends that one listing a match
+        through the Warden's introduction check with their yes already given, and connects nobody until the other
+        person says yes too. Nothing hidden is made shown."""
         s = session()
         live(s, hidden={"employer": "Acme Bindery"})
         tell(s)
         s.set_tab("A", {"opportunities": True})
         card = s.phone_state("A")["opportunities"][0]
+        about = s._card(s.slots["A"], card["id"])[3]
         lid = s.take_opportunity("A", card["id"])
-        # A draft for them to check first: nobody sees anything until they start matching.
-        state = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
-        self.assertEqual((state["title"], state["listed"], state["ready"]), (f"{WANTED}, from an opportunity", False, True))
-        self.assertIn("Nothing goes live until then", s.slots["A"].listing(lid).chat[0]["text"])
-        start_matching(s, "A", lid)
         state = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
         self.assertEqual((state["title"], state["listed"]), (f"{WANTED}, from an opportunity", True))
         made = s.board.listing(lid)
         self.assertEqual((made.shown()["offering"], made.shown()["seeking"]), (WANTED, THEY_ARE))
         self.assertNotIn("employer", made.shown())  # nothing hidden made shown
+        intros = [s.intros[i] for i in s.slots["A"].listing(lid).intro_ids]
+        self.assertEqual([{i.person_a, i.person_b} for i in intros], [{lid, about}])  # with that one listing
+        self.assertTrue(s.decisions[(intros[0].intro_id, lid)])  # their tap is their yes
+        # Connected only if the other person (here a simulated one, who answers for themselves) says yes too.
+        self.assertEqual(bool(s.connections), s.decisions.get((intros[0].intro_id, about)) is True)
         self.assertNotIn(card["id"], [c["id"] for c in s.phone_state("A")["opportunities"]])
-        s.run_matchmaker()
-        intros = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)["intros"]
-        self.assertTrue(intros)
-        self.assertTrue(all(i["status"] == "pending" for i in intros))  # an introduction, nothing more
-        self.assertFalse(s.connections)
         self.assertTrue(s._leak_report()["ok"], s._leak_report()["findings"])
 
     def test_dismissed_stays_dismissed(self):
@@ -558,12 +557,14 @@ console.log(JSON.stringify({{ out }}));""")["out"]
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
         html = self.page(self.on)
         section = html[html.index('class="opps"'):]
-        self.assertEqual(section.count("Interested?"), 3)
-        # Says what really happens: a listing for them to check, matched like any other once they start matching.
-        self.assertNotIn("unless you both say yes", section)
-        self.assertNotIn("only introduced if you both say yes", section)
-        self.assertEqual(section.count("Nobody is told about this card. If you're interested, a listing is made from "
-                                       "your info for you to check."), 3)
+        # Each card a bar that opens when tapped, the rest inside it.
+        self.assertEqual(section.count('<details class="card sm opp-card"'), 3)
+        self.assertEqual(section.count('<summary class="row opp-bar">'), 3)
+        self.assertEqual(section.count(">Interested</button>"), 3)
+        # Says what really happens: a direct match with their yes given, connected only if the other says yes too.
+        self.assertEqual(section.count("Then they get a match with your yes already given, and you're connected only "
+                                       "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]
+                                                                    if not c["missing"]))
         self.assertIn("See your info", section)
         self.assertIn("setTab('A','opportunities',false)", section)
         self.assertNotIn(SECRET, html)

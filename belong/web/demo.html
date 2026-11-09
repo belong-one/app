@@ -149,6 +149,12 @@
           background: color-mix(in srgb, var(--sf-ink-900) 4%, var(--phone-bg)); border-top: 1px solid var(--border-subtle);
           box-sizing: border-box; }
   .opps .heading-s { margin: 0; }
+  .opps .opp-card > summary { list-style: none; cursor: pointer; align-items: center; }
+  .opps .opp-card > summary::-webkit-details-marker { display: none; }
+  .opps .opp-chev { width: 8px; height: 8px; border-right: 2px solid var(--text-tertiary); border-bottom: 2px solid var(--text-tertiary);
+                    transform: rotate(45deg); margin: 0 var(--space-1) 4px 0; transition: transform var(--duration-fast); }
+  .opps .opp-card[open] .opp-chev { transform: rotate(-135deg); margin-bottom: -4px; }
+  .opps .opp-card[open] > summary { margin-bottom: var(--space-2); }
   .opps > p { margin: var(--space-2) 0 0; }
   .opps .stack { margin-top: var(--space-4); }
   .opps .actions-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-4); }
@@ -1127,19 +1133,24 @@ function opportunitiesHtml(slot, p) {
     <div class="actions-row"><span class="grow"></span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
 }
 function opportunityCard(slot, o) {
-  const f = o.view.fields, { facts, wishes } = matchFacts(f, false);
-  return `<div class="card sm opp-card">
-    <div class="row"><span class="monogram" aria-hidden="true">${esc((f.first_name || "?").slice(0, 1).toUpperCase())}</span>
+  // A one-line bar (who, and what they're looking for) that opens to the rest when tapped (the user's choice); which are
+  // open is kept on the page, so a redraw doesn't close one.
+  const f = o.view.fields, { facts, wishes } = matchFacts(f, false), open = (local[slot].oppOpen || {})[o.id];
+  const go = o.missing.length
+    ? `They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))} first: your agent asks you, then you can start matching.`
+    : "Nobody is told unless you tap Interested. Then they get a match with your yes already given, and you're connected only if they say yes too.";
+  return `<details class="card sm opp-card"${open ? " open" : ""} ontoggle="oppToggle('${slot}','${esc(o.id)}',this.open)">
+    <summary class="row opp-bar"><span class="monogram" aria-hidden="true">${esc((f.first_name || "?").slice(0, 1).toUpperCase())}</span>
       <div class="grow"><div class="heading-s">${esc(f.first_name || "Someone")}</div>
-        <div class="caption secondary">Looking for ${esc(f.seeking || "")}</div></div></div>
+        <div class="caption secondary">Looking for ${esc(f.seeking || "")}</div></div><span class="opp-chev" aria-hidden="true"></span></summary>
     ${o.view.reason ? `<p class="reason">${esc(o.view.reason)}</p>` : ""}
     ${facts.length ? `<div style="margin-top: var(--space-3)">${tags(facts)}</div>` : ""}
     ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}
-    ${o.missing.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 0">They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))}. Your agent will ask you first.</p>` : ""}
     <div class="actions-row"><button class="btn ghost sm" onclick="dismissOpportunity('${slot}','${esc(o.id)}')">Not for me</button><span class="grow"></span>
-      <button class="btn secondary sm" onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested?</button></div>
-    <p class="caption tertiary" style="margin: var(--space-2) 0 0">Nobody is told about this card. If you're interested, a listing is made from your info for you to check. Once you start matching, it's matched like any other: they see it only if it matches, and you're connected only if you both say yes.</p></div>`;
+      <button class="btn secondary sm" onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested</button></div>
+    <p class="caption tertiary" style="margin: var(--space-2) 0 0">${go}</p></details>`;
 }
+function oppToggle(slot, id, open) { local[slot].oppOpen = { ...(local[slot].oppOpen || {}), [id]: open }; }
 async function startSuggested(slot) {
   if (await api("start_suggested", { slot })) { local[slot].current = S.phones[slot].current; openView(slot, "profile"); }
 }

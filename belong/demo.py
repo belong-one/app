@@ -1840,6 +1840,59 @@ class DemoSession:
     def _demo_listing_ids(self) -> set:
         return {l.id for st in self.slots.values() for l in st.listings if l.id in self.board}
 
+    def _deliver(self, p):
+        """One proposal through the Warden's introduction check, and on to both phones if it passes (or held back, with
+        why): every introduction goes this way, the Matchmaker's and an opportunity's alike. The Introduction, or None."""
+        pair = frozenset((p.person_a, p.person_b))
+        if any(self._within_hour(self.at_limit.get(x)) for x in (p.person_a, p.person_b)):
+            return None  # at the daily limit: wait an hour of demo time before trying again
+        start = len(self.warden.receipts)
+        intro = self.warden.exit_introduction(p, self.board)
+        owners = [o for o in (self._owner_of(p.person_a), self._owner_of(p.person_b)) if o[0]]
+        slots = [s for s, _ in owners]
+        receipts = self._receipts_since(start, None)
+        # A close match is news only to its recipient: the other person's phone gets nothing of it, sent or held
+        # back, not even the receipts of the Warden's checks (the public log still has them, with no content).
+        for s, listing in owners:
+            if not p.close or listing.id == p.close:
+                self.slots[s].receipts += receipts
+        if intro is None:
+            failed = [r["check"] for r in receipts if r["result"] == "fail"]
+            self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
+            if "approach_limit" in failed:
+                self.at_limit.update({p.person_a: self.clock.now(), p.person_b: self.clock.now()})
+            self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
+                        f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots)
+            return None
+        self.held_back.pop(pair, None)
+        self.introduced_pairs.add(pair)
+        self.intros[intro.intro_id] = intro
+        self.intro_reasons[intro.intro_id] = list(p.reason_fields)
+        for _, listing in owners:
+            listing.intro_ids.append(intro.intro_id)
+            # A one-way close match is only news to its recipient; the other person isn't told, so nothing on
+            # their phone changes (not even "No matches yet. Want to include close matches?" going away).
+            if not intro.one_way_to or intro.one_way_to == listing.id:
+                listing.followups = [q for q in listing.followups if q["question_id"] != "broaden"]  # no longer true
+                self._tell(listing, "match", self._waiting_intros(listing))
+        if intro.one_way_to:
+            to_a = intro.one_way_to == intro.person_a
+            self._event("out", f"Close match for {self._name(intro.one_way_to)}",
+                        f"Sent only to {self._name(intro.one_way_to)}, who opted in. "
+                        f"{self._name(intro.person_b if to_a else intro.person_a)} isn't told unless they say yes:",
+                        payload=[{"to": self._name(intro.one_way_to), "view": intro.a_view if to_a else intro.b_view}],
+                        receipts=receipts, slots=slots)
+            if self._slot_of(intro.one_way_to) is None:
+                # A synthetic recipient decides for themselves (simulated).
+                self._record(intro.intro_id, intro.one_way_to, self.rng.random() < 0.6)
+            return intro
+        self._event("out", f"Introduction: {self._name(p.person_a)} + {self._name(p.person_b)}",
+                    "This is everything sent out about this match:",
+                    payload=[{"to": self._name(intro.person_a), "view": intro.a_view},
+                             {"to": self._name(intro.person_b), "view": intro.b_view}],
+                    receipts=receipts, slots=slots)
+        return intro
+
     def run_matchmaker(self, quiet: bool = False) -> bool:
         """quiet: the automatic run. It only leaves a trace in the presenter's log when something
         happens: a new introduction or question, or one the Warden held back. Returns whether it
@@ -1875,54 +1928,7 @@ class DemoSession:
                 self._ask(fu)
 
         for p in fresh:
-            pair = frozenset((p.person_a, p.person_b))
-            if any(self._within_hour(self.at_limit.get(x)) for x in (p.person_a, p.person_b)):
-                continue  # at the daily limit: wait an hour of demo time before trying again
-            start = len(self.warden.receipts)
-            intro = self.warden.exit_introduction(p, self.board)
-            owners = [o for o in (self._owner_of(p.person_a), self._owner_of(p.person_b)) if o[0]]
-            slots = [s for s, _ in owners]
-            receipts = self._receipts_since(start, None)
-            # A close match is news only to its recipient: the other person's phone gets nothing of it, sent or held
-            # back, not even the receipts of the Warden's checks (the public log still has them, with no content).
-            for s, listing in owners:
-                if not p.close or listing.id == p.close:
-                    self.slots[s].receipts += receipts
-            if intro is None:
-                failed = [r["check"] for r in receipts if r["result"] == "fail"]
-                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
-                if "approach_limit" in failed:
-                    self.at_limit.update({p.person_a: self.clock.now(), p.person_b: self.clock.now()})
-                self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
-                            f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots)
-                continue
-            self.held_back.pop(pair, None)
-            self.introduced_pairs.add(pair)
-            self.intros[intro.intro_id] = intro
-            self.intro_reasons[intro.intro_id] = list(p.reason_fields)
-            for _, listing in owners:
-                listing.intro_ids.append(intro.intro_id)
-                # A one-way close match is only news to its recipient; the other person isn't told, so nothing on
-                # their phone changes (not even "No matches yet. Want to include close matches?" going away).
-                if not intro.one_way_to or intro.one_way_to == listing.id:
-                    listing.followups = [q for q in listing.followups if q["question_id"] != "broaden"]  # no longer true
-                    self._tell(listing, "match", self._waiting_intros(listing))
-            if intro.one_way_to:
-                to_a = intro.one_way_to == intro.person_a
-                self._event("out", f"Close match for {self._name(intro.one_way_to)}",
-                            f"Sent only to {self._name(intro.one_way_to)}, who opted in. "
-                            f"{self._name(intro.person_b if to_a else intro.person_a)} isn't told unless they say yes:",
-                            payload=[{"to": self._name(intro.one_way_to), "view": intro.a_view if to_a else intro.b_view}],
-                            receipts=receipts, slots=slots)
-                if self._slot_of(intro.one_way_to) is None:
-                    # A synthetic recipient decides for themselves (simulated).
-                    self._record(intro.intro_id, intro.one_way_to, self.rng.random() < 0.6)
-                continue
-            self._event("out", f"Introduction: {self._name(p.person_a)} + {self._name(p.person_b)}",
-                        "This is everything sent out about this match:",
-                        payload=[{"to": self._name(intro.person_a), "view": intro.a_view},
-                                 {"to": self._name(intro.person_b), "view": intro.b_view}],
-                        receipts=receipts, slots=slots)
+            self._deliver(p)
         # "Want to include close matches?" (or turning them on, by the person's settings) only once this run's
         # introductions are out, so the Warden's "no match yet" check sees them: a Matchmaker that proposes it with a
         # match in the same run is refused, whatever order it hands them over in.
@@ -2614,13 +2620,13 @@ class DemoSession:
         st.opportunities = (None, [c for c in st.opportunities[1] if c[0]["id"] != card_id])
 
     def take_opportunity(self, slot: str, card_id) -> str:
-        """"Interested?": the listing they'd make from their info for it becomes a draft listing of theirs ("<what they
-        offer>, from an opportunity"), with their own shown or hidden choices (nothing hidden made shown), opened for
-        them to check. Nothing goes live until they start matching, which goes through the Warden's entry check like
-        any listing; it is then matched like any other, so the other person sees it only in an introduction, and they
-        are connected only once both say yes (and the daily limits apply). When the other listing wishes for something
-        their info lacks, their agent asks for that first. The card is checked again first: one that no longer passes
-        isn't taken."""
+        """"Interested?": a direct match. The listing they'd make from their info for it becomes a listing of theirs
+        ("<what they offer>, from an opportunity", with their own shown or hidden choices: nothing hidden made shown),
+        goes live through the Warden's entry check like any listing, and is proposed to that one listing through the
+        Warden's introduction check like any match (_deliver: the daily limits, the other side's opt-ins), their tap
+        counting as their yes; they are connected only once the other person says yes too. When the other listing
+        wishes for something their info lacks, nothing goes out: the listing stays a draft and their agent asks for it
+        first. The card is checked again first: one that no longer passes isn't taken."""
         st = self._verified(slot)
         about = self._card(st, card_id)[3]
         if about not in self.board:
@@ -2636,18 +2642,36 @@ class DemoSession:
         mine.draft = your_info.draft_of(cand, rows, st.name, st.person.age_band)
         mine.choices.update({r["key"]: r["visibility"] for r in rows if r["key"] not in ("first_name", "age_band")})
         offering = cand.get("offering").value
+        st.opportunities = (None, [])
         if card["missing"]:
             mine.chat = [{"from": "agent", "text": f"This listing is for an opportunity: offering {offering}. Before it "
                                                    f"can match, they'd like to know your {_join([m.lower() for m in card['missing']])}. "
                                                    "Tell me and I'll add it, then you can start matching."}]
+            self._event("in", f"{st.name} took an opportunity",
+                        "A draft listing from their own info; their agent asks what the other listing wishes for first.",
+                        slots=[slot])
+            return lid
+        keep = ("about", "name", "compare", "steps", "required")
+        d = mine.draft
+        self.submit(slot, {"intent_text": d["intent_text"], "exactness": d["exactness"], "fields": [
+            {"key": f["key"], "value": f["value"], "visibility": f["visibility"], "confirmed": bool(f.get("confirmed")),
+             **({k: f[k] for k in keep if k in f} if ":" in f["key"] else {})}
+            for f in d["fields"] if f.get("enabled", True) and f.get("value") not in (None, "", [])]}, lid)
+        intro = None
+        if lid in self.board:
+            p = your_info.rules_pair(self.board.listing(lid), self.board.listing(about), st.person, self.board, K_CROWD)
+            intro = self._deliver(p) if p is not None else None
+        if intro is not None:
+            self.decide(slot, intro.intro_id, True)
+            mine.chat = [{"from": "agent", "text": f"Done: I've sent your yes. This listing, offering {offering}, is live "
+                                                   "and matched with them. You're connected if they say yes too."}]
         else:
-            mine.chat = [{"from": "agent", "text": f"I've made this listing from your info, offering {offering}. Check "
-                                                   "it, then start matching when you're happy. Nothing goes live until "
-                                                   "then; after that it's matched like any listing, and you're only "
-                                                   "connected if you both say yes."}]
-        st.opportunities = (None, [])
+            mine.chat = [{"from": "agent", "text": f"I've made this listing from your info, offering {offering}, but "
+                                                   "the match couldn't go out just now. It stays live and is matched like "
+                                                   "any other listing."}]
         self._event("in", f"{st.name} took an opportunity",
-                    "A draft listing from their own info; it isn't live until they start matching.", slots=[slot])
+                    "A listing from their own info, live, and a match through the Warden's checks; connected only if both "
+                    "say yes.", slots=[slot])
         return lid
 
     # -- presenter: a compromised Matchmaker ---------------------------------------

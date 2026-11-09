@@ -391,9 +391,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   the Warden caps it like an introduction: only for a person with a live, active listing of their own;
   at most `OPPORTUNITIES_PER_DAY` (6) different listings shown to one person in 24 hours, dismissed ones
   included; each listing shown counts once per person a day against that listing's daily introduction
-  limit. "Interested?" makes that listing a draft of theirs to check; once they start matching it goes
-  through the entry check and is matched like any listing, so the other person sees it only in a real
-  introduction and both must say yes. A wish their info lacks is asked by their agent first. Dismissed
+  limit. "Interested" is a direct match: that listing becomes theirs, goes live through the entry check,
+  and is proposed to that one listing through the Warden's introduction check (`DemoSession._deliver`, the
+  same path as every match), their tap counting as their yes; they are connected only once the other person
+  says yes too. A wish their info lacks is asked by their agent first, and nothing goes out until then. Dismissed
   cards stay dismissed. Audit A10 checks each card, and the would-be listing against the person's info
   as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
   always audit real outputs.

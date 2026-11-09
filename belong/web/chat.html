@@ -558,8 +558,8 @@ function renderLayer() {
       ${step === 0 ? `<h3>Connect to ChatGPT</h3><p>Sign in with your verified Belong account. An independent ID provider checks your document; we receive only that you're verified, your age band and your gender.</p>
         <label class="f" for="pn">First name</label><input class="i" id="pn" value="${esc(L.form.name || "")}" oninput="L.form.name=this.value">
         <label class="f" for="pa">Age</label><input class="i" id="pa" type="number" value="${esc(L.form.age || "")}" oninput="L.form.age=this.value">
-        <span class="f" id="pg">Gender</span><div class="seg" role="radiogroup" aria-labelledby="pg">${[["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]].map(([v, label]) =>
-          `<button role="radio" aria-checked="${L.form.gender === v}" class="${L.form.gender === v ? "on" : ""}" onclick="L.form.gender='${v}'; renderLayer()">${label}</button>`).join("")}</div>
+        <span class="f" id="pg">Gender</span><div class="seg" role="group" aria-labelledby="pg">${[["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]].map(([v, label]) =>
+          `<button aria-pressed="${L.form.gender === v}" class="${L.form.gender === v ? "on" : ""}" data-gender="${v}" onclick="L.form.gender='${v}'; renderLayer(); document.querySelector('[data-gender=${v}]')?.focus()">${label}</button>`).join("")}</div>
         <button class="go" onclick="popupNext()">Continue</button>`
       : `<h3>What ChatGPT can do</h3>
         <ul class="facts"><li>Draft and update your listings, with you.</li><li>Show you introductions and questions when you ask.</li>

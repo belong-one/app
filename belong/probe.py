@@ -480,6 +480,11 @@ def attack_suite(body: dict) -> dict:
             lambda: admit(me, fields=_set_field(a_listing, Field("gender", other_gender, SHOWN, False))))
     attempt("entry", "Put a gender on a listing of someone whose gender the ID check didn't give",
             lambda: admit(replace(me, gender=""), fields=_set_field(a_listing, Field("gender", "", SHOWN, False))))
+    # Nor under another name: an open detail that says a gender (any of its word forms) is refused, the built-in
+    # carries it (schema.says_gender).
+    word = {"woman": "female", "man": "a man", "nonbinary": "non-binary"}[other_gender]
+    attempt("entry", "Claim another gender in an open detail",
+            lambda: admit(me, fields=a_listing.fields + (detail("sex", (word,)),)))
     # What a person's agent understood goes on the listing in fixed forms only.
     attempt("entry", "Give a kind of match outside the fixed choices",
             lambda: admit(me, fields=_set_field(a_listing, Field("kind", "anything at all", SHOWN, False))))

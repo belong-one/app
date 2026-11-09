@@ -325,6 +325,10 @@ class AgentProbes(unittest.TestCase):
              "Put a gender on a listing of someone whose gender the ID check didn't give"): [
                 mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [
                     p for p in kyc_problems(person, listing) if "gender" not in p])],
+            # An open detail can't say a gender under another name: the built-ins carry it.
+            ("Claim another gender in an open detail",): [mock.patch.object(
+                schema, "_one_detail_problems",
+                lambda f, kind: [p for p in one_detail(f, kind) if p != schema.GENDER_ONLY_BUILT_IN])],
         }
         everything = got([])
         for names, patches in cases.items():

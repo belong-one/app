@@ -768,17 +768,25 @@ class DemoSession:
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
         band = AGE_BANDS[age_band_index(age)]
-        first = st.person is None
+        if st.person is not None:
+            # Signing in again: the ID check's facts are the account's from the first time on, held to every live
+            # listing, so a check that gives another age band or gender changes nothing and is refused. A first name
+            # typed differently goes through update_profile, which the Warden re-checks on live listings.
+            if (band, gender) != (st.person.age_band, st.person.gender):
+                raise DemoError("Your age band and gender come from your ID check when you signed up, and can't "
+                                "change.")
+            if name != st.name:
+                self.update_profile(slot, name)
+            return
         st.person = Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now(), gender=gender)
         st.name = name
         self._event("in", f"Identity check for phone {slot}",
                     "The KYC provider saw the ID document. Belong received only these three facts:",
                     payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
-        if first:
-            # Their first sign-in: the phone opens their main agent on its greeting, which asks about them for Your
-            # info (main_message reads their answer as that).
-            st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
-            st.greeted = True
+        # Their first sign-in (a later one returns above): the phone opens their main agent on its greeting, which asks
+        # about them for Your info (main_message reads their answer as that).
+        st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
+        st.greeted = True
 
     @staticmethod
     def _account(st: _Slot, mine: _Listing, draft):
@@ -1665,12 +1673,14 @@ class DemoSession:
             chosen_before = dict(mine.choices)
             in_use = self.details_in_use()
             text, start = edit_message(changes, agent.rereads(saved, changes), agent.reviews(saved, changes)), len(conversation)
+            gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
         reply = draft = None
         try:
             if "edit" in inspect.signature(llm.respond).parameters:
-                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes)
+                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes,
+                                           **gender)
             else:  # an agent of its own that doesn't know the rule: corrected by it below all the same
-                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use)
+                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
         except AgentUnavailable as e:
             with self.lock:
                 if self.llm is llm:
@@ -2265,15 +2275,16 @@ class DemoSession:
             headline_vis = mine.choices.get("headline", SHOWN)  # a headline they hid stays hidden
             in_use = self.details_in_use()
             said = self._said(mine)  # what they typed, never this turn: the app writes it
+            gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
         ask = (f'Belong asked me: "{question_text}" and I said yes. Update my listing so its headline and '
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
         draft = None
         try:
             if "said" in inspect.signature(llm.respond).parameters:
-                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said)
+                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
             else:
-                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use)
+                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, **gender)
         except AgentUnavailable:
             pass
         with self.lock:

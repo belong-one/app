@@ -843,6 +843,9 @@ function renderPhone(slot) {
     text: focused.tagName === "BUTTON" ? focused.textContent : "", typed: focused.value, caret: [focused.selectionStart, focused.selectionEnd] } : null;
   const lost = oldSheet && (!focused || focused === document.body);  // a click that focused nothing (Safari's buttons)
   const sheetScroll = oldSheet ? oldSheet.scrollTop : 0;
+  // And on the sign-up form (any redraw, the poll's too): the field or gender choice that had focus, and its caret.
+  const signin = screen === "verify" && focused && $("phone-" + slot)?.contains(focused)
+    ? { id: focused.id, gender: focused.dataset.gender, caret: [focused.selectionStart, focused.selectionEnd] } : null;
   const split = screen === "profile";
   // A sheet is for the profile on screen: leaving it closes the sheet, so it never comes back unasked.
   if (!split) { for (const x of Object.values(L.ls)) x.detail = null; L.onProfile = null; }
@@ -857,6 +860,10 @@ function renderPhone(slot) {
     newSheet.scrollTop = sheetScroll;
     if (was || lost) refocusSheet(newSheet, was);
   } else if (was) focusBack(slot, was.key);  // the detail went (the agent's draft dropped it) with focus in its sheet
+  if (signin) {
+    const el = signin.id ? $(signin.id) : signin.gender ? document.querySelector(`#phone-${slot} [data-gender="${signin.gender}"]`) : null;
+    if (el) { el.focus(); try { if (signin.caret[0] != null) el.setSelectionRange(...signin.caret); } catch (_) { /* a number field has no caret */ } }
+  }
   if (screen === "thread") renderThreadScroll(slot);
   if (screen === "agent") { const chat = document.querySelector(`#phone-${slot} .chat-pane`); if (chat) chat.scrollTop = chat.scrollHeight; }
   if (split) {
@@ -958,9 +965,11 @@ const SCREENS = {
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
         <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
-          <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label-${slot}">${GENDER_CHOICES.map(([v, label]) => {
-            const on = (L.form.gender ?? sc.gender) === v;
-            return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" onclick="local['${slot}'].form.gender='${v}'; keepSignin('${slot}')">${label}</button>`;
+          <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label-${slot}" onkeydown="genderKey(event,'${slot}')">${GENDER_CHOICES.map(([v, label], n) => {
+            const chosen = L.form.gender ?? sc.gender, on = chosen === v;
+            // One tab stop, as a radio group has: the chosen one, or the first while none is.
+            const stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
+            return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" data-gender="${v}" onclick="pickGender('${slot}','${v}')">${label}</button>`;
           }).join("")}</div></div>
       </div>
       <div class="signin-foot">
@@ -1947,7 +1956,7 @@ function fieldRow(slot, f) {
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighbouring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -2112,10 +2121,23 @@ function connectedBlock(slot, l, i) {
 }
 
 // actions
-// A gender chosen on the sign-up form: what's typed so far stays as it is.
+// A gender chosen on the sign-up form: what's typed so far stays as it is, and focus stays on the choice.
 function keepSignin(slot) {
   Object.assign(local[slot].form, { name: $("name-" + slot).value, age: $("age-" + slot).value });
   renderPhone(slot);
+}
+function pickGender(slot, v) {
+  local[slot].form.gender = v;
+  keepSignin(slot);
+  document.querySelector(`#phone-${slot} [data-gender="${v}"]`)?.focus();
+}
+// Arrow keys move the choice along the group, as in any radio group.
+function genderKey(e, slot) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const at = GENDER_CHOICES.findIndex(([v]) => v === e.target.dataset.gender);
+  pickGender(slot, GENDER_CHOICES[(at + step + GENDER_CHOICES.length) % GENDER_CHOICES.length][0]);
 }
 async function verify(slot) {
   const sc = SCENARIOS[scenario]?.[slot] || {};

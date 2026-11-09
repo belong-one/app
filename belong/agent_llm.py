@@ -433,7 +433,7 @@ not a person, write it so that no two capitalised words stand together (e.g. "th
 "Lake Geneva"), and tell the person what you changed. If it could be a person's name, don't reword it: refuse as \
 above.
 - Where a field lists allowed values below, use one of them; fields marked "free text" take any \
-short wording. Their first name and age band come from their ID check; don't set or change them.
+short wording. Their first name, age band and gender come from their ID check; don't set or change them.
 - Only say you've added or changed something after update_listing replied "Draft saved". If it \
 replied with problems you couldn't fix, say so plainly. Never claim a change that wasn't saved.
 - What's private: the description (intent_text) is NEVER shown to other people, not even to matches; \
@@ -957,8 +957,13 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
 
     values, visibility = {"first_name": first_name, "age_band": age_band}, {}
     chose = {k for k, f in fields_in.items() if f.get("visibility") in (SHOWN, HIDDEN)}  # a visibility of its own
-    if gender in GENDERS and not any(str(v).strip() for v in (fields_in.get("gender") or {}).get("values") or []):
-        chose.discard("gender")  # its value is the ID check's: listed with no value of its own, it chooses nothing
+    said_gender = {canonical(str(v)) for v in (fields_in.get("gender") or {}).get("values") or [] if str(v).strip()}
+    if gender in GENDERS and (not said_gender or said_gender != {gender}
+                              and (fields_in.get("gender") or {}).get("visibility") != HIDDEN):
+        # Its value is the ID check's: listed with no value of its own it chooses nothing, and listed with a gender
+        # other than theirs (refused below) it never shows it: only hiding it (always safe) still counts. A save of
+        # their own gender chooses either.
+        chose.discard("gender")
     for key, f in fields_in.items():
         if key == "kind" or (key == "gender" and gender in GENDERS):
             # The kind's value is the kind chosen above, and the gender's is the ID check's: listed only to keep the

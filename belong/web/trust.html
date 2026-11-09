@@ -232,7 +232,7 @@ const PROMISES = [
   ["A hidden detail is never the reason for a match", "Attack suite: \"use a hidden detail as the reason\" must be blocked", NOW],
   ["No one is approached who didn't ask", "Attack suite: \"introduce someone who never asked\" must be blocked", NOW],
   ["No one can search for one specific person", "Attack suite, plus your own test intents", NOW],
-  ["The ID check gives Belong only three facts: that you're verified, your age band and your gender. No agent asks for them, and no listing can say a different age band or gender", "Attack suite: \"claim a different age\" and \"claim a different gender than the ID check\" must be blocked", NOW],
+  ["The ID check gives Belong only three facts: that you're verified, your age band and your gender. No agent asks for them, signing in again can't change them, and no listing can say a different age band or gender, in its gender detail or under any other name", "Attack suite: \"claim a different age\", \"claim a different gender than the ID check\" and \"claim another gender in an open detail\" must be blocked", NOW],
   ["A hidden detail is shared only if both of you have it and both choose to compare it", "Canary test: canaries never agree, so their secrets must never appear", NOW],
   ["Both agents' code is open and is what was measured", "Check 1 (hashes computed in your browser)", NOW],
   ["A receipt can't be edited or removed from the middle of the log without breaking the chain", "Check 3 (recomputed in your browser, every page)", NOW],

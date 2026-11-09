@@ -26,7 +26,8 @@ When two goals conflict, the higher one wins.
 Each person is KYC-verified by a third party (e.g. Stripe Identity), which gives Belong three facts:
 that they're verified, their age band and their gender (sign-up asks Male, Female or Other, kept as
 `man`, `woman` or `nonbinary`). These are account facts: no agent ever asks for them, and a listing that
-carries the gender detail takes it from the account. Each person has an AI
+carries the gender detail takes it from the account; no open detail may state a gender, and signing in again
+never changes them. Each person has an AI
 agent (their own if Belong-certified, or one Belong provides). The agent helps the
 person write an **intent** in plain text and a **listing** of details, each marked
 hidden or shown. The listing enters the locked room through the **Warden agent's**

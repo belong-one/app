@@ -647,6 +647,22 @@ def shown_claim_problems(fields) -> list[str]:
             for s in value_strings(f.value) for p in vouching_problems(s)]
 
 
+# A gender is carried only by the built-ins: a person's own is the gender detail, which comes from their ID check
+# (Person.gender, held to every listing by Warden.kyc_problems), and who they'd like to meet is wants_gender, on dating
+# only. An open detail whose value or step says a gender, under whatever name ("sex: male", "i am: a man"), would pass
+# for the ID check's fact, or contradict it, so none may (about the person, the request or the other person). The
+# word forms of GENDERS' three values, as a whole value: everyday text that merely contains one stays usable.
+_GENDER_VALUE = re.compile(r"^(?:an? |the )?(?:wom[ae]n|females?|girls?|lad(?:y|ies)|m[ae]n|males?|guys?|"
+                           r"non ?binary|enb(?:y|ies))(?: (?:person|people))?$")
+GENDER_ONLY_BUILT_IN = ("a gender goes only in the built-in details: your own comes from your ID check, and who "
+                        "you'd like to meet is said on a dating listing")
+
+
+def says_gender(text) -> bool:
+    """Whether this open detail's value or step says a gender (see _GENDER_VALUE)."""
+    return isinstance(text, str) and bool(_GENDER_VALUE.match(canonical(text)))
+
+
 def detail_problems(fields, kind) -> list[str]:
     """Why a listing's open details can't go on it (SPEC §4): the one rule the Warden checks at entry
     and the agents check before saving. `kind` is the listing's kind of match. Empty list = fine.
@@ -699,6 +715,8 @@ def _one_detail_problems(f: Field, kind) -> list[str]:
     if not 1 <= len(f.value) <= MAX_VALUES.get(f.about, 0) or len(set(values)) != len(f.value):
         out.append(f"give 1 to {MAX_VALUES.get(f.about, 0)} different values")
     out += [p for v in f.value for p in _value_problems(v, VALUE_MAX)]
+    if any(says_gender(s) for s in (*f.value, *f.steps)):
+        out.append(GENDER_ONLY_BUILT_IN)
     if ANY in values and len(values) > 1:
         out.append(f"{ANY!r} must be the only value")
     elif f.compare == "steps" and values == [ANY] and f.about != "them":

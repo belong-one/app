@@ -13,14 +13,14 @@ import unittest
 from pathlib import Path
 
 from belong import agent, main_agent, your_info
-from belong.agent_llm import SYSTEM_PROMPT, ClaudeAgent, profile_so_far, who_line
+from belong.agent_llm import SYSTEM_PROMPT, ClaudeAgent, build_draft, profile_so_far, who_line
 from belong.demo import DemoError, DemoSession
 from belong.matching.marketboard import Marketboard
-from belong.schema import GENDERS, HIDDEN, SHOWN
+from belong.schema import GENDER_ONLY_BUILT_IN, GENDERS, HIDDEN, SHOWN, detail_problems
 from belong.synth import generate
-from tests.helpers import fld, listing, person, warden
+from tests.helpers import detail, fld, listing, person, warden
 from tests.test_agent_llm import ScriptedClient, reply, text, tool
-from tests.test_demo import _Page, fill
+from tests.test_demo import _Page, climbers, fill
 from tests.test_main_agent import MainStub, two_people
 from tests.test_dating import PAGE
 
@@ -57,6 +57,29 @@ class SignUp(unittest.TestCase):
         event = next(e for e in s.room_state()["events"] if e["title"] == "Identity check for phone A")
         self.assertIn("only these three facts", event["text"])
         self.assertEqual(event["payload"], {"verified": True, "age_band": "30-34", "gender": "woman"})
+
+    def test_signing_in_again_can_never_change_the_id_checks_facts(self):
+        """The ID check's age band and gender are the account's from the first sign-up: a later check that gives another
+        one is refused and changes nothing, not the account, not the live listing, not the draft."""
+        s = DemoSession(seed=7, agent=None)
+        s.verify("A", "Mika", 31, "woman")
+        s.agent_message("A", DATING)
+        s.submit("A", fill(s.slots["A"].listing().draft))
+        self.assertTrue(s.slots["A"].listing().entry["accepted"])
+        for age, gender in ((52, "man"), (31, "man"), (52, "woman"), (31, "nonbinary")):
+            with self.assertRaises(DemoError, msg=(age, gender)):
+                s.verify("A", "Mika", age, gender)
+            p = s.slots["A"].person
+            self.assertEqual((p.age_band, p.gender), ("30-34", "woman"))
+            live = s.board.listing("demoA-1")
+            self.assertEqual((live.get("age_band").value, live.get("gender").value), ("30-34", "woman"))
+            self.assertEqual(gender_row(s.phone_state("A")["listings"][0]["draft"])["value"], "woman")
+        # The same facts sign them in again: no second greeting, and a first name typed differently is an update the
+        # Warden re-checks on the live listing (update_profile).
+        s.verify("A", "Mika", 33, "woman")
+        self.assertEqual(len(s.phone_state("A")["main_chat"]), 1)
+        s.verify("A", "Mikaela", 31, "woman")
+        self.assertEqual(s.board.listing("demoA-1").get("first_name").value, "Mikaela")
 
     def test_the_form_asks_male_female_or_other_and_says_three_facts(self):
         self.assertIn('const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];', PAGE)
@@ -95,6 +118,31 @@ console.log(JSON.stringify({ before, after, calls }));""")
         self.assertEqual(sent[-1]["gender"], "woman")
 
 
+    def test_the_choice_is_one_radio_group_for_the_keyboard(self):
+        """One tab stop (the chosen one, or the first while none is), arrow keys move the choice, and focus goes back to
+        the choice after the redraw (pickGender), as on any radio group."""
+        out = self.run_page("""
+S = { phones: { A: { verified: false, listings: [] }, B: { verified: false, listings: [] } }, events: [] };
+local.A.signin = true; renderPhone("A");
+const none = phone("A");
+const key = k => genderKey({ key: k, target: { dataset: { gender: local.A.form.gender } }, preventDefault() {} }, "A");
+local.A.form.gender = "woman";
+key("ArrowRight"); const right = local.A.form.gender;
+key("ArrowRight"); const wrapped = local.A.form.gender;
+key("ArrowLeft"); const left = local.A.form.gender;
+console.log(JSON.stringify({ none, after: phone("A"), right, wrapped, left }));""")
+        stops = lambda html: re.findall(r'tabindex="(-?\d)" data-gender="(\w+)"', html)
+        self.assertEqual(stops(out["none"]), [("0", "man"), ("-1", "woman"), ("-1", "nonbinary")])
+        self.assertEqual((out["right"], out["wrapped"], out["left"]), ("nonbinary", "man", "nonbinary"))
+        self.assertEqual(stops(out["after"]), [("-1", "man"), ("-1", "woman"), ("0", "nonbinary")])
+        self.assertIn('onkeydown="genderKey(event', out["after"])
+        self.assertIn("pickGender(", out["after"])
+
+    def test_the_listing_row_says_the_sign_up_choice(self):
+        """The person sees their gender on a listing as they chose it at sign-up (Male, Female, Other)."""
+        self.assertIn('f.key === "gender" ? genderLabel(f.value) : f.value', PAGE)
+
+
 class TheWardenHoldsItToTheIdCheck(unittest.TestCase):
     def test_a_listing_with_another_gender_is_refused_with_a_receipt(self):
         w = warden()
@@ -112,6 +160,31 @@ class TheWardenHoldsItToTheIdCheck(unittest.TestCase):
         self.assertTrue(warden().admit(person(gender="woman"), listing(fields=[fld("gender", "woman", HIDDEN)]),
                                        Marketboard()).accepted)  # hidden is their choice
         self.assertTrue(warden().admit(person(gender="woman"), listing(), Marketboard()).accepted)  # none carried
+
+    def test_no_open_detail_says_a_gender_under_another_name(self):
+        """The built-ins carry a gender (the ID check's, and on dating who they'd like to meet): an open detail whose
+        value or step says one, under any name and about anyone, is refused, at the Warden and wherever agents check
+        (schema.detail_problems). Everyday words that only contain one stay usable."""
+        me = person("p1", age_band="30-34", gender="woman")
+        base = [fld("first_name", "Ana"), fld("age_band", "30-34"), fld("city", "Lisbon"), fld("country", "Portugal"),
+                fld("kind", "dating"), fld("gender", "woman"), fld("wants_gender", ("man",)), fld("wants_age", "30-39")]
+        for name, value in (("sex", "male"), ("sex", "Female"), ("biological sex", "Men"), ("i am", "a man"),
+                            ("who i am", "non-binary"), ("member of", "the women")):
+            l = listing("p1", intent="Looking to meet someone in Lisbon for a relationship.",
+                        fields=base + [detail(name, value)])
+            result = warden().admit(me, l, Marketboard())
+            self.assertFalse(result.accepted, (name, value))
+            self.assertIn(GENDER_ONLY_BUILT_IN, "; ".join(result.problems))
+        for about in ("me", "both", "them"):
+            self.assertTrue(detail_problems([detail("x", "males", about=about)], "other"), about)
+        steps = detail("group", "mixed", compare="steps", steps=("women", "mixed"))
+        self.assertIn(f"detail 'group' (me): {GENDER_ONLY_BUILT_IN}", detail_problems([steps], "other"))
+        for value in ("mandolin", "female vocals", "manga", "a group of men and women"):
+            self.assertNotIn(GENDER_ONLY_BUILT_IN, " ".join(detail_problems([detail("x", value)], "other")), value)
+        # Your info holds it to the same rule.
+        rows, refused = your_info.items_from_model({"items": [{"name": "sex", "values": ["female"], "hidden": False}]})
+        self.assertEqual(rows, [])
+        self.assertIn(GENDER_ONLY_BUILT_IN, " ".join(refused[0][1]))
 
     def test_every_synthetic_persons_id_check_gender_is_the_one_their_listing_says(self):
         for p in generate(300, seed=7):
@@ -175,6 +248,48 @@ class FilledInNeverAsked(unittest.TestCase):
         self.assertEqual((row["value"], row["fixed"]), ("woman", True))
         told = json.dumps(client.requests[-1]["messages"][-1]["content"])
         self.assertIn("comes from their ID check (woman)", told)
+
+    def test_a_refused_gender_chooses_nothing_about_shown_or_hidden(self):
+        """A value the builder throws away as not theirs never decides whether their gender is shown: only a save of
+        their own gender (or none) carries a choice."""
+        first, problems, _ = build_draft(dating_save(), "Ana", "30-34", gender="woman")
+        self.assertEqual(problems, [])
+        gender_row(first)["visibility"] = HIDDEN
+        current = {**first, "choices": {"gender": HIDDEN}}
+        for value, expected in ((["man"], HIDDEN), (["nonbinary", "woman"], HIDDEN), ([], HIDDEN), (["woman"], SHOWN)):
+            draft, problems, _ = build_draft(dating_save({"key": "gender", "values": value, "visibility": SHOWN}),
+                                             "Ana", "30-34", current=current, gender="woman")
+            self.assertEqual(problems, [])
+            self.assertEqual((gender_row(draft)["value"], gender_row(draft)["visibility"]), ("woman", expected), value)
+        # Hiding it is always safe: a save with another gender that hides it still hides it.
+        draft, _, _ = build_draft(dating_save({"key": "gender", "values": ["man"], "visibility": HIDDEN}),
+                                  "Ana", "30-34", current=first, gender="woman")
+        self.assertEqual(gender_row(draft)["visibility"], HIDDEN)
+
+    def test_every_model_agent_turn_is_given_their_gender(self):
+        """Their message's turn, the turn after a change they made on their profile, and the rewording after a yes:
+        each is given their gender, so the prompt's "known (below)" is true and a wrong one is never saved."""
+        class Recorder:
+            def __init__(self):
+                self.genders = []
+
+            def respond(self, conversation, text, name, band, current, in_use=None, edit=None, gender=""):
+                self.genders.append(gender)
+                return "Done.", None
+
+        s = DemoSession(seed=7, agent=None)
+        s.run_inline = True
+        climbers(s)
+        rec = s.llm = Recorder()
+        s.agent_message("A", "Weekends only, please.")
+        mine = s.slots["A"].listing()
+        body = fill(mine.draft)
+        body["fields"] = [{**f, "value": "Weekend climbing in Osaka"} if f["key"] == "headline" else f
+                          for f in body["fields"]]
+        s.keep_change("A", body)
+        s._reword_and_save("A", mine.id, s.board.listing(mine.id), "Would you also offer this?", "Updated.")
+        self.assertGreaterEqual(len(rec.genders), 3)
+        self.assertEqual(set(rec.genders), {"woman"})
 
     def test_no_agent_is_told_to_ask_and_each_is_told_it_is_known(self):
         self.assertNotIn("ask plainly", SYSTEM_PROMPT)

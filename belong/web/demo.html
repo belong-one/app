@@ -141,9 +141,13 @@
   .text-btn:focus-visible, .x-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .x-btn { all: unset; cursor: pointer; display: inline-flex; color: var(--text-tertiary); align-self: center; }
   .x-btn:hover { color: var(--text-primary); }
-  /* Opportunities: the lower half of the tab, on the sunken grey, so it reads as not one of your active listings. */
-  .opps { margin: var(--space-8) calc(-1 * var(--space-5)) calc(-1 * var(--space-5)); padding: var(--space-5);
-          background: var(--surface-sunken); border-top: 1px solid var(--border-subtle); min-height: 50%; box-sizing: border-box; }
+  /* Opportunities: at the foot of the tab, as tall as what it holds, on a light grey (a touch of ink on the phone's
+     ground) that runs down to the tab bar, so it reads as not one of your active listings (the user's choice). */
+  .screen:has(> .opps) { display: flex; flex-direction: column; }
+  .screen:has(> .opps) > :nth-last-child(2) { margin-bottom: var(--space-8); }
+  .opps { margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5)); padding: var(--space-5); flex-shrink: 0;
+          background: color-mix(in srgb, var(--sf-ink-900) 4%, var(--phone-bg)); border-top: 1px solid var(--border-subtle);
+          box-sizing: border-box; }
   .opps .heading-s { margin: 0; }
   .opps > p { margin: var(--space-2) 0 0; }
   .opps .stack { margin-top: var(--space-4); }

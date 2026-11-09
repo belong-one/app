@@ -630,6 +630,11 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertIn('role="switch"', section)  # on or off is the switch beside the name
         self.assertNotIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn("Interested?", html)
+        # What it is, in a small popup from the i beside its name.
+        self.assertIn('aria-label="What are opportunities?"', section)
+        tipped = self.page(self.off, "local['A'].oppsTip = true; var out = opportunitiesHtml('A', S.phones.A);")
+        self.assertIn("Listings by other people looking for what you could offer, based on your interests and skillset.",
+                      tipped)
         # Off, it is the title bar alone: no See your info, no text, no cards.
         self.assertNotIn("openView('A','info')", section)
         self.assertNotIn("<p ", section[:section.index("</section>")])

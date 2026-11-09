@@ -152,6 +152,14 @@
   /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
   .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); min-height: 0; }
   .opps-head { gap: var(--space-3); }
+  /* What Opportunities is, in a small popup from the i beside its name (the user's choice). */
+  .opps-tip-wrap { position: relative; display: inline-flex; }
+  .opps-i { all: unset; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--text-tertiary);
+            color: var(--text-tertiary); font: 600 11px/15px var(--font-body); text-align: center; cursor: pointer; }
+  .opps-i:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  .opps-tip { position: absolute; right: -8px; bottom: calc(100% + var(--space-2)); width: 220px; z-index: 5;
+              padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-card);
+              border: 1px solid var(--border-subtle); box-shadow: var(--shadow-md); font: var(--text-body-s); color: var(--text-secondary); }
   .opps .heading-s { margin: 0; }
   .opps .opp-card > summary { list-style: none; cursor: pointer; align-items: center; }
   .opps .opp-card > summary::-webkit-details-marker { display: none; }
@@ -1119,10 +1127,14 @@ function opportunitiesHtml(slot, p) {
   const on = shownTab(slot, p).opportunities;
   // Shown from the start; Your info (and its agent) is there before any listing, so a profile can be built first. On or
   // off is the switch beside the name (the user's choice).
+  const tip = local[slot].oppsTip;
   const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2>
     <input type="checkbox" class="switch" role="switch" aria-labelledby="opps-${slot}" ${on ? "checked" : ""}
       onchange="setTab('${slot}','opportunities',this.checked)"><span class="grow"></span>
-    ${on ? `<button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button>` : ""}</div>`;
+    ${on ? `<button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button>` : ""}
+    <span class="opps-tip-wrap"><button class="opps-i" aria-label="What are opportunities?" aria-expanded="${!!tip}"
+      onclick="local['${slot}'].oppsTip=!local['${slot}'].oppsTip; renderPhone('${slot}')">i</button>
+      ${tip ? `<span class="opps-tip" role="note">Listings by other people looking for what you could offer, based on your interests and skillset.</span>` : ""}</span></div>`;
   if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
   return `<section class="opps" aria-labelledby="opps-${slot}">${head}

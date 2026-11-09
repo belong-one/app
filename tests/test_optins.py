@@ -10,7 +10,7 @@ from dataclasses import replace
 from belong.leaks import leak_report
 from belong.matching.contract import FollowUp, Proposal
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher
+from belong.matching.matcher import OfflineMatcher, ShownView
 from belong.schema import HIDDEN, detail_reasons
 from tests.helpers import detail, fld, listing, person, warden
 
@@ -88,11 +88,29 @@ class RelatedActivities(unittest.TestCase):
                                ("ice skating", "hockey"), ("ice skating", "figure skating")))  # ...until topics say so
         self.assertTrue(nearly("a bass teacher", "a guitar teacher", ("bass guitar",), ("guitar", "bass guitar")))
         self.assertFalse(nearly("a beginner ice hockey coach", "a figure skating student",
-                                ("ice skating",), ("ice skating",)))  # roles must line up
+                                ("ice skating",), ("ice skating",), "an ice hockey student"))  # roles must line up
         self.assertFalse(nearly("a piano teacher", "a figure skating coach", ("piano",), ("ice skating",)))
         self.assertTrue(nearly("a snowboarding teacher", "a skiing tutor", ("snowboarding",), ("skiing", "snow sports")))
-        # an umbrella word alone ("sports") connects nothing
-        self.assertFalse(nearly("an ice hockey coach", "a surfing coach", ("team sports",), ("water sports",)))
+        # A word too common on the board to say anything ("sports" here, whatever it is on a board) connects nothing,
+        # read from the board itself, never from a list of words.
+        self.assertTrue(nearly("an ice hockey coach", "a surfing coach", ("team sports",), ("water sports",)))
+        self.assertFalse(nearly("an ice hockey coach", "a surfing coach", ("team sports",), ("water sports",),
+                                common=frozenset({"sport"})))
+
+    def test_common_words_are_read_from_the_board(self):
+        """A word on a large share of the board's phrase listings (and on at least COMMON_FLOOR of them) is too common
+        to say what two listings share, in any domain and any language; a rarer one isn't."""
+        from belong.matching.matcher import COMMON_FLOOR, common_words
+
+        def view(i, subject):
+            return ShownView(listing(f"p{i}", "x", [fld("seeking", f"a {subject} coach"), fld("offering", f"a {subject} coach"),
+                                                     fld("topics", (f"{subject}", "outdoor sessions"))]))
+        subjects = [f"subject{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(COMMON_FLOOR * 3)]
+        common = common_words([view(i, s) for i, s in enumerate(subjects)])
+        self.assertIn("outdoor", common)
+        self.assertIn("coach", common)
+        self.assertFalse(common & {s.lower() for s in subjects})
+        self.assertEqual(common_words([view(1, "lacemaking"), view(2, "lacemaking")]), frozenset())  # too few to tell
 
     def test_the_figure_skater_is_asked_about_ice_hockey_and_yes_makes_a_match(self):
         from belong.agent import also_offer

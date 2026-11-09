@@ -1100,3 +1100,92 @@ class WhatThePhoneShows(unittest.TestCase):
         for said in (agent_llm.UNSAVED_NOTE, agent_llm.PROVIDER_REFUSED_SAVED, agent_llm.SAVED_NOT_READY,
                      agent_llm.SAVED_READY, agent_llm.SINGLED_OUT_NOTE):
             self.assertNotRegex(said.lower(), r"(look at|tap\w*|review) (it on )?your profile", said)
+
+
+class OpenAIRouting(unittest.TestCase):
+    """models.py's routing for the personal agent, on a stub HTTP layer: every tool use on the LUNA tier at effort
+    "none"; a step up only by its fixed rules and only to a model that can call tools over Chat Completions; a model
+    the key doesn't have falls back once; and what ran is recorded."""
+
+    def agent(self, post, **env):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, env, clear=True):
+            return OpenAIAgent(api_key="test", post=post)
+
+    def test_every_tool_use_starts_on_luna_at_effort_none(self):
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        post = ScriptedPost(oa_tool(CLIMBER, t="On it."), oa_text("Ready."), oa_text("Noted."), oa_text("Done."))
+        llm = self.agent(post)
+        llm.respond([], "climbing", "Yuki", "25-29")
+        llm.info_respond([], "I sail.", "Yuki", "", lambda args: "saved")
+        llm.main_respond([], "hello", "Yuki", "", lambda name, args: (True, "ok"))
+        self.assertEqual({(r["model"], r["reasoning_effort"]) for r in post.requests}, {(luna, "none")})
+        self.assertEqual(llm.describe(), f"OpenAI agent ({luna})")
+
+    def test_two_refused_rounds_step_up_only_to_a_model_that_calls_tools(self):
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        # The default TERRA model needs the Responses API for tools: the turn stays on LUNA, the step up recorded as
+        # skipped.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        llm = self.agent(post)
+        _, draft = llm.respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual([r["model"] for r in post.requests], [luna] * 4)
+        self.assertEqual(llm.escalations[-1]["to"], None)
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        # A TERRA model that calls tools over Chat Completions takes over after two refused rounds in a row.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        llm = self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra")
+        _, draft = llm.respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual([r["model"] for r in post.requests], [luna, luna, "gpt-5.6-terra", "gpt-5.6-terra"])
+        self.assertEqual(post.requests[2]["reasoning_effort"], "none")
+        self.assertEqual(llm.escalations[-1], {"use": "listing", "from": luna, "to": "gpt-5.6-terra",
+                                               "why": "tool calls refused twice in a row"})
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        # One refused round, then a good one: no step up.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(CLIMBER, "c2"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {luna})
+
+    def test_a_long_listing_message_starts_on_the_step_up_model(self):
+        from belong import models
+        long = "I'd like to find someone to restore old clocks with. " * 30
+        self.assertGreater(len(long), models.LONG_TURN_CHARS)
+        post = ScriptedPost(oa_tool(CLIMBER, "c1"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], long, "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {"gpt-5.6-terra"})
+        post = ScriptedPost(oa_tool(CLIMBER, "c1"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "clocks", "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {models.TIER_MODELS[models.LUNA]})
+
+    def test_pinned_by_openai_model_there_is_no_step_up(self):
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        self.agent(post, OPENAI_MODEL="gpt-x", OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "climbing", "Yuki",
+                                                                                           "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {"gpt-x"})
+        self.assertNotIn("reasoning_effort", post.requests[0])  # a model outside the families that take it
+
+    def test_a_model_the_key_lacks_falls_back_once_to_one_that_calls_tools_else_reports(self):
+        import io
+        import urllib.error
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        calls = []
+
+        def post(url, payload, headers):
+            calls.append(payload["model"])
+            if payload["model"] == "gpt-5":
+                raise urllib.error.HTTPError(url, 404, "no", {}, io.BytesIO(b"{}"))
+            return oa_text("Done.")
+        llm = self.agent(post, OPENAI_MODEL="gpt-5")
+        llm.respond([], "hello", "Yuki", "25-29")
+        self.assertEqual(calls[:2], ["gpt-5", luna])
+        self.assertEqual(llm.escalations[0]["why"], "the model isn't available to this key")
+        # LUNA itself missing: TERRA can't call tools over Chat Completions, so it reports, as before.
+        missing = ScriptedPost(error=urllib.error.HTTPError("u", 404, "no", {}, io.BytesIO(b"{}")))
+        with self.assertRaises(AgentUnavailable) as caught:
+            self.agent(missing).respond([], "hello", "Yuki", "25-29")
+        self.assertIn("isn't available to this key", str(caught.exception))
+        self.assertEqual([r["model"] for r in missing.requests], [luna])

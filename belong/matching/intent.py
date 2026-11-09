@@ -236,11 +236,15 @@ _CONTEXT = 120  # characters before a run of decades in which what makes it an a
 _ONE_DECADE = re.compile(r"\b(?:(early|mid|late)[\s-]*)?(?:([2-9])0(?:['’]?s|[\s-]*something)"
                          r"|(twent|thirt|fort|fift|sixt)(?:ies|y[\s-]*something))\b")
 _SENTENCE_BREAK = re.compile(r"[.!?;](?:\s|$)")
-# Numbers that aren't ages: a measured or counted thing after them ("30 km", "20 minutes", "10 years
-# of experience", "2 kids", "25 people"), or money ("$30"). "30 years old" is still an age.
+# Numbers that aren't ages: a measure after them ("30 km", "20 minutes", "10 years of experience"), money ("$30"),
+# or, by one rule for anything counted, a plural noun right after them ("2 kids", "25 people", "30 songs", "4
+# floors"): no list of the things that may be counted. "30 years old" is still an age, and so is a number followed
+# by a little grammar word that ends in "s" ("30 plus", "40 tops", "30 to 40, thanks").
+_GRAMMAR_S = r"(?:plus|tops|thanks|is|was|has|as|us|yes|this|its|perhaps|always|unless)\b"
 _UNITS = (r"(?:years?|yrs?)\b(?!\s*(?:old|of age|young))|km\b|kilomet\w*|miles?\b|mi\b|minutes?\b|mins?\b|hours?\b|"
-          r"hrs?\b|days?\b|weeks?\b|months?\b|cm\b|kg\b|lbs?\b|%|percent\b|kids?\b|children\b|people\b|persons?\b|"
-          r"times\b|euros?\b|dollars?\b|yen\b|pounds?\b|k\b|floors?\b|stops?\b|stations?\b|members?\b|games?\b")
+          r"hrs?\b|days?\b|weeks?\b|months?\b|cm\b|kg\b|lbs?\b|%|percent\b|children\b|people\b|"
+          r"euros?\b|dollars?\b|yen\b|pounds?\b|k\b|"
+          rf"(?<=\s)(?!{_GRAMMAR_S})(?!(?:years|yrs)\b)[^\W\d_]{{2,}}s\b")
 _NOT_AGES = re.compile(rf"[£€$¥]\s?\d[\d,.]*|\b\d+(?:\s*(?:-|–|to|and)\s*\d+)?\s*(?:{_UNITS})")
 _AROUND = re.compile(rf"\b{_ROUGHLY}\s+{_N}\b|\b{_N}\s*-?\s*ish\b")
 _DECADE_WORDS = {"twent": 2, "thirt": 3, "fort": 4, "fift": 5, "sixt": 6}

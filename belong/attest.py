@@ -38,6 +38,7 @@ MATCHMAKER_FILES = [
     "matching/matcher.py",
     "matching/hybrid.py",  # the hybrid: the rules narrow, an injected judge judges the fuzzy part
     "matchmaker_openai.py",  # that judge: a model over a Chat Completions API (OpenAI's by default), outside matching/
+    "models.py",  # which model answers each request (and each personal-agent use), and when one steps up
     "matching/intent.py",
     "matching/narrow.py",
     "matching/text.py",
@@ -84,6 +85,9 @@ POLICY = {
         "answers": "verdicts only, read strictly: match, close or no each way, a fit from 0 to 1, and, asked about "
                    "one listing alone, whether it seems to hunt one person (which can only drop its pairs); it never "
                    "adds a pair the hard rules refuse",
+        "models": "which model answers each request is published in models.py: pair verdicts on the TERRA tier, one "
+                  "listing alone on the LUNA tier with a second look on TERRA when it flags one; every request to "
+                  "the same endpoint, checked the same way",
     },
 }
 

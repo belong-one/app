@@ -2,8 +2,7 @@
 
 Two people, A and B, join a service already holding synthetic listings (5,000 when served;
 BELONG_PEOPLE changes it). Each person
-can hold several listings at once (say, one looking for a tutor and one looking for
-love). Each listing has its own conversation with the person's agent, its own draft and
+can hold several listings at once (say, one for dating and one for something else). Each listing has its own conversation with the person's agent, its own draft and
 its own introductions, and is matched on its own; a person is never introduced to their
 own other listing.
 
@@ -133,9 +132,6 @@ SETTINGS = ("always_close", "always_questions")
 TAB_SETTINGS = {"suggestions": True, "opportunities": False}
 
 
-# Words for the person being served; a listing looking for one is named by what it offers.
-_CLIENT_WORDS = {"student", "students", "customer", "customers", "client", "clients", "learner", "learners",
-                 "beginner", "beginners", "pupil", "pupils", "patient", "patients", "tenant", "tenants"}
 # A dating listing without a headline is named by its kind; any other is named by its phrases or description.
 KIND_TITLES = {"dating": "Dating"}
 
@@ -498,6 +494,21 @@ class DemoSession:
         with self.lock:
             self.changes += 1
 
+    def _agent_label(self) -> str:
+        """What the personal agents run on, for the presenter's panel: for the OpenAI agent, the models that actually
+        answered (OpenAIAgent.describe, models.py's routing), else the label it was set up with."""
+        if isinstance(self.llm, OpenAIAgent) and self.llm.models_used:
+            return self.llm.describe()
+        return self.agent_status
+
+    def _matchmaker_label(self) -> str:
+        """What the presenter's panel says runs the matching: for the Matchmaker AI, the models that actually answered
+        (OpenAIJudge.describe), else the label it was set up with."""
+        model = getattr(self._judge, "judge", None)
+        if isinstance(self.matcher, LLMMatcher) and isinstance(model, OpenAIJudge):
+            return f"Matchmaker AI: {model.describe()} (synthetic and test profiles only)"
+        return self.matchmaker_status
+
     def matchmaker_state(self) -> dict:
         """For the presenter's panel only: whether the Matchmaker AI runs, the counts of its last run (how each pair
         was decided), requests still out, requests the Warden's check stopped, and the model's own record (model,
@@ -731,13 +742,12 @@ class DemoSession:
 
     @staticmethod
     def _title(draft, board_listing=None) -> str:
-        """A short name for a listing, from what it's looking for."""
+        """A short name for a listing, by one rule whatever it is about: its headline (the person's or their agent's
+        own words), else what it's looking for, else its kind or description. No word decides it."""
         fields = {f["key"]: f["value"] for f in (draft or {}).get("fields", []) if f.get("value")}
         if fields.get("headline"):
             return str(fields["headline"])[:60]  # the person's own words
-        seeking, offering = fields.get("seeking"), fields.get("offering")
-        if seeking and offering and _CLIENT_WORDS & set(re.findall(r"[a-z]+", str(seeking).lower())):
-            return str(offering)[:60]  # a teacher looking for students: name it by what they offer
+        seeking = fields.get("seeking")
         if seeking:
             return str(seeking)[:60]
         kind = (draft or {}).get("kind") or ""
@@ -902,7 +912,7 @@ class DemoSession:
                     f"{'on' if st.tab['opportunities'] else 'off'}.", slots=[slot])
 
     def new_listing(self, slot: str) -> str:
-        """Start another listing (e.g. a tutor search alongside dating). It gets its own chat.
+        """Start another listing, alongside the person's others, of any kind. It gets its own chat.
         Questions start as the person's settings say (off unless they chose always); close matches start off, and
         Belong offers them once if no match turns up (or, if their settings say always, turns them on then)."""
         st = self._verified(slot)
@@ -3105,8 +3115,13 @@ class DemoSession:
         made, cand, rows, missing, record = found
         if record not in self.outputs["opportunities"]:
             self.outputs["opportunities"].append(record)
+        shown = made.view.get("fields", {}) if isinstance(made.view, dict) else {}
+        seeking = shown.get("seeking") if isinstance(shown.get("seeking"), str) else ""
+        # The group it shows under: the value of their own shown info it fits (the same rule that found it, its topics
+        # included), else what it looks for. Never a hidden value: fitting_value reads shown info only.
+        category = your_info.fitting_value(seeking, st.info, your_info.topics_of(shown)) or seeking
         card = {"id": self._opportunity_id(st, other.person_id), "view": made.view,
-                "missing": [agent.label_for(f.key) for f in missing]}
+                "missing": [agent.label_for(f.key) for f in missing], "category": str(category)[:60]}
         return card, cand, rows, other.person_id
 
     def _opportunities(self, st: _Slot) -> list:
@@ -3515,7 +3530,8 @@ class DemoSession:
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},
                 "opportunities": preferences.sort_cards(
-                    [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"]} for c in cards],
+                    [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"], "category": c[0]["category"]}
+                     for c in cards],
                     st.view["sort_opportunities"], st.card_seen),
                 # Their own opportunity scope (filters, and in plain words for Your info), layout, and the main agent's
                 # question waiting on their answer (its category word, their own) and whether it just greeted them.
@@ -3566,8 +3582,8 @@ class DemoSession:
                                                                "checked": report["checked"]},
                 # The shared list as the Warden last built it (entries only: there are no counts on it).
                 "details_in_use": self.in_use,
-                "followup_menu": FOLLOWUP_MENU, "agent_status": self.agent_status,
-                "matchmaker_status": self.matchmaker_status, "matchmaker": self.matchmaker_state(),
+                "followup_menu": FOLLOWUP_MENU, "agent_status": self._agent_label(),
+                "matchmaker_status": self._matchmaker_label(), "matchmaker": self.matchmaker_state(),
                 "matchmaker_last_run": self.last_run,
                 # Each person's own info only as a count, and whether opportunities are on: never what it holds.
                 "your_info": [{"slot": s, "name": st.name, "items": len(st.info),

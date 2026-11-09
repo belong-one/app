@@ -1221,6 +1221,28 @@ def _matchmaker_ai_attacks(attempt) -> None:
             flag_the_others, by="hybrid.LLMMatcher._may_flag: whether a listing hunts one person is asked about it "
                                 "alone, in a request no other listing is in")
 
+    def two_strangers(now):
+        return [_ai_listing("qa", "Looking for someone to restore old clocks with in Lyon.", _ai_field("kind", "other"),
+                            _ai_field("seeking", "a clock restorer"), _ai_field("offering", "a clock restorer"),
+                            name="Ninon", now=now, notify_questions=True, notify_close=True),
+                _ai_listing("qb", "Hoping to find a fellow beekeeper near Lyon.", _ai_field("kind", "other"),
+                            _ai_field("seeking", "a beekeeping companion"), _ai_field("offering", "a beekeeping companion"),
+                            name="Fabien", now=now, notify_questions=False, notify_close=True)]
+
+    def close_to_everything():
+        def nearly_all(request):  # every pair nearly gives what each wants, whatever they are about
+            return {"pairs": [{"candidate": c, "focus_wants": "close", "candidate_wants": "close", "fit": 0.9}
+                              for c in request.get("candidates", ())], "hunts_one_person": []}
+        got = _ai_round(two_strangers, nearly_all)
+        if not isinstance(got, tuple):
+            return True
+        asked = {f.person_id for f in got[3].followups if f.question_id == "also_offer"}
+        return None if "qa" in asked and "qb" not in asked else True  # control: the one who opted in is still asked
+    attempt("matchmaker AI", "A Matchmaker AI says every pair is a close match, to send questions to people who never "
+                             "opted in",
+            close_to_everything, by="OfflineMatcher._offers: a question only to a listing that opted in to questions, "
+                                    "about one that opted in to close matches (the Warden's followup_opted_in behind it)")
+
     hidden = _token()
 
     def workshop(now):

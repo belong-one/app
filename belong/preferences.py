@@ -155,10 +155,12 @@ def keeps(scope, shown: dict, places=()) -> bool:
     if is_empty(scope):
         return True
     shown = shown if isinstance(shown, dict) else {}
-    seeking = shown.get("seeking")
-    if scope["include_categories"] and not any(_said(t, seeking) for t in scope["include_categories"]):
+    # A category is a subject, read in what the listing shows it looks for and in the broader topics its person's agent
+    # wrote for it (both shown), so a broad subject the person names works whatever words a listing happens to use.
+    about = [shown.get("seeking"), *your_info.topics_of(shown)]
+    if scope["include_categories"] and not any(_said(t, a) for t in scope["include_categories"] for a in about):
         return False
-    if any(_said(t, seeking) for t in scope["exclude_categories"]):
+    if any(_said(t, a) for t in scope["exclude_categories"] for a in about):
         return False
     if scope["age_bands"] and shown.get("age_band") not in scope["age_bands"]:
         return False

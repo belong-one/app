@@ -28,7 +28,12 @@ objects in contract.py, and the Warden checks every one exactly as it checks the
   5. The result is the rules' Proposal contract: reason fields and open-detail refs from the rules' own code
      (reason_fields, detail_refs); hidden fields only through the rules' crowd-gated bonus (hidden_overlap); the fit
      as the shown score, which must clear the rules' shown threshold (never the only reason). Questions are the
-     rules' own (age range, "also offer", "include close matches?").
+     rules' own (age range, "also offer", "include close matches?"), but for a pair the judge read, whether to ask
+     "also offer" follows its verdict: only a listing whose wants it says are nearly met ("close") is asked, through
+     every gate the rules' questions have.
+  8. Which pairs it sees: every phrase listing in reach of a focus listing (OfflineMatcher.read with widen), those
+     sharing a word with it ranked first, so two agents that wrote the same thing in different words still meet the
+     judge. The run's cap (max_pairs_per_run) holds as ever.
   6. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
      changes, or any other listing of the request it came from changes or goes (the judge read them all together,
      so a verdict never outlives what it was shown with); at most max_pairs_per_run pairs are sent in a run, shared out fairly between the focus listings, and
@@ -55,7 +60,8 @@ from ..schema import (HIDDEN, MATCH_KINDS, STRICT_EXACTNESS, canonical, comparab
 from .contract import MatchResult, Proposal
 from .intent import ParsedIntent
 from .marketboard import Marketboard
-from .matcher import (CLOSE_EXACTNESS, WIDE_NET_STEPS, OfflineMatcher, Reading, _dating_met, detail_refs,
+from .matcher import (CLOSE_EXACTNESS, WIDE_NET_STEPS, OfflineMatcher, Reading, _dating_met, asks_first,
+                      detail_refs,
                       reason_fields, shown_threshold, understood)
 from .narrow import ONLINE, ShownView, how_they_meet
 
@@ -580,6 +586,15 @@ class LLMMatcher:
         return Proposal(a, b, a_met, b_met, round(fit + bonus, 4), round(fit, 4), round(threshold, 4), reasons, used,
                         close)
 
+    def _offers(self, run: Reading, a: str, b: str, wants: tuple) -> list:
+        """The "also offer" questions for a pair the judge read and that made no proposal: a listing whose wants the
+        judge says the other only nearly gives ("close") may be asked whether what the other offers would work for it,
+        and one it says the other gives ("no" or "match") is never asked. Every gate is the rules' own
+        (OfflineMatcher._offers: the opt-ins, a way to meet, a yes making a match both ways under the hard rules)."""
+        close = {pid for pid, said in zip((a, b), wants) if said == CLOSE}
+        near = [pid for pid in asks_first(run.views, a, b) if pid in close]
+        return self.rules._offers(run, a, b, near) if near else []
+
     # -- a run -------------------------------------------------------------------------------------------------------
 
     def match(self, board: Marketboard, focus=None, load=None) -> MatchResult:
@@ -587,7 +602,9 @@ class LLMMatcher:
         module's docstring)."""
         rules = self.rules
         self._change = board.changes
-        run = rules.read(board, focus)
+        # With a judge, every phrase listing in reach is a candidate (those sharing a word with it first), so
+        # whether the judge sees a pair never depends on two agents having picked words with a stem in common.
+        run = rules.read(board, focus, widen=self.judge is not None)
         decided = {pair: rules.decide(run, *pair) for pair in run.pairs}
         stats, dropped, self.run_payloads = Counter(pairs=len(run.pairs)), Counter(), []
         verdicts, source, hunting = {}, {}, set()
@@ -598,7 +615,8 @@ class LLMMatcher:
             a, b = pair
             how = source.get(pair, "rules" if self.judge is None else "hard")
             if pair in verdicts:
-                proposal, offers = self._proposal(run, a, b, verdicts[pair][:3], verdicts[pair][3]), decided[pair][1]
+                proposal = self._proposal(run, a, b, verdicts[pair][:3], verdicts[pair][3])
+                offers = [] if proposal is not None else self._offers(run, a, b, verdicts[pair][:2])
             elif how == "waiting":
                 proposal, offers = None, []  # decided on a later run, with the judge's answer
                 waiting.update(pair)

@@ -37,7 +37,7 @@ their region, and plain Python.
   when a listing has no match yet, and says so in its chat). People you've both said yes to appear
   under **Found**, where you can message each other.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
-  and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-5-mini by
+  and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
 - **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
   app through a connector, in dark mode: connecting, drafting, going live and
@@ -226,13 +226,23 @@ personal agent in the demo.
 **To use a real AI agent in the demo** (otherwise each phone falls back to a simple
 rule-based agent, and the presenter panel says so): copy `.env.example` to `.env`, put your
 OpenAI key in it (`OPENAI_API_KEY=...`), and restart `python3 -m belong serve`. `.env` is
-git-ignored. To use Claude instead, `pip install -r requirements.txt`, set
+git-ignored. **Which OpenAI model does what** is one small table, `belong/models.py` (published, with its
+reasons): mostly gpt-6-luna (the agents' turns at reasoning effort "none", Your info, the main agent, synthetic
+people's replies, the Matchmaker AI's check of one listing alone), and gpt-6.1-terra where it pays: the Matchmaker AI's
+pair verdicts, and a second look when gpt-6-luna flags a listing as hunting one person. A personal agent's turn steps up
+after two refused tool rounds in a row, or for a very long message, but only to a model that can call tools over Chat
+Completions (gpt-6.1-terra needs the Responses API for tools, so by default it stays on gpt-6-luna and the step up is
+logged as skipped). A model your key doesn't have falls back once to the other tier's. Settings: `OPENAI_LUNA_MODEL`,
+`OPENAI_TERRA_MODEL` (the two tiers), `OPENAI_MODEL` (pins every agent tool use to one model, and the Matchmaker AI
+unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The presenter panel shows the models that actually
+answered. The ids are November 2026 defaults; check them against OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
 `ANTHROPIC_API_KEY`, and leave `OPENAI_API_KEY` empty (or set `BELONG_AGENT=claude`).
 
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
 "Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
 "Matchmaker: rules"). `BELONG_MATCHMAKER=rules` turns it off, `BELONG_MATCHMAKER=ai` on. Its settings:
-`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`, else gpt-5); `BELONG_MATCHMAKER_URL` to use another
+`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else pair verdicts on gpt-6.1-terra and the check of one listing
+alone on gpt-6-luna, `belong/models.py`); `BELONG_MATCHMAKER_URL` to use another
 server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
 or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY`
 if it needs one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default

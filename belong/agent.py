@@ -266,7 +266,7 @@ _OTHERS_OWN = _re.compile(r"[\w'’-]*(?:['’]s|s['’])\s")
 _PARTNER_PHRASE = _re.compile(r"\b(?:a|an|some)\s+((?:[a-z'-]+\s+){0,2}?[a-z'-]+)\s+(?:partner|buddy|companion)s?\b")
 _NOT_AN_ACTIVITY = {"life", "long", "term", "long-term", "lifelong", "romantic", "serious", "loving", "committed",
                     "steady", "new", "nice", "good", "kind", "great", "potential", "future", "real", "special",
-                    "perfect", "ideal", "business", "possible", "the", "my", "your", "our"}
+                    "perfect", "ideal", "possible", "the", "my", "your", "our"}
 
 
 def _lower(text) -> str:
@@ -423,11 +423,11 @@ _I_ENJOY = _re.compile(r"\b(?:i'?m into|i am into|i (?:really |also |just )?(?:e
                        r"my hobbies (?:are|include)|i'?m (?:a )?(?:big )?fan of)\s+([a-z][a-z ,'\-]{2,80}?)"
                        r"(?=[.!?;]|$|\s(?:but|so|because)\b|\sand i\b|\s" + HOBBY_END + ")")
 # How someone describes the person they'd like to meet: "a girlfriend who skis", "someone that loves
-# quizzes", "a date with a sailor", "ideally a squash player". An activity there is that person's, not
-# something they want to do together, so it is never a choice of activity, nor anything about them.
+# quizzes", "a date with a sailor". An activity there is that person's, not something they want to do together, so
+# it is never a choice of activity, nor anything about them. Read from the sentence's structure only (a relative
+# clause, "with a ..."), never from a noun one domain uses for its people.
 _TRAITS = _re.compile(r"\b(?:who|that|whose)\b[^.,;!?]*"
-                      r"|\bwith\s+(?:a|an|someone|somebody|people|men|women|guys|girls)\b[^.,;!?]*"
-                      r"|\b(?:a|an)\s+(?:[a-z'-]+\s+)?players?\b")
+                      r"|\bwith\s+(?:a|an|someone|somebody|people|men|women|guys|girls)\b[^.,;!?]*")
 
 
 def _first_person_activities(low: str, words=None) -> list:
@@ -1239,24 +1239,63 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
 # activity they teach or want to learn. Anything else is left for the agent (and the person).
 # --------------------------------------------------------------------------------------
 
+# Every country and territory with an ISO 3166-1 code, by its short English name, plus a few common other names: a
+# complete list, so where someone lives is read the same way whichever country it is.
 COUNTRIES = [
-    "Ireland", "United Kingdom", "UK", "England", "Scotland", "Wales", "France", "Germany", "Spain", "Portugal",
-    "Italy", "Netherlands", "Belgium", "Switzerland", "Austria", "Sweden", "Norway", "Denmark", "Finland",
-    "Poland", "Greece", "Turkey", "Japan", "China", "South Korea", "Korea", "Taiwan", "Singapore", "India",
-    "Thailand", "Vietnam", "Indonesia", "Philippines", "Australia", "New Zealand", "Canada", "United States",
-    "USA", "US", "Mexico", "Brazil", "Argentina", "Chile", "Colombia", "South Africa", "Nigeria", "Kenya", "Egypt",
-    "Morocco", "Israel", "United Arab Emirates", "UAE",
+    "Afghanistan", "Åland Islands", "Albania", "Algeria", "American Samoa", "Andorra", "Angola", "Anguilla",
+    "Antarctica", "Antigua and Barbuda", "Argentina", "Armenia", "Aruba", "Australia", "Austria", "Azerbaijan",
+    "Bahamas", "Bahrain", "Bangladesh", "Barbados", "Belarus", "Belgium", "Belize", "Benin", "Bermuda", "Bhutan",
+    "Bolivia", "Bonaire", "Bosnia and Herzegovina", "Botswana", "Bouvet Island", "Brazil",
+    "British Indian Ocean Territory", "Brunei", "Bulgaria", "Burkina Faso", "Burundi", "Cabo Verde", "Cape Verde",
+    "Cambodia", "Cameroon", "Canada", "Cayman Islands", "Central African Republic", "Chad", "Chile", "China",
+    "Christmas Island", "Cocos Islands", "Colombia", "Comoros", "Congo", "Democratic Republic of the Congo",
+    "Cook Islands", "Costa Rica", "Côte d'Ivoire", "Ivory Coast", "Croatia", "Cuba", "Curaçao", "Cyprus", "Czechia",
+    "Czech Republic", "Denmark", "Djibouti", "Dominica", "Dominican Republic", "Ecuador", "Egypt", "El Salvador",
+    "Equatorial Guinea", "Eritrea", "Estonia", "Eswatini", "Ethiopia", "Falkland Islands", "Faroe Islands", "Fiji",
+    "Finland", "France", "French Guiana", "French Polynesia", "French Southern Territories", "Gabon", "Gambia",
+    "Georgia", "Germany", "Ghana", "Gibraltar", "Greece", "Greenland", "Grenada", "Guadeloupe", "Guam", "Guatemala",
+    "Guernsey", "Guinea", "Guinea-Bissau", "Guyana", "Haiti", "Heard Island and McDonald Islands", "Holy See",
+    "Honduras", "Hong Kong", "Hungary", "Iceland", "India", "Indonesia", "Iran", "Iraq", "Ireland", "Isle of Man",
+    "Israel", "Italy", "Jamaica", "Japan", "Jersey", "Jordan", "Kazakhstan", "Kenya", "Kiribati", "North Korea",
+    "South Korea", "Kosovo", "Kuwait", "Kyrgyzstan", "Laos", "Latvia", "Lebanon", "Lesotho", "Liberia", "Libya",
+    "Liechtenstein", "Lithuania", "Luxembourg", "Macao", "Madagascar", "Malawi", "Malaysia", "Maldives", "Mali",
+    "Malta", "Marshall Islands", "Martinique", "Mauritania", "Mauritius", "Mayotte", "Mexico", "Micronesia",
+    "Moldova", "Monaco", "Mongolia", "Montenegro", "Montserrat", "Morocco", "Mozambique", "Myanmar", "Namibia",
+    "Nauru", "Nepal", "Netherlands", "New Caledonia", "New Zealand", "Nicaragua", "Niger", "Nigeria", "Niue",
+    "Norfolk Island", "North Macedonia", "Northern Mariana Islands", "Norway", "Oman", "Pakistan", "Palau",
+    "Palestine", "Panama", "Papua New Guinea", "Paraguay", "Peru", "Philippines", "Pitcairn", "Poland", "Portugal",
+    "Puerto Rico", "Qatar", "Réunion", "Romania", "Russia", "Rwanda", "Saint Barthélemy", "Saint Helena",
+    "Saint Kitts and Nevis", "Saint Lucia", "Saint Martin", "Saint Pierre and Miquelon",
+    "Saint Vincent and the Grenadines", "Samoa", "San Marino", "Sao Tome and Principe", "Saudi Arabia", "Senegal",
+    "Serbia", "Seychelles", "Sierra Leone", "Singapore", "Sint Maarten", "Slovakia", "Slovenia", "Solomon Islands",
+    "Somalia", "South Africa", "South Georgia and the South Sandwich Islands", "South Sudan", "Spain", "Sri Lanka",
+    "Sudan", "Suriname", "Svalbard and Jan Mayen", "Sweden", "Switzerland", "Syria", "Taiwan", "Tajikistan",
+    "Tanzania", "Thailand", "Timor-Leste", "East Timor", "Togo", "Tokelau", "Tonga", "Trinidad and Tobago", "Tunisia",
+    "Türkiye", "Turkey", "Turkmenistan", "Turks and Caicos Islands", "Tuvalu", "Uganda", "Ukraine",
+    "United Arab Emirates", "UAE", "United Kingdom", "UK", "England", "Scotland", "Wales", "Northern Ireland",
+    "United States", "USA", "US", "Uruguay", "Uzbekistan", "Vanuatu", "Venezuela", "Vietnam", "Virgin Islands",
+    "Wallis and Futuna", "Western Sahara", "Yemen", "Zambia", "Zimbabwe",
 ]
 _COUNTRY_ALIASES = {"uk": "United Kingdom", "england": "United Kingdom", "scotland": "United Kingdom",
-                    "wales": "United Kingdom", "usa": "United States", "us": "United States", "korea": "South Korea",
-                    "uae": "United Arab Emirates"}
+                    "wales": "United Kingdom", "northern ireland": "United Kingdom", "usa": "United States",
+                    "us": "United States", "korea": "South Korea", "uae": "United Arab Emirates",
+                    "czech republic": "Czechia", "ivory coast": "Côte d'Ivoire", "cape verde": "Cabo Verde",
+                    "east timor": "Timor-Leste", "türkiye": "Turkey", "turkiye": "Turkey"}
+# One pattern for every country name longer than three letters, longest first ("South Sudan" before "Sudan"), read in
+# the plain form places are compared in (accents aside).
+_COUNTRY_RX = _re.compile(r"\b(" + "|".join(sorted({_re.escape(plain_place(c) or c.lower()) for c in COUNTRIES
+                                                     if len(c) > 3}, key=lambda c: (-len(c), c))) + r")\b")
+_COUNTRY_BY_PLAIN = {plain_place(c) or c.lower(): c for c in COUNTRIES}
 
 
 def _country(name: str):
     low = name.strip().lower()
     if low in _COUNTRY_ALIASES:
         return _COUNTRY_ALIASES[low]
-    return next((c for c in COUNTRIES if c.lower() == low), None)
+    plain = plain_place(low) or low
+    if plain in _COUNTRY_ALIASES:
+        return _COUNTRY_ALIASES[plain]
+    return _COUNTRY_BY_PLAIN.get(plain)
 
 
 def _title(place: str) -> str:
@@ -1307,9 +1346,7 @@ _FROM = _re.compile(r"\bfrom\s+(?:the\s+)?(?:[a-z]+\s+)?$")  # "from Brazil", "f
 def _places_in(sentence: str, words: Words) -> list:
     """(kind, name, where it starts) for the known cities and countries a sentence names."""
     found = [("city", m.group(1), m.start()) for m in words._city_rx.finditer(sentence)] if words._city_rx else []
-    for c in COUNTRIES:
-        if len(c) > 3:
-            found += [("country", c, m.start()) for m in _re.finditer(r"\b" + _re.escape(c.lower()) + r"\b", sentence)]
+    found += [("country", _COUNTRY_BY_PLAIN[m.group(1)], m.start()) for m in _COUNTRY_RX.finditer(sentence)]
     return found
 
 
@@ -1357,6 +1394,44 @@ def known_city(text, words=None) -> tuple:
     return (city, country) if city else (None, None)
 
 
+def _currency_signs() -> str:
+    import unicodedata
+    return "".join(c for c in map(chr, range(0x10000)) if unicodedata.category(c) == "Sc")
+
+
+_CURRENCY_SIGNS = _currency_signs()  # every currency sign Unicode has (category Sc), all alike
+_AMOUNT = r"\d[\d,]*(?:\.\d+)?"
+_PAY_UNIT = r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?"
+_PAY_SIGN = _re.compile(rf"(?P<sym>[{_re.escape(_CURRENCY_SIGNS)}])\s?(?P<a>{_AMOUNT})(?P<k>k)?{_PAY_UNIT}", _re.I)
+_PAY_CODE = _re.compile(rf"(?:\b(?P<c1>[A-Z]{{3}})\s?(?P<a1>{_AMOUNT})(?P<k1>k)?|(?P<a2>{_AMOUNT})(?P<k2>k)?\s?(?P<c2>[A-Z]{{3}})\b)"
+                        r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?")
+_PAY_WORD = _re.compile(rf"(?P<a>{_AMOUNT})(?P<k>k)?\s?(?P<word>yen|dollars?|euros?|pounds?){_PAY_UNIT}")
+_PAY_WORD_SIGN = {"yen": "¥", "dollar": "$", "dollars": "$", "euro": "€", "euros": "€", "pound": "£", "pounds": "£"}
+
+
+def _pay(text: str, low: str) -> dict:
+    """{"pay": one normalised form} for an amount of pay stated plainly (see quick_facts), else {}: the currency sign or
+    code as written, then the amount, then "per <unit>"."""
+    plain = " ".join(str(text).split())
+    found = []
+    for m in _PAY_SIGN.finditer(low):
+        found.append((m.start(), m.group("sym"), m.group("a"), m.group("k"), m.group("unit")))
+    for m in _PAY_CODE.finditer(plain):
+        code = m.group("c1") or m.group("c2")
+        found.append((m.start(), code + " ", m.group("a1") or m.group("a2"), m.group("k1") or m.group("k2"),
+                      (m.group("unit") or "").lower() or None))
+    for m in _PAY_WORD.finditer(low):
+        found.append((m.start(), _PAY_WORD_SIGN[m.group("word")], m.group("a"), m.group("k"), m.group("unit")))
+    if not found:
+        return {}
+    _, symbol, amount, thousand, unit = min(found)
+    if not (unit or _re.search(r"\b(?:pay|offer|budget|rate|charge|salary)\w*\b", low)):
+        return {}
+    value = float(amount.replace(",", "")) * (1000 if thousand else 1)
+    unit = {"hr": "hour", "h": "hour"}.get(unit, unit)
+    return {"pay": f"{symbol}{value:,.0f}" + (f" per {unit}" if unit else "")}
+
+
 def quick_facts(text: str, words=None) -> dict:
     """Built-in facts stated plainly in one message, as field -> value, only in words the agent recognises:
     a known city and its country, a country, an amount of pay, how they'll meet and how far they'll travel
@@ -1373,18 +1448,10 @@ def quick_facts(text: str, words=None) -> dict:
     if country:
         out["country"] = country
 
-    # Pay: "4000 yen per hour", "¥4,000/hr", "$30 an hour", "€500 a month".
-    m = _re.search(r"(?:(?P<sym>[¥$€£])\s?(?P<a1>\d[\d,]*(?:\.\d+)?)(?P<k1>k)?|(?P<a2>\d[\d,]*(?:\.\d+)?)(?P<k2>k)?\s?"
-                   r"(?P<word>yen|dollars?|usd|euros?|eur|pounds?|gbp))"
-                   r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?", low)
-    if m and (m.group("unit") or _re.search(r"\b(?:pay|offer|budget|rate|charge|salary)\w*\b", low)):
-        symbol = m.group("sym") or {"yen": "¥", "dollar": "$", "dollars": "$", "usd": "$", "euro": "€", "euros": "€",
-                                    "eur": "€", "pound": "£", "pounds": "£", "gbp": "£"}[m.group("word")]
-        amount = float((m.group("a1") or m.group("a2")).replace(",", ""))
-        if m.group("k1") or m.group("k2"):
-            amount *= 1000
-        unit = {"hr": "hour", "h": "hour"}.get(m.group("unit"), m.group("unit"))
-        out["pay"] = f"{symbol}{amount:,.0f}" + (f" per {unit}" if unit else "")
+    # Pay: "¥4,000/hr", "$30 an hour", "₹500 a session", "CHF 40 per lesson", "300 SEK a month": any currency sign
+    # (Unicode's currency symbols, every one alike) or a three-letter currency code in capitals, next to an amount, kept
+    # as written; and a few currency names in words ("4000 yen per hour"). No list of countries' currencies decides it.
+    out.update(_pay(text, low))
     fmt = format_from_text(low)
     if fmt and has_format(_parse_intent(low).kind):  # "a date in Osaka, online works for me": no format
         out["format"] = fmt

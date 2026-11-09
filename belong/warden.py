@@ -1114,7 +1114,7 @@ def _where_text(key: str, mine, theirs, countries=None) -> str:
             return _say("You're both in {}.", theirs)
         km = km_between(mine, my_country, theirs, their_country)
         if km is not None and km < 1:
-            return _say("You're both in {}.", theirs)  # two names for one city (Lisbon, Lisboa)
+            return _say("You're both in {}.", theirs)  # two names for one city, as the table of centres lists them
         if km is not None and km <= MAX_TRAVEL_KM:
             return _say("You're near one another: {} and {}.", mine, theirs)
     return _say("You're in {}; they're in {}.", mine, theirs)

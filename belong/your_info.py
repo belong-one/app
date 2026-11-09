@@ -348,18 +348,31 @@ def fitted_values(info: list) -> list:
             for v in values_at(i, SHOWN)]
 
 
-def fit(wanted: str, info: list) -> int:
+def topics_of(shown: dict) -> list:
+    """A listing's shown topics as a list of texts: the broader subjects its person's agent wrote for it, so that
+    related requests are found even when their words differ (never a hidden field)."""
+    topics = shown.get("topics")
+    return [topics] if isinstance(topics, str) else [t for t in topics or () if isinstance(t, str)]
+
+
+def fit(wanted: str, info: list, topics=()) -> int:
     """How many words of what someone is looking for a value of the person's fitted items says, in some form
     (agent.same_word), grammar aside: a word counts when it is longer than agent.SHORT_WORD + 1 letters, or when it is
-    the whole of the person's value (a one-word value). One fixed length rule, no word list. 0: it doesn't fit."""
-    longer = agent.SHORT_WORD + 1
-    found = set()
-    own = []
-    # What a listing offers is a role ("a guitar teacher"), not a set of words: it fits only someone looking for that
-    # role, every word of it (covered), so a learner's role never reads as a skill.
+    the whole of the person's value (a one-word value). One fixed length rule, no word list. topics: the other
+    listing's shown topics (topics_of), read by the same rule when its "looking for" itself fits nothing, so a request
+    worded differently from the person's info is still found through the subject its agent named. 0: it doesn't fit."""
+    # What a listing offers is a role ("a bookkeeper for small shops"), not a set of words: it fits only someone
+    # looking for that role, every word of it (covered), so a learner's role never reads as a skill.
     roles = values_at(find(info, "offering"), SHOWN) if find(info, "offering") else []
     if covered(wanted, roles):
         return len(_words(wanted))
+    return _fit_words(wanted, info) or max((_fit_words(t, info) for t in topics), default=0)
+
+
+def _fit_words(wanted: str, info: list) -> int:
+    longer = agent.SHORT_WORD + 1
+    found = set()
+    own = []
     for v in fitted_values(info):
         words = _words(v)
         own += [(w, len(words) == 1) for w in words]
@@ -529,7 +542,7 @@ def looks(board, person_id: str, info: list, offering=(), skip=frozenset()) -> l
         if shown.get("kind") == "dating" or not isinstance(shown.get("seeking"), str) \
                 or covered(shown["seeking"], offering):
             continue
-        n = fit(shown["seeking"], info)
+        n = fit(shown["seeking"], info, topics_of(shown))
         if n:
             found.append((-n, other.person_id))
     return [pid for _, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
@@ -593,13 +606,17 @@ def near_place(place, shown: dict) -> bool:
     return km is not None and km <= MAX_TRAVEL_KM
 
 
-def fitting_value(wanted: str, info: list):
+def fitting_value(wanted: str, info: list, topics=()):
     """The value of the person's own shown info that what someone is looking for fits (fit's own rule, one value at a
-    time): the word their info gives for it, or None."""
+    time, its topics read the same way when the request itself fits none): the word their info gives for it, or None."""
     roles = values_at(find(info, "offering"), SHOWN) if find(info, "offering") else []
     for role in roles:
         if covered(wanted, [role]):
             return role
+    return _fitting(wanted, info) or next(filter(None, (_fitting(t, info) for t in topics)), None)
+
+
+def _fitting(wanted: str, info: list):
     longer = agent.SHORT_WORD + 1
     want = _words(wanted)
     for v in fitted_values(info):
@@ -626,7 +643,7 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
         other = board.listing(pid)
         if keep is not None and not keep(other.shown()):
             continue
-        word = fitting_value(other.shown()["seeking"], info)
+        word = fitting_value(other.shown()["seeking"], info, topics_of(other.shown()))
         if word is None or canonical(word) in asked or (category and canonical(word) != canonical(category)):
             continue
         # The place it names is one of theirs that this listing shows it is near (near_place): never a place nobody

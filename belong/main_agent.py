@@ -92,7 +92,8 @@ MAIN_SYSTEM = (
     "If the data below says you asked them whether they'd like opportunities and they answer it, call "
     "answer_opportunity_question (yes or no). Whatever they say about which opportunities they want, call "
     "set_opportunity_scope with the whole scope as it should now be (the current one is in the data below): categories "
-    "are words of what the other person is looking for; ages are age bands; genders, formats and distance in km; and "
+    "are subjects, each a word or two (broad ones are fine), matched against what the other listing shows it is "
+    "looking for and its topics; ages are age bands; genders, formats and distance in km; and "
     "details are another listing's shown details by name with the values to include or leave out. Repeat the scope "
     "back in plain words. You can't filter by anything else, and never by anything a listing hides: say so plainly.\n"
     "set_view changes only how their own phone lays things out, from its fixed choices (null keeps one as it is; "
@@ -164,8 +165,8 @@ MAIN_TOOLS = [
                       "required": ["include_categories", "exclude_categories", "age_bands", "genders", "formats",
                                    "max_km", "details"],
                       "properties": {
-                          "include_categories": {**_TEXTS, "description": "Only these (words of what the other person "
-                                                                          "is looking for)."},
+                          "include_categories": {**_TEXTS, "description": "Only these subjects (matched against what the "
+                                                                          "other listing looks for and its topics)."},
                           "exclude_categories": {**_TEXTS, "description": "Not these."},
                           "age_bands": {"type": "array", "items": {"type": "string", "enum": list(AGE_BANDS)}},
                           "genders": {"type": "array", "items": {"type": "string", "enum": list(GENDERS)}},

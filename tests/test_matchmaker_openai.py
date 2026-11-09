@@ -16,7 +16,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from belong import agent_openai, attest, sim
+from belong import agent_openai, attest, models, sim
 from belong import __main__ as cli
 from belong import matchmaker_openai as mm
 from belong.demo import DemoSession
@@ -131,8 +131,11 @@ class WhatIsSent(unittest.TestCase):
         self.assertEqual(answer_schema(REQUEST)["properties"]["pairs"]["items"]["properties"]["fit"]["maximum"], 1)
 
     def test_the_model_comes_from_the_environment(self):
-        self.assertEqual(mm.DEFAULT_MODEL, agent_openai.DEFAULT_MODEL)
-        for env, model in (({}, mm.DEFAULT_MODEL), ({"OPENAI_MODEL": "gpt-x"}, "gpt-x"),
+        # Pair verdicts on the TERRA tier, the personal agents on LUNA (models.py says why).
+        self.assertEqual(mm.DEFAULT_MODEL, models.TIER_MODELS[models.TERRA])
+        self.assertEqual(agent_openai.DEFAULT_MODEL, models.TIER_MODELS[models.LUNA])
+        for env, model in (({}, mm.DEFAULT_MODEL), ({"OPENAI_TERRA_MODEL": "terra-z"}, "terra-z"),
+                           ({"OPENAI_MODEL": "gpt-x"}, "gpt-x"),
                            ({"OPENAI_MODEL": "gpt-x", "OPENAI_MATCHMAKER_MODEL": "judge-y"}, "judge-y")):
             j, stub, _ = judge(reply(), env=env)
             j(REQUEST)
@@ -294,11 +297,16 @@ class WhenThereIsNoAnswer(unittest.TestCase):
         self.assertEqual(j.usage | {}, {**j.usage, "calls": 3, "answered": 1, "failed": 2})
 
     def test_a_rejected_key_or_unknown_model_isnt_retried_and_rests_longer(self):
+        """A rejected key is never retried. A model the server doesn't have is tried once on the other tier's model
+        (models.fallback_for), never again on the same one, and then the judge rests."""
         for code in (401, 404):
-            j, stub, clock = judge(http_error(code))
+            j, stub, clock = judge(http_error(code), http_error(code))
             with self.assertRaises(JudgeUnavailable):
                 j(REQUEST)
-            self.assertEqual(len(stub.calls), 1)
+            self.assertEqual(len(stub.calls), 1 if code == 401 else 2)
+            if code == 404:
+                self.assertEqual([c["payload"]["model"] for c in stub.calls],
+                                 [mm.DEFAULT_MODEL, models.tier_model(models.LUNA, {})])
             clock.now += COOL_OFF + 1
             with self.assertRaises(JudgeUnavailable):
                 j(REQUEST)
@@ -401,8 +409,9 @@ class WhichMatchmakerRuns(unittest.TestCase):
         s = self.choose({"OPENAI_API_KEY": "sk-test"})
         self.assertIsInstance(s.matcher, LLMMatcher)
         self.assertIsInstance(s.matcher.judge.judge, OpenAIJudge)
-        self.assertEqual(s.matchmaker_status, f"Matchmaker AI: OpenAI {mm.DEFAULT_MODEL} (synthetic and test "
-                                              "profiles only)")
+        self.assertEqual(s.matchmaker_status, f"Matchmaker AI: OpenAI {mm.DEFAULT_MODEL} for pairs, "
+                                              f"{models.TIER_MODELS[models.LUNA]} for one listing alone (synthetic and "
+                                              "test profiles only)")
         self.assertEqual(s.room_state()["matchmaker_status"], s.matchmaker_status)
         for env, label in (({"OPENAI_API_KEY": "sk-test", "BELONG_MATCHMAKER": "rules"},
                             "Matchmaker: rules (BELONG_MATCHMAKER=rules)"),
@@ -706,3 +715,103 @@ class BelongRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ALONE = {"focus": "c1", "candidates": [], "listings": {"c1": REQUEST["listings"]["c1"]}}
+
+
+class WhichModelAnswers(unittest.TestCase):
+    """models.py's routing for the judge, on a stub HTTP layer: pair verdicts on the TERRA tier, one listing alone on
+    LUNA with a second look on TERRA, each pinned by the environment when set, and the presenter told the models that
+    actually answered."""
+    LUNA, TERRA = models.TIER_MODELS[models.LUNA], models.TIER_MODELS[models.TERRA]
+
+    def test_pairs_go_to_terra_and_one_listing_alone_to_luna(self):
+        j, stub, _ = judge(reply(), reply({"pairs": [], "hunts_one_person": []}))
+        j(REQUEST)
+        j(ALONE)
+        self.assertEqual([(c["payload"]["model"], c["payload"]["reasoning_effort"]) for c in stub.calls],
+                         [(self.TERRA, "low"), (self.LUNA, "low")])
+        self.assertEqual(j.models_used, {self.TERRA: 1, self.LUNA: 1})
+        self.assertEqual(j.describe(), f"{self.TERRA}, {self.LUNA} at localhost")  # the models that answered
+        self.assertEqual([r["use"] for r in j.state()["routes"]], ["judge", "hunt"])
+
+    def test_a_flag_a_refusal_or_an_unreadable_answer_from_luna_is_looked_at_again_on_terra(self):
+        flagged = reply({"pairs": [], "hunts_one_person": ["c1"]})
+        cleared = reply({"pairs": [], "hunts_one_person": []})
+        for first in (flagged, reply(content=None, refusal="no"), reply(content="not json")):
+            j, stub, _ = judge(first, cleared)
+            self.assertEqual(j(ALONE), {"pairs": [], "hunts_one_person": []})
+            self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA, self.TERRA])
+            self.assertEqual(j.log[-1]["escalated"], self.TERRA)
+        # "No" from LUNA is the answer: no second look.
+        j, stub, _ = judge(cleared)
+        j(ALONE)
+        self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA])
+
+    def test_the_second_look_is_checked_again_before_it_goes(self):
+        """A second look is a later send: the caller's check runs again first, as for a retry (security review F02)."""
+        flagged = reply({"pairs": [], "hunts_one_person": ["c1"]})
+        j, stub, _ = judge(flagged, reply({"pairs": [], "hunts_one_person": []}))
+        with self.assertRaises(JudgeUnavailable):
+            j(ALONE, recheck=lambda request: False)
+        self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA])
+
+    def test_pinned_by_the_environment_every_request_goes_to_one_model(self):
+        for env in ({"OPENAI_MATCHMAKER_MODEL": "judge-y"}, {"OPENAI_MODEL": "judge-y"}):
+            j, stub, _ = judge(reply({"pairs": [], "hunts_one_person": ["c1"]}), reply(), env=env)
+            j(ALONE)
+            j(REQUEST)
+            self.assertEqual([c["payload"]["model"] for c in stub.calls], ["judge-y", "judge-y"])  # no second look
+        j, stub, _ = judge(reply(), env={"OPENAI_LUNA_MODEL": "luna-z", "OPENAI_TERRA_MODEL": "terra-z"})
+        j(ALONE)
+        j(REQUEST)
+        self.assertEqual([c["payload"]["model"] for c in stub.calls], ["luna-z", "terra-z"])
+
+    def test_a_model_the_server_lacks_falls_back_once_to_the_other_tier_and_stays_there(self):
+        j, stub, _ = judge(http_error(404), reply(), reply())
+        self.assertEqual(j(REQUEST), ANSWER)
+        j(REQUEST)
+        self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.TERRA, self.LUNA, self.LUNA])
+        self.assertEqual(j.models_used, {self.LUNA: 2})
+        self.assertEqual(j.log[0]["fallback"], self.LUNA)
+
+
+class TheRoutingTable(unittest.TestCase):
+    """models.py's fixed rules: tiers, efforts, which model may call tools over Chat Completions, step ups."""
+
+    def test_defaults(self):
+        rows = {r["use"]: r for r in models.table({})}
+        luna, terra = models.TIER_MODELS[models.LUNA], models.TIER_MODELS[models.TERRA]
+        for use in ("listing", "edit", "reword", "info", "main", "persona", "hunt"):
+            self.assertEqual(rows[use]["model"], luna, use)
+        self.assertEqual(rows["judge"]["model"], terra)
+        for use in ("listing", "edit", "reword", "info", "main", "persona"):
+            self.assertEqual(rows[use]["effort"], "none", use)  # LUNA calls tools over Chat Completions only at "none"
+        self.assertEqual((rows["judge"]["effort"], rows["hunt"]["effort"]), ("low", "low"))
+        # TERRA calls tools only through the Responses API, so by default no tool use steps up to it.
+        for use in ("listing", "edit", "reword", "info", "main", "persona", "judge"):
+            self.assertIsNone(rows[use]["escalates_to"], use)
+        self.assertEqual(rows["hunt"]["escalates_to"], terra)
+
+    def test_which_models_call_tools_over_chat_completions(self):
+        self.assertTrue(models.chat_tools("gpt-6-luna", "none"))
+        self.assertFalse(models.chat_tools("gpt-6-luna", "low"))
+        for model in ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol"):
+            self.assertFalse(models.chat_tools(model, "none"), model)
+        self.assertTrue(models.chat_tools("gpt-5.6-terra", "none"))
+        self.assertTrue(models.chat_tools("open-weights-8b", "low"))
+
+    def test_a_tool_use_steps_up_only_to_a_model_that_can_call_tools(self):
+        self.assertIsNone(models.escalation_for("listing", {}))
+        self.assertEqual(models.escalation_for("listing", {"OPENAI_TERRA_MODEL": "gpt-5.6-terra"}), "gpt-5.6-terra")
+        self.assertIsNone(models.escalation_for("listing", {"OPENAI_TERRA_MODEL": "gpt-5.6-terra",
+                                                            "OPENAI_MODEL": "pinned"}))  # pinned: no step up
+
+    def test_the_effort_sent_suits_the_model(self):
+        self.assertEqual(models.effort("gpt-6-luna", "none"), "none")
+        self.assertEqual(models.effort("gpt-6.1-terra", "low"), "low")
+        self.assertEqual(models.effort("gpt-5", "none"), "minimal")
+        self.assertEqual(models.effort("gpt-5-mini", "low"), "low")
+        self.assertEqual(models.effort("o4-mini", "none"), "low")
+        self.assertIsNone(models.effort("llama-3.1-8b", "low"))  # another server's model: none sent

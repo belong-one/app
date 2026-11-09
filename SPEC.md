@@ -184,9 +184,19 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **One kind of match.** No tiers. The person's intent text + exactness define it.
 - **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
   an age in the other's range). Everything else is "other": what one is looking for must be what
-  the other is, by their "looking for" / "you are" phrases. There is no list of activities. Shared
-  role or social words alone ("partner", "teacher", "meetup") never meet a request that says what
-  it is about, and what someone looks for but isn't themselves must be in what the other is (two
+  the other is, by their "looking for" / "you are" phrases. There is no list of activities, roles,
+  synonyms or social words in the rules: every phrase is read by one rule, its last word as its main
+  noun (its role) and the rest as what it is about. The same main noun alone ("partner", "teacher")
+  never meets a request that says what it is about; two different words for one role ("a mentor",
+  "a guide"), or wording that only means "any company", are never read as the same by the rules, in
+  any domain: that is meaning, left to the Matchmaker AI's judge (§8.3), which with a judge on sees
+  every phrase listing in reach, those sharing a word ranked first, so whether a pair is judged never
+  depends on two agents having picked words with a stem in common. A word on a large share of the
+  board's phrase listings (and on at least 20 of them) says nothing about what two listings share,
+  read from the board itself, never from a list. Without a judge a missed synonym costs a match,
+  never makes a wrong one. For a pair the judge read, an "also offer" question follows its verdict
+  (only a listing whose wants it says the other nearly gives is asked), through every gate the rules'
+  questions have. Also, what it is about, and what someone looks for but isn't themselves must be in what the other is (two
   first violinists both looking for a second violinist are not each other's answer). Two phrases
   with the same main noun are compared on what they are about besides it, in any script: the same
   noun alone is never enough, and more than half of those words must be in common (at least half
@@ -522,6 +532,11 @@ hidden leaks, built the way the service will run.
      can only drop pairs, never add one, and can't explain itself to the person. Cost: one request per
      focus listing, verdicts kept per pair of listing versions, at most 80 pairs a run (the rest by the
      rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
+     Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
+     shown text matters most there), one listing alone on gpt-6-luna with a second look on gpt-6.1-terra
+     when it flags one, refuses or answers nothing readable; the personal agents on gpt-6-luna (tool calls at
+     reasoning effort "none"), stepping up only by fixed rules and only to a model that can call tools over
+     Chat Completions.
 4. Warden exit check as plain code.
 5. Mutual yes simulation.
 6. Web view to inspect: people, proposals, introductions, and a **leak report**
@@ -549,4 +564,5 @@ Build constraints that mirror the room:
 - Value of *k* for the crowd threshold and the shared list (20 is a placeholder), the list's caps
   and its 7-day wait.
 - Certification process for outside agents.
-- Model choice for the Matchmaker AI (OpenAI's API today).
+- Model choice for the Matchmaker AI (OpenAI's API today; the tiers in `models.py` are November 2026 defaults,
+  to be checked with `tools/compare_judges.py` on new examples before relying on them).

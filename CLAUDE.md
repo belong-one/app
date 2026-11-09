@@ -185,7 +185,12 @@ python3 -m belong serve     # demo / (and /demo), connector mockup /connector, l
 
 Pure standard library: don't add dependencies without asking. The one exception is the
 optional `anthropic` package (requirements.txt), used only by belong/agent_llm.py. The OpenAI
-agent (belong/agent_openai.py) uses the standard library. Agent choice: OPENAI_API_KEY ->
+agent (belong/agent_openai.py) uses the standard library. Which OpenAI model each use runs on is `belong/models.py`
+(published; fixed rules and their reasons): gpt-6-luna for nearly everything (tool uses at reasoning effort "none"),
+gpt-6.1-terra for the Matchmaker AI's pair verdicts and second looks; a step up only by its fixed rules and only to a
+model that can call tools over Chat Completions. Settings: OPENAI_LUNA_MODEL, OPENAI_TERRA_MODEL, OPENAI_MODEL (pins
+every agent tool use, and the judge unless OPENAI_MATCHMAKER_MODEL is set), OPENAI_CHAT_MODEL, OPENAI_MATCHMAKER_MODEL.
+Agent choice: OPENAI_API_KEY ->
 OpenAI, else Claude if configured, else rules (BELONG_AGENT overrides). Matchmaker choice (the demo):
 BELONG_MATCHMAKER=ai|rules, otherwise the Matchmaker AI (belong/matchmaker_openai.py, standard library)
 when OPENAI_API_KEY is set; `belong run` and CI stay on the rules unless `--matcher ai`. Its requests go only to

@@ -742,3 +742,35 @@ console.log(JSON.stringify({{ out }}));""")["out"]
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FoundThroughTopics(unittest.TestCase):
+    """What a listing looks for is found through the topics its person's agent wrote for it too (shown fields only), so
+    a request worded differently from someone's info, or from their limits, is read the same way in every domain."""
+
+    def info(self):
+        info = []
+        your_info.absorb(info, [{"key": "me:skills", "value": ["calligraphy"], "visibility": "shown"}], by_person=True)
+        return info
+
+    def test_fit_reads_the_other_listings_topics(self):
+        info = self.info()
+        self.assertEqual(your_info.fit("a lettering tutor", info), 0)
+        self.assertGreater(your_info.fit("a lettering tutor", info, ["calligraphy", "fine art"]), 0)
+        self.assertEqual(your_info.fitting_value("a lettering tutor", info, ["calligraphy"]), "calligraphy")
+        self.assertEqual(your_info.topics_of({"topics": ("calligraphy", 3)}), ["calligraphy"])
+        self.assertEqual(your_info.topics_of({"topics": "calligraphy"}), ["calligraphy"])
+
+    def test_a_hidden_value_never_fits(self):
+        info = []
+        your_info.absorb(info, [{"key": "me:skills", "value": ["calligraphy"], "visibility": "hidden"}], by_person=True)
+        self.assertEqual(your_info.fit("a lettering tutor", info, ["calligraphy"]), 0)
+
+    def test_a_category_limit_reads_the_topics_a_listing_shows(self):
+        from belong import preferences
+        scope = {**preferences.empty_scope(), "include_categories": ["woodwork"]}
+        self.assertFalse(preferences.keeps(scope, {"seeking": "a cabinet maker"}))
+        self.assertTrue(preferences.keeps(scope, {"seeking": "a cabinet maker", "topics": ("woodwork", "furniture")}))
+        scope = {**preferences.empty_scope(), "exclude_categories": ["woodwork"]}
+        self.assertFalse(preferences.keeps(scope, {"seeking": "a cabinet maker", "topics": ("woodwork",)}))
+        self.assertTrue(preferences.keeps(scope, {"seeking": "a cabinet maker"}))

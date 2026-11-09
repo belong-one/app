@@ -1210,9 +1210,12 @@ class AgesSaidCarefully(unittest.TestCase):
     def test_numbers_that_arent_ages(self):
         from belong.matching.intent import dating_wants
         for text in ("with 10 years of experience", "I have 2 kids", "within 30 km", "20 minutes from Osaka",
-                     "between 20 and 30 minutes away", "who likes 80s music", "budget $40", "about 30 minutes away"):
+                     "between 20 and 30 minutes away", "who likes 80s music", "budget $40", "about 30 minutes away",
+                     # anything counted, by one rule (a plural noun right after the number), not a list of things
+                     "I have 3 cats", "who knows 30 songs by heart", "I keep 12 hives"):
             self.assertIsNone(dating_wants(f"Looking for a woman, {text}.")[1], text)
         self.assertEqual(dating_wants("Looking for a woman, 30 years old.")[1], (27, 33))  # still an age
+        self.assertEqual(dating_wants("Looking for a woman, 30 to 40, thanks.")[1], (30, 40))  # a grammar word
 
     def test_relative_ages_with_not(self):
         from belong.matching.intent import relative_years

@@ -1002,7 +1002,7 @@ const SCREENS = {
     const first = viewOf(p).order === "opportunities_first", opps = opportunitiesHtml(slot, p, first);
     if (!shown.length) {
       return `${first ? opps : ""}<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
-        <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
+        <p class="body-s secondary">Create a listing and tell your agent who or what you're looking for, in your own words.</p>
         <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${first ? "" : opps}`;
     }
     return `${first ? opps : ""}<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
@@ -1238,18 +1238,13 @@ function opportunitiesHtml(slot, p, first = false) {
       : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;
 }
-// Cards gathered by what of the person's own info they fit (the word their info shares with what each listing looks
-// for: "Piano" for piano tutors), each group a bar that opens to its cards (the user's choice).
-function oppCategory(seeking, info) {
-  const termsOf = t => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 3);
-  const mine = new Set((info || []).filter(i => i.visibility !== "hidden").flatMap(i => i.values.flatMap(termsOf)));
-  const shared = termsOf(seeking).find(w => [...mine].some(m => m.startsWith(w.slice(0, -1)) || w.startsWith(m.slice(0, -1))));
-  return cap(shared || seeking.replace(/^(a|an|the)\s+/i, ""));
-}
+// Cards gathered by what of the person's own info they fit, as the server read it (each card's category: the value of
+// their own shown info it fits, the rule that found it, else what it looks for), each group a bar that opens to its
+// cards (the user's choice). The page does no word matching of its own.
 function oppGroups(slot, p, cards) {
   const groups = new Map();
   for (const o of cards) {
-    const c = oppCategory(o.view.fields.seeking || "", p.info);
+    const c = cap(o.category || o.view.fields.seeking || "");
     groups.set(c, [...(groups.get(c) || []), o]);
   }
   const open = local[slot].oppGroupOpen || {};

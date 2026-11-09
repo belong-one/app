@@ -382,7 +382,9 @@ function render() {
 }
 
 // ---- the conversation ----
-const CHECK = /\b(match|matches|matched|anyone|anybody|someone|found|introduc\w*|news|update|who)\b/i;
+// Only a message that plainly asks about matches checks them; anything else goes to the agent, which reads what it means (a
+// live card's "Show them" checks too). Open words like "someone" or "who" are in most new requests, so they never route here.
+const CHECK = /\b(match|matches|matched|introduc\w*)\b/i;
 async function sendMsg() {
   const text = $("box").value.trim();
   if (!text || L.sending) return;

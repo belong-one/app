@@ -221,9 +221,9 @@ UPDATE_LISTING_TOOL = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "What the person says about themselves beyond this listing, each a few words: a "
-                               "hobby, a skill, a language, what they do ('running', 'speaks Portuguese', 'teaches "
-                               "guitar'), and what their request itself shows they do (someone looking for a doubles "
-                               "partner plays badminton; someone teaching knitting knits). Never what they want in someone else, never anything sensitive (health, "
+                               "hobby, a skill, a language, what they do ('birdwatching', 'speaks Tagalog', 'repairs "
+                               "clocks'), and what their request itself shows they do, only where it names it (someone "
+                               "teaching bookbinding binds books); never guess an activity the request doesn't name. Never what they want in someone else, never anything sensitive (health, "
                                "religion, politics, sexuality). It goes only on their own private profile, never on "
                                "the listing. [] if they said nothing about themselves.",
             },
@@ -334,7 +334,7 @@ overgrown garden: "gardening", "garden clearance"). Specific enough to mean some
 "sports", "lessons", "help" or "people", and never anything personal. Topics are about the listing; what the \
 person says about themselves beyond it (a hobby, a skill, a language, what they do) goes in an open detail about \
 them too (about "me", e.g. name "interests" or "skills"), so it is on their profile, and so does what their own \
-offering says they can do (someone teaching guitar: skills "guitar"), never what they want to learn. Keep "offering" to a short role (a few words, like "an AC \
+offering says they can do (someone teaching calligraphy: skills "calligraphy"), never what they want to learn. Keep "offering" to a short role (a few words, like "an AC \
 repair customer"): times, places, pay and format go in their own fields, never in "offering". Two people are introduced only when each one's "seeking" \
 fits the other's "offering". If the person is open to more than one kind of \
 person ("either one", "both", "maybe a teacher"), don't make them choose: list every option in \
@@ -396,7 +396,7 @@ listing and the current one stays as it is. Otherwise keep separate_listing fals
 - With each save, suggest the two to four things that would most help this particular person find \
 the right match, using common sense for what they asked: for a repair, the problem and when; for \
 dating, interests; for a quiz team, the subjects they're strong in. Don't suggest what doesn't fit the request \
-(no interests for a plumber), and drop a suggestion once it's on the profile. These are what their \
+(no interests for someone hired for a one-off repair), and drop a suggestion once it's on the profile. These are what their \
 profile asks them for, so put first anything matching still needs that they haven't given (see above), and \
 never suggest something they've already told you.
 - Write intent_text in plain first-person words that say what they want, e.g. "Looking for a \
@@ -1427,7 +1427,7 @@ def profile_so_far(draft) -> str:
     if told:  # what they've told Belong about themselves before: theirs to confirm, never saved unasked
         kept += ("\n\nWhat they've told Belong about themselves before (their own info, only theirs to see):\n" + told
                  + "\nUse it as a starting point: when an item is relevant to this listing and not on it yet (where they "
-                   "are, a language, a skill), ask them to confirm it in a few words ('Is this in Lisbon?') before you "
+                   "are, a language, a skill), ask them to confirm it in a few words ('Is this in Hobart?') before you "
                    "save it; never save one without their yes, and one they keep hidden stays hidden here too.")
     if not draft or not (draft.get("fields") or draft.get("intent_text")):
         return "The profile is empty so far." + kept

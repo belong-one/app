@@ -13,9 +13,20 @@ package is needed. Configuration (environment variables, or a .env file in the p
 folder, which the server loads):
 
   OPENAI_API_KEY      required
-  OPENAI_MODEL        optional, defaults to DEFAULT_MODEL
-  OPENAI_CHAT_MODEL   optional: the model that writes simulated people's chat replies, defaults to
-                      CHAT_MODEL (smaller and faster); the main model is used if it isn't available
+  OPENAI_LUNA_MODEL   optional: the LUNA tier's model, defaults to gpt-6-luna (models.py)
+  OPENAI_TERRA_MODEL  optional: the TERRA tier's model, defaults to gpt-6.1-terra (models.py)
+  OPENAI_MODEL        optional: pins every tool use here (a listing's turn, a kept change, a reword, Your info, the main
+                      agent) to one model, with no step up; else they run on the LUNA tier (DEFAULT_MODEL)
+  OPENAI_CHAT_MODEL   optional: the model that writes simulated people's chat replies, defaults to the LUNA tier
+                      (CHAT_MODEL); the other tier's model is used if it isn't available
+
+Which model each use runs on, at which reasoning effort, and when a turn steps up to the TERRA tier, is models.py's
+routing table (fixed rules, and why): tool uses on LUNA at effort "none", the only effort at which LUNA calls tools
+over Chat Completions; a step up after TOOL_ERRORS_TO_ESCALATE refused tool rounds in a row, or for a listing message
+longer than LONG_TURN_CHARS, only to a model that can call tools over Chat Completions (the default gpt-6.1-terra
+needs the Responses API for tools, so by default the step up is recorded as skipped). A model the key doesn't have
+falls back once to the other tier's, if that one can do the job. What actually ran is recorded (models_used,
+escalations) and shown on the presenter's panel (describe).
 """
 from __future__ import annotations
 
@@ -23,6 +34,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+
+from . import models
 
 from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
@@ -32,8 +45,9 @@ from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT,
 # what the person typed themselves (`said`), with which build_draft keeps a wish they didn't say as ideally.
 
 API_URL = "https://api.openai.com/v1/chat/completions"
-DEFAULT_MODEL = "gpt-5"
-CHAT_MODEL = "gpt-5-mini"
+DEFAULT_MODEL = models.TIER_MODELS[models.ROUTES["listing"].tier]  # the LUNA tier (models.py says why)
+CHAT_MODEL = models.TIER_MODELS[models.ROUTES["persona"].tier]
+ESCALATIONS_KEPT = 100
 
 OPENAI_TOOL = {
     "type": "function",
@@ -59,9 +73,40 @@ class OpenAIAgent:
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         if not self.api_key:
             raise AgentUnavailable("OPENAI_API_KEY isn't set")
-        self.model = model or os.environ.get("OPENAI_MODEL") or DEFAULT_MODEL
-        self.chat_model = os.environ.get("OPENAI_CHAT_MODEL") or CHAT_MODEL
+        settings = dict(os.environ)
+        if model:
+            settings["OPENAI_MODEL"] = model  # a model given here pins the tool uses, as OPENAI_MODEL does
+        self._settings = settings
+        self.model = models.model_for("listing", settings)  # where a listing's turn starts
+        self.chat_model = models.model_for("persona", settings)
+        self.models_used = {}  # model -> calls it answered
+        self.escalations = []  # each step up or fallback: {"use", "from", "to", "why"} (to None: skipped, and why)
+        self._missing = set()  # models the key doesn't have: their fallback is used from then on
         self._post = post
+
+    def describe(self) -> str:
+        """What the agent runs on, for the presenter: the models that actually answered, else where it starts."""
+        return f"OpenAI agent ({', '.join(self.models_used) or self.model})"
+
+    def _start(self, use: str) -> str:
+        model = models.model_for(use, self._settings)
+        fallback = models.fallback_for(use, model, self._settings)
+        return fallback if model in self._missing and fallback else model
+
+    def _note(self, use: str, old, new, why: str) -> None:
+        self.escalations.append({"use": use, "from": old, "to": new, "why": why})
+        del self.escalations[:-ESCALATIONS_KEPT]
+
+    def _step_up(self, use: str, model: str, why: str) -> str:
+        """The model a turn goes on with once a step-up rule fires (models.py): the step-up model, or the same one, with
+        the step up recorded as skipped, when there is none it may take."""
+        target = models.escalation_for(use, self._settings)
+        if target is None or target == model:
+            if not any(e["use"] == use and e["to"] is None and e["why"] == why for e in self.escalations[-3:]):
+                self._note(use, model, None, why)
+            return model
+        self._note(use, model, target, why)
+        return target
 
     def respond(self, conversation: list, user_text: str, first_name: str, age_band: str, current=None,
                 in_use=None, edit=None, said=None, gender="") -> tuple:
@@ -76,20 +121,24 @@ class OpenAIAgent:
         from the ID check, known and never asked (agent_llm.who_line), put on a dating draft by build_draft."""
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
+        use = "edit" if edit else "listing"
+        model = self._start(use)
+        if use == "listing" and len(user_text or "") > models.LONG_TURN_CHARS:
+            model = self._step_up(use, model, "a long message")
         try:
-            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender)
+            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender, use, model)
         except AgentUnavailable:
             del conversation[start:]
             raise
 
     def _run(self, conversation: list, first_name: str, age_band: str, current=None, in_use=None, edit=None,
-             said=None, gender="") -> tuple:
+             said=None, gender="", use="listing", model=None) -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
-        rounds = 0
+        rounds, refused_rounds, model = 0, 0, model or self._start(use)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
-            choice = self._call(system, with_list(conversation, in_use))["choices"][0]
+            choice = self._call(system, with_list(conversation, in_use), use=use, model=model)["choices"][0]
             message = choice.get("message") or {}
             if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
                 conversation.append({"role": "assistant", "content": "I can't help with that one."})
@@ -133,11 +182,25 @@ class OpenAIAgent:
                             saved.append(new_draft)
                             result = _summary(new_draft)
                 conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+            # Every call of this round refused (unreadable arguments, or the draft's fixed checks said no): a step up
+            # after TOOL_ERRORS_TO_ESCALATE such rounds in a row (models.py).
+            model, refused_rounds = self._after_round(use, model, conversation, len(tool_calls), refused_rounds)
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
         reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
+
+    def _after_round(self, use: str, model: str, conversation: list, calls: int, refused_rounds: int) -> tuple:
+        """(the model for the next round, refused rounds in a row) after a round with `calls` tool calls, whose results
+        are the last `calls` messages of the conversation."""
+        results = [m.get("content") or "" for m in conversation[-calls:]] if calls else []
+        if results and all(str(r).startswith("ERROR") for r in results):
+            refused_rounds += 1
+            if refused_rounds >= models.TOOL_ERRORS_TO_ESCALATE:
+                return self._step_up(use, model, "tool calls refused twice in a row"), 0
+            return model, refused_rounds
+        return model, 0
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
         """The person's chat with their agent about their own info, as the Claude agent's (agent_llm.ClaudeAgent
@@ -149,10 +212,10 @@ class OpenAIAgent:
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         system = INFO_SYSTEM + f"\nThe person you work for: first name {first_name}.\n" + so_far
-        replies = []
+        replies, model, refused_rounds = [], self._start("info"), 0
         try:
             for _ in range(INFO_ROUNDS):
-                choice = self._call(system, conversation, tools=[tool])["choices"][0]
+                choice = self._call(system, conversation, tools=[tool], use="info", model=model)["choices"][0]
                 message = choice.get("message") or {}
                 if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
                     conversation.append({"role": "assistant", "content": "I can't help with that one."})
@@ -175,6 +238,7 @@ class OpenAIAgent:
                     result = (save(args) if fn.get("name") == SAVE_INFO_TOOL["name"] and isinstance(args, dict)
                               else "ERROR: call save_info with valid arguments.")
                     conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+                model, refused_rounds = self._after_round("info", model, conversation, len(calls), refused_rounds)
         except AgentUnavailable:
             del conversation[start:]
             raise
@@ -188,10 +252,10 @@ class OpenAIAgent:
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         system = MAIN_SYSTEM + "\n" + context
-        replies = []
+        replies, model, refused_rounds = [], self._start("main"), 0
         try:
             for _ in range(MAIN_ROUNDS):
-                choice = self._call(system, conversation, tools=openai_tools())["choices"][0]
+                choice = self._call(system, conversation, tools=openai_tools(), use="main", model=model)["choices"][0]
                 message = choice.get("message") or {}
                 if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
                     conversation.append({"role": "assistant", "content": REFUSAL})
@@ -216,6 +280,7 @@ class OpenAIAgent:
                     else:
                         result = "ERROR: call one of your tools with valid arguments."
                     conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+                model, refused_rounds = self._after_round("main", model, conversation, len(calls), refused_rounds)
             else:
                 return UNFINISHED
         except AgentUnavailable:
@@ -225,13 +290,22 @@ class OpenAIAgent:
 
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON matching `schema` (used for simulated people's chat replies)."""
-        for model in dict.fromkeys([self.chat_model, self.model]):
+        first = self.chat_model
+        order = list(dict.fromkeys([first, models.fallback_for("persona", first, self._settings) or first]))
+        for model in order:
             try:
-                return self._chat_json(model, system, messages, schema)
+                got = self._chat_json(model, system, messages, schema)
             except AgentUnavailable:
-                if model == self.model:
+                if model == order[-1]:
                     raise
+                self._note("persona", model, order[-1], "the model didn't answer")
+                continue
+            self._used(model)
+            return got
         return {}
+
+    def _used(self, model: str) -> None:
+        self.models_used[model] = self.models_used.get(model, 0) + 1
 
     def _chat_json(self, model: str, system: str, messages: list, schema: dict) -> dict:
         payload = {
@@ -239,8 +313,9 @@ class OpenAIAgent:
             "messages": [{"role": "system", "content": system}] + messages,
             "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
         }
-        if model.startswith(("gpt-5", "o")):
-            payload["reasoning_effort"] = "low"
+        effort = models.effort(model, models.ROUTES["persona"].effort)
+        if effort is not None:
+            payload["reasoning_effort"] = effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         try:
             response = self._post(API_URL, payload, headers)
@@ -252,14 +327,36 @@ class OpenAIAgent:
         except ValueError:
             return {}
 
-    def _call(self, system: str, messages: list, tools=None) -> dict:
+    def _call(self, system: str, messages: list, tools=None, use: str = "listing", model: str = None) -> dict:
+        """One Chat Completions call for a use, on `model` (else where the use starts), at the use's reasoning effort as
+        that model takes it (models.effort). A model the key doesn't have falls back once to the other tier's, if that
+        one can call tools over Chat Completions (models.fallback_for), and stays there; else AgentUnavailable."""
+        model = model or self._start(use)
+        try:
+            response = self._send(system, messages, tools, use, model)
+        except _NoSuchModel:
+            fallback = models.fallback_for(use, model, self._settings)
+            if not fallback or fallback in self._missing:
+                raise AgentUnavailable(f"OpenAI model '{model}' isn't available to this key (set OPENAI_MODEL)") from None
+            self._missing.add(model)
+            self._note(use, model, fallback, "the model isn't available to this key")
+            model = fallback
+            try:
+                response = self._send(system, messages, tools, use, model)
+            except _NoSuchModel:
+                raise AgentUnavailable(f"OpenAI model '{model}' isn't available to this key (set OPENAI_MODEL)") from None
+        self._used(model)
+        return response
+
+    def _send(self, system: str, messages: list, tools, use: str, model: str) -> dict:
         payload = {
-            "model": self.model,
+            "model": model,
             "messages": [{"role": "system", "content": system}] + messages,
             "tools": tools or [OPENAI_TOOL],
         }
-        if self.model.startswith(("gpt-5", "o")):
-            payload["reasoning_effort"] = "low"  # a phone chat: quick, short turns
+        effort = models.effort(model, models.ROUTES[use].effort)  # a phone chat: quick, short turns
+        if effort is not None:
+            payload["reasoning_effort"] = effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         try:
             return self._post(API_URL, payload, headers)
@@ -272,9 +369,13 @@ class OpenAIAgent:
             if e.code == 401:
                 raise AgentUnavailable("the OpenAI key was rejected (check OPENAI_API_KEY)") from e
             if e.code == 404:
-                raise AgentUnavailable(f"OpenAI model '{self.model}' isn't available to this key (set OPENAI_MODEL)") from e
+                raise _NoSuchModel() from e
             if e.code == 429:
                 raise AgentUnavailable("OpenAI rate limit or quota reached") from e
             raise AgentUnavailable(f"OpenAI returned an error ({e.code}{': ' + detail[:120] if detail else ''})") from e
         except (urllib.error.URLError, TimeoutError) as e:
             raise AgentUnavailable("couldn't reach OpenAI (network)") from e
+
+
+class _NoSuchModel(Exception):
+    """The key doesn't have the model asked for (HTTP 404)."""

@@ -255,10 +255,7 @@ def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
     return out
 
 
-OPEN = "open to company"  # listings whose "looking for" may be met without a shared word (see shortlists)
-
-
-def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> tuple[dict, TfIdf]:
+def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None, widen: bool = False) -> tuple[dict, TfIdf]:
     """For each listing (or only those in `focus`): the `size` most similar candidates that pass
     the hard filters (the same kind of match; a way to meet).
 
@@ -268,13 +265,17 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
     only when a phrase listing first looks in it, so a run for a few listings never indexes the whole
     board.
 
-    words(view) -> (want, have, open): a listing's index keys, read the way the Matchmaker's own
+    words(view) -> (want, have): a listing's index keys, read the way the Matchmaker's own
     decisions read it (matcher.index_words): `want` from what it looks for, `have` from what it is
-    and shows, and whether its "looking for" could be met without any shared word. Want keys are
-    looked up among others' have keys and the other way round, so two listings meet if either
-    one's want shares a key with the other's have. Without `words`, every phrase listing in reach
-    is a candidate for every other (one catch-all group, as before the index): slower, and the
-    same pairs qualify.
+    and shows. Want keys are looked up among others' have keys and the other way round, so two
+    listings meet if either one's want shares a key with the other's have. Without `words`, every
+    phrase listing in reach is a candidate for every other (one catch-all group, as before the
+    index): slower, and the same pairs qualify.
+
+    widen (the hybrid Matchmaker, which has a judge to read meaning): every phrase listing in reach is
+    a candidate, as without `words`, but those sharing a key come first and the rest follow, each part
+    ranked by text similarity, before the cut to `size`. So the rules' own candidates are exactly as
+    without it, and the judge can still see a pair whose two agents chose different words.
 
     The groups always contain every listing that could pass the filters and the decisions after
     them; the filters are then applied exactly as written, in board order, so only the ranking
@@ -311,13 +312,11 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
         if idx is None:
             idx = word_groups[place] = defaultdict(list)
             for b in by_phrase.get(place, ()):
-                want, have, is_open = keys_of(b)
+                want, have = keys_of(b)
                 for k in want:
                     idx[("want", k)].append(b)
                 for k in have:
                     idx[("have", k)].append(b)
-                if is_open:
-                    idx[OPEN].append(b)
         return idx
 
     out = {}
@@ -329,7 +328,7 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
             continue
         av = views[a]
         places = _places_looked_at(ap, av)
-        pool = set()
+        pool, extra = set(), set()
         if ap.kind in STRUCTURED_KINDS:
             for place in places:
                 pool.update(by_kind.get((place, ap.kind), ()))
@@ -338,19 +337,22 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
                 for place in places:
                     pool.update(by_phrase.get(place, ()))
             else:
-                want, have, is_open = keys_of(a)
-                keys = [("have", k) for k in want] + [("want", k) for k in have] + [OPEN]
+                want, have = keys_of(a)
+                keys = [("have", k) for k in want] + [("want", k) for k in have]
                 for place in places:
-                    if is_open:
-                        pool.update(by_phrase.get(place, ()))
-                        continue
                     idx = word_index(place)
                     for key in keys:
                         pool.update(idx.get(key, ()))
-        pool.discard(a)
-        cands = [b for b in sorted(pool, key=order.__getitem__)
-                 if parsed[b].kind == ap.kind and location_ok(ap, av, parsed[b], views[b])]
+                    if widen:
+                        extra.update(by_phrase.get(place, ()))
+        extra -= pool
         intent_vec = index.embed(av.intent_text)
-        cands.sort(key=lambda b: -cosine(intent_vec, index.vectors[b]))
+        cands = []
+        for part in (pool, extra):
+            part.discard(a)
+            found = [b for b in sorted(part, key=order.__getitem__)
+                     if parsed[b].kind == ap.kind and location_ok(ap, av, parsed[b], views[b])]
+            found.sort(key=lambda b: -cosine(intent_vec, index.vectors[b]))
+            cands += found
         out[a] = cands[:size]
     return out, index

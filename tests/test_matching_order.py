@@ -346,11 +346,11 @@ class WordIndex(unittest.TestCase):
             self.assertLess(r["phrase_candidates_after"], r["phrase_candidates_before"] / 2, (n, seed))
             self.assertEqual(r["correct_found_only_before"], 0, (n, seed))
 
-    def _shortlisted(self, a, b, words=index_words):
+    def _shortlisted(self, a, b, words=index_words, widen=False):
         _, board = board_of(a, b)
         views = {l.person_id: ShownView(l) for l in board.listings()}
         parsed = {pid: understood(v) for pid, v in views.items()}
-        lists, _ = shortlists(parsed, views, 10, words=words)
+        lists, _ = shortlists(parsed, views, 10, words=words, widen=widen)
         return b.person_id in lists[a.person_id] and a.person_id in lists[b.person_id]
 
     def _phrases(self, pid, seeking, offering, topics=(), interests=(), exactness=0.5):
@@ -367,11 +367,11 @@ class WordIndex(unittest.TestCase):
             # a shared stem (nearly(): "repair" / "repairman")
             (("an air conditioner repair technician", "an air conditioner repair customer"), ("a repair customer", "a repairman")),
             # only the topics connect them
-            (("a beginner ice hockey coach", "an ice hockey student", ("ice skating", "hockey")),
+            (("an ice hockey coach", "an ice hockey student", ("ice skating", "hockey")),
              ("a figure skating student", "a figure skating coach", ("ice skating", "figure skating"))),
             # what one shows about themselves (their interests) meets what the other looks for, with a wide net
-            (("a French and chess teacher", "a French and chess student", (), (), 0.3),
-             ("a social hangout partner", "a social hangout partner", (), ("chess", "languages"), 0.3)),
+            (("a chess partner", "a chess partner", (), (), 0.3),
+             ("a social partner", "a social partner", (), ("chess", "languages"), 0.3)),
             # with a wide net, a partner who shows they kayak is a kayaking partner
             (("a kayaking partner", "a kayaking partner", (), (), 0.3),
              ("a crossword partner", "a crossword partner", (), ("kayaking",), 0.3)),
@@ -398,16 +398,23 @@ class WordIndex(unittest.TestCase):
         self.assertFalse(self._shortlisted(a, b))
         self.assertTrue(self._shortlisted(a, b, words=None))  # the old catch-all group compared them
 
-    def test_someone_who_just_wants_company_is_compared_with_everyone_nearby(self):
-        """'A hangout partner' with a wide net can be met by any teacher or student, without a word in common."""
+    def test_with_a_judge_every_phrase_listing_in_reach_is_a_candidate(self):
+        """Whether the judge ever sees a pair never depends on two agents picking words with a stem in common: with
+        widen (the hybrid Matchmaker's reading) every phrase listing in reach is a candidate, those sharing a word
+        ranked first, so the rules' own candidates are unchanged. Without it, only a shared word compares them."""
         from belong.matching.matcher import phrase_satisfies
         company = self._phrases("pa", "a hangout partner", "a hangout partner", exactness=0.3)
         teacher = self._phrases("pb", "a fun student", "a fun teacher", exactness=0.3)
-        self.assertTrue(phrase_satisfies("a hangout partner", "a fun teacher", 0.3))
-        want, _, is_open = index_words(ShownView(company))
-        self.assertTrue(is_open)
-        self.assertFalse(want & index_words(ShownView(teacher))[1])  # no word in common
-        self.assertTrue(self._shortlisted(company, teacher))
+        jogger = self._phrases("pc", "a jogging partner", "a jogging partner")
+        runner = self._phrases("pd", "a runner to train with", "a runner")
+        for a, b in ((company, teacher), (jogger, runner)):
+            self.assertFalse(phrase_satisfies(a.get("seeking").value, b.get("offering").value, 0.3))
+            self.assertFalse(index_words(ShownView(a))[0] & index_words(ShownView(b))[1])  # no word in common
+            self.assertFalse(self._shortlisted(a, b))
+            self.assertTrue(self._shortlisted(a, b, widen=True))
+        # Out of reach stays out of reach: widening never crosses the place rules.
+        far = replace(runner, fields=tuple(fld("city", "Sapporo") if f.key == "city" else f for f in runner.fields))
+        self.assertFalse(self._shortlisted(jogger, far, widen=True))
 
     def test_unrelated_requests_are_not_compared(self):
         plumber = self._phrases("pa", "a plumbing customer", "a plumber", ("plumbing", "home repair"))

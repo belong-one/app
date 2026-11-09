@@ -58,16 +58,24 @@ def _sensitive(key: str) -> bool:
     return key in FIELD_REGISTRY and FIELD_REGISTRY[key].sensitive
 
 
+def _dating(kind) -> bool:
+    return kind == "dating" or getattr(kind, "value", None) == "dating"
+
+
 def rows_of(draft) -> list:
-    """The rows of a listing's draft that are info: about the person, turned on, with a value."""
+    """The rows of a listing's draft that are info: about the person, turned on, with a value. What it offers is
+    about them too (the role they'd fill), except on a dating listing, where it says who they are to a partner."""
+    dating = _dating((draft or {}).get("kind"))
     return [f for f in (draft or {}).get("fields", []) if isinstance(f, dict) and is_info_key(f.get("key"))
-            and f.get("enabled", True) and _values(f.get("value"))]
+            and not (dating and f.get("key") == "offering") and f.get("enabled", True) and _values(f.get("value"))]
 
 
 def rows_of_listing(listing: Listing) -> list:
     """The same for a listing as it went live."""
+    kind = listing.get("kind")
+    dating = kind is not None and _dating(kind.value)
     return [{"key": f.key, "value": value_to_json(f.value), "visibility": f.visibility, "compare": f.compare,
-             "steps": list(f.steps)} for f in listing.fields if is_info_key(f.key)]
+             "steps": list(f.steps)} for f in listing.fields if is_info_key(f.key) and not (dating and f.key == "offering")]
 
 
 def find(info: list, key: str):
@@ -125,7 +133,7 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
         if item is None:
             if not new or len(info) >= INFO_ITEMS_MAX:
                 continue
-            item = {"key": key, "label": agent.label_for(key), "values": [], "sensitive": sensitive, "vis": {},
+            item = {"key": key, "label": "What you offer" if key == "offering" else agent.label_for(key), "values": [], "sensitive": sensitive, "vis": {},
                     "chosen": set()}
             if is_detail_key(key):
                 item["compare"] = row.get("compare") if row.get("compare") in ("same", "steps") else "same"
@@ -291,7 +299,8 @@ def _words(text) -> list:
 def fitted_values(info: list) -> list:
     """The values that can say what a person could offer: shown, of an item that isn't sensitive and isn't where or who
     they are (INFO_NOT_FITTED). Only shown ones, so nothing made from them shows what they hid."""
-    return [v for i in info if not i["sensitive"] and i["key"] not in INFO_NOT_FITTED for v in values_at(i, SHOWN)]
+    return [v for i in info if not i["sensitive"] and i["key"] not in (*INFO_NOT_FITTED, "offering")
+            for v in values_at(i, SHOWN)]
 
 
 def fit(wanted: str, info: list) -> int:
@@ -301,6 +310,11 @@ def fit(wanted: str, info: list) -> int:
     longer = agent.SHORT_WORD + 1
     found = set()
     own = []
+    # What a listing offers is a role ("a guitar teacher"), not a set of words: it fits only someone looking for that
+    # role, every word of it (covered), so a learner's role never reads as a skill.
+    roles = values_at(find(info, "offering"), SHOWN) if find(info, "offering") else []
+    if covered(wanted, roles):
+        return len(_words(wanted))
     for v in fitted_values(info):
         words = _words(v)
         own += [(w, len(words) == 1) for w in words]

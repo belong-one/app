@@ -101,6 +101,28 @@ def start_matching(s: DemoSession, slot: str, lid: str) -> None:
     s.submit(slot, {"intent_text": d["intent_text"], "exactness": d["exactness"], "fields": fields}, lid)
 
 
+class WhatTheyOffer(unittest.TestCase):
+    def test_what_a_listing_offers_is_in_their_info_and_fits_only_that_role(self):
+        """What a listing offers is about the person (the role they'd fill), so it is in their info; it fits someone
+        looking for that whole role, never a different one sharing a word (a learner's role is no skill), and never
+        from a dating listing."""
+        info = []
+        your_info.absorb(info, your_info.rows_of({"kind": "other", "fields": [
+            {"key": "offering", "value": "a harp teacher", "visibility": SHOWN},
+            {"key": "seeking", "value": "a harp student", "visibility": SHOWN}]}))
+        your_info.absorb(info, your_info.rows_of({"kind": "other", "fields": [
+            {"key": "offering", "value": "a welding student", "visibility": SHOWN}]}))
+        self.assertEqual(your_info.find(info, "offering")["values"], ["a harp teacher", "a welding student"])
+        self.assertIsNone(your_info.find(info, "seeking"))
+        self.assertTrue(your_info.fit("a harp teacher", info))
+        self.assertFalse(your_info.fit("a welding teacher", info))  # a learner's role is no skill
+        self.assertFalse(your_info.fit("a harp repairer", info))
+        dating = []
+        your_info.absorb(dating, your_info.rows_of({"kind": "dating", "fields": [
+            {"key": "offering", "value": "a partner", "visibility": SHOWN}]}))
+        self.assertIsNone(your_info.find(dating, "offering"))
+
+
 class YourInfo(unittest.TestCase):
     def test_it_gathers_from_listings_each_value_once_and_keeps_hidden_hidden(self):
         s = session()
@@ -188,7 +210,7 @@ class YourInfo(unittest.TestCase):
         self.assertNotIn("bookbinding", json.dumps(state["phones"]["B"]))
         room = json.dumps(state["room"])
         self.assertNotIn("bookbinding", room)  # what they told their agent: on no listing, so nowhere but their phone
-        self.assertEqual(state["room"]["your_info"], [{"slot": "A", "name": "Ines", "items": 4, "opportunities": False}])
+        self.assertEqual(state["room"]["your_info"], [{"slot": "A", "name": "Ines", "items": 5, "opportunities": False}])
         self.assertFalse(any(f.key == "me:craft" for l in s.board.listings() for f in l.fields))  # never on the board
 
 

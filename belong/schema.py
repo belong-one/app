@@ -102,7 +102,7 @@ OPPORTUNITIES_PER_DAY = 2 * OPPORTUNITIES_MAX
 # A person's own info ("Your info", SPEC §6.1): the built-ins that say something about them (never what a request is
 # for, who they'd like to meet, or what the ID check gave), and their open details about themselves (about "me"). It is
 # theirs alone: only their own phone sees it. At most INFO_ITEMS_MAX items, each with at most INFO_VALUES_MAX values.
-INFO_BUILT_INS = ("city", "country", "travel", "gender", "neighborhood", "employer", "children", "income_band",
+INFO_BUILT_INS = ("offering", "city", "country", "travel", "gender", "neighborhood", "employer", "children", "income_band",
                   "religion", "politics", "health")
 INFO_ITEMS_MAX = 40
 INFO_VALUES_MAX = 5

@@ -820,7 +820,7 @@ function renderPhone(slot) {
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
-    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${menu}</div>
+    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
     <div class="screen${split || screen === "info" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
@@ -1146,7 +1146,6 @@ function opportunitiesHtml(slot, p) {
   const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2>
     <input type="checkbox" class="switch" role="switch" aria-labelledby="opps-${slot}" ${on ? "checked" : ""}
       onchange="setTab('${slot}','opportunities',this.checked)"><span class="grow"></span>
-    ${on ? `<button class="icon-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>` : ""}
     <span class="opps-tip-wrap"><button class="opps-i" aria-label="What are opportunities?" aria-expanded="${!!tip}"
       onclick="local['${slot}'].oppsTip=!local['${slot}'].oppsTip; renderPhone('${slot}')">i</button>
       ${tip ? `<span class="opps-tip" role="note">Listings by other people looking for what you could offer, based on your interests and skillset.</span>` : ""}</span></div>`;

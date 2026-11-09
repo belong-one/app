@@ -1068,7 +1068,7 @@ def _say(template: str, *fills) -> _Said:
 _TEMPLATES = frozenset({
     "You're both in {}.", "You're in {}; they're in {}.", "You're near one another: {} and {}.",
     "You can both meet online.", "You can both meet in person.", "You'd meet {}; they'd meet {}.",
-    "They're looking for {}.", "They're {}.",
+    "They're looking for {}.", "They're {}.", "They're {}, looking for {}.",
     "You share the same {}: {}.", "Their {} is {}; yours is {}.",
     "You'd like their {} to be {}; theirs is {}.", "You'd like their {} to be {}.",
     "They'd like your {} to be {}; yours is {}.", "They'd like your {} to be {}.",
@@ -1173,7 +1173,10 @@ def reason_parts(key_values: list[tuple[str, object, object]], countries=None) -
         elif key == "seeking" and not has_offering:
             parts.append(_say("They're looking for {}.", theirs))
         elif key == "offering" and not has_headline:
-            parts.append(_say("They're {}.", theirs))
+            # Who they are, and what they're looking for when that is cited too: both as their listing shows them.
+            sought = next((t for k, _, t in key_values if k == "seeking"), None)
+            parts.append(_say("They're {}, looking for {}.", theirs, sought) if isinstance(sought, str) and sought
+                         else _say("They're {}.", theirs))
         elif key == "headline":
             parts.append(_say("They're {}.", _as(_lower_first(str(theirs).strip().rstrip(".")), theirs)))
     return [p for p in parts if p]

@@ -160,7 +160,7 @@ def _view_text(view, with_reason: bool = True) -> str:
 _REASON_SKELETONS = [tuple(s.split("{}")) for s in (
     "You're both in {}.", "You're in {}; they're in {}.", "You're near one another: {} and {}.",
     "You can both meet online.", "You can both meet in person.", "You'd meet {}; they'd meet {}.",
-    "They're looking for {}.", "They're {}.",
+    "They're looking for {}.", "They're {}.", "They're {}, looking for {}.",
     "You share the same {}: {}.", "Their {} is {}; yours is {}.",
     "You'd like their {} to be {}; theirs is {}.", "You'd like their {} to be {}.",
     "They'd like your {} to be {}; yours is {}.", "They'd like your {} to be {}.",

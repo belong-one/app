@@ -675,14 +675,14 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertNotIn("<p ", section[:section.index("</section>")])
 
     def test_shown_from_the_start_and_your_info_before_any_listing_once_on(self):
-        """The section shows from the start, off, as its title bar; turned on, Your info and its agent are there before
-        any listing."""
+        """The section shows from the start, off, as its title bar; Your info and its agent are there before any listing,
+        from the profile icon in the top bar, on or off."""
         s = session()
         off = self.page(json.loads(json.dumps(s.state())))
         self.assertIn('role="switch"', off[off.index('class="opps off"'):])
+        self.assertIn("openView('A','info')", off[:off.index('class="screen')])
         s.set_tab("A", {"opportunities": True})
         on = self.page(json.loads(json.dumps(s.state())))
-        self.assertIn("openView('A','info')", on[on.index('class="opps"'):])
         self.assertIn("Cards show once one of your listings is live", on)
 
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
@@ -696,7 +696,8 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertEqual(section.count("Then they get a match with your yes already given, and you're connected only "
                                        "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]
                                                                     if not c["missing"]))
-        self.assertIn('aria-label="Your info"', section)  # a profile icon opens it
+        self.assertNotIn('aria-label="Your info"', section)  # the profile icon is in the top bar, on every screen
+        self.assertIn('aria-label="Your info"', html[:html.index('class="screen')])
         self.assertIn("onchange=\"setTab('A','opportunities',this.checked)\"", section)
         self.assertIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn(SECRET, html)

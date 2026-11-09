@@ -111,8 +111,18 @@ ACTIONS = {
     # The inspector's "Take over": a phone for a synthetic person (the reply carries its "slot").
     "take_over": lambda s, b: s.take_over(b.get("persona_id")),
     "hand_back": lambda s, b: s.hand_back(b.get("slot")),
+    # The Belong tab beyond the person's listings (SPEC §6.1): their own info and its chat with their agent (off the lock,
+    # as "agent" is), the suggestion and the opportunity cards.
+    "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
+    "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
+    "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
+    "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value")),
+    "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
+    "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
+    "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
+    "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id")),
 }
-UNLOCKED = {ACTIONS["agent"]}
+UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 

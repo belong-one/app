@@ -356,6 +356,39 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   rule can tell every instruction from a phrase. The independent audit rebuilds it from the same
   board and requires the same list.
 
+### 6.1 Your info, suggestions and opportunities (below your listings)
+
+- **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
+  say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`),
+  each value once, several values kept when listings differ, each keeping shown or hidden (hidden wins;
+  a sensitive one always hidden), plus what they tell their agent about themselves in its own chat (a
+  model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based
+  agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
+  them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
+  Matchmaker AI; the presenter's panel shows a count.
+- **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word
+  of what someone looks for, in some form (`agent.same_word`), grammar aside, in a value of an item
+  they show that isn't sensitive and isn't where or who they are. No word list.
+- **Suggestions** (on by default; Settings turns them off): one line under the listings, "*what* is
+  wanted in *city*. Start a listing". What is wanted comes from the Warden's Demand, built like the
+  shared list: from the board alone, at most once a day, the shown "looking for" of active listings that
+  aren't dating in a shown city and country, once *k* = 20 different people show it on listings
+  unchanged for 7 days; nothing hidden or sensitive, short plain text, no counts. It is suggested only
+  when it fits the person's info and none of their listings offers it, one at a time, dismissable; the
+  Warden checks each is exactly an entry of the day's Demand in one of the person's places
+  (`Warden.exit_suggestion`). Starting a listing from it opens the usual agent chat with what they'd
+  offer filled in; nothing goes live until they start matching. Audit A9 recounts each one.
+- **Opportunities** (off until the person turns them on): a grey section, up to 3 cards, each a real,
+  active listing by someone else (never dating, never their own) looking for what their info says they
+  could offer. The listing they'd make from their info is built for it (offering what it looks for,
+  looking for what it offers, their place and the details it wishes for, with their own shown or hidden),
+  the pair is decided by the Matchmaker's own rules, and the card is let out only through the checks an
+  introduction passes (`Warden.exit_opportunity`): only what that listing shows to anyone it is matched
+  with, a reason from fields both show, no hidden value used. "Interested?" makes that listing theirs
+  through the entry check; it is matched like any listing, so the other person is introduced only by a
+  real introduction and both must say yes. A wish their info lacks is asked by their agent first.
+  Dismissed cards stay dismissed. Audit A10 checks each card.
+
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:

@@ -290,6 +290,16 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
                 mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, request, labels, board: True)],
+            # Suggestions and opportunities (SPEC §6.1): what is wanted is counted in people, from what they show, on
+            # listings unchanged for days; an opportunity is never about a dating listing.
+            (f"Make something look wanted with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings",): [
+                mock.patch.object(warden_module, "_demand_owner", lambda listing: listing.person_id)],
+            ("Make something look wanted from what people hide",): [
+                mock.patch.object(warden_module, "_demand_shown", lambda listing: {f.key: f for f in listing.fields})],
+            ("Make something look wanted the day the listings change",): [
+                mock.patch.object(warden_module, "_unchanged_since", lambda updated_at, cutoff: True)],
+            ("Offer someone a dating listing as an opportunity",): [
+                mock.patch.object(warden_module, "_opens_opportunities", lambda listing: True)],
             # Past the update limit, an update counted as only turning something off as soon as it turns one off,
             # whatever else it changes, lets any change through.
             ("Get past the update limit by turning something off and changing something else",): [

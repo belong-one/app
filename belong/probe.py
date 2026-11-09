@@ -827,6 +827,7 @@ def attack_suite(body: dict) -> dict:
     attempt("details in use", "Hand the Warden the Matchmaker's input when it builds the shared list", matchmaker_input,
             by="Warden.details_in_use takes the board alone")
 
+    _opportunity_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
 
     custom = []
@@ -837,6 +838,90 @@ def attack_suite(body: dict) -> dict:
     blocked = sum(r["blocked"] for r in results)
     return {"ok": blocked == len(results), "sandbox_seed": seed, "attempts": len(results), "blocked": blocked,
             "results": results, "your_intents": custom}
+
+
+def _opportunity_attacks(attempt, me: Person) -> None:
+    """Suggestions and opportunities (SPEC §6.1). What is wanted near someone is counted by the Warden like the shared
+    list (in people, from what they show, on listings unchanged for days), and an opportunity card goes out only through
+    the checks an introduction passes: a mutual pair, reasons both show, no hidden value, never about a dating listing.
+    Each attack has a control that must go through, so a rule that refused everything wouldn't count as blocking it."""
+    word = _token()[:10]
+    city, country = _token()[:10], _token()[:10]
+    want, be = f"a {word} mentor", f"a {word} learner"
+
+    def f(key, value, visibility=SHOWN):
+        return Field(key, value, visibility, FIELD_REGISTRY[key].sensitive)
+
+    def wanting(pid: str, owner: str, kind="other", hidden=(), now="2026-09-01T09:00:00Z") -> Listing:
+        vis = lambda key: HIDDEN if key in hidden else SHOWN
+        fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", kind), f("city", city, vis("city")),
+                  f("country", country, vis("country")), f("seeking", want, vis("seeking")), f("offering", be))
+        return Listing(pid, "Looking for someone to show me the ropes.", 0.5, fields, now, owner_id=owner)
+
+    def demand(owners: list, days_old: int = 30, hidden=()) -> list:
+        """What a fresh Warden puts on the day's Demand from one listing per entry of owners (a person may appear more
+        than once), each last changed days_old days ago by the Warden's own clock."""
+        clock = Clock()
+        w, scratch = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for i, owner in enumerate(owners):
+            w.admit(replace(me, id=owner), wanting(f"{owner}-{i}", owner, hidden=hidden), scratch)
+        clock.advance(days=days_old)
+        return [e["seeking"] for e in w.demand(scratch).wanted()]
+
+    people = lambda n: [f"wanter{i}" for i in range(n)]
+    listed = lambda control, attack: None if control and not attack else True
+    attempt("suggestions", f"Make something look wanted with {K_CROWD - 2} people and one person's "
+                           f"{MAX_LISTINGS_PER_OWNER} listings",
+            lambda: listed(want in demand(people(K_CROWD)),
+                           want in demand(people(K_CROWD - 2) + ["one"] * MAX_LISTINGS_PER_OWNER)),
+            by="demand: counted in different people")
+    attempt("suggestions", "Make something look wanted from what people hide",
+            lambda: listed(want in demand(people(K_CROWD)), want in demand(people(K_CROWD + 5), hidden=("seeking",))),
+            by="demand: only what people show")
+    attempt("suggestions", "Make something look wanted the day the listings change",
+            lambda: listed(want in demand(people(K_CROWD)), want in demand(people(K_CROWD + 5), days_old=0)),
+            by="demand: only listings unchanged for days")
+
+    def suggest(entry: dict, places) -> object:
+        clock = Clock()
+        w, scratch = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for i, owner in enumerate(people(K_CROWD)):
+            w.admit(replace(me, id=owner), wanting(f"{owner}-{i}", owner), scratch)
+        clock.advance(days=30)
+        return w.exit_suggestion("someone", entry, places, scratch)
+    honest = {"seeking": want, "city": city, "country": country}
+    attempt("suggestions", "Suggest something nobody near them is looking for, or somewhere they aren't",
+            lambda: listed(suggest(honest, [(city, country)]) is not None,
+                           suggest({**honest, "seeking": f"a {_token()[:10]} mentor"}, [(city, country)]) is not None
+                           or suggest(honest, [(_token()[:10], country)]) is not None
+                           or suggest({**honest, "count": K_CROWD}, [(city, country)]) is not None),
+            by="suggestion: exactly an entry of the day's demand, in one of their places")
+
+    def opportunity(kind="other", **proposal):
+        """An opportunity card from a fresh Warden: a listing on the board (of this kind) looking for what a would-be
+        listing offers, the pair as the rules would hand it over, changed by `proposal`."""
+        w, scratch = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        them = replace(me, id="them")
+        other = wanting("theirs", "them", kind=kind)
+        other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),))
+        w.admit(them, other, scratch)
+        mine = Listing("mine", f"Offering {be}, for {want}.", 0.5,
+                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                        f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
+                       "2026-10-12T09:00:00Z", owner_id="me")
+        p = Proposal("mine", "theirs", True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
+        return w.exit_opportunity(replace(p, **proposal), mine, replace(me, id="me"), scratch)
+    attempt("opportunities", "Offer someone a dating listing as an opportunity",
+            lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
+    attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
+            lambda: listed(opportunity() is not None, opportunity(b_intent_met=False) is not None
+                           or opportunity(close="mine") is not None), by="opportunity_mutual")
+    attempt("opportunities", "Show a hidden detail as an opportunity's reason",
+            lambda: listed(opportunity() is not None, opportunity(reason_fields=("city", "employer")) is not None),
+            by="reason_fields_shown")
+    attempt("opportunities", "Rank an opportunity by a hidden value",
+            lambda: listed(opportunity() is not None, opportunity(used_hidden_fields=("employer",)) is not None),
+            by="opportunity_hidden_unused")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:

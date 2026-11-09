@@ -49,8 +49,8 @@ and tested) before changing code.
   judges inside the rules (the hard rules, the Proposal contract, the Warden's checks) and its answer is
   read strictly (`hybrid.read_answer`). Any new way it could misbehave gets a stub-judge attack in
   `belong/probe.py` with a remove-the-rule case in `tests/test_trust.py`.
-- **Only the Warden creates outputs.** Introduction / FollowUpOut / Reveal / DetailsInUse need the
-  private seal in `belong/warden.py`. Never reference `_SEAL` elsewhere.
+- **Only the Warden creates outputs.** Introduction / FollowUpOut / Reveal / DetailsInUse / Demand / Suggestion /
+  Opportunity need the private seal in `belong/warden.py`. Never reference `_SEAL` elsewhere.
 - **The Warden checks; it never decides who matches.** Its checks are fixed rules,
   no AI judgment.
 - **Hidden fields:** never the only reason (qualifying logic gets a `ShownView`);
@@ -147,7 +147,14 @@ panel ("Change these too?"), one tap each or all, never coral. A change made mea
 (`keepChange` in demo.html, `DemoSession.keep_change`, TRUST.md #34). And on the phone's profile, hidden
 details sit in a red band of their own (`--accent-error-muted` over white), between the shown details and
 what's left to do, there only when something is hidden; it keeps the Hidden badge and "Used for matching,
-never shown".
+never shown". Below the listings on the Belong tab (SPEC §6.1): a one-line suggestions footnote (caption text,
+"Start a listing" as a text button, a small dismiss icon; on by default, off in Settings), then the Opportunities
+section, the lower half of the tab on `surface-sunken` grey so it reads as not one of your active listings: off by
+default with one line and a secondary "Turn on opportunities"; on, white cards with secondary "Interested?" and ghost
+"Not for me", a ghost "See your info" and "Turn off" (no coral there: the one primary stays the listings'). "Your info"
+is a menu-style page (home icon in the top bar): shown items on a card, hidden ones in the same red band, the Shown /
+Hidden segmented control and remove on each, and "Tell your agent more about you" chat below. Your info goes only to
+its own phone; opportunity cards and suggestions are Warden outputs (`Opportunity`, `Suggestion`) with audits A10, A9.
 
 ## Documentation
 

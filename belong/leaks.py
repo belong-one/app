@@ -65,6 +65,15 @@ Audits:
                               Matchmaker still keeps every request) and one the Warden's check let
                               through (wire_checked, always). Its own code: nothing from the
                               Matchmaker, the judge or the Warden.
+  A9  suggestions             each suggestion is exactly its shape, short plain text, and backed by
+                              K different people who show that "looking for" in that city and
+                              country on active listings that aren't dating, unchanged for a week
+                              when it was built (recounted here from the board as it was)
+  A10 opportunities           each opportunity card shows only fields the listing it is about showed
+                              (same values) in the version it was made from, is never about a dating
+                              listing or the person's own, and says nothing hidden by anyone except
+                              what that person may see (the listing's shown values, and their own
+                              shown values of keys both show)
 """
 from __future__ import annotations
 
@@ -343,7 +352,7 @@ def view_said(view, allowed: set) -> Said:
 def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None) -> dict:
+                wire_checked=None, suggestions=(), opportunities=()) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -355,6 +364,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     wire_checked: (requests the model's own record says went out, the SHA-256 digests of every request the Warden's
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
     doesn't depend on how many requests the Matchmaker still keeps.
+    suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
+    with "mine", the shown fields (as views carry them) of the listing the person would make (audit A10).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -492,6 +503,40 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 if digest not in passed:
                     find("A8", f"request {i} in the model's own record went out without passing the Warden's check")
 
+    # A9: suggestions, each recounted from the board as it was when it was built
+    for sg in suggestions:
+        for problem in _suggestion_problems(sg, board, k_crowd):
+            find("A9", f"suggestion to {sg.get('person_id') if isinstance(sg, dict) else '?'}: {problem}")
+
+    # A10: opportunity cards, each against the version of the listing it was made from
+    versions = {}
+    for v in board.history():
+        versions[(v.person_id, v.version)] = v
+    for op in opportunities:
+        label = f"opportunity for {op.get('person_id')} about {op.get('about')}"
+        theirs = versions.get((op.get("about"), op.get("version")))
+        view, mine = op.get("view"), op.get("mine")
+        if theirs is None or not isinstance(view, dict) or set(view) != {"fields", "reason"} \
+                or not isinstance(view.get("fields"), dict) or not isinstance(mine, dict):
+            find("A10", f"{label}: not an opportunity's shape, or about no listing that was on the board")
+            continue
+        if theirs.owner == op.get("person_id") or _shown(theirs, "kind") in (None, "dating"):
+            find("A10", f"{label}: about their own listing, or a dating one")
+        for k, v in view["fields"].items():
+            f = theirs.get(k)
+            if f is None or f.visibility != SHOWN or _as_view(f) != v:
+                find("A10", f"{label}: field {k!r} isn't shown that way by the listing")
+        names = {k.partition(":")[2] for k in theirs.shown() if _about(k)}
+        allowed = {s for f in theirs.fields if f.visibility == SHOWN for s in _said(f)}
+        for k, v in mine.items():
+            if k in theirs.shown() or (_about(k) and k.partition(":")[2] in names):
+                values = v.get("values", []) if isinstance(v, dict) else v if isinstance(v, list) else [v]
+                allowed |= {str(x) for x in values} | ({k.partition(":")[2]} if _about(k) else set())
+        said = view_said(view, allowed)
+        for s in hidden_in(said.text):
+            if said.says(s):
+                find("A10", f"{label}: hidden value {s!r} is on the card")
+
     # R1, R2: matching rules
     people = {}  # (key, canonical value) -> the different people who have it on an active listing
     for l in board.listings():
@@ -599,6 +644,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "hidden_values_watched": len(every_hidden),
         "details_lists": len(details_lists),
         "details_entries": entries,
+        "suggestions": len(suggestions),
+        "opportunities": len(opportunities),
     }
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
@@ -801,6 +848,48 @@ def _list_problems(d: dict, board, k_crowd: int) -> list:
         out += [f"{section}: {e} is missing" for e in missing]
         if not extra and not missing:
             out.append(f"{section}: not in alphabetical order")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A9: suggestions, recounted here from the board (its own code; nothing from the Warden).
+# --------------------------------------------------------------------------------------
+
+_SUGGESTION_KEYS = {"person_id", "built_at", "board_change", "seeking", "city", "country"}
+
+
+def _suggestion_problems(sg, board, k_crowd: int) -> list:
+    """What's wrong with one delivered suggestion (empty: nothing): its shape, its words, and whether K different people
+    showed that "looking for" in that place, on active listings that aren't dating, unchanged for a week, on the board
+    as it was when it was built."""
+    if not isinstance(sg, dict) or set(sg) != _SUGGESTION_KEYS or not all(
+            isinstance(sg[k], str) for k in ("seeking", "city", "country")):
+        return ["it isn't a suggestion's shape"]
+    out = []
+    if not _short_plain(sg["seeking"], LIST_PHRASE_WORDS) or not all(
+            _short_plain(sg[k], LIST_VALUE_WORDS) for k in ("city", "country")):
+        out.append("it isn't short plain text without contact details or sensitive words")
+    built = _when(sg["built_at"])
+    if built is None or not isinstance(sg["board_change"], int):
+        return out + ["it doesn't say when, or from which board, it was built"]
+    oldest_allowed = built - timedelta(days=LIST_MIN_AGE_DAYS)
+    want = (canonical(sg["seeking"]), canonical(sg["city"]), canonical(sg["country"]))
+    people = set()
+    for l in board.as_of(sg["board_change"]):
+        updated = _when(l.updated_at)
+        if not l.active or updated is None or updated > oldest_allowed:
+            continue
+        kind, seeking = l.get("kind"), l.get("seeking")
+        if kind is None or kind.visibility != SHOWN or kind.value == "dating" or seeking is None \
+                or seeking.visibility != SHOWN or seeking.sensitive:
+            continue
+        city, country = _shown(l, "city"), _shown(l, "country")
+        if not all(isinstance(x, str) for x in (seeking.value, city, country)):
+            continue
+        if (canonical(seeking.value), canonical(city), canonical(country)) == want:
+            people.add(l.owner)
+    if len(people) < k_crowd:
+        out.append(f"only {len(people)} different people showed it there (needs {k_crowd})")
     return out
 
 

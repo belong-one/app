@@ -8,6 +8,12 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
          exit_followup()         FollowUp          -> FollowUpOut, or dropped
          exit_reveal()           consents          -> Reveal(s) of shared hidden details
          details_in_use()        the Marketboard   -> DetailsInUse (the shared list every agent sees)
+         demand()                the Marketboard   -> Demand (what many people near each place are looking for;
+                                                      never sent as it is)
+         exit_suggestion()       one idea + the    -> Suggestion (one line for one person: what many people near
+                                 person's places      them look for), or dropped
+         exit_opportunity()      Proposal + a      -> Opportunity (a real listing looking for what this person could
+                                 would-be listing     offer, to them alone, if they turned opportunities on), or dropped
          exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: with the
                                  Matchmaker AI        Matchmaker AI on, a mock; checked just before it goes)
 
@@ -15,8 +21,8 @@ Every check writes a Receipt {check, result, timestamp, hash}. The hash commits 
 what was checked (keyed HMAC) without containing it, so receipts can be published
 and audited without revealing content.
 
-Output objects (Introduction, FollowUpOut, Reveal, DetailsInUse) can only be built in this module:
-their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
+Output objects (Introduction, FollowUpOut, Reveal, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
+this module: their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
 Matchmaker AI goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes only if
 exit_judge_request passes it, against the board as it is at that moment (checked_judge, or the demo's off-lock caller).
 """
@@ -37,7 +43,7 @@ from .matching.contract import FollowUp, Proposal
 from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
-                     LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS,
+                     LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      TRAVEL, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_between, meeting_format, meets, mentions_sensitive,
@@ -138,6 +144,61 @@ class DetailsInUse(_Sealed):
         return {"built_at": self.built_at, "board_change": self.board_change, **self.vocabulary()}
 
 
+class Demand(_Sealed):
+    """What many people are looking for, by place (SPEC §6.1): what suggestions are made from. Like the shared list it
+    is effectively public, so the Warden builds it from the board alone, at most once a day, and puts nothing on it until
+    K_CROWD different people show it: what active listings that aren't dating show they look for (their shown "looking
+    for"), in the shown city and country of those listings, counted only from listings unchanged for LIST_MIN_AGE_DAYS.
+    No counts, nobody named, alphabetical. Never sent anywhere as it is: only one Suggestion at a time, to one person."""
+
+    def __init__(self, seal, built_at: str, board_change: int, wanted: list):
+        super().__init__(seal)
+        self.built_at, self.board_change = built_at, board_change
+        self._wanted = json.dumps(wanted, ensure_ascii=False)
+
+    def wanted(self) -> list:
+        return json.loads(self._wanted)
+
+    def to_dict(self) -> dict:
+        return {"built_at": self.built_at, "board_change": self.board_change, "wanted": self.wanted()}
+
+
+class Suggestion(_Sealed):
+    """One idea for a new listing, for one person (SPEC §6.1): exactly an entry of the day's Demand (what is wanted, and
+    where), in a place of that person's own. Nothing else: no count, nobody named, no one else's detail. Built only by
+    Warden.exit_suggestion."""
+
+    def __init__(self, seal, person_id: str, built_at: str, board_change: int, seeking: str, city: str, country: str):
+        super().__init__(seal)
+        self.person_id, self.built_at, self.board_change = person_id, built_at, board_change
+        self.seeking, self.city, self.country = seeking, city, country
+
+    def to_dict(self) -> dict:
+        return {"person_id": self.person_id, "built_at": self.built_at, "board_change": self.board_change,
+                "seeking": self.seeking, "city": self.city, "country": self.country}
+
+
+class Opportunity(_Sealed):
+    """A real listing by someone else that is looking for what one person could offer (SPEC §6.1), for that person
+    alone: exactly what an introduction would show them of it (its shown fields, and a reason the Warden writes from
+    fields both show), with nothing about who else is looking. Built only by Warden.exit_opportunity, from a pair the
+    Matchmaker's rules found mutual with a listing the person would make from their own info, through the checks an
+    introduction passes. It introduces nobody: the person's yes makes that listing, which goes through the entry check,
+    and only a real introduction, which the other person still has to say yes to, connects them."""
+
+    def __init__(self, seal, person_id: str, about: str, version: int, view: dict):
+        super().__init__(seal)
+        self.person_id, self.about, self.version = person_id, about, version
+        self._view = json.dumps(view, ensure_ascii=False)
+
+    @property
+    def view(self) -> dict:
+        return json.loads(self._view)
+
+    def to_dict(self) -> dict:
+        return {"person_id": self.person_id, "about": self.about, "version": self.version, "view": self.view}
+
+
 @dataclass(frozen=True)
 class Receipt:
     """One entry in the public, hash-chained receipt log. Contains no content.
@@ -182,7 +243,9 @@ ENTRY_CHECKS = ("kyc_verified", "listing_schema", "listing_id_owner", "sensitive
 EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
-               "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use")
+               "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
+               "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
+               "opportunity_open", "opportunity_hidden_unused")
 
 
 class Clock:
@@ -1210,6 +1273,7 @@ class Warden:
         self._updates: dict[str, list[str]] = {}  # per listing
         self._owner_updates: dict[str, list[str]] = {}  # per person, across their listings
         self._details_in_use = None  # today's shared list, once built
+        self._demand = None  # today's Demand, once built (suggestions)
         self._kept_places: dict[str, list] = {}  # live listing id -> the listed places it was last accepted with
         self._approaches: dict[str, list[str]] = {}
         self._decisions: dict[str, dict[str, bool]] = {}
@@ -1670,6 +1734,100 @@ class Warden:
         self._details_in_use = made
         return made
 
+    # -- EXIT: suggestions and opportunities ---------------------------------------
+
+    def demand(self, board: Marketboard) -> Demand:
+        """What many people are looking for, by place (SPEC §6.1). A pure function of the board and the Warden's
+        clock, like the shared list: nothing from the Matchmaker, at most once a day (the same all day), with a receipt
+        committing to all of it. On it: the shown "looking for" of active listings that aren't dating, with the shown
+        city and country of each, once K_CROWD different people show it (_demand_owner) on listings unchanged for
+        LIST_MIN_AGE_DAYS; never anything hidden (_demand_shown) or sensitive, only short plain text (_listable); in
+        the form most of its people write it; alphabetical, no counts; past DEMAND_CAP, the most wanted are kept."""
+        now = self.clock.now()
+        if self._demand is not None and self._demand.built_at[:10] == now[:10]:
+            return self._demand
+        made = Demand(_SEAL, now, board.changes, _demand_items(board.listings(), _parse(now), self.k_crowd))
+        self._receipt("demand", True, made.to_dict())
+        self._demand = made
+        return made
+
+    def exit_suggestion(self, person_id: str, suggestion, places, board: Marketboard):
+        """EXIT (SPEC §6.1): one idea for a new listing, for one person. suggestion: what the fit rule chose
+        (your_info.suggestion), exactly {"seeking", "city", "country"}; places: the person's own (city, country) pairs,
+        from their own info. Fixed rules: the shape exactly (nothing can ride along: a count, a name, an id); exactly
+        an entry of today's Demand (what is wanted, and where); in one of the person's own places. The Warden never
+        decides what fits a person: it only checks. A Suggestion, or None (a receipt says which)."""
+        demand = self.demand(board)
+        wanted = {_demand_identity(e) for e in demand.wanted()}
+        mine = {(canonical(c), canonical(k)) for c, k in places or () if isinstance(c, str) and isinstance(k, str)}
+        shaped = (isinstance(suggestion, dict) and set(suggestion) == {"seeking", "city", "country"}
+                  and all(isinstance(v, str) for v in suggestion.values()))
+        identity = _demand_identity(suggestion) if shaped else None
+        ok = identity is not None and identity in wanted and identity[1:] in mine
+        if not self._receipt("suggestion", ok, {"person": person_id, "suggestion": suggestion}):
+            return None
+        return Suggestion(_SEAL, person_id, demand.built_at, demand.board_change, suggestion["seeking"],
+                          suggestion["city"], suggestion["country"])
+
+    def exit_opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard):
+        """EXIT (SPEC §6.1): a real listing on the board looking for what this person could offer, for them alone, or
+        None. candidate: the listing they would make from their own info (never on the board); proposal: the pair of it
+        and that listing as the Matchmaker's rules decided it. The checks an introduction passes, with the candidate in
+        place of a listing on the board: the contract's shape; mutual, never a close match (opportunity_mutual); the
+        candidate is this verified person's and the other listing is on the board (opportunity_pair); the candidate
+        passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
+        confirmed and the specific-person rules, as admit reads them); the other listing is active and open to it (opportunity_open: not dating, it shows what it
+        looks for and what it is); two different people; built-in reasons both show and exactly the open-detail
+        reasons their shown details give; no hidden value used at all (opportunity_hidden_unused); the other listing
+        under the daily introduction limit (counted, not added to); and the view checks of an introduction
+        (_checked_views): only the other listing's shown fields, a reason that uses only fields both show, no hidden
+        value. Nothing is sent to the other person, and nobody is introduced: that takes a real introduction."""
+        if not self._receipt("proposal_well_formed", _well_formed(proposal),
+                             {"a": str(getattr(proposal, "person_a", ""))[:64], "b": str(getattr(proposal, "person_b", ""))[:64]}):
+            return None
+        mine = getattr(candidate, "person_id", None)
+        other_id = proposal.person_b if proposal.person_a == mine else proposal.person_a
+        subject = {"opportunity": getattr(person, "id", ""), "about": other_id}
+        if not self._receipt("opportunity_mutual", not proposal.close and proposal.a_intent_met
+                             and proposal.b_intent_met, subject):
+            return None
+        pair = (isinstance(candidate, Listing) and isinstance(person, Person) and person.verified
+                and mine in (proposal.person_a, proposal.person_b) and other_id != mine and other_id in board
+                and mine not in board and candidate.owner == person.id)
+        if not self._receipt("opportunity_pair", pair, subject):
+            return None
+        problems = self._schema_problems(person, candidate) + listing_person_problems(
+            candidate.intent_text, candidate.fields, _places(self.listed_places()))
+        problems += [p for _, _, p in detail_person_findings(candidate.fields, candidate.intent_text)]
+        problems += [f"{f.key} shown without confirmation" for f in candidate.fields
+                     if f.sensitive and f.visibility == SHOWN and f.key not in candidate.confirmed_shown]
+        if not self._receipt("opportunity_entry", not problems, subject):
+            return None
+        other = board.listing(other_id)
+        if not self._receipt("listings_active", other.active and candidate.active, subject):
+            return None
+        if not self._receipt("opportunity_open", _opens_opportunities(other) and _opens_opportunities(candidate),
+                             subject):
+            return None
+        if not self._receipt("proposal_distinct_people", other.owner != candidate.owner, subject):
+            return None
+        reasons = list(proposal.reason_fields)
+        both_show = bool(reasons) and all(k in FIELD_REGISTRY and k in candidate.shown() and k in other.shown()
+                                          for k in reasons if not is_reason_ref(k))
+        if not self._receipt("reason_fields_shown", both_show, subject):
+            return None
+        refs = [k for k in reasons if is_reason_ref(k)]
+        if not self._receipt("reason_details_true", tuple(sorted(refs)) == _detail_refs(candidate, other), subject):
+            return None
+        if not self._receipt("opportunity_hidden_unused", not proposal.used_hidden_fields, subject):
+            return None
+        if not self._receipt("approach_limit", self._approaches_today(other_id) < self.approach_limit, subject):
+            return None
+        views = self._checked_views(candidate, other, reasons, subject)
+        if views is None:
+            return None
+        return Opportunity(_SEAL, person.id, other_id, other.version, views[0])
+
     def exit_judge_request(self, request, labels, board: Marketboard) -> bool:
         """EXIT (SPEC §8.3): one request to the Matchmaker AI, just before it is handed to the model's client, read
         against the board as it is now (judge_request_problems). labels: the Matchmaker's own record of which listing
@@ -1863,6 +2021,69 @@ def _list_items(listings: list, now: datetime, k_crowd: int) -> dict:
         for kind in kinds:
             out[kind] = [_list_entry(i, chosen[i][1]) for i in sorted(i for i in kept if i[0] == kind)]
     return out
+
+
+# --------------------------------------------------------------------------------------
+# Suggestions and opportunities (SPEC §6.1): what many people are looking for, counted from the board by fixed rules, and
+# which listings an opportunity can be about.
+# --------------------------------------------------------------------------------------
+
+def _demand_owner(listing: Listing) -> str:
+    """Whom a listing counts for: its person (the crowd is counted in people, never in listings)."""
+    return listing.owner
+
+
+def _demand_shown(listing: Listing) -> dict:
+    """What a listing shows (only that is ever counted)."""
+    return listing.shown_fields()
+
+
+def _opens_opportunities(listing: Listing) -> bool:
+    """Can an opportunity be about this listing (or be made as it): it shows its kind, which isn't dating, and both its
+    phrases (what it looks for and what it is), as text. Dating is never offered as an opportunity."""
+    shown = listing.shown_fields()
+    kind = shown.get("kind")
+    return (kind is not None and kind.value in MATCH_KINDS and kind.value != "dating"
+            and all(isinstance(getattr(shown.get(k), "value", None), str) for k in ("seeking", "offering")))
+
+
+def _demand_items(listings: list, now: datetime, k_crowd: int) -> list:
+    """Every entry of the Demand: {"seeking", "city", "country"}, from the shown, non-sensitive "looking for" of active
+    listings that aren't dating, unchanged for LIST_MIN_AGE_DAYS, each once K_CROWD different people show it in that
+    place."""
+    cutoff = now - timedelta(days=LIST_MIN_AGE_DAYS)
+    people: dict = {}  # (seeking, city, country), canonical -> {owner: the forms they write it in}
+    for l in listings:
+        if not l.active or not _unchanged_since(l.updated_at, cutoff):
+            continue
+        shown = _demand_shown(l)
+        kind, seeking = shown.get("kind"), shown.get("seeking")
+        city, country = shown.get("city"), shown.get("country")
+        if kind is None or kind.value == "dating" or seeking is None or seeking.sensitive or city is None \
+                or country is None or not all(isinstance(f.value, str) for f in (seeking, city, country)):
+            continue
+        item = (canonical(seeking.value), canonical(city.value), canonical(country.value))
+        people.setdefault(item, {}).setdefault(_demand_owner(l), set()).add((seeking.value, city.value, country.value))
+    chosen = []
+    for item, owners in people.items():
+        if len(owners) < k_crowd:
+            continue
+        forms = {}
+        for written in owners.values():
+            for form in written:
+                forms[form] = forms.get(form, 0) + 1
+        form = min(forms, key=lambda f: (-forms[f], f))
+        if _listable(form[0], LIST_PHRASE_WORDS) and all(_listable(t, LIST_VALUE_WORDS) for t in form[1:]):
+            chosen.append((len(owners), item, form))
+    kept = sorted(chosen, key=lambda c: (-c[0], c[1]))[:DEMAND_CAP]
+    return [{"seeking": f[0], "city": f[1], "country": f[2]} for _, _, f in sorted(kept, key=lambda c: c[1])]
+
+
+def _demand_identity(entry: dict):
+    try:
+        return canonical(entry["seeking"]), canonical(entry["city"]), canonical(entry["country"])
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def _well_formed(p) -> bool:

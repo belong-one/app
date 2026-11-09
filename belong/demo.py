@@ -59,6 +59,14 @@ session lock held, so its requests go out on a thread of their own (_JudgeOffLoc
 run. Which Matchmaker runs, and what the AI did, is only for the presenter's panel (room_state); phones show nothing
 of it but what their own agent runs on (phone_state's agent_kind, for Settings). The presenter's leak report audits
 every request the AI was sent (leaks.py, A8; _judge_sent), and the model's own record of what went out.
+
+Below the listings on the Belong tab (SPEC §6.1; your_info.py): each person's own info, gathered from their listings
+and their chat with their agent about it, only ever on their own phone; one suggestion at a time (on unless they turn it
+off), from the Warden's Demand and its exit_suggestion check; and, only once they turn them on, opportunity cards: real
+listings by other people decided by the Matchmaker's own rules against the listing they'd make from their info, let
+out by Warden.exit_opportunity (_opportunities), and taken only by making that listing theirs, through the entry check
+(take_opportunity), so only a real introduction both say yes to connects anyone. Each suggestion and card let out is
+kept for the leak audit (A9, A10).
 """
 from __future__ import annotations
 
@@ -75,7 +83,7 @@ from collections import deque
 from datetime import datetime, timezone
 from dataclasses import replace
 
-from . import agent, persona_chat
+from . import agent, persona_chat, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -88,8 +96,8 @@ from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical, display_form,
-                     is_detail_key, name_problems, split_key, value_to_json)
+                     OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
+                     display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
 from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, kept_labels
 
@@ -119,6 +127,11 @@ NOTICES = {
 # choices, which the Warden enforces: "questions" is where a new listing's questions start; "close" turns a listing's
 # close matches on by itself, where Belong would otherwise ask whether to include them (DemoSession._close_by_setting).
 SETTINGS = ("always_close", "always_questions")
+# And what the Belong tab offers beyond their own listings (SPEC §6.1): suggestions, on until they turn them off (they
+# involve nobody else: one line from what many people near them look for), and opportunities, off until they turn them
+# on (real listings by other people looking for what they could offer, from their own info).
+TAB_SETTINGS = {"suggestions": True, "opportunities": False}
+OPPORTUNITY_LOOKS = 30  # at most this many listings that fit someone's info are tested by the rules each time
 
 
 # Words for the person being served; a listing looking for one is named by what it offers.
@@ -314,6 +327,9 @@ class _Listing:
         # Without a model agent: what the phone offers to change too after a change the person made on their profile
         # themselves (DemoSession.keep_change, agent.offers), until they answer or the part changes.
         self.offers = []
+        # Made from an opportunity the person took (DemoSession.take_opportunity): the listing it was about, for its title
+        # and so the same opportunity isn't offered again.
+        self.from_opportunity = None
 
 
 def _current(attr):
@@ -336,6 +352,15 @@ class _Slot:
         self.receipts = []
         self.last_n = 0  # the highest listing number this person has used, deleted listings included
         self.settings = {k: False for k in SETTINGS}  # account-wide, both off until they turn one on (set_settings)
+        self.tab = dict(TAB_SETTINGS)  # suggestions on, opportunities off, until they change them (set_tab)
+        # Their own info (your_info.py): only their phone ever shows it. Items, the values they removed (never gathered
+        # again from their listings), how many times it changed, and their chat with their agent about it.
+        self.info, self.info_removed, self.info_rev = [], set(), 0
+        self.info_chat = [{"from": "agent", "text": your_info.INFO_CHAT_START}]
+        self.info_conversation, self.info_busy = [], False
+        self.dismissed_suggestions, self.dismissed_opportunities = set(), set()
+        self.suggestion = (None, None)  # (what it was worked out from, the Suggestion's dict or None)
+        self.opportunities = (None, [])  # (what they were worked out from, the cards)
 
     def listing(self, listing_id=None) -> _Listing:
         listing_id = listing_id or self.current
@@ -502,10 +527,11 @@ class DemoSession:
         for p in self.personas.values():
             self.warden.admit(p.person, draft_listing(p, self.clock.now()), self.board, history=True)
         self.events = []
-        self.outputs = {"followups": [], "reveals": [], "details_in_use": []}
+        self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": []}
         self._event("inside", "Matching service started",
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
+        self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
         self._seed_receipts = len(self.warden.receipts)
         # The Matchmaker doesn't remember who was introduced, so it ranks everyone; the demo skips pairs
         # already introduced and sends the Warden at most PER_RUN new ones per listing each run. The rules alone or
@@ -801,6 +827,19 @@ class DemoSession:
                     f"Always include close matches {'on' if st.settings['always_close'] else 'off'}, always allow "
                     f"questions {'on' if st.settings['always_questions'] else 'off'}. They set a listing's own choices, "
                     "which the Warden enforces.", slots=[slot])
+
+    def set_tab(self, slot: str, settings) -> None:
+        """What the person's Belong tab offers beyond their listings (SPEC §6.1): suggestions (on until they turn them
+        off) and opportunities (off until they turn them on). Only a plain true turns one on; a key not sent keeps
+        what it was. Their own choice, about their own phone: nothing reaches anyone else."""
+        st = self._verified(slot)
+        settings = settings if isinstance(settings, dict) else {}
+        st.tab = {k: settings[k] is True if k in settings else st.tab[k] for k in TAB_SETTINGS}
+        if not st.tab["opportunities"]:
+            st.opportunities = (None, [])
+        self._event("in", f"{st.name} changed their suggestions or opportunities",
+                    f"Suggestions {'on' if st.tab['suggestions'] else 'off'}, opportunities "
+                    f"{'on' if st.tab['opportunities'] else 'off'}.", slots=[slot])
 
     def new_listing(self, slot: str) -> str:
         """Start another listing (e.g. a tutor search alongside dating). It gets its own chat.
@@ -2337,6 +2376,318 @@ class DemoSession:
         else:
             reactions[mine.id] = emoji
 
+    # -- your info, suggestions and opportunities (SPEC §6.1; your_info.py) ----------------------------------------
+
+    def _absorb_info(self, st: _Slot) -> None:
+        """Their info grows with their listings: what each draft (and each live listing) says about them, each value once,
+        hidden where a listing hides it (your_info.absorb). A value they removed isn't gathered again."""
+        changed = False
+        for mine in st.listings:
+            changed |= your_info.absorb(st.info, your_info.rows_of(mine.draft), st.info_removed)
+            if mine.id in self.board:
+                changed |= your_info.absorb(st.info, your_info.rows_of_listing(self.board.listing(mine.id)),
+                                            st.info_removed)
+        st.info_rev += changed
+
+    def set_info_visibility(self, slot: str, key, visibility) -> None:
+        """The person switches an item of their info shown or hidden (a sensitive one always stays hidden). Their own
+        info only: nothing here reaches the Warden, the board or anyone else."""
+        st = self._verified(slot)
+        self._absorb_info(st)
+        try:
+            your_info.set_visibility(st.info, key, visibility)
+        except ValueError as e:
+            raise DemoError(str(e))
+        st.info_rev += 1
+
+    def remove_info(self, slot: str, key, value=None) -> None:
+        """The person removes an item of their info (or one of its values): it isn't gathered from their listings again
+        (their listings themselves don't change)."""
+        st = self._verified(slot)
+        self._absorb_info(st)
+        try:
+            your_info.remove(st.info, key, st.info_removed, value)
+        except ValueError as e:
+            raise DemoError(str(e))
+        st.info_rev += 1
+
+    def info_message(self, slot: str, text: str) -> None:
+        """The person tells their agent about themselves for their info. Called WITHOUT the session lock, as
+        agent_message is. A model agent saves through its save_info tool, each item held to the schema's rules
+        (your_info.items_from_model); the rule-based agent reads it as it reads a request (your_info.items_from_rules).
+        Never a wish, nothing about anyone else; their own info only."""
+        with self.lock:
+            st = self._verified(slot)
+            text = (text or "").strip()[:2000]
+            if not text:
+                raise DemoError("Say something about yourself.")
+            if st.info_busy:
+                raise DemoError("Your agent is still replying.")
+            self._absorb_info(st)
+            st.info_chat.append({"from": "me", "text": text})
+            st.info_busy = True
+            generation, llm = self.generation, self.llm
+            name, band, conversation = st.name, st.person.age_band, st.info_conversation
+            so_far = your_info.info_so_far(st.info)
+        added_rows, refused, reply = [], [], None
+        if llm is not None and hasattr(llm, "info_respond"):
+            def save(args):
+                rows, no = your_info.items_from_model(args)
+                added_rows.extend(rows)
+                refused.extend(no)
+                return your_info.save_result(rows, no)
+            try:
+                reply = llm.info_respond(conversation, text, name, so_far, save)
+            except AgentUnavailable as e:
+                with self.lock:
+                    if self.llm is llm:
+                        self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+        with self.lock:
+            if generation != self.generation:
+                return
+            st.info_busy = False
+            if reply is None:  # the rule-based agent, or the model is unavailable
+                added_rows = your_info.items_from_rules(text, name, band, agent.words_in_use(self.details_in_use()))
+                refused = []
+            before = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
+            for r in added_rows:  # what they say themselves comes back even if they removed it before
+                st.info_removed -= {(r["key"], canonical(v)) for v in your_info._values(r["value"])}
+            if your_info.absorb(st.info, added_rows, st.info_removed, by_person=True):
+                st.info_rev += 1
+            added = [i["label"] for i in st.info if any((i["key"], canonical(v)) not in before for v in i["values"])]
+            st.info_chat.append({"from": "agent", "text": your_info.info_reply(reply, added, refused),
+                                 "added": bool(added)})
+
+    def dismiss_suggestion(self, slot: str) -> None:
+        """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""
+        st = self._verified(slot)
+        shown = st.suggestion[1]
+        if shown is None:
+            raise DemoError("There's no suggestion to dismiss.")
+        st.dismissed_suggestions.add(your_info.identity(shown))
+        st.suggestion = (None, None)
+
+    def start_suggested(self, slot: str) -> str:
+        """Start a listing from the suggestion: a new listing whose draft offers what is wanted, in that place (as their
+        info shows or hides it), opened on its agent chat like any new listing. Nothing goes live until they start
+        matching."""
+        st = self._verified(slot)
+        shown = st.suggestion[1]
+        if shown is None:
+            raise DemoError("There's no suggestion to start from.")
+        lid = self.new_listing(slot)
+        mine = st.listing(lid)
+        draft = agent.empty_draft(st.name, st.person.age_band)
+        have = {f["key"] for f in draft["fields"]}
+        draft["fields"] += [copy.deepcopy(r) for r in agent.kind_layout("other")["rows"] if r["key"] not in have]
+        for f in draft["fields"]:
+            item = your_info.find(st.info, f["key"])
+            if f["key"] == "offering":
+                f.update({"value": shown["seeking"], "visibility": SHOWN, "enabled": True})
+            elif f["key"] in ("city", "country") and item is not None:
+                value = next((v for v in item["values"] if canonical(v) == canonical(shown[f["key"]])), shown[f["key"]])
+                f.update({"value": value, "visibility": item["visibility"], "enabled": True})
+                mine.choices[f["key"]] = item["visibility"]
+        draft.update({"kind": "other", "by": "suggestion"})
+        mine.draft = draft
+        mine.chat = [{"from": "agent", "text": f"You could offer {shown['seeking']}: it's wanted in {shown['city']}. "
+                                               "I've started this listing with that. Tell me about what you offer and "
+                                               "who you'd like to meet, and I'll put it together. Nothing goes live "
+                                               "until you start matching."}]
+        st.dismissed_suggestions.add(your_info.identity(shown))
+        st.suggestion = (None, None)
+        return lid
+
+    def _suggestion(self, st: _Slot):
+        """The one suggestion for this person's Belong tab, or None: worked out again only when what it reads has
+        changed (the Warden's Demand of the day, their info, their listings, what they dismissed), chosen by the fit
+        rule (your_info.suggestion) and let out only by the Warden's check (exit_suggestion), each one let out kept for
+        the leak audit (A9)."""
+        if not st.tab["suggestions"] or st.person is None:
+            return None
+        demand = self.warden.demand(self.board)
+        offering = self._offering_texts(st)
+        key = (self.generation, demand.built_at, st.info_rev, len(st.dismissed_suggestions), tuple(offering))
+        if st.suggestion[0] == key:
+            return st.suggestion[1]
+        chosen = your_info.suggestion(demand.wanted(), st.info, offering, st.dismissed_suggestions)
+        out = None
+        if chosen is not None:
+            start = len(self.warden.receipts)
+            made = self.warden.exit_suggestion(st.person_id, chosen, your_info.places(st.info), self.board)
+            self._receipts_since(start, st.slot)
+            if made is not None:
+                out = made.to_dict()
+                if out not in self.outputs["suggestions"]:
+                    self.outputs["suggestions"].append(out)
+        st.suggestion = (key, out)
+        return out
+
+    def _offering_texts(self, st: _Slot) -> list:
+        """What this person's listings offer, drafted or live."""
+        out = [str(f.get("value")) for mine in st.listings for f in (mine.draft or {}).get("fields", [])
+               if f.get("key") == "offering" and f.get("value")]
+        return out + [str(self.board.listing(m.id).shown().get("offering", "")) for m in st.listings
+                      if m.id in self.board]
+
+    def _opportunity_id(self, st: _Slot, about: str) -> str:
+        """A card's id on the phone: never the other listing's id."""
+        return "op" + hashlib.sha256(f"{self.seed}|{st.person_id}|{about}".encode()).hexdigest()[:12]
+
+    def _taken(self, st: _Slot) -> set:
+        """The listings an opportunity can no longer be about for this person: dismissed, already made into a listing
+        of theirs, or already introduced to one of their listings."""
+        mine = {l.id for l in st.listings}
+        introduced = {x for pair in self.introduced_pairs if pair & mine for x in pair}
+        return st.dismissed_opportunities | {l.from_opportunity for l in st.listings if l.from_opportunity} | introduced
+
+    def _opportunity(self, st: _Slot, other: Listing, fit: int = 0):
+        """One card, or None: the listing this person would make from their info for that listing (your_info.candidate),
+        tested by the Matchmaker's own rules (_rules_pair) and passed by the Warden's checks (exit_opportunity). When the
+        other listing wishes for something their info lacks, the rules are run as if they'd said it, and the card says
+        what's missing; the Warden checks the listing as their info has it. ({card}, the candidate and its rows)."""
+        lid = f"{st.person_id}-opportunity"
+        now = self.clock.now()
+        missing = your_info.missing_wishes(other, st.info)
+        cand, rows = your_info.candidate(other, st.info, st.person_id, st.name, st.person.age_band, lid, now)
+        tested = cand if not missing else your_info.candidate(other, st.info, st.person_id, st.name,
+                                                              st.person.age_band, lid, now, assume=missing)[0]
+        proposal = self._rules_pair(tested, other, st.person)
+        if proposal is None:
+            return None
+        if missing:  # the reasons as the listing they have stands (the Warden accepts no other)
+            proposal = self._rules_reasons(proposal, cand, other)
+            if proposal is None:
+                return None
+        start = len(self.warden.receipts)
+        made = self.warden.exit_opportunity(proposal, cand, st.person, self.board)
+        self._receipts_since(start, st.slot)
+        if made is None:
+            return None
+        record = {**made.to_dict(), "mine": {f.key: field_to_json(f) for f in cand.fields if f.visibility == SHOWN}}
+        if record not in self.outputs["opportunities"]:
+            self.outputs["opportunities"].append(record)
+        card = {"id": self._opportunity_id(st, other.person_id), "view": made.view,
+                "missing": [agent.label_for(f.key) for f in missing], "fit": fit}
+        return card, cand, rows, other.person_id
+
+    def _rules_pair(self, cand: Listing, other: Listing, person: Person):
+        """The pair of a would-be listing and one on the board, decided by the Matchmaker's own rules (OfflineMatcher's
+        read and decide: kind, place and format, both people's phrases, every wish, never the only reason), on a scratch
+        board holding just the two (the candidate never goes on the real board, and nothing here is sent anywhere). A
+        mutual Proposal, or None."""
+        scratch = Marketboard()
+        scratch.put(self.board.person(other.person_id), other)
+        scratch.put(person, cand)
+        rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=1, shortlist_size=2)
+        run = rules.read(scratch, focus={cand.person_id})
+        pair = tuple(sorted((cand.person_id, other.person_id)))
+        if pair not in run.pairs:
+            return None
+        proposal, _ = rules.decide(run, *pair)
+        return proposal if proposal is not None and not proposal.close else None
+
+    def _rules_reasons(self, proposal: Proposal, cand: Listing, other: Listing):
+        """A proposal's reasons as the listing the person has stands (without what it was tested as if they'd said),
+        worked out by the Matchmaker's own rule (matcher.reason_fields), or None if none are left."""
+        from .matching.matcher import detail_refs, reason_fields, understood
+        from .matching.narrow import ONLINE, ShownView, how_they_meet
+        cv, ov = ShownView(cand), ShownView(other)
+        cp, op = understood(cv), understood(ov)
+        a, b = (cv, ov) if proposal.person_a == cand.person_id else (ov, cv)
+        ap, bp = (cp, op) if proposal.person_a == cand.person_id else (op, cp)
+        reasons = reason_fields(ap.kind, a, b, how_they_meet(ap, a, bp, b) == ONLINE, detail_refs(a, b))
+        return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
+
+    def _opportunities(self, st: _Slot) -> list:
+        """The opportunity cards for this person's Belong tab (only once they turned opportunities on): up to
+        OPPORTUNITIES_MAX real, active listings by other people that aren't dating, whose "looking for" fits their info
+        (your_info.fit, the most words first), each passed by the rules and the Warden (_opportunity). Worked out again
+        only when the board, their info, their listings or what they dismissed changed."""
+        if not st.tab["opportunities"] or st.person is None:
+            return []
+        taken = self._taken(st)
+        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), tuple(self._offering_texts(st)))
+        if st.opportunities[0] == key:
+            return st.opportunities[1]
+        mine = {l.id for l in st.listings}
+        offering = self._offering_texts(st)
+        looks = []
+        for other in self.board.listings():
+            if other.person_id in taken or other.person_id in mine or other.owner == st.person_id or not other.active:
+                continue
+            shown = other.shown()
+            if shown.get("kind") == "dating" or not isinstance(shown.get("seeking"), str) \
+                    or your_info.covered(shown["seeking"], offering):  # a listing of theirs already offers it
+                continue
+            n = your_info.fit(shown["seeking"], st.info)
+            if n:
+                looks.append((-n, other.person_id))
+        cards = []
+        for n, pid in sorted(looks)[:OPPORTUNITY_LOOKS]:
+            found = self._opportunity(st, self.board.listing(pid), -n)
+            if found is not None:
+                cards.append(found)
+            if len(cards) >= OPPORTUNITIES_MAX:
+                break
+        before = {c[0]["id"] for c in st.opportunities[1]}
+        st.opportunities = (key, cards)
+        if {c[0]["id"] for c in cards} != before and cards:
+            self._event("out", f"Opportunities for {st.name}",
+                        f"{len(cards)} real listing(s) looking for what their info says they could offer, each passed "
+                        "by the Matchmaker's rules and the Warden's introduction checks. Only shown details, to them "
+                        "alone; nobody is told about them.", slots=[st.slot])
+        return cards
+
+    def _card(self, st: _Slot, card_id):
+        found = next((c for c in st.opportunities[1] if c[0]["id"] == card_id), None)
+        if found is None:
+            raise DemoError("That opportunity isn't open any more.")
+        return found
+
+    def dismiss_opportunity(self, slot: str, card_id) -> None:
+        """The person dismisses an opportunity: it isn't offered again."""
+        st = self._verified(slot)
+        st.dismissed_opportunities.add(self._card(st, card_id)[3])
+        st.opportunities = (None, [c for c in st.opportunities[1] if c[0]["id"] != card_id])
+
+    def take_opportunity(self, slot: str, card_id) -> str:
+        """"Interested?": the listing they'd make from their info for it becomes a listing of theirs ("<what they offer>,
+        from an opportunity"), with their own shown or hidden choices (nothing hidden made shown), and goes through the
+        Warden's entry check like any listing. It is matched like any other, so the other person is only introduced, and
+        only connected once both say yes, through the usual introduction and its checks (and the daily limit). When the
+        other listing wishes for something their info lacks, the listing starts as a draft and their agent asks for that
+        first. The card is checked again first: one that no longer passes isn't taken."""
+        st = self._verified(slot)
+        about = self._card(st, card_id)[3]
+        if about not in self.board:
+            raise DemoError("That opportunity isn't open any more.")
+        found = self._opportunity(st, self.board.listing(about))
+        if found is None:
+            st.opportunities = (None, [])
+            raise DemoError("That opportunity isn't open any more.")
+        card, cand, rows, _ = found
+        lid = self.new_listing(slot)
+        mine = st.listing(lid)
+        mine.from_opportunity = about
+        mine.draft = your_info.draft_of(cand, rows, st.name, st.person.age_band)
+        mine.choices.update({r["key"]: r["visibility"] for r in rows if r["key"] not in ("first_name", "age_band")})
+        offering = cand.get("offering").value
+        theirs = card["view"]["fields"].get("first_name") or "They"
+        if card["missing"]:
+            mine.chat = [{"from": "agent", "text": f"This listing is for an opportunity: offering {offering}. Before it "
+                                                   f"can match, they'd like to know your {_join([m.lower() for m in card['missing']])}. "
+                                                   "Tell me and I'll add it, then you can start matching."}]
+            st.opportunities = (None, [])
+            self._event("in", f"{st.name} took an opportunity",
+                        "A draft listing from their own info; it isn't live until they start matching.", slots=[slot])
+            return lid
+        mine.chat = [{"from": "agent", "text": f"I've made this listing from your info, offering {offering}. It's "
+                                               f"matched like any listing, and {theirs} still has to say yes too."}]
+        self.submit(slot, your_info.submit_body(cand), lid)
+        st.opportunities = (None, [])
+        return lid
+
     # -- presenter: a compromised Matchmaker ---------------------------------------
 
     def attack(self) -> None:
@@ -2527,8 +2878,12 @@ class DemoSession:
         if listed:
             l = self.board.listing(mine.id)
             hidden_keys = [{"key": f.key, "label": agent.label_for(f.key)} for f in l.fields if f.visibility == HIDDEN]
-        return {"id": mine.id, "n": mine.n,
-                "title": self._live_title(self.board.listing(mine.id)) if listed else self._title(mine.draft),
+        title = self._live_title(self.board.listing(mine.id)) if listed else self._title(mine.draft)
+        if mine.from_opportunity:  # named by what they offer, and where it came from
+            offering = (self.board.listing(mine.id).shown() if listed else self._draft_values(mine.draft)).get("offering")
+            offering = offering[0] if isinstance(offering, list) else offering
+            title = f"{offering}, from an opportunity" if isinstance(offering, str) and offering else title
+        return {"id": mine.id, "n": mine.n, "title": title, "from_opportunity": bool(mine.from_opportunity),
                 "unsaved": self._unsaved(mine),
                 "active": self.board.listing(mine.id).active if listed else True,
                 "kind": (mine.draft or {}).get("kind"), "listed": listed, "draft": mine.draft, "choices": dict(mine.choices), "chat": mine.chat,
@@ -2569,8 +2924,13 @@ class DemoSession:
         return {"type": "yes_no"}
 
     def phone_state(self, slot: str) -> dict:
-        """Only what this person may know."""
+        """Only what this person may know: their own listings, their own info, the one suggestion and the opportunity
+        cards the Warden let out for them alone."""
         st = self._slot(slot)
+        if st.person is not None:
+            self._absorb_info(st)
+        suggestion = self._suggestion(st)
+        cards = self._opportunities(st)
         listings = [self._listing_state(l) for l in st.listings]
         current = next((l for l in listings if l["id"] == st.current), None) or \
             {"id": None, "listed": False, "draft": None, "chat": [], "agent_busy": False, "entry": None,
@@ -2578,6 +2938,14 @@ class DemoSession:
         return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None, "name": st.name,
                 "age_band": st.person.age_band if st.person else None,
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
+                "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
+                # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
+                "info": [{"key": i["key"], "label": i["label"], "values": list(i["values"]),
+                          "visibility": i["visibility"], "sensitive": i["sensitive"]} for i in st.info],
+                "info_chat": st.info_chat, "info_busy": st.info_busy,
+                "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
+                                                               "city": suggestion["city"]},
+                "opportunities": [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"]} for c in cards],
                 # What their own agent runs on, for Settings: a model, or rules (also once a model fell back). Never
                 # which Matchmaker runs: matching internals are only for the presenter's panel.
                 "agent_kind": "model" if self.llm is not None else "rules",
@@ -2612,7 +2980,8 @@ class DemoSession:
                                "intent_text": l.intent_text, "fields": rows})
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
-               len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.warden.receipts),
+               len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
+               len(self.outputs["opportunities"]), len(self.warden.receipts),
                len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count())
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
@@ -2625,6 +2994,9 @@ class DemoSession:
                 "followup_menu": FOLLOWUP_MENU, "agent_status": self.agent_status,
                 "matchmaker_status": self.matchmaker_status, "matchmaker": self.matchmaker_state(),
                 "matchmaker_last_run": self.last_run,
+                # Each person's own info only as a count, and whether opportunities are on: never what it holds.
+                "your_info": [{"slot": s, "name": st.name, "items": len(st.info),
+                               "opportunities": st.tab["opportunities"]} for s, st in self.slots.items() if st.person],
                 "taken_over": [{"slot": s, "name": st.name} for s, st in self.slots.items() if st.taken_over]}
 
     def _leak_report(self) -> dict:
@@ -2639,7 +3011,8 @@ class DemoSession:
         report = leak_report(self.board, intros, self.outputs["followups"], self.outputs["reveals"], receipts,
                              self.last_proposals if current else [], self.connections, self.consents, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
-                             judge_requests=judge_requests, wire_requests=wire, wire_checked=checked)
+                             judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
+                             suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"])
         if current or not self.last_proposals:
             return report
         then = Marketboard()

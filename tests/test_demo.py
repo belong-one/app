@@ -66,9 +66,10 @@ class Journey(unittest.TestCase):
 
         def from_others(slot):
             # Everything on the phone except the person's own draft (whose drop-downs
-            # list every possible value, e.g. all health options).
+            # list every possible value, e.g. all health options) and their own info.
             state = dict(self.s.phone_state(slot))
             state.pop("draft")
+            state.pop("info")  # their own info: their own details, gathered from their own listings
             state["listings"] = [{k: v for k, v in l.items() if k != "draft"} for l in state["listings"]]
             return json.dumps(state, ensure_ascii=False)
 

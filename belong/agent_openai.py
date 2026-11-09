@@ -24,7 +24,7 @@ import os
 import urllib.error
 import urllib.request
 
-from .agent_llm import (MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
+from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
                         request_key, singles_out, turn_drafts, turn_start, with_list)
 # A change the person made on their profile themselves reaches this agent as the same turn (agent_llm.EDIT_TURN,
@@ -139,6 +139,47 @@ class OpenAIAgent:
         reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
+    def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
+        """The person's chat with their agent about their own info, as the Claude agent's (agent_llm.ClaudeAgent
+        .info_respond): the same instructions and the same save_info tool, every call read strictly by save(args)."""
+        from .your_info import INFO_SYSTEM, SAVE_INFO_TOOL
+        tool = {"type": "function", "function": {"name": SAVE_INFO_TOOL["name"],
+                                                 "description": SAVE_INFO_TOOL["description"],
+                                                 "parameters": SAVE_INFO_TOOL["input_schema"], "strict": True}}
+        start = len(conversation)
+        conversation.append({"role": "user", "content": user_text})
+        system = INFO_SYSTEM + f"\nThe person you work for: first name {first_name}.\n" + so_far
+        replies = []
+        try:
+            for _ in range(INFO_ROUNDS):
+                choice = self._call(system, conversation, tools=[tool])["choices"][0]
+                message = choice.get("message") or {}
+                if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
+                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
+                    return "I can't help with that one."
+                calls = message.get("tool_calls") or []
+                entry = {"role": "assistant", "content": message.get("content") or ""}
+                if calls:
+                    entry["tool_calls"] = calls
+                conversation.append(entry)
+                if (message.get("content") or "").strip():
+                    replies.append(message["content"].strip())
+                if not calls:
+                    break
+                for call in calls:
+                    fn = call.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        args = None
+                    result = (save(args) if fn.get("name") == SAVE_INFO_TOOL["name"] and isinstance(args, dict)
+                              else "ERROR: call save_info with valid arguments.")
+                    conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+        except AgentUnavailable:
+            del conversation[start:]
+            raise
+        return "\n\n".join(replies).strip()
+
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON matching `schema` (used for simulated people's chat replies)."""
         for model in dict.fromkeys([self.chat_model, self.model]):
@@ -168,11 +209,11 @@ class OpenAIAgent:
         except ValueError:
             return {}
 
-    def _call(self, system: str, messages: list) -> dict:
+    def _call(self, system: str, messages: list, tools=None) -> dict:
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}] + messages,
-            "tools": [OPENAI_TOOL],
+            "tools": tools or [OPENAI_TOOL],
         }
         if self.model.startswith(("gpt-5", "o")):
             payload["reasoning_effort"] = "low"  # a phone chat: quick, short turns

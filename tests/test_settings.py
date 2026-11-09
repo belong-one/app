@@ -547,14 +547,17 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
     def test_the_settings_page_has_both_switches_off_by_default(self):
         out = self.phone(self.two, 'menuGo("A", "settings"); var out = phone("A");')
         page = out["out"]
+        # The two account settings, then what the Belong tab offers (SPEC §6.1): suggestions on, opportunities off.
         self.assertEqual(re.findall(r'<span class="pop-label">([^<]*)</span>', page),
-                         ["Always include close matches", "Always allow questions"])
-        self.assertEqual(len(re.findall(r'<span class="pop-note">[^<]+</span>', page)), 2)
-        self.assertEqual(len(re.findall(r'class="switch"', page)), 2)
-        self.assertNotRegex(page, r'class="switch" checked')
+                         ["Always include close matches", "Always allow questions", "Suggestions", "Opportunities"])
+        self.assertEqual(len(re.findall(r'<span class="pop-note">[^<]+</span>', page)), 4)
+        self.assertEqual(len(re.findall(r'class="switch"', page)), 4)
+        self.assertNotRegex(page, r'class="switch" checked\s*onchange="setSetting')
+        self.assertEqual(re.findall(r'class="switch" checked\s*onchange="(\w+)\(\'A\',\'(\w+)\'', page),
+                         [("setTab", "suggestions")])
         self.assertIn("tap the gear on it", page)
         on = self.phone(self.on, 'menuGo("A", "settings"); var out = phone("A");')["out"]
-        self.assertEqual(len(re.findall(r'class="switch" checked', on)), 1)
+        self.assertEqual(len(re.findall(r'class="switch" checked\s*onchange="setSetting', on)), 1)
         self.assertRegex(on, r'class="switch" checked\s*onchange="setSetting\(\'A\',\'always_questions\'')
 
     def test_the_agent_line_says_what_this_persons_agent_runs_on(self):

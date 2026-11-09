@@ -84,6 +84,7 @@ from .warden import (FULL_NAME, IDENTIFIERS, OWN_WORDS, PLACE_KEYS, POSTER_WORDS
 
 MODEL = "claude-opus-5-5"
 MAX_TOOL_ROUNDS = 5
+INFO_ROUNDS = 3  # the info chat's turns of the save_info tool (your_info.py)
 KINDS = list(_KIND_NAMES)
 EDITABLE_KEYS = [k for k in FIELD_REGISTRY if k not in ("first_name", "age_band")]
 
@@ -1506,6 +1507,37 @@ class ClaudeAgent:
         reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
+    def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
+        """The person's chat with their agent about their own info (your_info.py, SPEC §6.1): append their message, let
+        the model reply and save through its save_info tool, and return its reply. save(args) -> what the tool answers:
+        the demo reads each call strictly (your_info.items_from_model, held to the schema's rules) and adds only what
+        passes. `conversation` is only appended to, except that a turn which fails part-way is removed again."""
+        from .your_info import INFO_SYSTEM, SAVE_INFO_TOOL
+        start = len(conversation)
+        conversation.append({"role": "user", "content": user_text})
+        system = INFO_SYSTEM + f"\nThe person you work for: first name {first_name}.\n" + so_far
+        replies = []
+        try:
+            for _ in range(INFO_ROUNDS):
+                response = self._call(system, conversation, tools=[SAVE_INFO_TOOL])
+                if response.stop_reason == "refusal":
+                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
+                    return "I can't help with that one."
+                conversation.append({"role": "assistant", "content": response.content})
+                replies += [b.text for b in response.content if b.type == "text" and b.text.strip()]
+                uses = [b for b in response.content if b.type == "tool_use"]
+                if response.stop_reason != "tool_use" or not uses:
+                    break
+                conversation.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": b.id, "content": save(dict(b.input))}
+                    if b.name == SAVE_INFO_TOOL["name"] else
+                    {"type": "tool_result", "tool_use_id": b.id, "is_error": True, "content": f"Unknown tool {b.name}"}
+                    for b in uses]})
+        except AgentUnavailable:
+            del conversation[start:]
+            raise
+        return "\n\n".join(replies).strip()
+
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON (used for simulated people's chat replies). Claude answers in text
         and the JSON object is read out of it; `schema` is described in the system prompt."""
@@ -1518,13 +1550,13 @@ class ClaudeAgent:
             raise AgentUnavailable(f"couldn't get a reply from Claude ({type(e).__name__})") from e
         return parse_json("".join(b.text for b in response.content if getattr(b, "type", "") == "text"))
 
-    def _call(self, system: str, messages: list):
+    def _call(self, system: str, messages: list, tools=None):
         request = dict(
             model=self.model,
             max_tokens=16000,
             system=system,
             messages=messages,
-            tools=[UPDATE_LISTING_TOOL],
+            tools=tools or [UPDATE_LISTING_TOOL],
             output_config={"effort": "low"},  # a phone chat: quick, short turns
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",  # if a request is declined, the API retries it on a fallback model

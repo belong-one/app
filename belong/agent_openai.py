@@ -182,8 +182,9 @@ class OpenAIAgent:
 
     def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
         """The person's chat with their main agent, as the Claude agent's (agent_llm.ClaudeAgent.main_respond): the
-        same instructions and the same tools, every call run by run(name, args) through the person's own methods."""
-        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, TOOL_NAMES, openai_tools
+        same instructions and the same tools, every call run by run(name, args) through the person's own methods, and
+        the same endings (main_agent.REFUSAL, main_agent.UNFINISHED)."""
+        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, REFUSAL, TOOL_NAMES, UNFINISHED, openai_tools
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         system = MAIN_SYSTEM + "\n" + context
@@ -193,8 +194,8 @@ class OpenAIAgent:
                 choice = self._call(system, conversation, tools=openai_tools())["choices"][0]
                 message = choice.get("message") or {}
                 if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
-                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
-                    return "I can't help with that one."
+                    conversation.append({"role": "assistant", "content": REFUSAL})
+                    return REFUSAL
                 calls = message.get("tool_calls") or []
                 entry = {"role": "assistant", "content": message.get("content") or ""}
                 if calls:
@@ -215,6 +216,8 @@ class OpenAIAgent:
                     else:
                         result = "ERROR: call one of your tools with valid arguments."
                     conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+            else:
+                return UNFINISHED
         except AgentUnavailable:
             del conversation[start:]
             raise

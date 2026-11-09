@@ -651,14 +651,17 @@ function cur(slot) {
 // Opened as the chat's test phone (/demo?session=chat&phone=B), this page is person B in the chat
 // mockup's session, so you can match yourself across the chat and a phone.
 const IN_CHAT = new URLSearchParams(location.search).get("session") === "chat";
-const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : `/api/${action}`;
+// A single-phone page acts for its own phone only, and each answer is that phone alone, as its state is.
+const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : SINGLE ? `/api/${action}?phone=${encodeURIComponent(VIEW[0])}` : `/api/${action}`;
 // A single-phone page asks for its own phone only (not the presenter's view and its leak audit).
 const STATE_URL = IN_CHAT ? "/api/chat/state?full=1" : SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
 if (IN_CHAT || window.top !== window) document.documentElement.classList.add("embedded");
 let inflight = 0;
 const saving = {};  // per phone: its own requests still on their way (a new profile is shown only after them)
-async function api(action, body = {}) {
-  inflight++;
+// background: a long request (the main agent's turn) that doesn't hold up the page's check-ins meanwhile, so both
+// phones keep updating, and what it does (a listing it starts) shows as it happens.
+async function api(action, body = {}, background = false) {
+  if (!background) inflight++;
   if (body.slot) saving[body.slot] = (saving[body.slot] || 0) + 1;
   try {
     const r = await fetch(apiUrl(action), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -666,7 +669,7 @@ async function api(action, body = {}) {
     if (data.error) toast(data.error);
     if (data.phones) { S = data; render(body.slot ? [body.slot] : []); }
     return !data.error;
-  } finally { inflight--; if (body.slot) saving[body.slot]--; }
+  } finally { if (!background) inflight--; if (body.slot) saving[body.slot]--; }
 }
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "flex"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 4000); }
 
@@ -761,7 +764,9 @@ function screenFor(slot) {
 
 function needsAnswer(l) { return l.intros.filter(i => i.status === "pending").length + l.followups.length; }
 // A listing someone opened but never wrote anything in isn't shown in the list.
-const untouched = l => !l.listed && !l.draft && !l.chat.some(m => m.from === "me");
+// A message of theirs, or one their main agent passed on for them ("main").
+const fromThem = m => m.from === "me" || m.from === "main";
+const untouched = l => !l.listed && !l.draft && !l.chat.some(fromThem);
 const connected = p => p.listings.flatMap(l => l.intros.filter(i => i.status === "connected").map(i => ({ ...i, listing: l })));
 function unread(slot, i) {
   const t = i.thread || [], seen = local[slot].seen[i.intro_id] || 0;
@@ -983,7 +988,10 @@ const SCREENS = {
   // as your own taps, and passes what a listing needs to that listing's own agent. A listing it started or wrote to
   // can be opened from its reply.
   agent(slot, p, L) {
-    const chat = p.main_chat || [], sending = L.mainSending, busy = p.main_busy || sending;
+    const chat = p.main_chat || [], busy = p.main_busy || L.mainSending;
+    // What they sent shows at once, until the server has it (a check-in meanwhile brings it with the chat).
+    const lastMine = [...chat].reverse().find(m => m.from === "me");
+    const sending = L.mainSending && !(p.main_busy && lastMine && lastMine.text === L.mainSending) ? L.mainSending : null;
     const titled = id => p.listings.find(l => l.id === id);
     const opens = m => (m.listings || []).map(titled).filter(Boolean).map(l =>
       `<div class="bubble-note"><button class="btn secondary sm" onclick="openListing('${slot}','${l.id}')">Open ${esc(l.title || "listing")}</button></div>`).join("");
@@ -1178,9 +1186,9 @@ function opportunitiesHtml(slot, p) {
 // Cards gathered by what of the person's own info they fit (the word their info shares with what each listing looks
 // for: "Piano" for piano tutors), each group a bar that opens to its cards (the user's choice).
 function oppCategory(seeking, info) {
-  const words = t => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 3);
-  const mine = new Set((info || []).filter(i => i.visibility !== "hidden").flatMap(i => i.values.flatMap(words)));
-  const shared = words(seeking).find(w => [...mine].some(m => m.startsWith(w.slice(0, -1)) || w.startsWith(m.slice(0, -1))));
+  const termsOf = t => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 3);
+  const mine = new Set((info || []).filter(i => i.visibility !== "hidden").flatMap(i => i.values.flatMap(termsOf)));
+  const shared = termsOf(seeking).find(w => [...mine].some(m => m.startsWith(w.slice(0, -1)) || w.startsWith(m.slice(0, -1))));
   return cap(shared || seeking.replace(/^(a|an|the)\s+/i, ""));
 }
 function oppGroups(slot, p, cards) {
@@ -1288,7 +1296,7 @@ async function sendMain(slot) {
   if (!text || L.mainSending || S.phones[slot].main_busy) return;
   Object.assign(L, { mainText: "", mainSending: text });
   renderPhone(slot);
-  try { await api("main_message", { slot, text }); } finally { L.mainSending = null; renderPhone(slot); }
+  try { await api("main_message", { slot, text }, true); } finally { L.mainSending = null; renderPhone(slot); }
 }
 async function sendInfo(slot) {
   const L = local[slot], text = (L.infoText || "").trim();
@@ -1621,7 +1629,7 @@ function infoChatHtml(slot, p, L) {
 function chatHtml(slot, l, c) {
   const sc = SCENARIOS[scenario]?.[slot];
   // The scenario's opening line pre-fills the first listing's box, only before its first message.
-  const text = c.chatText || (l.n === 1 && !l.chat.some(m => m.from === "me") && sc && sc.message ? sc.message : "");
+  const text = c.chatText || (l.n === 1 && !l.chat.some(fromThem) && sc && sc.message ? sc.message : "");
   const lastMine = [...l.chat].reverse().find(m => m.from === "me");
   const pending = c.sending && !(l.agent_busy && lastMine && lastMine.text === c.sending) ? `<div class="bubble me">${esc(c.sending)}</div>` : "";
   const busy = c.sending || l.agent_busy;
@@ -1648,7 +1656,7 @@ function chatHtml(slot, l, c) {
   // (No "Profile updated" before there's a profile on screen.)
   return `<div class="chat-sheet${full ? " full" : ""}"${c.chatH && !full ? ` style="height: ${Math.round(c.chatH)}px"` : ""}>${head}
     <div class="chat-pane">
-      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>`) + (full ? "" :
+      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>`) + (full ? "" :
         m.draft_updated && l.unsaved && n === lastUpdate && canSave(c, l) ? `<div class="bubble-note">${badge("ai", "Profile updated")} <button class="btn sm" onclick="submit('${slot}')">Save changes</button></div>` :
          m.draft_updated ? `<div class="bubble-note">${badge("ai", "Profile updated")}${l.listed && n > liveAt ? ` <span class="caption secondary">Save changes to make it live</span>` : ""}</div>` : "")).join("")}${pending}
       ${holding ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
@@ -1677,7 +1685,7 @@ function profileShown(slot, l, c, opened) {
     Object.assign(c, { revealed: true, revealAt: null, chatMin: true });
     return true;
   }
-  const reply = l.chat.slice(l.chat.map(m => m.from).lastIndexOf("me") + 1);
+  const reply = l.chat.slice(l.chat.map(fromThem).lastIndexOf(true) + 1);
   if (!c.revealAt && !c.sending && !l.agent_busy && reply.some(m => m.draft_updated) && draftReady(c, l)) {
     c.revealAt = Date.now();
     setTimeout(() => revealWhenSaved(slot, l.id), REVEAL_HOLD);

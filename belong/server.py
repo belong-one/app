@@ -11,8 +11,9 @@ a cookie that proves it without containing it.
   /trust                    trust page (belong/web/trust.html)
   /inspector                batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
-  /api/...                  demo actions; each POST returns the full demo state. A "slot" must be a phone
-                            that exists: A, B, or someone taken over (the connector's session: A or B only)
+  /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
+                            single-phone page), that phone's state alone. A "slot" must be a phone that exists: A,
+                            B, or someone taken over (the connector's session: A or B only)
 
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
@@ -367,6 +368,11 @@ class _Handler(BaseHTTPRequestHandler):
             finally:
                 _PROBE_SLOTS.release()
         session, shape = SESSION, lambda s: s.state()
+        phone = self._query().get("phone")
+        if phone is not None and not path.startswith("/api/chat/"):
+            # A single-phone page: every answer is that phone alone, as its GET is, never the other phones or the
+            # presenter's view; and it acts only for that phone.
+            shape = lambda s: {"phones": {phone: s.phone_state(phone)} if phone in s.slots else {}}
         if path.startswith("/api/chat/"):
             name = path.removeprefix("/api/chat/")
             if name not in CHAT_ACTIONS:
@@ -391,6 +397,9 @@ class _Handler(BaseHTTPRequestHandler):
             # The chat is person A; the optional test phone beside it is person B.
             body["slot"] = body.get("slot") if body.get("slot") in ("A", "B") else "A"
         elif "slot" in body:
+            if phone is not None and body["slot"] != phone:
+                with session.lock:
+                    return self._json(400, {"error": "This page is another phone.", **shape(session)})
             # A, B, or a synthetic person taken over in this session; nothing else.
             with session.lock:
                 known = isinstance(body["slot"], str) and body["slot"] in session.slots

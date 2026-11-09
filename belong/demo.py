@@ -957,12 +957,22 @@ class DemoSession:
         mine.followups = [q for q in mine.followups if still_applies(q)]
 
     @staticmethod
+    def _typed(m: dict):
+        """What the person typed themselves behind one entry of a listing's chat, or None: their own message ("me"), or,
+        for a message their main agent passed on ("main", main_agent.py), the message they typed to their main agent
+        (kept on it as "typed"), never the words the main agent's model wrote."""
+        if m.get("from") == "me":
+            return m["text"]
+        return m.get("typed") if m.get("from") == "main" else None
+
+    @staticmethod
     def _said(listing: _Listing) -> list:
         """What the person typed themselves for this listing, in order: what they typed for it before it had a chat of
-        its own here (said_before), then their messages in its chat (only agent_message writes them), never a turn the
-        app wrote for their agent (a change they made on their profile, the save check, a yes to a question). Derived
-        each time from those two, never kept anywhere else."""
-        return [*listing.said_before, *(m["text"] for m in listing.chat if m.get("from") == "me")]
+        its own here (said_before), then their messages in its chat (only agent_message writes them; for one their main
+        agent passed on, what they typed to it: _typed), never a turn the app or a model wrote for their agent (a change
+        they made on their profile, the save check, a yes to a question, the main agent's own words). Derived each time
+        from those two, never kept anywhere else."""
+        return [*listing.said_before, *(t for t in map(DemoSession._typed, listing.chat) if t is not None)]
 
     @staticmethod
     def _said_since(listing: _Listing) -> list:
@@ -973,13 +983,14 @@ class DemoSession:
         turn the app writes after a change they made on their profile (its "change" line came after their last
         message) was led by none of theirs, so it never moves where their request starts."""
         def answered(i: int) -> bool:
-            led = next((m.get("from") for m in reversed(listing.chat[:i]) if m.get("from") in ("me", "change")), None)
+            led = next((m.get("from") for m in reversed(listing.chat[:i]) if m.get("from") in ("me", "main", "change")),
+                       None)
             return led != "change"
 
         last = max((i for i, m in enumerate(listing.chat) if m.get("draft_updated") and answered(i)), default=None)
-        start = 0 if last is None else max((i for i, m in enumerate(listing.chat[:last]) if m.get("from") == "me"),
-                                           default=last)
-        return [m["text"] for m in listing.chat[start:] if m.get("from") == "me"]
+        start = 0 if last is None else max((i for i, m in enumerate(listing.chat[:last])
+                                            if DemoSession._typed(m) is not None), default=last)
+        return [t for t in map(DemoSession._typed, listing.chat[start:]) if t is not None]
 
     def _answers(self, listing: _Listing) -> dict:
         """For each wish a save kept as ideally on this listing (ideally_since), what the person typed for it since the
@@ -1003,7 +1014,7 @@ class DemoSession:
 
     def _untouched(self, listing: _Listing) -> bool:
         return (listing.draft is None and listing.id not in self.board and listing.pending_kind is None
-                and not any(m["from"] == "me" for m in listing.chat))
+                and not any(m["from"] in ("me", "main") for m in listing.chat))
 
     def _listing_for(self, st: _Slot, listing_id=None) -> _Listing:
         """The listing a message is about; the first message creates one if there is none yet."""
@@ -1041,10 +1052,15 @@ class DemoSession:
             # Until the agent writes one, their own words describe what they want (never shown).
             listing.draft["intent_text"] = " ".join((text or "").split())[:500]
 
-    def agent_message(self, slot: str, text: str, listing_id=None) -> None:
+    def agent_message(self, slot: str, text: str, listing_id=None, typed=None, generation=None) -> None:
         """The person writes to their agent about one listing. Called WITHOUT the session lock:
-        a model's reply can take a few seconds, and the other phone must keep working meanwhile."""
+        a model's reply can take a few seconds, and the other phone must keep working meanwhile.
+        From their main agent (main_agent.py): `text` is what it passes on, `typed` the message the person typed to it,
+        which alone counts as their own words (_typed: kept on the chat entry, shown as passed on by their agent), and
+        `generation` the demo's when the main turn began: a reset since then refuses it."""
         with self.lock:
+            if generation is not None and generation != self.generation:
+                raise DemoError("The demo was reset.")
             st = self._verified(slot)
             listing = self._listing_for(st, listing_id)
             text = (text or "").strip()[:2000]
@@ -1052,7 +1068,10 @@ class DemoSession:
                 raise DemoError("Say what you're looking for.")
             if listing.agent_busy:
                 raise DemoError("Your agent is still replying.")
-            listing.chat.append({"from": "me", "text": text})
+            via_main = isinstance(typed, str)
+            entry = ({"from": "main", "text": text, "typed": typed.strip()[:2000]} if via_main
+                     else {"from": "me", "text": text})
+            listing.chat.append(entry)
             listing.agent_busy = True
             listing.offers = []  # what the phone offered is let go: their agent builds on the draft as it stands
             generation, llm = self.generation, self.llm
@@ -1094,7 +1113,8 @@ class DemoSession:
                 return  # the demo was reset while the agent was thinking
             listing.agent_busy = False
             if reply is None:
-                self._rules_reply(st, listing, text)
+                # The offline agent reads only what the person typed, never a model's words.
+                self._rules_reply(st, listing, entry["typed"] if via_main else text)
                 if listing.pending_kind is None:
                     listing.provisional = set()  # the offline agent drafted from the same words
                 return
@@ -1119,7 +1139,7 @@ class DemoSession:
                         listing.chat.append({"from": "agent", "text": f"I couldn't start another listing: {e}"})
                         continue
                     new.agent_conversation = list(conversation)
-                    new.chat = [{"from": "me", "text": text}, {"from": "agent", "text": reply, "draft_updated": True}]
+                    new.chat = [dict(entry), {"from": "agent", "text": reply, "draft_updated": True}]
                     # What they typed for it: their messages from the one that led to this listing's last save (this
                     # one last).
                     new.said_before = said["separate"][:-1]
@@ -2402,10 +2422,12 @@ class DemoSession:
 
     def _absorb_info(self, st: _Slot) -> None:
         """Their info grows with their listings: what each draft (and each live listing) says about them, each value once,
-        hidden where a listing hides it (your_info.absorb). A value they removed isn't gathered again."""
+        hidden where a listing hides it (your_info.absorb). A value they removed isn't gathered again, and a place the
+        instant first draft only guessed (_Listing.provisional) isn't theirs yet, so it isn't gathered either."""
         changed = False
         for mine in st.listings:
-            changed |= your_info.absorb(st.info, your_info.rows_of(mine.draft), st.info_removed)
+            rows = [r for r in your_info.rows_of(mine.draft) if r.get("key") not in mine.provisional]
+            changed |= your_info.absorb(st.info, rows, st.info_removed)
             if mine.about_me:
                 changed |= your_info.absorb(st.info, [{"key": your_info.ABOUT_ME, "value": list(mine.about_me),
                                                        "visibility": SHOWN}], st.info_removed)
@@ -2535,8 +2557,10 @@ class DemoSession:
         """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
-        it is told only what their own phone shows (main_agent.context). The rule-based agent starts a new listing from
-        the message and says so. The reply never claims what didn't happen (main_agent.reply)."""
+        it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
+        the rule-based agent starts a new listing from the message and says so; a model that can't be reached part-way
+        starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
+        any listing's agent off. The reply never claims what didn't happen (main_agent.reply)."""
         with self.lock:
             st = self._verified(slot)
             text = (text or "").strip()[:2000]
@@ -2552,27 +2576,25 @@ class DemoSession:
         done, refused, opened = [], [], []
 
         def run(tool, args):
-            return self._main_tool(slot, generation, tool, args, done, refused, opened)
+            return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
 
         reply = None
         try:
             if llm is not None and hasattr(llm, "main_respond"):
                 try:
-                    reply = llm.main_respond(conversation, text, name, ctx, run)
-                except AgentUnavailable as e:
-                    with self.lock:
-                        if self.llm is llm:
-                            self.llm, self.agent_status = None, f"Rule-based agent: {e}"
-            if reply is None and not done and not refused:
-                # The rule-based agent (or the model is unavailable): a new listing from their message, said so.
+                    reply = main_agent.reply(llm.main_respond(conversation, text, name, ctx, run), done, refused)
+                except AgentUnavailable:
+                    # Only this turn failed: nothing is guessed from their words, and the listing agents stay as they
+                    # are (each falls back on its own if it can't be reached).
+                    reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
+            else:
+                # The rule-based agent (no model agent this turn): a new listing from their message, said so.
                 try:
-                    lid, title, said = self._main_create(slot, generation, text)
+                    lid, title, said = self._main_create(slot, generation, text, text)
                     opened.append(lid)
                     reply = main_agent.rules_reply(title, said)
                 except DemoError as e:
                     reply = main_agent.rules_reply(None, None, str(e))
-            else:
-                reply = main_agent.reply(reply, done, refused)
         finally:
             with self.lock:
                 if generation == self.generation:
@@ -2589,19 +2611,24 @@ class DemoSession:
                   "update_info": "change your info", "set_settings": "change your settings",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity"}
 
-    def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list) -> tuple:
-        """One tool call of the main agent: (whether it was done, what the model is told). Each runs through the
-        methods the person's own taps call, so every rule and Warden check applies unchanged; every id must be one of
-        this person's own, as their phone shows it, and anything else is refused with a short reason. What was done
-        and what was refused are kept, in fixed words, for the reply."""
+    def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list,
+                   typed: str = "") -> tuple:
+        """One tool call of the main agent: (whether it did all it asked, what the model is told). Each runs through
+        the methods the person's own taps call, so every rule and Warden check applies unchanged; every id must be one
+        of this person's own, as their phone shows it, and anything else is refused with a short reason. What was done
+        and what wasn't are kept, in fixed words, for the reply: a tool that did less than asked, or nothing, adds what
+        it couldn't do to `refused` as a refusal does, so the model's own words are never shown over it
+        (main_agent.reply). `typed` is the person's own message this turn: what a listing's agent counts as their words."""
         if tool not in main_agent.TOOL_NAMES or not isinstance(args, dict):
+            refused.append(("do that", "It isn't something I can do here."))
             return False, "Refused: unknown tool, or its arguments aren't an object."
+        before = len(refused)
         try:
-            text = getattr(self, "_main_" + tool)(slot, generation, args, done, refused, opened)
+            text = getattr(self, "_main_" + tool)(slot, generation, args, done, refused, opened, typed)
         except DemoError as e:
             refused.append((self._MAIN_WHAT[tool], str(e)))
             return False, f"Refused: {e}"
-        return True, text
+        return len(refused) == before, text
 
     def _main_check(self, slot: str, generation: int) -> _Slot:
         """Call with the lock held: the person, unless the demo was reset since the turn began."""
@@ -2631,34 +2658,35 @@ class DemoSession:
             said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
             return self._listing_state(mine)["title"], said
 
-    def _main_create(self, slot: str, generation: int, request: str) -> tuple:
+    def _main_create(self, slot: str, generation: int, request: str, typed: str) -> tuple:
         """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes
-        the lock itself): (its id, its title, its agent's reply)."""
+        the lock itself and refuses it if the demo was reset since the turn began), with what the person typed:
+        (its id, its title, its agent's reply)."""
         with self.lock:
             self._main_check(slot, generation)
             lid = self.new_listing(slot)
-        self.agent_message(slot, request, lid)
+        self.agent_message(slot, request, lid, typed=typed, generation=generation)
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
 
-    def _main_create_listing(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_create_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         request = self._main_text(args, "request", "Say what the listing is for.")
-        lid, title, said = self._main_create(slot, generation, request)
+        lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)
         done.append(f"I started a new listing{': ' + title if title else ''}.")
         return f"Started listing {lid} ({title or 'untitled'}). Its agent replied: {said}"
 
-    def _main_message_listing(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_message_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         text = self._main_text(args, "text", "Say what to pass on.")
         with self.lock:
             lid = self._main_listing(self._main_check(slot, generation), args.get("listing_id")).id
-        self.agent_message(slot, text, lid)
+        self.agent_message(slot, text, lid, typed=typed, generation=generation)
         title, said = self._main_said(slot, generation, lid)
         opened.append(lid)
         done.append(f"I passed that to the agent for {title or 'your listing'}.")
         return f"Its agent replied: {said}"
 
-    def _main_set_listing_active(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_set_listing_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("active"), bool):
             raise DemoError("Say whether to pause or resume it.")
         with self.lock:
@@ -2669,7 +2697,7 @@ class DemoSession:
         done.append(f"I {'resumed' if args['active'] else 'paused'} {title or 'that listing'}.")
         return "Resumed." if args["active"] else "Paused."
 
-    def _main_delete_listing(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_delete_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, args.get("listing_id"))
@@ -2678,30 +2706,57 @@ class DemoSession:
         done.append(f"I deleted {title or 'that listing'}.")
         return "Deleted."
 
-    def _main_update_info(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_update_info(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Your info's own rules: each item read strictly (your_info.items_from_model), each removal against their info
-        as it is (your_info.removals_from_model), kept as their info chat keeps it (_apply_info)."""
+        as it is (your_info.removals_from_model), kept as their info chat keeps it (_apply_info). Each item and each
+        removal asked for is then checked against their info as it now is: one that is already there, matches nothing
+        or wasn't kept is said as not done."""
+        asked = [r for r in (args.get("remove") if isinstance(args.get("remove"), list) else [])
+                 if isinstance(r, dict) and isinstance(r.get("name"), str)]
+        if not (args.get("items") if isinstance(args.get("items"), list) else []) and not asked:
+            raise DemoError("Say what to add or take out.")
         with self.lock:
             st = self._main_check(slot, generation)
             self._absorb_info(st)
             rows, no = your_info.items_from_model(args)
-            removals = your_info.removals_from_model(args, [dict(i) for i in st.info])
+            info_was = [dict(i) for i in st.info]
+            had = {(i["key"], canonical(v)) for i in info_was for v in i["values"]}
+            removals, unmatched = [], []
+            for r in asked:  # one at a time, so a removal that matches nothing is known
+                found = your_info.removals_from_model({"remove": [r]}, info_was)
+                if found:
+                    removals += found
+                else:
+                    unmatched.append(r["name"])
             added, gone = self._apply_info(st, rows, removals)
+            has = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
         if added:
             done.append("I added to your info: " + ", ".join(added) + ".")
         if gone:
             done.append("I took out of your info: " + ", ".join(gone) + ".")
         refused += [(f"add {name!r} to your info", f"{problems[0]}.") for name, problems in no]
-        return your_info.save_result(rows, no) + (f" Taken out: {len(gone)}." if gone else "")
+        for r in rows:
+            values = {(r["key"], canonical(v)) for v in your_info._values(r["value"])}
+            label = agent.label_for(r["key"])
+            if values <= had:
+                refused.append((f"add {label!r} to your info", "Your info already has it."))
+            elif not values <= has:
+                refused.append((f"add {label!r} to your info", "It couldn't be kept."))
+        refused += [(f"take {name!r} out of your info", "Your info doesn't have it.") for name in unmatched]
+        for key, value in removals:
+            if any(k == key and (value is None or v == canonical(value)) for k, v in has):
+                refused.append((f"take {value or agent.label_for(key)!r} out of your info", "It couldn't be taken out."))
+        return your_info.save_result(rows, no) + (f" Taken out: {len(gone)}." if gone else "") + (
+            f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
-    def _main_set_settings(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:
         names = {"always_close": "always include close matches", "always_questions": "always allow questions",
                  "opportunities": "opportunities"}
         if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
             raise DemoError("Each setting is on, off, or kept as it is.")
         asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}
         if not asked:
-            return "Nothing changed."
+            raise DemoError("Say which setting to change.")
         with self.lock:
             st = self._main_check(slot, generation)
             if any(k in asked for k in SETTINGS):
@@ -2711,7 +2766,7 @@ class DemoSession:
         done.append("I turned " + ", ".join(f"{names[k]} {'on' if v else 'off'}" for k, v in asked.items()) + ".")
         return "Changed."
 
-    def _main_answer_match(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_answer_match(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Only an explicit tool call answers a match (the model is told: only when the person asked), and only one
         waiting on this person's answer on their own phone; decide does the rest, as their own tap does."""
         if not isinstance(args.get("yes"), bool):
@@ -2727,7 +2782,7 @@ class DemoSession:
         done.append(f"I said {'yes' if args['yes'] else 'no'} to {who}.")
         return "Answered."
 
-    def _main_take_opportunity(self, slot, generation, args, done, refused, opened) -> str:
+    def _main_take_opportunity(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Only an explicit tool call takes an opportunity (the model is told: only when the person asked), and only a
         card on this person's own phone; take_opportunity does the rest, as their own tap does."""
         answers = args.get("answers") if args.get("answers") is not None else []
@@ -2746,11 +2801,13 @@ class DemoSession:
         who = card["view"]["fields"].get("first_name") or "them"
         if sent:
             done.append(f"I sent your yes to {who}. You're connected if they say yes too.")
-        elif live:
-            done.append(f"I made a listing for {who}'s opportunity, but the match couldn't go out just now.")
-        else:
-            done.append(f"I started a listing for {who}'s opportunity. Its agent asks what they'd like to know first.")
-        return "Done." if sent else "A listing was made, but no match went out."
+            return "Done."
+        # Less than asked: a listing, but no yes went to anyone. Said as not done, so no reply can claim it went.
+        opened.append(lid)
+        done.append(f"I made a listing for {who}'s opportunity.")
+        refused.append((f"send your yes to {who}", "The match couldn't go out just now." if live else
+                        "Its agent asks you something first: answer it in that listing."))
+        return "A listing was made, but no match went out: no yes was sent."
 
     def dismiss_suggestion(self, slot: str) -> None:
         """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""

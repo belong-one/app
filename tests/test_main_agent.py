@@ -9,17 +9,26 @@ happen; only their phone shows the chat. Stub agents only: no network."""
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
 
 from belong import main_agent, server
-from belong.agent_llm import ClaudeAgent
+from belong.agent_llm import AgentUnavailable, ClaudeAgent, build_draft
 from belong.agent_openai import OpenAIAgent
-from belong.demo import DemoSession
-from belong.schema import HIDDEN
+from belong.demo import DemoError, DemoSession
+from belong.schema import HIDDEN, SHOWN
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, oa_text, reply, text
 from tests.test_demo import _Page
-from tests.test_opportunities import live, session as opp_session, tell
+from tests.helpers import detail
+from tests.test_kept_changes import args
+from tests.test_opportunities import live, seed, session as opp_session, tell
+from tests.test_said_wishes import must, rows_of
 from tests.test_persona_chat import climbers
 from types import SimpleNamespace as NS
 
@@ -67,7 +76,7 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         self.assertEqual(len(st.listings), 1)
         lid = st.listings[0].id
         self.assertEqual(stub.listing_texts, ["I'd like someone to practise sign language with"])
-        self.assertEqual([m["text"] for m in st.listings[0].chat if m["from"] == "me"],
+        self.assertEqual([m["text"] for m in st.listings[0].chat if m["from"] == "main"],
                          ["I'd like someone to practise sign language with"])  # the listing's own chat has it
         ok, out = stub.results[0]
         self.assertTrue(ok)
@@ -260,6 +269,204 @@ class WithoutAModel(unittest.TestCase):
             s.main_message("A", "hello")
 
 
+class NeverClaimsWhatDidntHappen(unittest.TestCase):
+    """A tool that did less than asked, or nothing, counts as not done: the chat then says what was done in fixed
+    words, never the model's own (main_agent.reply, DemoSession._main_tool)."""
+
+    def test_a_tool_that_did_less_than_asked_never_lets_the_model_claim_it(self):
+        s = opp_session(wanters=0)
+        # Their listing wishes for something the person's info lacks: taking it makes a listing, but no yes goes out.
+        seed(s, 3, "kl", extra=(detail("kiln type", "anagama", about="them"),))
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        s.run_inline = False
+        card = s.phone_state("A")["opportunities"][0]
+        stub = MainStub([("take_opportunity", {"card_id": card["id"], "answers": []})],
+                        words="Your yes is on its way to them.")
+        s.llm = stub
+        s.main_message("A", "I'm interested in that one")
+        made = [l for l in s.slots["A"].listings if l.from_opportunity]
+        self.assertEqual((len(made), made[0].intro_ids), (1, []))  # a listing, and no yes went out
+        self.assertFalse(stub.results[0][0])  # the model is told it wasn't all done
+        said = last(s)["text"]
+        self.assertNotIn("on its way", said)
+        who = card["view"]["fields"]["first_name"]
+        self.assertIn(f"I made a listing for {who}'s opportunity. I couldn't send your yes to {who}.", said)
+        self.assertEqual(last(s)["listings"], [made[0].id])
+
+    def test_a_removal_that_matches_nothing_is_said_as_not_done(self):
+        s = two_people(MainStub([("update_info", {"items": [], "remove": [{"name": "boat licence", "value": ""}]})],
+                                words="Taken out, your boat licence is gone."))
+        s.main_message("A", "Take my boat licence out")
+        self.assertFalse(s.llm.results[0][0])
+        self.assertEqual(last(s)["text"], "I couldn't take 'boat licence' out of your info. Your info doesn't have it.")
+
+    def test_an_item_already_in_their_info_or_nothing_at_all_is_said_as_not_done(self):
+        item = {"name": "craft", "values": ["marquetry"], "hidden": False}
+        stub = MainStub([("update_info", {"items": [item], "remove": []})], words="Saved your craft.")
+        s = two_people(stub)
+        s.main_message("A", "I do marquetry")
+        self.assertEqual(last(s)["text"], "Saved your craft.")  # the first time it was added
+        s.main_message("A", "I do marquetry, did I say?")
+        self.assertEqual(last(s)["text"], "I couldn't add 'Craft' to your info. Your info already has it.")
+        stub.calls = [("update_info", {"items": [], "remove": []})]
+        s.main_message("A", "Save that")
+        self.assertIn("I couldn't change your info.", last(s)["text"])
+
+    def test_a_settings_call_that_names_no_setting_is_said_as_not_done(self):
+        s = two_people(MainStub([("set_settings", {"always_close": None, "always_questions": None,
+                                                   "opportunities": None})], words="Questions are on now."))
+        s.main_message("A", "Allow questions")
+        self.assertEqual(s.slots["A"].settings, {"always_close": False, "always_questions": False})
+        self.assertNotIn("Questions are on", last(s)["text"])
+        self.assertIn("I couldn't change your settings.", last(s)["text"])
+
+    def test_a_refusal_or_a_turn_cut_off_still_says_what_was_done(self):
+        for ending in (main_agent.REFUSAL, main_agent.UNFINISHED):
+            stub = MainStub(words=ending)
+            s = two_people(stub)
+            lid = s.new_listing("A")
+            stub.calls = [("delete_listing", {"listing_id": lid})]
+            s.main_message("A", "Delete my empty listing")
+            self.assertEqual(s.slots["A"].listings, [])
+            self.assertTrue(last(s)["text"].startswith("I deleted"), ending)
+            self.assertTrue(last(s)["text"].endswith(ending))
+        s = two_people(MainStub(words=main_agent.REFUSAL))
+        s.main_message("A", "Something it won't do")
+        self.assertEqual(last(s)["text"], main_agent.REFUSAL)  # with nothing done, just the refusal
+
+    def test_both_providers_end_on_fixed_words_after_a_refusal_or_the_round_limit(self):
+        use = lambda n: NS(type="tool_use", id=f"u{n}", name="set_settings",
+                           input={"always_close": True, "always_questions": None, "opportunities": None})
+        ok = lambda name, a: (True, "Changed.")
+        refusing = ScriptedClient(reply(text("On it."), use(0)), NS(stop_reason="refusal", content=[]))
+        self.assertEqual(ClaudeAgent(client=refusing).main_respond([], "x", "Ines", "", ok), main_agent.REFUSAL)
+        endless = ScriptedClient(*[reply(text(f"Doing step {n} now."), use(n)) for n in range(main_agent.MAIN_ROUNDS)])
+        self.assertEqual(ClaudeAgent(client=endless).main_respond([], "x", "Ines", "", ok), main_agent.UNFINISHED)
+        call = lambda n: {"choices": [{"finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": f"Doing step {n} now.", "tool_calls": [{"id": f"c{n}", "type": "function",
+            "function": {"name": "set_settings", "arguments": json.dumps(
+                {"always_close": True, "always_questions": None, "opportunities": None})}}]}}]}
+        post = ScriptedPost(*[call(n) for n in range(main_agent.MAIN_ROUNDS)])
+        self.assertEqual(OpenAIAgent(api_key="test", model="gpt-5", post=post).main_respond([], "x", "Ines", "", ok),
+                         main_agent.UNFINISHED)
+
+
+class OnlyTheirOwnWords(unittest.TestCase):
+    """What the main agent passes to a listing's agent is its model's words: only the message the person typed to it
+    counts as theirs in that listing (DemoSession._typed), so a must stays a must only if they said it."""
+
+    TARTU = args(intent="Looking for someone to play bassoon duets with in Tartu.",
+                 fields=[("city", "Tartu", SHOWN), ("country", "Estonia", SHOWN), ("seeking", "a duet partner", SHOWN),
+                         ("offering", "a duet partner", SHOWN), ("headline", "Playing bassoon duets in Tartu", SHOWN)],
+                 details=[must("reed type", "cane")])
+
+    def run_turn(self, typed):
+        tartu = self.TARTU
+
+        class Both(MainStub):  # the main agent, and a listing agent of its own that doesn't take what they typed
+            def respond(self, conversation, text, name, band, current, in_use=None):
+                self.listing_texts.append(text)
+                draft, problems, _ = build_draft(tartu, name, band, current, in_use)
+                assert not problems, problems
+                return "Saved.", draft
+
+        stub = Both([("create_listing", {"request": "Bassoon duets in Tartu. They must use cane reeds, no exceptions."})])
+        s = two_people(stub)
+        s.main_message("A", typed)
+        return s, s.slots["A"].listings[0]
+
+    def test_what_it_passes_on_is_never_counted_as_typed_by_the_person(self):
+        s, listing = self.run_turn("Find me someone for bassoon duets in Tartu")
+        self.assertFalse(rows_of(listing.draft)["them:reed type"]["required"])  # the model's must is kept as ideally
+        self.assertEqual(s._said(listing), ["Find me someone for bassoon duets in Tartu"])
+        self.assertEqual(listing.chat[1], {"from": "main", "text": "Bassoon duets in Tartu. They must use cane reeds, "
+                                                                   "no exceptions.",
+                                           "typed": "Find me someone for bassoon duets in Tartu"})
+        # The person's own words do count: the same must, said by them, stays a must.
+        _, listing = self.run_turn("Bassoon duets in Tartu, and they must play on cane reeds")
+        self.assertTrue(rows_of(listing.draft)["them:reed type"]["required"])
+
+    def test_a_listing_with_only_a_message_passed_on_is_theirs_on_the_phone_and_in_its_context(self):
+        s, listing = self.run_turn("Find me someone for bassoon duets in Tartu")
+        self.assertIn(f"id {listing.id}", main_agent.context(s.phone_state("A")))
+        self.assertFalse(s._untouched(listing))
+
+    def test_a_reset_meanwhile_refuses_what_it_passes_on(self):
+        s = two_people(MainStub())
+        lid = s.new_listing("A")
+        with self.assertRaises(DemoError):
+            s.agent_message("A", "hello", lid, typed="hello", generation=s.generation - 1)
+        self.assertEqual([m for m in s.slots["A"].listing(lid).chat if m["from"] in ("me", "main")], [])
+
+
+class WhenTheModelFails(unittest.TestCase):
+    def test_a_model_that_cant_be_reached_starts_nothing(self):
+        class Down(MainStub):
+            def main_respond(self, conversation, user_text, first_name, context, run):
+                self.results = [run(name, a) for name, a in self.calls]
+                raise AgentUnavailable("rate limited")
+
+        s = opp_session()
+        lid = live(s)
+        down = Down()
+        s.llm = down
+        s.main_message("A", "Pause my listing and start one for a tandem partner")
+        self.assertEqual([l.id for l in s.slots["A"].listings], [lid])  # no listing made from their words
+        self.assertEqual(last(s)["text"], main_agent.UNAVAILABLE)
+        self.assertIs(s.llm, down)  # the listing agents aren't turned off because this turn failed
+        down.calls = [("set_listing_active", {"listing_id": lid, "active": False})]
+        s.main_message("A", "Pause my listing, then the rest")
+        self.assertFalse(s.board.listing(lid).active)
+        self.assertEqual(last(s)["text"], main_agent.UNAVAILABLE + " So far: I paused a chess partner.")
+
+
+class SinglePhonePages(unittest.TestCase):
+    def setUp(self):
+        self.session = two_people(MainStub(words="Noted."))
+        self.session.main_message("A", "My secret plan is to learn the theremin")
+        self.patches = [mock.patch.object(server, "SESSION", self.session),
+                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""})]
+        for p in self.patches:
+            p.start()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        for p in reversed(self.patches):
+            p.stop()
+
+    def post(self, path, body):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_a_single_phone_page_gets_only_its_own_phone_from_every_post(self):
+        settings = {"always_close": True, "always_questions": False}
+        code, out = self.post("/api/settings?phone=B", {"slot": "B", "settings": settings})
+        self.assertEqual((code, list(out), list(out["phones"])), (200, ["phones"], ["B"]))
+        self.assertNotIn("theremin", json.dumps(out))
+        code, out = self.post("/api/main_message?phone=B", {"slot": "B", "text": ""})  # an error answers the same way
+        self.assertEqual((code, sorted(out), list(out["phones"])), (400, ["error", "phones"], ["B"]))
+        # It acts only for its own phone.
+        code, out = self.post("/api/settings?phone=B", {"slot": "A", "settings": settings})
+        self.assertEqual(code, 400)
+        self.assertNotIn("theremin", json.dumps(out))
+        self.assertEqual(self.session.slots["A"].settings["always_close"], False)
+        # The two-phone presenter page still gets both.
+        code, out = self.post("/api/settings", {"slot": "B", "settings": settings})
+        self.assertEqual(sorted(out["phones"]), ["A", "B"])
+
+
 class ModelProviders(unittest.TestCase):
     def test_claude_runs_its_tools_through_run_and_reports_refusals_as_errors(self):
         use = NS(type="tool_use", id="u1", name="delete_listing", input={"listing_id": "nope"})
@@ -337,6 +544,18 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         screen = html[html.index('class="screen'):]
         self.assertEqual(len(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', screen)), 1)
         self.assertNotIn(" room", html.lower())
+
+    def test_a_message_it_passed_on_shows_in_the_listing_chat_as_passed_on(self):
+        lid = self.state["phones"]["A"]["listings"][0]["id"]
+        html = self.page(f"openListing('A','{lid}'); var out = phone('A');")
+        self.assertIn('<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">'
+                      'Looking for someone to repair a vintage radio in Leuven</div>', html)
+
+    def test_a_check_in_while_it_replies_shows_the_message_once(self):
+        html = self.page("""openView('A','agent'); local.A.mainSending = 'Pause my listing';
+S.phones.A.main_busy = true; S.phones.A.main_chat.push({from: 'me', text: 'Pause my listing'}); renderPhone('A');
+var out = phone('A');""")
+        self.assertEqual(html.count('>Pause my listing</div>'), 1)
 
     def test_sending_shows_it_at_once_with_the_agent_replying(self):
         html = self.page("openView('A','agent'); local.A.mainText = 'Pause my listing'; sendMain('A'); var out = phone('A');")

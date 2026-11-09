@@ -20,6 +20,12 @@ MAIN_CHAT_START = ("Hi, I'm your agent for everything in Belong. I can start a l
                    "pause or delete a listing, update your info and change your settings. I answer a match or take an "
                    "opportunity only when you ask me to. Only you can see this chat.")
 NOTHING_DONE = "I didn't change anything. Tell me what you'd like to do."
+# What a model turn can end on besides its own words (agent_llm.ClaudeAgent.main_respond, agent_openai.OpenAIAgent
+# .main_respond, DemoSession.main_message). Each is fixed words: whatever the model wrote before is never shown then.
+REFUSAL = "I can't help with that one."  # the model refused
+UNFINISHED = "I stopped before I could finish. Tell me what's still to do."  # it still wanted tools after MAIN_ROUNDS
+UNAVAILABLE = ("The model behind your agent couldn't be reached just now, so nothing more was done. Please try again in a "
+               "moment.")
 
 MAIN_SYSTEM = (
     "You are the person's own main agent in Belong. You can do what they can do in the app, only through your tools, "
@@ -131,7 +137,7 @@ def context(phone: dict) -> str:
     about anyone else beyond what their own phone already shows them."""
     lines = [f"First name: {_line(phone.get('name'))}."]
     listings = [l for l in phone.get("listings", []) if l.get("listed") or l.get("draft")
-                or any(m.get("from") == "me" for m in l.get("chat", []))]
+                or any(m.get("from") in ("me", "main") for m in l.get("chat", []))]
     lines.append("Listings:" if listings else "Listings: none yet.")
     for l in listings:
         waiting = sum(1 for i in l.get("intros", []) if i.get("status") == "pending") + len(l.get("followups", []))
@@ -162,13 +168,20 @@ def context(phone: dict) -> str:
 
 
 def reply(model_reply, done: list, refused: list) -> str:
-    """What the main chat says after a turn: the model's own words only when every tool it called did what it asked;
-    otherwise (or with no words) what was done and what was refused, in fixed words, so a reply never claims more than
-    happened."""
-    if not refused and isinstance(model_reply, str) and model_reply.strip():
+    """What the main chat says after a turn: the model's own words only when the turn ended normally and every tool it
+    called did all it asked (a tool that did less, or nothing, counts as refused: DemoSession._main_tool); otherwise
+    (or with no words) what was done and what wasn't, in fixed words, so a reply never claims more than happened. A
+    refusal, a turn cut off after MAIN_ROUNDS or an agent that couldn't be reached is said in fixed words too, after
+    what was already done."""
+    ended = model_reply if model_reply in (REFUSAL, UNFINISHED, UNAVAILABLE) else None
+    if ended is None and not refused and isinstance(model_reply, str) and model_reply.strip():
         return " ".join(model_reply.split())[:1500]
     parts = list(done)
     parts += [f"I couldn't {what}. {why[:1].upper()}{why[1:]}" for what, why in refused]
+    if ended == UNAVAILABLE:
+        return " ".join([UNAVAILABLE, *(["So far: " + " ".join(parts)] if parts else [])])
+    if ended is not None:
+        parts.append(ended)
     return " ".join(parts) or NOTHING_DONE
 
 

@@ -210,7 +210,7 @@ UPDATE_LISTING_TOOL = {
                 "description": "What the person says about themselves beyond this listing, each a few words: a "
                                "hobby, a skill, a language, what they do ('running', 'speaks Portuguese', 'teaches "
                                "guitar'), and what their request itself shows they do (someone looking for a doubles "
-                               "partner plays tennis; someone teaching knitting knits). Never what they want in someone else, never anything sensitive (health, "
+                               "partner plays badminton; someone teaching knitting knits). Never what they want in someone else, never anything sensitive (health, "
                                "religion, politics, sexuality). It goes only on their own private profile, never on "
                                "the listing. [] if they said nothing about themselves.",
             },
@@ -1573,8 +1573,10 @@ class ClaudeAgent:
         and act through its tools (main_agent.MAIN_TOOLS), and return its reply. run(name, args) -> (done, what the tool
         answers): the demo runs each call through the methods the person's own taps call, checking every id against
         their own phone first (DemoSession._main_tool). `context` is their own account as their phone shows it, given
-        as data after the instructions. A turn which fails part-way is removed from `conversation` again."""
-        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, MAIN_TOOLS, TOOL_NAMES
+        as data after the instructions. A turn which fails part-way is removed from `conversation` again. A refusal returns
+        main_agent.REFUSAL, and a turn still asking for tools after MAIN_ROUNDS returns main_agent.UNFINISHED, never
+        the words it wrote before (they may speak of what never ran), so main_agent.reply says what was done."""
+        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, MAIN_TOOLS, REFUSAL, TOOL_NAMES, UNFINISHED
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         system = MAIN_SYSTEM + "\n" + context
@@ -1583,8 +1585,8 @@ class ClaudeAgent:
             for _ in range(MAIN_ROUNDS):
                 response = self._call(system, conversation, tools=MAIN_TOOLS)
                 if response.stop_reason == "refusal":
-                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
-                    return "I can't help with that one."
+                    conversation.append({"role": "assistant", "content": REFUSAL})
+                    return REFUSAL
                 conversation.append({"role": "assistant", "content": response.content})
                 replies += [b.text for b in response.content if b.type == "text" and b.text.strip()]
                 uses = [b for b in response.content if b.type == "tool_use"]
@@ -1596,6 +1598,8 @@ class ClaudeAgent:
                     results.append({"type": "tool_result", "tool_use_id": b.id, "content": out,
                                     **({} if ok else {"is_error": True})})
                 conversation.append({"role": "user", "content": results})
+            else:
+                return UNFINISHED
         except AgentUnavailable:
             del conversation[start:]
             raise

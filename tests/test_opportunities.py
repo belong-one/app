@@ -102,26 +102,21 @@ def start_matching(s: DemoSession, slot: str, lid: str) -> None:
     s.submit(slot, {"intent_text": d["intent_text"], "exactness": d["exactness"], "fields": fields}, lid)
 
 
-class WhatTheyOffer(unittest.TestCase):
-    def test_what_a_listing_offers_is_in_their_info_and_fits_only_that_role(self):
-        """What a listing offers is about the person (the role they'd fill), so it is in their info; it fits someone
-        looking for that whole role, never a different one sharing a word (a learner's role is no skill), and never
-        from a dating listing."""
+class AboutThemNotTheListing(unittest.TestCase):
+    def test_their_info_has_what_is_about_them_never_what_belongs_to_one_listing(self):
+        """From a listing, their info takes personal facts (where they live, gender) and what they told its agent about
+        themselves; never what that listing offers or looks for, how far it travels, or its own details (a level)."""
+        draft = {"kind": "other", "about_me": ["plays harp"], "fields": [
+            {"key": "city", "value": "Oslo", "visibility": SHOWN},
+            {"key": "gender", "value": "woman", "visibility": SHOWN},
+            {"key": "offering", "value": "a harp duet partner", "visibility": SHOWN},
+            {"key": "seeking", "value": "a harp duet partner", "visibility": SHOWN},
+            {"key": "travel", "value": "Same city", "visibility": SHOWN},
+            {"key": "me:level", "value": ["advanced"], "visibility": SHOWN}]}
         info = []
-        your_info.absorb(info, your_info.rows_of({"kind": "other", "fields": [
-            {"key": "offering", "value": "a harp teacher", "visibility": SHOWN},
-            {"key": "seeking", "value": "a harp student", "visibility": SHOWN}]}))
-        your_info.absorb(info, your_info.rows_of({"kind": "other", "fields": [
-            {"key": "offering", "value": "a welding student", "visibility": SHOWN}]}))
-        self.assertEqual(your_info.find(info, "offering")["values"], ["a harp teacher", "a welding student"])
-        self.assertIsNone(your_info.find(info, "seeking"))
-        self.assertTrue(your_info.fit("a harp teacher", info))
-        self.assertFalse(your_info.fit("a welding teacher", info))  # a learner's role is no skill
-        self.assertFalse(your_info.fit("a harp repairer", info))
-        dating = []
-        your_info.absorb(dating, your_info.rows_of({"kind": "dating", "fields": [
-            {"key": "offering", "value": "a partner", "visibility": SHOWN}]}))
-        self.assertIsNone(your_info.find(dating, "offering"))
+        your_info.absorb(info, your_info.rows_of(draft))
+        self.assertEqual(sorted(i["key"] for i in info), sorted(["city", "gender", your_info.ABOUT_ME]))
+        self.assertTrue(your_info.fit("a harp tutor", info))  # what they do, from what they said about themselves
 
 
 class AboutMe(unittest.TestCase):
@@ -262,7 +257,7 @@ class YourInfo(unittest.TestCase):
         self.assertNotIn("bookbinding", json.dumps(state["phones"]["B"]))
         room = json.dumps(state["room"])
         self.assertNotIn("bookbinding", room)  # what they told their agent: on no listing, so nowhere but their phone
-        self.assertEqual(state["room"]["your_info"], [{"slot": "A", "name": "Ines", "items": 5, "opportunities": False}])
+        self.assertEqual(state["room"]["your_info"], [{"slot": "A", "name": "Ines", "items": 4, "opportunities": False}])
         self.assertFalse(any(f.key == "me:craft" for l in s.board.listings() for f in l.fields))  # never on the board
 
 
@@ -661,7 +656,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertEqual(section.count("Then they get a match with your yes already given, and you're connected only "
                                        "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]
                                                                     if not c["missing"]))
-        self.assertIn("See your info", section)
+        self.assertIn('aria-label="Your info"', section)  # a profile icon opens it
         self.assertIn("onchange=\"setTab('A','opportunities',this.checked)\"", section)
         self.assertIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn(SECRET, html)

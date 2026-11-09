@@ -209,7 +209,8 @@ UPDATE_LISTING_TOOL = {
                 "items": {"type": "string"},
                 "description": "What the person says about themselves beyond this listing, each a few words: a "
                                "hobby, a skill, a language, what they do ('running', 'speaks Portuguese', 'teaches "
-                               "guitar'). Never what they want in someone else, never anything sensitive (health, "
+                               "guitar'), and what their request itself shows they do (someone looking for a doubles "
+                               "partner plays tennis; someone teaching knitting knits). Never what they want in someone else, never anything sensitive (health, "
                                "religion, politics, sexuality). It goes only on their own private profile, never on "
                                "the listing. [] if they said nothing about themselves.",
             },

@@ -58,30 +58,31 @@ def _sensitive(key: str) -> bool:
     return key in FIELD_REGISTRY and FIELD_REGISTRY[key].sensitive
 
 
-def _dating(kind) -> bool:
-    return kind == "dating" or getattr(kind, "value", None) == "dating"
-
-
 # What the person told their listing's agent about themselves (agent_llm: about_me), kept in their info as one item.
-ABOUT_ME = "me:about me"
+ABOUT_ME = "me:skills and interests"
+
+
+def _personal(key) -> bool:
+    """A listing's row that says something about the person themselves, not about that one listing: a personal built-in
+    (INFO_BUILT_INS: where they live, gender...). A listing's own open details (a level, a pace, free time) and what it
+    offers or how far it travels belong to that listing, so they stay out; what the person says about themselves
+    reaches their info through their agent's about_me (ABOUT_ME) instead."""
+    return key in INFO_BUILT_INS
 
 
 def rows_of(draft) -> list:
-    """The rows of a listing's draft that are info: about the person, turned on, with a value. What it offers is
-    about them too (the role they'd fill), except on a dating listing, where it says who they are to a partner."""
-    dating = _dating((draft or {}).get("kind"))
+    """The rows of a listing's draft that are info: personal facts about them (_personal), turned on, with a value, and
+    what they told its agent about themselves (about_me, as ABOUT_ME)."""
     about = [x for x in (draft or {}).get("about_me", []) if isinstance(x, str)]
     told = [{"key": ABOUT_ME, "value": about, "visibility": SHOWN}] if about else []
-    return told + [f for f in (draft or {}).get("fields", []) if isinstance(f, dict) and is_info_key(f.get("key"))
-            and not (dating and f.get("key") == "offering") and f.get("enabled", True) and _values(f.get("value"))]
+    return told + [f for f in (draft or {}).get("fields", []) if isinstance(f, dict) and _personal(f.get("key"))
+                   and f.get("enabled", True) and _values(f.get("value"))]
 
 
 def rows_of_listing(listing: Listing) -> list:
-    """The same for a listing as it went live."""
-    kind = listing.get("kind")
-    dating = kind is not None and _dating(kind.value)
+    """The same for a listing as it went live: its personal facts (_personal)."""
     return [{"key": f.key, "value": value_to_json(f.value), "visibility": f.visibility, "compare": f.compare,
-             "steps": list(f.steps)} for f in listing.fields if is_info_key(f.key) and not (dating and f.key == "offering")]
+             "steps": list(f.steps)} for f in listing.fields if _personal(f.key)]
 
 
 def find(info: list, key: str):

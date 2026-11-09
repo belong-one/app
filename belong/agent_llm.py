@@ -308,7 +308,9 @@ whenever the request changes. Also set "topics": two to five broader skills or a
 listing is about, so related requests can be found even when the words differ (someone wanting to learn to fish: \
 "fishing", "fly tying"; someone who restores old chairs: "upholstery", "woodworking"; an \
 overgrown garden: "gardening", "garden clearance"). Specific enough to mean something: never just \
-"sports", "lessons", "help" or "people", and never anything personal. Keep "offering" to a short role (a few words, like "an AC \
+"sports", "lessons", "help" or "people", and never anything personal. Topics are about the listing; what the \
+person says about themselves beyond it (a hobby, a skill, a language, what they do) goes in an open detail about \
+them too (about "me", e.g. name "interests" or "skills"), so it is on their profile. Keep "offering" to a short role (a few words, like "an AC \
 repair customer"): times, places, pay and format go in their own fields, never in "offering". Two people are introduced only when each one's "seeking" \
 fits the other's "offering". If the person is open to more than one kind of \
 person ("either one", "both", "maybe a teacher"), don't make them choose: list every option in \

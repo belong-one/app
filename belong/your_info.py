@@ -64,7 +64,7 @@ ABOUT_ME = "me:skills and interests"
 
 def _personal(key) -> bool:
     """A listing's row that says something about the person themselves, not about that one listing: a personal built-in
-    (INFO_BUILT_INS: where they live, gender...). A listing's own open details (a level, a pace, free time) and what it
+    (INFO_BUILT_INS: where they live, their children...; never what the ID check gave). A listing's own open details (a level, a pace, free time) and what it
     offers or how far it travels belong to that listing, so they stay out; what the person says about themselves
     reaches their info through their agent's about_me (ABOUT_ME) instead."""
     return key in INFO_BUILT_INS
@@ -229,7 +229,8 @@ INFO_SYSTEM = ("You are the person's own agent in Belong. They are telling you a
                "briefly and warmly in plain words. Save what they say about themselves with the save_info tool: each "
                "item has a name (one to three plain lower-case words naming what it is about them), one to three "
                "short values, and hidden (true if they asked to keep it hidden). Use these names for where they are "
-               "and who they are: city, country, neighborhood, employer, children, gender, travel. Religion, "
+               "and who they are: city, country, neighborhood, employer, children, travel. Their first name, age band "
+               "and gender come from their ID check: never ask for them or save them. Religion, "
                "politics, health and income go under those names and are always hidden. Never save what they want "
                "in someone else, anything about another person, or contact details. If they said nothing about "
                "themselves, don't call the tool. To take something out, put it in remove (its name as their info shows it, and the "
@@ -251,6 +252,10 @@ SAVE_INFO_TOOL = {
                          "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}}}},
 }
 _BUILT_IN_NAMES = {**{canonical(k): k for k in INFO_BUILT_INS}, "income": "income_band"}
+# What the person's account already holds from sign-up and the ID check (schema.Person): never an item an agent saves.
+# Their phone shows the age band and gender beside their info as account facts.
+FROM_ID_CHECK = {"first name": "first name", "age band": "age band", "gender": "gender"}
+ACCOUNT_FACT = "comes from your ID check, so Belong already knows it and it can't be changed here"
 
 
 def info_so_far(info: list) -> str:
@@ -271,6 +276,9 @@ def items_from_model(raw) -> tuple:
         if not isinstance(it, dict) or not isinstance(it.get("name"), str):
             continue
         name = canonical(it["name"])
+        if name in FROM_ID_CHECK:  # an account fact: known already, never kept as an item
+            refused.append((it["name"], [f"your {FROM_ID_CHECK[name]} {ACCOUNT_FACT}"]))
+            continue
         key = _BUILT_IN_NAMES.get(name) or f"me:{name}"
         values = _values(it.get("values"))[:MAX_VALUES["me"]]
         problems = item_problems(key, values)

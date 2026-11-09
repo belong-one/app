@@ -142,7 +142,13 @@
   .popup .wordmark { font-family: var(--font-display); font-weight: 700; font-size: 26px; letter-spacing: var(--tracking-tight); }
   .popup h3 { font: var(--text-heading-m); margin: 16px 0 6px; }
   .popup p { color: var(--text-secondary); margin: 0 0 14px; }
-  .popup label.f { display: block; font: var(--text-label); color: var(--text-secondary); margin: 10px 0 4px; }
+  .popup label.f, .popup span.f { display: block; font: var(--text-label); color: var(--text-secondary); margin: 10px 0 4px; }
+  /* The ID check's gender: three choices in one row (the selected one on the raised surface, never coral). */
+  .popup .seg { display: flex; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+  .popup .seg button { all: unset; cursor: pointer; flex: 1; text-align: center; padding: 9px 12px; font: var(--text-body-s); color: var(--text-secondary); }
+  .popup .seg button + button { border-left: 1px solid var(--border-default); }
+  .popup .seg button.on { color: var(--text-primary); background: var(--surface-raised); }
+  .popup .seg button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .popup input.i { width: 100%; font: var(--text-body-s); padding: 9px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-card); }
   .popup .facts { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
   .popup .facts li { padding: 8px 10px; border-radius: var(--radius-md); background: var(--surface-raised); }
@@ -549,9 +555,11 @@ function renderLayer() {
     layer.innerHTML = `<div class="scrim"><div class="popup" role="dialog" aria-modal="true" aria-label="Sign in to Belong">
       <div class="chrome"><span>●●●</span><span class="url">belong.example/connect</span></div>
       <div class="body"><span class="wordmark">Belong.</span>
-      ${step === 0 ? `<h3>Connect to ChatGPT</h3><p>Sign in with your verified Belong account. An independent ID provider checks your document; we receive only that you're verified and your age band.</p>
+      ${step === 0 ? `<h3>Connect to ChatGPT</h3><p>Sign in with your verified Belong account. An independent ID provider checks your document; we receive only that you're verified, your age band and your gender.</p>
         <label class="f" for="pn">First name</label><input class="i" id="pn" value="${esc(L.form.name || "")}" oninput="L.form.name=this.value">
         <label class="f" for="pa">Age</label><input class="i" id="pa" type="number" value="${esc(L.form.age || "")}" oninput="L.form.age=this.value">
+        <span class="f" id="pg">Gender</span><div class="seg" role="radiogroup" aria-labelledby="pg">${[["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]].map(([v, label]) =>
+          `<button role="radio" aria-checked="${L.form.gender === v}" class="${L.form.gender === v ? "on" : ""}" onclick="L.form.gender='${v}'; renderLayer()">${label}</button>`).join("")}</div>
         <button class="go" onclick="popupNext()">Continue</button>`
       : `<h3>What ChatGPT can do</h3>
         <ul class="facts"><li>Draft and update your listings, with you.</li><li>Show you introductions and questions when you ask.</li>
@@ -593,9 +601,9 @@ function confirmIt() {
   run(c.kind, c.arg);
 }
 function openPopup() { L.popup = { step: 0 }; renderLayer(); }
-function popupNext() { if (!L.form.name || !L.form.age) return toast("Enter your first name and age."); L.popup.step = 1; renderLayer(); }
+function popupNext() { if (!L.form.name || !L.form.age || !L.form.gender) return toast("Enter your first name and age, and choose your gender."); L.popup.step = 1; renderLayer(); }
 async function popupDone() {
-  if (!await api("verify", { name: L.form.name, age: L.form.age })) { L.popup.step = 0; return renderLayer(); }
+  if (!await api("verify", { name: L.form.name, age: L.form.age, gender: L.form.gender })) { L.popup.step = 0; return renderLayer(); }
   await api("new_listing", {});
   L.popup = null;
   L.log.push({ app: true, cards: [], bot: `Belong is connected. ${L.pendingText ? "Let's start on that." : "Tell me who you'd like to meet, or what you need."}` });

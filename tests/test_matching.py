@@ -11,7 +11,7 @@ from belong.matching.matcher import (OfflineMatcher, ShownView, details_ok, deta
 from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, Listing, Person, canonical, detail_reasons
 from belong.sim import run
 from belong.synth import draft_listing, generate
-from tests.helpers import detail, warden
+from tests.helpers import gender_on, detail, warden
 
 
 class Quality(unittest.TestCase):
@@ -203,7 +203,7 @@ class OpenEnded(unittest.TestCase):
                                                  Field("seeking", seeking, SHOWN, False),
                                                  Field("offering", offering, SHOWN, False),
                                                  detail("free time", "weekends")), "t")
-            self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), listing, board).accepted, pid)
+            self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted, pid)
         return board
 
     def pairs(self, board):
@@ -233,7 +233,7 @@ class OpenEnded(unittest.TestCase):
                 listing = Listing(pid, "Looking for a second violinist for our quartet in Tokyo.", exactness, (
                     Field("city", "Tokyo", SHOWN, False), Field("seeking", "a second violinist", SHOWN, False),
                     Field("offering", "a first violinist", SHOWN, False)), "t")
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), listing, board).accepted)
+                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted)
             self.assertEqual(self.pairs(board), set(), exactness)
 
     def test_shared_role_words_alone_never_meet_a_request(self):
@@ -374,7 +374,7 @@ class PhrasesInAnyScript(unittest.TestCase):
                     Field("country", country, SHOWN, False), Field("city", city, SHOWN, False),
                     Field("kind", "other", SHOWN, False), Field("seeking", phrase, SHOWN, False),
                     Field("offering", phrase, SHOWN, False)), "t")
-                result = w.admit(Person(pid, True, "25-29", "t"), l, board)
+                result = w.admit(Person(pid, True, "25-29", "t", gender_on(l)), l, board)
                 self.assertTrue(result.accepted, result.problems)
             props = OfflineMatcher().match(board).proposals
             self.assertEqual([(p.person_a, p.person_b) for p in props], [("pa", "pb")], phrase)
@@ -453,7 +453,7 @@ class SameHead(unittest.TestCase):
                     Field("country", "Ukraine", SHOWN, False), Field("city", "Lviv", SHOWN, False),
                     Field("kind", "other", SHOWN, False), Field("seeking", phrase, SHOWN, False),
                     Field("offering", phrase, SHOWN, False)), "t")
-                result = w.admit(Person(pid, True, "25-29", "t"), listing, board)
+                result = w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board)
                 self.assertTrue(result.accepted, result.problems)
             props = [p for p in OfflineMatcher().match(board).proposals if not p.close]
             return any(w.exit_introduction(p, board) for p in props)
@@ -495,7 +495,7 @@ class UnstatedPreferences(unittest.TestCase):
     def pairs(self, *listings):
         w, board = warden(), Marketboard()
         for l in listings:
-            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t"), l, board).accepted, l.person_id)
+            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board).accepted, l.person_id)
         return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
 
     def test_a_wish_nobody_made_is_no_preference(self):
@@ -618,7 +618,7 @@ class OpenDetails(unittest.TestCase):
         for exactness, proposed in ((0.6, True), (0.9, False)):
             w, board = warden(), Marketboard()
             for pid, l in (("pa", mooring("pa", "harbour", "them", True, exactness)), ("pb", mooring("pb", "any"))):
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), l, board).accepted, pid)
+                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(l)), l, board).accepted, pid)
             props = OfflineMatcher().match(board).proposals
             self.assertEqual(bool(props), proposed, exactness)
             for p in props:
@@ -642,7 +642,7 @@ class NearlyKeepsEveryWish(unittest.TestCase):
     def run_matcher(self, *listings):
         w, board = warden(), Marketboard()
         for l in listings:
-            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t"), l, board).accepted, l.person_id)
+            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board).accepted, l.person_id)
         return OfflineMatcher().match(board)
 
     def customer(self, visits="evenings", **kw):

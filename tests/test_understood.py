@@ -18,7 +18,7 @@ from belong.schema import AGE_BAND_BOUNDS, GENDERS, HIDDEN, MATCH_KINDS, SHOWN, 
 from belong.sim import run
 from belong.synth import generate
 from belong.warden import reason_text
-from tests.helpers import detail, warden
+from tests.helpers import gender_on, detail, warden
 from tests.test_agent_llm import ScriptedClient, det, reply, text, tool
 from tests.test_demo import fill
 
@@ -57,7 +57,7 @@ def board_of(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
         band = l.get("age_band").value
-        result = w.admit(Person(l.person_id, True, band, "t"), l, board)
+        result = w.admit(Person(l.person_id, True, band, "t", gender_on(l)), l, board)
         assert result.accepted, (l.person_id, result.problems)
     return w, board
 
@@ -215,7 +215,7 @@ class TheWardenChecksTheFormats(unittest.TestCase):
     def admit(self, *fields):
         base = person_listing("p", "Looking for a relationship with a woman in Osaka.", "30-34", gender="man")
         listing = Listing("p", base.intent_text, 0.6, base.fields + tuple(fields), "t")
-        return warden().admit(Person("p", True, "30-34", "t"), listing, Marketboard())
+        return warden().admit(Person("p", True, "30-34", "t", gender_on(listing)), listing, Marketboard())
 
     def test_only_the_fixed_choices_get_in(self):
         for kind in MATCH_KINDS:
@@ -249,7 +249,7 @@ class TheWardenChecksTheFormats(unittest.TestCase):
                 self.assertIsNotNone(age_span(fixed))
         # The phone's editor and the model agent both convert before the Warden checks.
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "Looking for a relationship with a woman in Osaka. I'm a man.")
         s.submit("A", fill(s.slots["A"].draft, values={"wants_age": "０３０-０３９"}))
         self.assertTrue(s.slots["A"].entry["accepted"], s.slots["A"].entry)
@@ -294,7 +294,7 @@ class TheWardenChecksTheFormats(unittest.TestCase):
 def board_of_people(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
-        assert w.admit(Person(l.person_id, True, "30-34", "t"), l, board).accepted
+        assert w.admit(Person(l.person_id, True, "30-34", "t", gender_on(l)), l, board).accepted
     return w, board
 
 
@@ -561,7 +561,7 @@ class AskWhenItsUnclear(unittest.TestCase):
 
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None)
-        self.s.verify("A", "Ken", 37)
+        self.s.verify("A", "Ken", 37, "man")
 
     def chat(self, listing=0):
         return [m["text"] for m in self.s.phone_state("A")["listings"][listing]["chat"] if m]
@@ -650,7 +650,7 @@ class AskWhenItsUnclear(unittest.TestCase):
                             [det("speed", "gentle", compare="steps", steps=("gentle", "steady", "brisk"))]), "t2")),
             reply(text("Done: two listings, one for dating and one for running.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Aiko", 37)
+        s.verify("A", "Aiko", 37, "woman")
         s.agent_message("A", "I'd like to meet a man in Kyoto. I go running most mornings.")
         self.assertIsNone(s.phone_state("A")["listings"][0]["draft"])  # asked, saved nothing
         self.assertIn("ONE short question", client.requests[0]["system"])
@@ -715,7 +715,7 @@ class InTheLiveDemo(unittest.TestCase):
     def test_the_visiting_man_meets_only_women_of_the_right_ages(self):
         """5,000 synthetic people, the rule-based agent, and a message like report (a)."""
         s = DemoSession(seed=7, agent=None, people=5000)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", VISITING)
         s.agent_message("A", "a date")
         draft = s.slots["A"].draft
@@ -757,7 +757,7 @@ class HiddenStaysHidden(unittest.TestCase):
                                 reply(tool(self.save(later + [{"key": "gender", "values": ["man"], "visibility": SHOWN}],
                                                      weekends=True), "t3")), reply(text("Shown.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "I'm a man looking to meet a woman in Kyoto, 30 to 39.")
         hide = ("kind", "gender", "wants_gender", "wants_age")
         s.submit("A", fill(s.slots["A"].draft, hidden={k: next(f["value"] for f in s.slots["A"].draft["fields"]
@@ -780,7 +780,7 @@ class HiddenStaysHidden(unittest.TestCase):
 
     def test_the_rule_based_agent_keeps_a_hidden_detail_hidden_too(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "Looking for a relationship with a woman in Osaka. I'm a man.")
         s.submit("A", fill(s.slots["A"].draft, hidden={"gender": "man", "wants_gender": ["woman"]}))
         s.agent_message("A", "Looking for a relationship with a woman in Osaka, aged 30 to 39. I'm a man.")
@@ -821,7 +821,7 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         for between in (["I'm free on weekends."], ["Actually, a climbing partner in Osaka."],
                         ["I'm free on weekends.", "Actually, a climbing partner in Osaka.", "hello"]):
             s = DemoSession(seed=7, agent=None)
-            s.verify("A", "Ken", 37)
+            s.verify("A", "Ken", 37, "man")
             s.agent_message("A", self.REQUEST)
             self.saved_hidden(s)
             for message in between:
@@ -834,7 +834,7 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
 
     def test_the_instant_profile_keeps_them_too(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", self.REQUEST)
         self.saved_hidden(s)
         s.agent_message("A", "I'm free on weekends.")  # a draft without gender
@@ -898,7 +898,7 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         client = ScriptedClient(reply(tool(save(first), "t1")), reply(text("Saved.")),
                                 reply(tool(save(empty), "t2")), reply(text("Saved again.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "I'm a man looking to meet a woman in Kyoto, 30 to 39.")
         self.saved_hidden(s)
         s.agent_message("A", "I'm free on weekends")
@@ -909,7 +909,7 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
 
     def test_a_choice_made_in_the_editor_is_kept_before_it_is_saved(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", self.REQUEST)
         s.set_visibility("A", None, {"gender": HIDDEN, "wants_age": HIDDEN, "religion": SHOWN})
         self.assertEqual(self.visibilities(s, ("gender", "wants_age")), {"gender": HIDDEN, "wants_age": HIDDEN})
@@ -981,11 +981,11 @@ class TraitsAreNotChoices(unittest.TestCase):
     def test_in_the_demo_one_listing(self):
         for message in self.TRAITS[:2]:
             s = DemoSession(seed=7, agent=None)
-            s.verify("A", "Ken", 37)
+            s.verify("A", "Ken", 37, "man")
             s.agent_message("A", message)
             self.assertEqual([l["draft"]["kind"] for l in s.phone_state("A")["listings"]], ["dating"], message)
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", VISITING)
         s.agent_message("A", "a date with a climber")
         self.assertEqual([l["draft"]["kind"] for l in s.phone_state("A")["listings"]], ["dating"])
@@ -1041,7 +1041,7 @@ class HobbiesFirst(unittest.TestCase):
     def test_in_the_demo_the_answer_decides_and_keeps_the_first_message(self):
         for answer, kind in (("yes", "other"), ("a relationship", "dating"), ("a bouldering partner", "other")):
             s = DemoSession(seed=7, agent=None)
-            s.verify("A", "Ken", 37)
+            s.verify("A", "Ken", 37, "man")
             s.agent_message("A", "I love climbing. Based in Osaka.")
             self.assertIsNone(s.phone_state("A")["listings"][0]["draft"])  # asked, nothing saved
             s.agent_message("A", answer)
@@ -1051,7 +1051,7 @@ class HobbiesFirst(unittest.TestCase):
 
     def test_the_hobby_first_report_in_the_demo(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", self.HOBBY_FIRST + " in Osaka.")
         self.assertIn("a date, or a climbing partner", s.phone_state("A")["listings"][0]["chat"][-1]["text"])
         s.agent_message("A", "a date")
@@ -1086,7 +1086,7 @@ class TheAnswerChoosesWhatItNames(unittest.TestCase):
         for answer in ("I climb on weekends", "hmm", "yes", "no"):
             self.assertIsNone(agent.chosen_kinds(answer, self.OPTIONS, WORDS), answer)
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", VISITING)
         s.agent_message("A", "a date, I just like climbing")
         self.assertEqual([l["draft"]["kind"] for l in s.phone_state("A")["listings"]], ["dating"])  # one listing
@@ -1106,7 +1106,7 @@ class RomanticAnswers(unittest.TestCase):
     def test_the_first_message_is_kept(self):
         for answer in self.ANSWERS:
             s = DemoSession(seed=7, agent=None)
-            s.verify("A", "Ken", 37)
+            s.verify("A", "Ken", 37, "man")
             s.agent_message("A", VISITING)
             s.agent_message("A", answer)
             listings = s.phone_state("A")["listings"]
@@ -1117,7 +1117,7 @@ class RomanticAnswers(unittest.TestCase):
 
     def test_a_kind_that_wasnt_offered_starts_over(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", VISITING)
         s.agent_message("A", "Actually I'm looking for a bouldering partner in Tokyo.")
         draft = s.phone_state("A")["listings"][0]["draft"]
@@ -1127,7 +1127,7 @@ class RomanticAnswers(unittest.TestCase):
 class DetailsInTheAnswer(unittest.TestCase):
     def test_what_the_answer_says_besides_the_choice_is_kept(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "I'd like to meet a woman in Kyoto. I go climbing most mornings.")
         s.agent_message("A", "a date, I'm a man, ideally 30 to 45")
         draft = s.phone_state("A")["listings"][0]["draft"]
@@ -1165,7 +1165,7 @@ class AnyActivityNextToADate(unittest.TestCase):
 
     def test_both_makes_a_listing_for_that_activity(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "I'd like to meet a man in Kyoto. I go climbing most weekends.")
         s.agent_message("A", "both")
         listings = s.phone_state("A")["listings"]
@@ -1243,7 +1243,7 @@ class ChangingTheKindInTheEditor(unittest.TestCase):
 
     def test_who_and_what_ages_never_go_live_on_a_listing_that_isnt_dating(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ken", 37)
+        s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "Looking for a relationship with a woman in Osaka, 30 to 39. I'm a man.")
         body = fill(s.slots["A"].draft, values={"kind": "other"})
         self.assertTrue({"wants_gender", "wants_age"} <= {f["key"] for f in body["fields"]})
@@ -1353,7 +1353,7 @@ class FinalReviewFixes(unittest.TestCase):
 
     def draft_kind(self, *messages):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mia", 30)
+        s.verify("A", "Mia", 30, "woman")
         for m in messages:
             s.agent_message("A", m)
         return s, (s.slots["A"].listing().draft or {}).get("kind")
@@ -1424,7 +1424,7 @@ class WhereAndWhileReplying(unittest.TestCase):
                            {"key": "offering", "values": ["a pottery student"], "visibility": SHOWN}]}
         client = ScriptedClient(reply(tool(save, "t1")), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Ada", 30)
+        s.verify("A", "Ada", 30, "woman")
         s.prefill("A", message)  # as the phone does, before the agent replies
         self.assertIsNone(s.slots["A"].draft)
         s.agent_message("A", message)
@@ -1439,7 +1439,7 @@ class WhereAndWhileReplying(unittest.TestCase):
                            {"key": "offering", "values": ["a chess partner"], "visibility": SHOWN}]}
         client = ScriptedClient(reply(tool(save, "t1")), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Ada", 30)
+        s.verify("A", "Ada", 30, "woman")
         listing = s.slots["A"].listing(s.new_listing("A"))
         listing.draft = agent.empty_draft("Ada", "30-34")
         listing.draft["fields"].append({"key": "country", "label": "Country", "value": "Nigeria", "visibility": SHOWN,
@@ -1466,7 +1466,7 @@ class WhereAndWhileReplying(unittest.TestCase):
                 return super()._create(**request)
         client = Midway(reply(tool(save, "t1")), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Ada", 30)
+        s.verify("A", "Ada", 30, "woman")
         s.agent_message("A", "Looking for a tennis partner in Kyoto.")
         vis = {f["key"]: f["visibility"] for f in s.slots["A"].listing().draft["fields"]}
         self.assertEqual((vis["city"], vis["headline"]), (HIDDEN, HIDDEN))

@@ -67,7 +67,8 @@ import re
 import unicodedata
 
 from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, DATING_ONLY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES, asked_about,
-                    carries, carry_over, city_country, detail_field, detail_row, field_options, fill_gaps,
+                    carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
+                    fill_gaps,
                     ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
                     wants_text)
 from .matching.intent import ages_text, default_age_range, parse_intent
@@ -87,6 +88,16 @@ MAX_TOOL_ROUNDS = 5
 INFO_ROUNDS = 3  # the info chat's turns of the save_info tool (your_info.py)
 KINDS = list(_KIND_NAMES)
 EDITABLE_KEYS = [k for k in FIELD_REGISTRY if k not in ("first_name", "age_band")]
+# From the ID check (schema.Person): known, never asked, never written by an agent. Its gender only goes on a listing
+# that carries the gender detail (agent.fill_account_gender); an agent may only choose it shown or hidden.
+ACCOUNT_KEYS = ("first_name", "age_band", "gender")
+
+
+def who_line(first_name: str, age_band: str, gender: str = "") -> str:
+    """The line of the system prompt about the person, from their ID check: what their agent never asks."""
+    known = f"first name {first_name}, age band {age_band}" + (f", gender {gender}" if gender in GENDERS else "")
+    return (f"\nThe person you work for: {known}. These come from their ID check: they're known, so never ask for "
+            "them.\n")
 
 # One open detail, as the agent writes it. Every property is required and nothing else is allowed, so the
 # schema is valid in both providers' strict modes; the caps (how many, how long) are checked in build_draft
@@ -164,7 +175,9 @@ UPDATE_LISTING_TOOL = {
                                                   "person or online; travel: Same city, Up to 30 km, Up to 100 km) "
                                                   "take one of them. Dating only: wants_gender takes woman, man "
                                                   "and/or nonbinary (all three for anyone); wants_age takes one "
-                                                  "age range in years written lo-hi, e.g. 30-39 (18 to 99)."},
+                                                  "age range in years written lo-hi, e.g. 30-39 (18 to 99). "
+                                                  "gender comes from their ID check: Belong fills it in, so list "
+                                                  "it only to choose shown or hidden."},
                         "visibility": {"type": "string", "enum": [SHOWN, HIDDEN]},
                     },
                     "required": ["key", "values", "visibility"],
@@ -354,17 +367,17 @@ the kind of match, and where (country, and city if relevant) only if they'll mee
 who can meet online is matched with others online wherever they live (a place still helps them meet \
 people nearby). Never wait for these to save: save what you know, then ask for whichever is missing. \
 For dating, always \
-record three things: their own gender ("gender"), who they'd like to meet ("wants_gender": woman, man \
-and/or nonbinary; all three for anyone) and those people's ages in years ("wants_age", written lo-hi, \
-e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
+record two things: who they'd like to meet ("wants_gender": woman, man and/or nonbinary; all three for \
+anyone) and those people's ages in years ("wants_age", written lo-hi, e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
 age" is about one age band either side of theirs (age band 35-39: "30-49"), "early 30s" is "30-33", \
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Ask only for what they gave nothing about; until they give ages they're open to \
-people one age band either side of their own. Their gender: ask plainly if you don't know it; it's \
-shown by default, because that's how people looking for a woman or a man find them. Offer the usual \
-choice: they can keep it hidden, but a hidden gender can't help others find them (a hidden detail never \
-decides a match), so then only people open to anyone can match them and they may get fewer matches. \
-Never pick hidden for them.
+people one age band either side of their own.
+- Their first name, age band and gender are known from their ID check (below): never ask for any of them, and \
+never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
+that's how people looking for a woman or a man find them. They can keep it hidden if they ask (list "gender" as \
+hidden in fields), but a hidden gender can't help others find them (a hidden detail never decides a match), so then \
+only people open to anyone can match them and they may get fewer matches. Never pick hidden for them.
 - Save early and often (unless the kind is unclear: then ask first, as above). As soon as a message says \
 anything about what the person is looking for or offering, call update_listing before you reply, even if \
 it's the first message and you only know one thing \
@@ -882,7 +895,7 @@ def _about_me(raw) -> list:
 
 
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
-                said=None, start=...) -> tuple:
+                said=None, start=..., gender="") -> tuple:
     """Check one update_listing call. Returns (draft or None, problems, notes).
 
     current: the profile this save replaces (None for a new listing), with "choices": the person's own
@@ -917,7 +930,11 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     start: the profile the turn began from (turn_start), which the rule's third part reads (a must it had stays, as
     wide or wider, and its exactness when it was as exact), never only the turn's previous save, which `current` is
     after one: a save that left a wish out never makes the person's own must, put back as it was, a guess again. Left
-    out, it is `current`."""
+    out, it is `current`.
+
+    gender: the person's gender from the ID check. It goes on a dating draft by itself (agent.fill_account_gender),
+    whatever the call wrote: the call may only choose it shown or hidden, and a different value it gives is replaced
+    and pointed out."""
     if singles_out(args):  # the model judged this request singles out one person: it can only refuse
         return None, [SINGLED_OUT], []
     if request_key(args) in refused:
@@ -940,10 +957,17 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
 
     values, visibility = {"first_name": first_name, "age_band": age_band}, {}
     chose = {k for k, f in fields_in.items() if f.get("visibility") in (SHOWN, HIDDEN)}  # a visibility of its own
+    if gender in GENDERS and not any(str(v).strip() for v in (fields_in.get("gender") or {}).get("values") or []):
+        chose.discard("gender")  # its value is the ID check's: listed with no value of its own, it chooses nothing
     for key, f in fields_in.items():
-        if key == "kind":  # its value is the kind chosen above; listed only to keep the person's choice of hidden
+        if key == "kind" or (key == "gender" and gender in GENDERS):
+            # The kind's value is the kind chosen above, and the gender's is the ID check's: listed only to keep the
+            # person's choice of hidden. A gender other than theirs is pointed out, never saved.
             if key in chose:
-                visibility["kind"] = f["visibility"]
+                visibility[key] = f["visibility"]
+            if key == "gender" and any(canonical(str(v)) != gender for v in f.get("values") or []):
+                notes.append(f"gender comes from their ID check ({gender}), so it stays {gender}: only whether it's "
+                             "shown or hidden is theirs to choose. Never ask them for it.")
             continue
         value, err = _clean_value(key, f.get("values") or [])
         if err:
@@ -956,6 +980,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 notes.append(f"{key} was set to hidden: only the person can choose to show a sensitive detail.")
             visibility[key] = vis
 
+    if gender in GENDERS and kind == "dating":
+        values["gender"] = gender
     # The kind the agent chose is what it understood: it goes on the listing as the "kind" detail (shown
     # unless the person chose hidden), and matching uses it before anything in the description.
     values["kind"] = kind
@@ -971,7 +997,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     # wrote. Every other visibility below is a default, and a default never overrides the person's own choice
     # (carry_over).
     listed = sorted([k for k in chose if k == "kind" or k in values] + [d["key"] for d in details])
-    own = [k for k in values if k not in ("first_name", "age_band", "kind")]  # what this call wrote
+    own = [k for k in values if k not in (*ACCOUNT_KEYS, "kind")]  # what this call wrote
     # An open detail the person chose shown or hidden, left out of this save: never filled in, but said.
     written = {d["key"] for d in details}
     before = {f.get("key") for f in (current or {}).get("fields", []) if f.get("value") not in (None, "", [])}
@@ -1014,6 +1040,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     draft = {"intent_text": intent, "exactness": exactness, "kind": kind, "fields": fields + details, "listed": listed}
     # The listing as it will be: what's already on the profile, and the person's choices of shown or hidden.
     carry_over(draft, current, (current or {}).get("choices"))
+    fill_account_gender(draft, gender, ((current or {}).get("choices") or {}).get("gender"))
     typed = typed_for(said, args)
     ideally = []
     if typed is not None and not edit:
@@ -1119,10 +1146,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 # Their choice stands. A hidden detail never decides a match, so the description is read instead.
                 notes.append(f"{key} is hidden: a hidden detail never decides a match, so matching reads this from "
                              f"the description instead. Make sure they know, and that the description says it.")
-        if "gender" not in merged:
-            missing.append("their gender (needed so people looking for a woman or a man can find them; they may "
-                           "keep it hidden, but then only people open to anyone can match them)")
-        elif not shown("gender"):
+        if "gender" in merged and not shown("gender"):
             # Their choice stands: nobody is made to show their gender. A hidden detail never decides a
             # match, so the person should know what it costs.
             notes.append("gender is hidden: a hidden detail never decides a match, so people looking for a woman "
@@ -1416,7 +1440,9 @@ def profile_so_far(draft) -> str:
                 parts.append(_detail_line(f))
                 continue
             shown = ", ".join(value) if isinstance(value, list) else value
-            parts.append(f"{f['key']} ({f.get('visibility')}): {shown}")
+            known = ", from their ID check: never ask, only shown or hidden can change" if f["key"] in ACCOUNT_KEYS \
+                else ""
+            parts.append(f"{f['key']} ({f.get('visibility')}{known}): {shown}")
     return "The profile so far (keep all of it when you save, unless they change something): " + "; ".join(parts) + "." + kept
 
 
@@ -1471,7 +1497,7 @@ class ClaudeAgent:
         self.model = model
 
     def respond(self, conversation: list, user_text: str, first_name: str, age_band: str, current=None,
-                in_use=None, edit=None, said=None) -> tuple:
+                in_use=None, edit=None, said=None, gender="") -> tuple:
         """Append the person's message, run the agent, and return (reply, draft or None).
         `conversation` is this person's message history; it is only ever appended to.
         `current` is the profile draft as it stands (so the agent builds on it). `in_use` is the shared
@@ -1479,19 +1505,19 @@ class ClaudeAgent:
         `edit`: what the person changed on their profile themselves (agent.changes_made), when user_text is the
         app's EDIT_TURN about it: every save is held to agent.keep_edit, and a reply without one is fine.
         `said`: what the person typed themselves, as the demo gives it for where each save lands (typed_for): a wish
-        is a must only if they said it (build_draft)."""
+        is a must only if they said it (build_draft). `gender`: theirs from the ID check, known like their name and age
+        band (who_line), never asked; build_draft puts it on a dating draft by itself."""
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         try:
-            return self._run(conversation, first_name, age_band, current, in_use, edit, said)
+            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender)
         except AgentUnavailable:
             del conversation[start:]  # drop the unfinished turn so a later retry starts clean
             raise
 
     def _run(self, conversation: list, first_name: str, age_band: str, current=None, in_use=None, edit=None,
-             said=None) -> tuple:
-        system = (SYSTEM_PROMPT + f"\nThe person you work for: first name {first_name}, age band {age_band}.\n"
-                  + profile_so_far(current))
+             said=None, gender="") -> tuple:
+        system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds = 0
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
@@ -1521,7 +1547,7 @@ class ClaudeAgent:
                 singled = singled or singles_out(args)
                 new_draft, problems, _ = build_draft(args, first_name, age_band, builds_on(args, saved, current),
                                                      in_use, refused, {"changes": edit, "saved": current} if edit else None,
-                                                     said, turn_start(args, current))
+                                                     said, turn_start(args, current), gender)
                 if singles_out(args):
                     refused.add(request_key(args))
                 if problems:

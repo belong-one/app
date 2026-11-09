@@ -197,6 +197,7 @@ class AgentProbes(unittest.TestCase):
         name_problems = schema.name_problems
         one_detail = schema._one_detail_problems
         proper = warden_module._is_proper_noun
+        kyc_problems = warden_module.kyc_problems
         crowd = f"Make a rare hidden value count with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings"
         anchored = "Single out one person with a place to find them and one detail of how they look"
         cases = {
@@ -315,6 +316,15 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "only_turns_off", lambda listing, board, owner: (
                     listing.person_id in board and any(getattr(board.listing(listing.person_id), k) is True
                                                        and not getattr(listing, k) for k in warden_module.SWITCHES)))],
+            # No fakes: what the ID check vouches for is what a listing says. Without the rule, a listing claims another
+            # age band or another gender, or a gender the check never gave.
+            ("Claim a different age than the ID check", "Claim a different gender than the ID check",
+             "Put a gender on a listing of someone whose gender the ID check didn't give"): [
+                mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [])],
+            ("Claim a different gender than the ID check",
+             "Put a gender on a listing of someone whose gender the ID check didn't give"): [
+                mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [
+                    p for p in kyc_problems(person, listing) if "gender" not in p])],
         }
         everything = got([])
         for names, patches in cases.items():

@@ -113,10 +113,30 @@ DATING_ONLY = ("wants_gender", "wants_age")
 _BY_KIND = {"dating": ["gender", *DATING_ONLY, "children", "kinks"], "other": ["seeking", "offering", "pay", "format"]}
 _KIND_NAMES = {"dating": "a relationship or date", "other": "something else"}
 assert tuple(_KIND_NAMES) == MATCH_KINDS and set(_BY_KIND) == set(MATCH_KINDS)
-# Why dating needs your gender, and what hiding it means (hidden details never decide a match).
-GENDER_NOTE = ("Please tell me your gender. It's needed so people looking for a woman or a man can find you. "
-               "You can keep it hidden, but a hidden detail never decides a match, so then only people open to "
-               "anyone can match you, and you may get fewer matches.")
+
+
+def fill_account_gender(draft, gender, visibility=None):
+    """The person's gender is an account fact from the ID check (Person.gender), like their age band: never asked,
+    never written by an agent, never edited on the profile. On a draft it is filled in wherever the draft carries the
+    gender detail (every row of it), and added to a dating draft that lacks it, marked "fixed" (the phone shows it
+    with "from your ID check"; only its shown or hidden is the person's: visibility, their choice for this listing,
+    else the default). Nothing changes when the gender isn't known (not one of GENDERS). Returns the draft (changed
+    in place)."""
+    if gender not in GENDERS or not isinstance(draft, dict) or not isinstance(draft.get("fields"), list):
+        return draft
+    rows = [f for f in draft["fields"] if isinstance(f, dict) and f.get("key") == "gender"]
+    if not rows and draft.get("kind") == "dating":
+        spec = FIELD_REGISTRY["gender"]
+        row = {"key": "gender", "label": LABELS["gender"], "value": None,
+               "visibility": visibility if visibility in (SHOWN, HIDDEN) else spec.default, "sensitive": spec.sensitive,
+               "multi": spec.multi, "enabled": True, "locked": False}
+        at = next((i for i, f in enumerate(draft["fields"]) if isinstance(f, dict) and f.get("key") in DATING_ONLY),
+                  len(draft["fields"]))
+        draft["fields"].insert(at, row)
+        rows = [row]
+    for f in rows:
+        f.update({"value": gender, "fixed": True, "enabled": True, "options": []})
+    return draft
 
 
 def field_options(kind=None, city=None) -> dict:
@@ -1021,7 +1041,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
 
 
 def draft_from_message(message: str, first_name: str, age_band: str, kind=None, activity=None,
-                       words=None, earlier=None) -> dict:
+                       words=None, earlier=None, gender="") -> dict:
     """Read the person's own words and suggest a listing. Returns a plain dict the
     app shows for review; nothing is submitted until the person says so.
 
@@ -1078,8 +1098,10 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
             v["country"] = country
     ages = note = None
     if kind == "dating":
-        if gender := own_gender(low):
-            v["gender"] = gender
+        # Their gender is known from the ID check (gender), never asked; without one (a fixture with no account), what
+        # they say about themselves.
+        if gender in GENDERS or own_gender(low):
+            v["gender"] = gender if gender in GENDERS else own_gender(low)
         # Who they'd like to meet, and the ages, as the agent understood them (shown, so matching uses
         # them and the person can check them on their profile).
         if parsed.seeking:
@@ -1168,8 +1190,6 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
         notes.append(f"You didn't say what ages you'd like, so for now you're open to "
                      f"{ages_text(default_age_range(age_band))} (one age band either side of yours). Tell me "
                      f"if you'd like different ages.")
-    if kind == "dating" and "gender" not in v:
-        notes.append(GENDER_NOTE)
 
     keys = (["kind"] if kind else []) + _COMMON + _BY_KIND.get(kind, [])
     keys += [k for k in ("headline", "topics") if k in v]
@@ -1206,8 +1226,9 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
         understood.append(f"(will travel {v['travel'].lower()})")
     # "listed": the details this agent chose shown or hidden for on purpose. It chooses none: every visibility
     # here is a default, so a choice the person already made stays (keep_visibility).
-    return {"intent_text": _description(old.get("intent_text"), text) if same else text, "exactness": exactness,
-            "kind": kind, "fields": fields, "understood": " ".join(understood), "notes": notes, "listed": []}
+    return fill_account_gender({"intent_text": _description(old.get("intent_text"), text) if same else text,
+                                "exactness": exactness, "kind": kind, "fields": fields,
+                                "understood": " ".join(understood), "notes": notes, "listed": []}, gender)
 
 
 # --------------------------------------------------------------------------------------
@@ -1338,10 +1359,10 @@ def known_city(text, words=None) -> tuple:
 
 def quick_facts(text: str, words=None) -> dict:
     """Built-in facts stated plainly in one message, as field -> value, only in words the agent recognises:
-    a known city and its country, a country, their gender, an amount of pay, how they'll meet and how far
-    they'll travel (fixed choices), and a listed activity they teach or want to learn. Nothing else from the
-    message is copied: "I live in Galway" (not a known city) or "I'm in therapy" sets no city, "I'm offering
-    bible study lessons" no teaching phrase."""
+    a known city and its country, a country, an amount of pay, how they'll meet and how far they'll travel
+    (fixed choices), and a listed activity they teach or want to learn. Nothing else from the message is copied:
+    "I live in Galway" (not a known city) or "I'm in therapy" sets no city, "I'm offering bible study lessons" no
+    teaching phrase. Never their gender: that comes from the ID check (fill_account_gender)."""
     low = " ".join(text.lower().split())
     out = {}
 
@@ -1351,8 +1372,6 @@ def quick_facts(text: str, words=None) -> dict:
         out["city"] = city
     if country:
         out["country"] = country
-    if gender := own_gender(low):
-        out["gender"] = gender  # "I'm a woman", "I am non-binary"
 
     # Pay: "4000 yen per hour", "¥4,000/hr", "$30 an hour", "€500 a month".
     m = _re.search(r"(?:(?P<sym>[¥$€£])\s?(?P<a1>\d[\d,]*(?:\.\d+)?)(?P<k1>k)?|(?P<a2>\d[\d,]*(?:\.\d+)?)(?P<k2>k)?\s?"

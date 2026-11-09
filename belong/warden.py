@@ -1282,6 +1282,23 @@ class EntryResult:
     problems: list = field(default_factory=list)
 
 
+
+def kyc_problems(person: Person, listing: Listing) -> list:
+    """No fakes (SPEC §2): what the ID check vouches for is what a listing says. Its age band is the person's age band,
+    and its gender, when it carries one, is the gender the ID check gave (Person.gender): a listing can't claim a
+    different one, and a person whose gender isn't known can't put one on a listing. A fixed rule, part of the entry
+    check's listing_schema receipt."""
+    out = []
+    age = listing.get("age_band")
+    if age is not None and age.value != person.age_band:
+        out.append("age_band must match the KYC age band")
+    if age is not None and age.value not in AGE_BANDS:
+        out.append("unknown age band")
+    gender = listing.get("gender")
+    if gender is not None and (gender.value != person.gender or person.gender not in GENDERS):
+        out.append("gender must match the gender from the ID check")
+    return out
+
 class Warden:
     def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
                  updates_per_day: int = 5, max_intent_chars: int = 500, k_crowd: int = K_CROWD):
@@ -1443,11 +1460,7 @@ class Warden:
                 out.append("'kinks' is only for dating listings")
         out += detail_problems(listing.fields, kind)
         out += shown_claim_problems(listing.fields)  # "ID verified" in a shown headline or phrase
-        age = listing.get("age_band")
-        if age is not None and age.value != person.age_band:
-            out.append("age_band must match the KYC age band")
-        if age is not None and age.value not in AGE_BANDS:
-            out.append("unknown age band")
+        out += kyc_problems(person, listing)
         return out
 
     def _within_update_limit(self, listing_id: str, owner: str) -> bool:

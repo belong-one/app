@@ -83,7 +83,7 @@ def chat_state(session: DemoSession) -> dict:
 # action -> function(session, body)
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age")),
+    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender")),
     "new_listing": lambda s, b: s.new_listing(b.get("slot")),
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),

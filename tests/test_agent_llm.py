@@ -392,7 +392,7 @@ class Drafting(unittest.TestCase):
             self.assertEqual(problems, [], wording)
             self.assertEqual({f["key"]: f["value"] for f in draft["fields"]}["format"], fixed, wording)
             s = DemoSession(seed=7, agent=None, people=50)
-            s.verify("A", "Yuki", 27)
+            s.verify("A", "Yuki", 27, "woman")
             lid = s.new_listing("A")
             s.submit("A", fill(draft), lid)
             self.assertTrue(s.slots["A"].listing(lid).entry["accepted"], (wording, s.slots["A"].listing(lid).entry))
@@ -573,8 +573,8 @@ class InTheDemo(unittest.TestCase):
         # Each turn: a question, then "nothing to save" when the app checks (SAVE_CHECK).
         client = ScriptedClient(*[reply(text(t)) for t in ("Tell me more?", "NO_SAVE") * 2])
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
-        s.verify("B", "Ren", 29)
+        s.verify("A", "Yuki", 27, "woman")
+        s.verify("B", "Ren", 29, "man")
         s.agent_message("A", "I want a climbing partner. My secret is A-ONLY-123.")
         s.agent_message("B", "I want a roommate.")
         for b_request in client.requests[2:]:
@@ -586,7 +586,7 @@ class InTheDemo(unittest.TestCase):
 
     def test_falls_back_to_the_rule_based_agent_when_claude_is_unreachable(self):
         s = DemoSession(seed=7, agent=FailingAgent())
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
         self.assertIsNotNone(s.slots["A"].draft)
         self.assertIn("network down", s.room_state()["agent_status"])
@@ -595,7 +595,7 @@ class InTheDemo(unittest.TestCase):
     def test_the_demo_gives_the_model_the_wardens_list(self):
         client = ScriptedClient(reply(tool(CLIMBER)), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka.")
         data = json.loads(client.requests[0]["messages"][0]["content"][len(LIST_PREFIX) + 1:])
         self.assertEqual(data, json.loads(details_in_use_message(s.warden.details_in_use(s.board).vocabulary())
@@ -607,7 +607,7 @@ class InTheDemo(unittest.TestCase):
         message on its own, and keeps the details it has no words for, each as it was."""
         model_save = {**CLIMBER, "details": CLIMBER["details"] + [det("instrument", "drums", visibility=HIDDEN)]}
         s = DemoSession(seed=7, agent=ClaudeAgent(client=SavesThenFails(reply(tool(model_save)), reply(text("Saved.")))))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka. I play the drums.")
         s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
         self.assertIn("network down", s.room_state()["agent_status"])
@@ -733,11 +733,12 @@ class InstantProfile(unittest.TestCase):
         place), the fixed choices, a listed activity they teach or want to learn. A place or activity it
         doesn't know is left for the agent and the person to set."""
         from belong.agent import quick_facts, words_in_use
+        # Never their gender: it comes from their ID check (agent.fill_account_gender), whatever they type.
         self.assertEqual(quick_facts("I live in Osaka and I'm a woman. I'm free on weekends."),
-                         {"city": "Osaka", "country": "Japan", "gender": "woman"})
-        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {"gender": "woman"})
+                         {"city": "Osaka", "country": "Japan"})
+        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {})
         self.assertEqual(quick_facts("I live in Galway and I'm a woman.", words_in_use(IN_USE)),
-                         {"city": "Galway", "country": "Ireland", "gender": "woman"})  # a listed place
+                         {"city": "Galway", "country": "Ireland"})  # a listed place
         self.assertEqual(quick_facts("i live in malaga, spain, looking to meet people"), {"country": "Spain"})
         self.assertEqual(quick_facts("based in Porto, looking to meet people")["city"], "Porto")
         self.assertEqual(quick_facts("I teach climbing in Osaka", IN_USE)["offering"], "a climbing teacher")
@@ -794,7 +795,7 @@ class InstantProfile(unittest.TestCase):
         """"Online works for me" before the kind is known is noted, but a dating draft doesn't take it (the
         instant draft is the rule-based agent's: with a model agent there's none)."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "Online works for me")
         self.assertEqual({f["key"]: f["value"] for f in s.slots["A"].draft["fields"]}["format"], "In person or online")
         s.agent_message("A", "Looking for a boyfriend in Osaka")
@@ -808,7 +809,7 @@ class InstantProfile(unittest.TestCase):
 
     def test_prefill_never_overwrites(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "I live in Osaka and I can travel up to 30 km")
         fields = {f["key"]: f["value"] for f in s.slots["A"].draft["fields"]}
         self.assertEqual((fields["city"], fields["travel"]), ("Osaka", "Up to 30 km"))
@@ -820,7 +821,7 @@ class InstantProfile(unittest.TestCase):
         """No instant draft to hand it: the profile it builds on is only what it (or the person) saved."""
         client = ScriptedClient(reply(tool(CLIMBER)), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "I'm free on weekends and I'm into tennis")
         self.assertIsNone(s.slots["A"].draft)
         s.agent_message("A", "I'm free on weekends and I'm into tennis. Climbing partner in Osaka.")

@@ -187,8 +187,9 @@ above):
 - **What you didn't say isn't a strict preference.** A wish you didn't make is no wish: any value
   will do. No ages: people within one age band of your own (25 to 39 if you're 30 to 34). If you've
   turned on questions, Belong may ask what ages you'd like, to narrow it.
-- **Your gender** is how people looking for a woman or a man find you, so the profile asks for it
-  and says why. You can keep it hidden, but a hidden detail never decides a match, so then only
+- **Your gender** is how people looking for a woman or a man find you. It comes from sign-up and
+  your ID check (Male, Female or Other), so no agent asks for it: a dating listing carries it by
+  itself, and you only choose whether it's shown. You can keep it hidden, but a hidden detail never decides a match, so then only
   people open to anyone can match you, and you may get fewer matches. Without knowing who you'd
   like to meet, Belong can't match a dating listing at all.
 - **When a listing records nothing,** for instance an older one, the description is read by simple

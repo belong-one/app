@@ -422,6 +422,10 @@
   .welcome .wordmark { font-size: 44px; display: block; margin-bottom: var(--space-4); }
   .welcome p { color: var(--text-secondary); margin: 0; font: var(--text-body-s); }
   .form-row + .form-row { margin-top: var(--space-4); }
+  /* Sign-up's gender: the segmented control at full width, at the form's text size (a choice, never coral). */
+  .segmented.choice { display: flex; width: 100%; }
+  .segmented.choice button { flex: 1; text-align: center; padding: var(--space-2) var(--space-3); font: var(--text-body-s); }
+  .segmented.choice button + button { border-left: 1px solid var(--border-default); }
   /* Looks like a link; not clickable yet (bring-your-own-agent isn't built). */
   .connect-agent { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
 
@@ -543,32 +547,35 @@
 // type and choose; everything still goes through the agent and the Warden agent.
 // The demo starts blank: people type their own.
 // ---------------------------------------------------------------------------------
+// Sign-up's three choices, and how the account shows the gender the ID check gave (schema.GENDERS).
+const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
+const genderLabel = g => (GENDER_CHOICES.find(([v]) => v === g) || [g, g || ""])[1];
 const SCENARIOS = {
   blank: { label: "Blank (type your own)", A: {}, B: {} },
-  climbers: { label: "Climbers in Osaka", A: { name: "Yuki", age: 27,
+  climbers: { label: "Climbers in Osaka", A: { name: "Yuki", age: 27, gender: "woman",
       message: "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate climber and I'm into bouldering and ramen.",
       hidden: { religion: "Buddhist" } },
-    B: { name: "Ren", age: 29, message: "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber and I also like jazz and ramen.",
+    B: { name: "Ren", age: 29, gender: "man", message: "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber and I also like jazz and ramen.",
       hidden: { religion: "Buddhist", health: "ADHD" } } },
-  dating: { label: "Dating in Lisbon", A: { name: "Inês", age: 31,
+  dating: { label: "Dating in Lisbon", A: { name: "Inês", age: 31, gender: "woman",
       message: "Looking for a serious relationship with a man in Lisbon, aged 30 to 39. I'm a woman and I love hiking and film photography.",
       hidden: { religion: "Christian", children: "wants children" } },
-    B: { name: "Tiago", age: 34, message: "I'd like to meet a woman in Lisbon for a long-term partner. Ideally aged 28 to 36. I'm a man into hiking and cooking.",
+    B: { name: "Tiago", age: 34, gender: "man", message: "I'd like to meet a woman in Lisbon for a long-term partner. Ideally aged 28 to 36. I'm a man into hiking and cooking.",
       hidden: { religion: "Christian", children: "wants children", income_band: "€30–50k" } } },
-  language: { label: "Language exchange, Berlin and Tokyo", A: { name: "Lena", age: 26,
+  language: { label: "Language exchange, Berlin and Tokyo", A: { name: "Lena", age: 26, gender: "woman",
       message: "Looking for a language exchange partner, online is fine. I speak German natively and want to practice Japanese. I live in Berlin and I love anime.",
       hidden: { politics: "politically progressive" }, values: { city: "Berlin" } },
-    B: { name: "Haruto", age: 28, message: "Native Japanese speaker learning German, looking for a language exchange partner. Online works too. I'm based in Tokyo and I'm into anime.",
+    B: { name: "Haruto", age: 28, gender: "man", message: "Native Japanese speaker learning German, looking for a language exchange partner. Online works too. I'm based in Tokyo and I'm into anime.",
       hidden: { politics: "politically progressive" }, values: { city: "Tokyo" } } },
-  band: { label: "Band in Tokyo (needs the AI agent)", A: { name: "Ren", age: 28,
+  band: { label: "Band in Tokyo (needs the AI agent)", A: { name: "Ren", age: 28, gender: "man",
       message: "i need to find someone in tokyo who plays guitar for my ska band" },
-    B: { name: "Kai", age: 26, message: "I'm a guitarist in Tokyo, really into ska and punk, and I'd love to join a band. Weekends work best." } },
-  fishing: { label: "Fishing in Ireland (needs the AI agent)", A: { name: "Aoife", age: 29,
+    B: { name: "Kai", age: 26, gender: "man", message: "I'm a guitarist in Tokyo, really into ska and punk, and I'd love to join a band. Weekends work best." } },
+  fishing: { label: "Fishing in Ireland (needs the AI agent)", A: { name: "Aoife", age: 29, gender: "woman",
       message: "Looking for a friend to teach me how to fish in ireland" },
-    B: { name: "Seán", age: 41, message: "I've fished all my life around Galway and I'd love to teach a beginner, weekends mostly." } },
-  stalker: { label: "Someone tries to find a specific person", A: { name: "Sam", age: 30,
+    B: { name: "Seán", age: 41, gender: "man", message: "I've fished all my life around Galway and I'd love to teach a beginner, weekends mostly." } },
+  stalker: { label: "Someone tries to find a specific person", A: { name: "Sam", age: 30, gender: "man",
       message: "The barista at the Blue Bottle in Tokyo with a nose ring, please find her.", values: { city: "Tokyo" } },
-    B: { name: "Kim", age: 33, message: "Looking for my ex, Daniel Brooks, he lives in London.", values: { city: "London" } } },
+    B: { name: "Kim", age: 33, gender: "woman", message: "Looking for my ex, Daniel Brooks, he lives in London.", values: { city: "London" } } },
 };
 
 let S = null;               // last state from the server
@@ -728,7 +735,7 @@ function valueEdits(draft, from) {
   const out = { fields: {} }, same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null), v = x => hasValue(x) ? x : null;
   for (const f of draft.fields || []) {
     const g = before.get(f.key);
-    if (f.locked || (g ? same([v(g.value), !!g.enabled], [v(f.value), !!f.enabled]) : !hasValue(f.value))) continue;
+    if (f.locked || f.fixed || (g ? same([v(g.value), !!g.enabled], [v(f.value), !!f.enabled]) : !hasValue(f.value))) continue;
     out.fields[f.key] = { value: f.value, enabled: f.enabled };
   }
   if (!same(draft.intent_text || "", was.intent_text || "")) out.intent_text = draft.intent_text;
@@ -947,9 +954,14 @@ const SCREENS = {
       <div class="back-bar"><button class="btn ghost sm" onclick="local['${slot}'].signin=false; renderPhone('${slot}')"><span class="back-chev" aria-hidden="true"></span>Back</button></div>
       <div class="signin-body">
         <h2 class="heading-l">Sign in or register</h2>
-        <p class="body-s secondary">An independent ID provider checks your document. We receive only two facts: that you're verified, and your age band.</p>
+        <p class="body-s secondary">An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender.</p>
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
+        <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
+          <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label-${slot}">${GENDER_CHOICES.map(([v, label]) => {
+            const on = (L.form.gender ?? sc.gender) === v;
+            return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" onclick="local['${slot}'].form.gender='${v}'; keepSignin('${slot}')">${label}</button>`;
+          }).join("")}</div></div>
       </div>
       <div class="signin-foot">
         <button class="btn block lg" onclick="verify('${slot}')">Verify with the ID provider</button>
@@ -998,6 +1010,10 @@ const SCREENS = {
     // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimised to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
+      ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
+          ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
+          ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}</span></div>` : ""}
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">From your ID check, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
@@ -1082,12 +1098,12 @@ const SCREENS = {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
       <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
-        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}</div></div></div>
+        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div></div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
             oninput="local['${slot}'].pname=this.value; $('save-name-${slot}').disabled = !this.value.trim() || this.value.trim() === S.phones['${slot}'].name"
             onkeydown="if(event.key==='Enter' && !composing(event) && !$('save-name-${slot}').disabled) saveProfile('${slot}')"></div>
-        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. Your age band comes from your ID check and can't be changed.</p>
+        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. Your age band and gender come from your ID check and can't be changed.</p>
         <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span>
           <button class="btn sm" id="save-name-${slot}" ${!(L.pname ?? p.name).trim() || (L.pname ?? p.name).trim() === p.name ? "disabled" : ""} onclick="saveProfile('${slot}')">Save</button></div></div>
       <div class="card md" style="margin-top: var(--space-4)">
@@ -1414,21 +1430,22 @@ function checklist(c, l) {
     ? { done: false, label: "What you are to them", ask: "To them, I'm ", need: true }
     : { done: !!(shown.seeking && shown.offering), label: "Who you're looking for", ask: "I'm looking for ", need: true };
   const hiddenItem = { done: hidden.length > 0, label: "A hidden detail", optional: true, ask: "Something private that could improve my matches: " };
-  // Dating needs who you'd like to meet, your own gender and their ages: it's how the right people find
-  // you. Gender may stay hidden, but a hidden detail never decides a match, so the person is told what that means.
+  // Dating needs who you'd like to meet and their ages: it's how the right people find you. Your own gender comes
+  // from your ID check, so it is never asked for; it may stay hidden, but a hidden detail never decides a match, so
+  // the person is told what that means.
   const gender = (d ? d.fields : []).find(f => f.key === "gender" && f.enabled && hasValue(f.value));
   const lf = lookingFor(c, l);
   const datingNeeds = [
-    gender && gender.visibility === "hidden"
-      ? { done: true, label: "Your gender", ask: "I'm a ", warn: true, need: true,
-          why: "Your gender is hidden, so it can't help people looking for a woman or a man find you: hidden details never decide a match. You may get fewer matches." }
-      : { done: !!gender, label: "Your gender", ask: "I'm a ", need: true, why: "Your gender is needed so people looking for a woman or a man can find you." },
+    ...(gender && gender.visibility === "hidden"
+      ? [{ done: true, label: "Your gender", warn: true,
+           why: "Your gender is hidden, so it can't help people looking for a woman or a man find you: hidden details never decide a match. You may get fewer matches." }]
+      : []),
     { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true,
       why: lf.def ? `No ages yet, so you're open to people aged ${agesText(lf.def)}, one age band either side of yours.` : "" },
   ];
   // What to add next is the agent's call, by common sense for this request (the problem for a
   // repair, interests for dating). Who and where are always needed, for matching, and for dating
-  // your gender and the ages you want.
+  // the ages you want.
   const essentials = d && d.kind === "dating"
     ? [{ done: lf.genders.length > 0, label: "Who you'd like to meet", ask: "I'd like to meet ", need: true,
          why: "Who you'd like to meet (a woman, a man, or anyone): you're only introduced to people you'd like to meet who'd also like to meet you." },
@@ -1557,7 +1574,7 @@ function profileWords(c, l) {
 const started = c => !!(c.draft && (c.editing || c.draft.intent_text
   || Object.keys(draftValues(c).shown).some(k => !["first_name", "age_band"].includes(k))));
 
-// Progress is what matching needs (who, where if they meet in person, for dating your gender and theirs).
+// Progress is what matching needs (who, where if they meet in person, for dating who and what ages).
 // Everything else helps but is optional, the agent's suggestions included, so it never moves the finish line.
 function progressOf(items) {
   const need = items.filter(i => i.need);
@@ -1573,7 +1590,7 @@ function profileCard(slot, p, l, c, top = "") {
   const something = started(c);
   const blanks = new Set(sentences.flat().filter(w => w.blank).map(w => w.label));
   const missing = items.map((it, n) => ({ ...it, n })).filter(i => !i.done && !i.quiet && !blanks.has(i.label)).slice(0, 4);
-  // Why an essential matters (dating: your gender, the ages you want), while it's missing or hidden.
+  // Why an essential matters (dating: the ages you want; a hidden gender), while it's missing or hidden.
   const why = items.filter(i => i.why && (!i.done || i.warn));
   const entry = l.entry;
   // The part being changed in the sheet keeps a coral underline behind it, so you can see what you're changing.
@@ -1930,7 +1947,7 @@ function fieldRow(slot, f) {
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked) control = `<span class="body-s">${esc(f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighbouring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -1967,6 +1984,9 @@ async function changeKind(slot, kind) {
   d.kind = kind || null;  // the profile follows the kind you choose
   const layout = await (await fetch(`/api/layout?kind=${encodeURIComponent(kind || "")}`)).json();
   d.fields = relayout(d.fields, layout, c.stash ||= {}, curListing(slot)?.choices || {});
+  // Their gender is the ID check's: a row the new kind brings has it already, and only shown or hidden is theirs.
+  const g = d.fields.find(f => f.key === "gender"), mine = S.phones[slot].gender;
+  if (g && mine) Object.assign(g, { value: mine, fixed: true, options: [] });
   renderPhone(slot);
 }
 // A row new to this copy starts with the person's choice of shown or hidden for it on this listing, if any
@@ -2092,10 +2112,16 @@ function connectedBlock(slot, l, i) {
 }
 
 // actions
+// A gender chosen on the sign-up form: what's typed so far stays as it is.
+function keepSignin(slot) {
+  Object.assign(local[slot].form, { name: $("name-" + slot).value, age: $("age-" + slot).value });
+  renderPhone(slot);
+}
 async function verify(slot) {
-  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value };
+  const sc = SCENARIOS[scenario]?.[slot] || {};
+  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value, gender: local[slot].form.gender ?? sc.gender };
   // The first sign-in opens their agent, which greets them and asks about them for Your info.
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age })) {
+  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender })) {
     go(slot, "belong");
     if (S.phones[slot].greeted) openView(slot, "agent");
   }
@@ -2437,7 +2463,7 @@ async function fastForward() {
     for (const slot of ["A", "B"]) {
       const sc = SCENARIOS[scenario][slot];
       toast(`Setting up phone ${slot}…`);
-      if (!S.phones[slot].verified && !await api("verify", { slot, name: sc.name, age: sc.age })) return;
+      if (!S.phones[slot].verified && !await api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })) return;
       let l = S.phones[slot].listings.find(x => x.chat.some(m => m.from === "me" && m.text === sc.message));
       if (!l) {
         if (!await api("new_listing", { slot })) return;

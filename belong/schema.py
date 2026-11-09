@@ -103,15 +103,16 @@ OPPORTUNITIES_PER_DAY = 2 * OPPORTUNITIES_MAX
 # 24 hours, Warden.exit_opportunity_ask), so asking can never say more about who is looking than cards would.
 OPPORTUNITY_ASKS_PER_DAY = 1
 # A person's own info ("Your info", SPEC §6.1): the built-ins that say something about them (never what a request is
-# for, who they'd like to meet, or what the ID check gave), and their open details about themselves (about "me"). It is
-# theirs alone: only their own phone sees it. At most INFO_ITEMS_MAX items, each with at most INFO_VALUES_MAX values.
-INFO_BUILT_INS = ("city", "country", "gender", "neighborhood", "employer", "children", "income_band",
+# for, who they'd like to meet, or what the ID check gave: their age band and gender are account facts, shown beside it
+# and never saved by an agent), and their open details about themselves (about "me"). It is theirs alone: only their
+# own phone sees it. At most INFO_ITEMS_MAX items, each with at most INFO_VALUES_MAX values.
+INFO_BUILT_INS = ("city", "country", "neighborhood", "employer", "children", "income_band",
                   "religion", "politics", "health")
 INFO_ITEMS_MAX = 40
 INFO_VALUES_MAX = 5
-# What can say what a person could offer: their info items other than where they are and who they are (a place or a
-# gender says nothing about what they could offer).
-INFO_NOT_FITTED = ("city", "country", "neighborhood", "travel", "gender")
+# What can say what a person could offer: their info items other than where they are (a place says nothing about what
+# they could offer).
+INFO_NOT_FITTED = ("city", "country", "neighborhood", "travel")
 # From this exactness up a request is strict: something left unsaid fails it, and details agree only exactly.
 STRICT_EXACTNESS = 0.8
 
@@ -380,6 +381,10 @@ class Person:
     verified: bool
     age_band: str
     created_at: str
+    # What the ID check gives Belong besides that they're verified and their age band: their gender, one of GENDERS
+    # (SPEC §2). "" when it isn't known (a fixture that never went through the check): then no listing of theirs can
+    # carry a gender, because the Warden holds a listing's gender to this one (Warden.kyc_problems).
+    gender: str = ""
 
 
 @dataclass(frozen=True)

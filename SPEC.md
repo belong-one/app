@@ -23,7 +23,10 @@ When two goals conflict, the higher one wins.
 
 ## 2. The system in one paragraph
 
-Each person is KYC-verified by a third party (e.g. Stripe Identity) and has an AI
+Each person is KYC-verified by a third party (e.g. Stripe Identity), which gives Belong three facts:
+that they're verified, their age band and their gender (sign-up asks Male, Female or Other, kept as
+`man`, `woman` or `nonbinary`). These are account facts: no agent ever asks for them, and a listing that
+carries the gender detail takes it from the account. Each person has an AI
 agent (their own if Belong-certified, or one Belong provides). The agent helps the
 person write an **intent** in plain text and a **listing** of details, each marked
 hidden or shown. The listing enters the locked room through the **Warden agent's**
@@ -39,7 +42,7 @@ Both people must say yes before they are introduced.
 |---|---|---|---|
 | Person | App | Their own data, their matches | Intent, listing, yes/no |
 | Personal agent (A, B…) | Outside the room | Its person's data; the shared list of details in use (§6) | Drafts intent + listing (person approves); relays follow-up answers |
-| KYC provider | Third party | ID documents | `verified: bool`, `age_band` only |
+| KYC provider | Third party | ID documents | `verified: bool`, `age_band`, `gender` only |
 | Warden agent | Boundary (entry + exit) | Inputs at entry, proposals at exit, the Marketboard (to build the shared list) | Accept/reject; sanitized outputs; the shared list; tamper-proof check receipts (no content) |
 | Matchmaker agent | Inside the room | Everything on the Marketboard | Proposals (internal only); fixed-menu follow-up questions; with the Matchmaker AI, requests to its judge |
 | Matchmaker AI (judge) | OpenAI's API (the demo's profiles are synthetic), treated as hostile | Per pair the hard rules allow: both listings' shown details and descriptions, names, ids and hidden texts taken out, under request-local labels | Verdicts to the Matchmaker only (match / close / no each way, a fit, listings that seem to hunt one person), read strictly |
@@ -86,7 +89,7 @@ choices once it has its own. A yes to that question turns on close matches only 
 
 ```text
 Person
-  id, verified: bool, age_band, created_at
+  id, verified: bool, age_band, created_at, gender   # gender: one of GENDERS, from the ID check
 
 Listing                      # several per person (at most 5 live), versioned
   person_id, owner_id
@@ -127,13 +130,15 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
 
 **Built-in fields** (`schema.FIELD_REGISTRY`, a fixed set):
 
-- from the ID check: `first_name`, `age_band`;
+- from sign-up and the ID check: `first_name`, `age_band`, and on a dating listing `gender` (filled in from the
+  account; the person chooses only shown or hidden);
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
   `travel` (same city, up to 30 km, up to 100 km);
 - what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
   `topics`, `pay`;
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
-  (`wants_gender`) and those people's ages (`wants_age`); dating also needs the person's own `gender`;
+  (`wants_gender`) and those people's ages (`wants_age`); a dating listing also carries the person's own `gender`,
+  from the ID check;
 - hidden by default, values in the person's own words (short plain text, no list of choices):
   `children`, `neighborhood`, `employer`, and the sensitive categories `religion`, `politics`,
   `health`, `income_band` and `kinks` (intimacy, on dating listings only). A sensitive one is shown
@@ -361,7 +366,8 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 ### 6.1 Your info, suggestions and opportunities (below your listings)
 
 - **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
-  say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`),
+  say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
+  (their age band and gender are account facts from the ID check, shown beside it, never items),
   each value once, several values kept when listings differ, each value keeping its own shown or hidden
   (hidden wins for that value; a sensitive one always hidden; the phone shows an item's shown and hidden
   values as separate rows), plus what they tell their agent about themselves in its own chat (a
@@ -449,6 +455,8 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 Entry:
 - Person is KYC-verified.
+- What the ID check vouches for is what the listing says: its age band is the person's, and a gender it
+  carries is the one the ID check gave (none for someone whose gender it didn't give).
 - Listing matches the schema: built-ins take their fixed forms (kind, format, travel, who and what
   ages for dating) or short plain text; open details pass the one entry rule (§4); intimacy only on
   dating listings; sensitive fields default to hidden.

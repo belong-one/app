@@ -17,7 +17,7 @@ from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import OfflineMatcher, ShownView, detail_refs, intent_met, reason_fields, understood
 from belong.schema import HIDDEN, canonical
 from belong.synth import draft_listing, generate
-from tests.helpers import detail, fld, listing, person, warden
+from tests.helpers import detail, fld, gender_on, listing, person, warden
 
 
 def other(pid, intent, seeking, offering, *extra, city="Porto", name="Ines", **kw):
@@ -28,7 +28,7 @@ def other(pid, intent, seeking, offering, *extra, city="Porto", name="Ines", **k
 
 def admit(w, board, *listings):
     for l in listings:
-        result = w.admit(person(l.owner), l, board)
+        result = w.admit(person(l.owner, gender=gender_on(l)), l, board)
         assert result.accepted, (l.person_id, result.problems)
 
 

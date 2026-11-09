@@ -10,6 +10,8 @@ import json
 import re
 import unittest
 
+from tests.helpers import gender_of
+
 from belong import server
 from belong.demo import NOTICES, SETTINGS, DemoError, DemoSession
 from belong.matching.contract import FollowUp
@@ -48,7 +50,7 @@ def go_live(s: DemoSession, slot: str, name: str, intent: str, fields: dict) -> 
 
 def alone(s: DemoSession, kind: str, settings=None, slot="A") -> str:
     """Someone with one of the ALONE listings, live, with these account settings set first."""
-    s.verify(slot, "Ines", 44)
+    s.verify(slot, "Ines", 44, "woman")
     if settings is not None:
         s.set_settings(slot, settings)
     return go_live(s, slot, "Ines", *ALONE[kind])
@@ -82,7 +84,7 @@ class Settings(unittest.TestCase):
 
     def test_both_start_off(self):
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         self.assertEqual(s.phone_state("A")["settings"], {"always_close": False, "always_questions": False})
         self.assertEqual(set(SETTINGS), {"always_close", "always_questions"})
         lid = s.new_listing("A")
@@ -92,7 +94,7 @@ class Settings(unittest.TestCase):
         """Questions start as "Always allow questions" says. Close matches always start off, so a listing looks for
         exact matches first (the automatic switch is for later: AlwaysIncludeCloseMatches)."""
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         s.set_settings("A", {"always_questions": True})
         first = go_live(s, "A", "Ines", *ALONE["a lesson"])
         self.assertEqual(prefs_of(s, "A", first), {"notify_close": False, "notify_questions": True})
@@ -106,7 +108,7 @@ class Settings(unittest.TestCase):
         """A listing started but not yet written to has no choices of its own yet: it follows the settings as they
         change. Once the person has said something in it, it keeps its own."""
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         empty = s.new_listing("A")
         s.set_settings("A", {"always_questions": True})
         self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True})
@@ -127,7 +129,7 @@ class Settings(unittest.TestCase):
         """Once a listing's own choices are set on it, the account settings never reset them, even while nothing has
         been said in it yet, and starting a new listing that reuses it keeps them too."""
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         empty = s.new_listing("A")
         s.set_prefs("A", empty, {"notify_close": False, "notify_questions": True})
         s.set_settings("A", {"always_close": True})
@@ -141,7 +143,7 @@ class Settings(unittest.TestCase):
 
     def test_only_the_two_switches_and_only_a_plain_yes_turns_one_on(self):
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         for sent in ({"always_close": "yes", "always_questions": 1, "notify_close": True}, "on", None, ["always_close"]):
             with self.subTest(sent=sent):
                 s.set_settings("A", sent)
@@ -151,8 +153,8 @@ class Settings(unittest.TestCase):
 
     def test_each_phone_sees_only_its_own(self):
         s = session()
-        s.verify("A", "Ines", 44)
-        s.verify("B", "Tariq", 37)
+        s.verify("A", "Ines", 44, "woman")
+        s.verify("B", "Tariq", 37, "man")
         server.ACTIONS["settings"](s, {"slot": "A", "settings": {"always_close": True, "always_questions": True}})
         self.assertEqual(s.phone_state("A")["settings"], {"always_close": True, "always_questions": True})
         self.assertEqual(s.phone_state("B")["settings"], {"always_close": False, "always_questions": False})
@@ -207,7 +209,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         close matches. A Matchmaker that proposes the switch anyway is refused by the Warden."""
         s = session()
         for slot, name, age in (("A", "Yuki", 27), ("B", "Ren", 29)):
-            s.verify(slot, name, age)
+            s.verify(slot, name, age, gender_of(name))
             s.set_settings(slot, {"always_close": True})
         climbers(s)
         s.run_matchmaker()
@@ -229,8 +231,8 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         for always in (False, True):
             with self.subTest(always=always):
                 s = session()
-                s.verify("A", "Lucia", 39)
-                s.verify("B", "Mateo", 31)
+                s.verify("A", "Lucia", 39, "woman")
+                s.verify("B", "Mateo", 31, "man")
                 s.set_settings("A", {"always_close": always})
                 a = go_live(s, "A", "Lucia", "Teaching wheel pottery to a beginner in Valparaiso.",
                             {"country": "Chile", "city": "Valparaiso", "seeking": "a pottery student",
@@ -309,10 +311,10 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         """Someone whose close matches turned on by their settings hears about a close match, one-way: the other
         person isn't told, and isn't asked anything either (their questions are off)."""
         s = session()
-        s.verify("B", "Ken", 42)
+        s.verify("B", "Ken", 42, "man")
         b = go_live(s, "B", "Ken", "I'm a repairman in Tokyo looking for repair jobs.",
                     {"country": "Japan", "city": "Tokyo", "seeking": "a repair customer", "offering": "a repairman"})
-        s.verify("A", "Mia", 30)
+        s.verify("A", "Mia", 30, "woman")
         s.set_settings("A", {"always_close": True})
         a = go_live(s, "A", "Mia", "Need my air conditioner fixed in Tokyo this weekend.",
                     {"country": "Japan", "city": "Tokyo", "seeking": "an air conditioner repair technician",
@@ -394,7 +396,7 @@ class OnThePhone(_Page, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         s = session()
-        s.verify("A", "Ines", 44)
+        s.verify("A", "Ines", 44, "woman")
         cls.live_id = go_live(s, "A", "Ines", *ALONE["a lesson"])
         cls.draft_id = s.new_listing("A")
         s.prefill("A", "Looking for someone to share a rowing boat with in Hobart.")

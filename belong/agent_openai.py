@@ -26,7 +26,7 @@ import urllib.request
 
 from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
-                        request_key, singles_out, turn_drafts, turn_start, with_list)
+                        request_key, singles_out, turn_drafts, turn_start, who_line, with_list)
 # A change the person made on their profile themselves reaches this agent as the same turn (agent_llm.EDIT_TURN,
 # written by the demo), with `edit` for build_draft: the same text and the same fixed rule as the Claude agent. So does
 # what the person typed themselves (`said`), with which build_draft keeps a wish they didn't say as ideally.
@@ -64,7 +64,7 @@ class OpenAIAgent:
         self._post = post
 
     def respond(self, conversation: list, user_text: str, first_name: str, age_band: str, current=None,
-                in_use=None, edit=None, said=None) -> tuple:
+                in_use=None, edit=None, said=None, gender="") -> tuple:
         """Append the person's message, run the agent, and return (reply, draft or None).
         `conversation` is this person's message history; it is only ever appended to,
         except that a turn which fails part-way is removed again. `in_use` is the shared list of
@@ -72,19 +72,19 @@ class OpenAIAgent:
         `edit`: what the person changed on their profile themselves, when user_text is the app's turn about it
         (agent_llm.EDIT_TURN): every save is held to agent.keep_edit, and a reply without one is fine.
         `said`: what the person typed themselves, as the demo gives it for where each save lands (agent_llm.typed_for):
-        a wish is a must only if they said it (agent_llm.build_draft, the same rule as the Claude agent)."""
+        a wish is a must only if they said it (agent_llm.build_draft, the same rule as the Claude agent). `gender`: theirs
+        from the ID check, known and never asked (agent_llm.who_line), put on a dating draft by build_draft."""
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         try:
-            return self._run(conversation, first_name, age_band, current, in_use, edit, said)
+            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender)
         except AgentUnavailable:
             del conversation[start:]
             raise
 
     def _run(self, conversation: list, first_name: str, age_band: str, current=None, in_use=None, edit=None,
-             said=None) -> tuple:
-        system = (SYSTEM_PROMPT + f"\nThe person you work for: first name {first_name}, age band {age_band}.\n"
-                  + profile_so_far(current))
+             said=None, gender="") -> tuple:
+        system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds = 0
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
@@ -124,7 +124,7 @@ class OpenAIAgent:
                         new_draft, problems, _ = build_draft(args, first_name, age_band,
                                                              builds_on(args, saved, current), in_use, refused,
                                                              {"changes": edit, "saved": current} if edit else None,
-                                                             said, turn_start(args, current))
+                                                             said, turn_start(args, current), gender)
                         if singles_out(args):
                             refused.add(request_key(args))
                         if problems:

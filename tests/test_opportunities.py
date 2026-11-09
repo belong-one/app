@@ -22,6 +22,7 @@ from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_MAX, OPPORTUNITIES_PER_DAY, SHOWN, Field, Listing, Person
 from belong.warden import Opportunity, Suggestion
+from tests.helpers import gender_on
 from tests.test_agent_llm import ScriptedClient, reply, text
 from tests.test_demo import _Page
 from types import SimpleNamespace as NS
@@ -44,7 +45,8 @@ def seed(s: DemoSession, n: int, prefix: str, seeking=WANTED, kind="other", extr
                   f("kind", kind), f("seeking", seeking), f("offering", THEY_ARE), f("employer", SECRET, HIDDEN), *extra)
         listing = Listing(person_id=pid, intent_text="Looking for someone to teach me a craft in town.", exactness=0.5,
                           fields=fields, updated_at="2026-10-01T09:00:00Z")
-        person = Person(id=pid, verified=True, age_band="30-34", created_at="2026-09-01T00:00:00Z")
+        person = Person(id=pid, verified=True, age_band="30-34", created_at="2026-09-01T00:00:00Z",
+                        gender=gender_on(listing))
         assert s.warden.admit(person, listing, s.board, history=True).accepted
         ids.append(pid)
     return ids
@@ -73,7 +75,7 @@ def session(items=CRAFT, wanters=K_CROWD + 2) -> DemoSession:
     s.run_inline = True
     seed(s, wanters, "wr")
     s.clock.advance(days=1)  # the next day: the Warden's Demand (built once a day) counts them
-    s.verify("A", "Ines", 34)
+    s.verify("A", "Ines", 34, "woman")
     return s
 
 
@@ -104,8 +106,9 @@ def start_matching(s: DemoSession, slot: str, lid: str) -> None:
 
 class AboutThemNotTheListing(unittest.TestCase):
     def test_their_info_has_what_is_about_them_never_what_belongs_to_one_listing(self):
-        """From a listing, their info takes personal facts (where they live, gender) and what they told its agent about
-        themselves; never what that listing offers or looks for, how far it travels, or its own details (a level)."""
+        """From a listing, their info takes personal facts (where they live) and what they told its agent about
+        themselves; never what that listing offers or looks for, how far it travels, or its own details (a level), and
+        never their gender: it is an account fact from the ID check, shown beside their info, never one of its items."""
         draft = {"kind": "other", "about_me": ["plays harp"], "fields": [
             {"key": "city", "value": "Oslo", "visibility": SHOWN},
             {"key": "gender", "value": "woman", "visibility": SHOWN},
@@ -115,7 +118,7 @@ class AboutThemNotTheListing(unittest.TestCase):
             {"key": "me:level", "value": ["advanced"], "visibility": SHOWN}]}
         info = []
         your_info.absorb(info, your_info.rows_of(draft))
-        self.assertEqual(sorted(i["key"] for i in info), sorted(["city", "gender", your_info.ABOUT_ME]))
+        self.assertEqual(sorted(i["key"] for i in info), sorted(["city", your_info.ABOUT_ME]))
         self.assertTrue(your_info.fit("a harp tutor", info))  # what they do, from what they said about themselves
 
 
@@ -253,7 +256,7 @@ class YourInfo(unittest.TestCase):
                            {"name": "income", "values": ["high"], "hidden": False}], words="Saved it all!")
         s = DemoSession(seed=7, agent=agent)
         s.run_inline = True
-        s.verify("A", "Ines", 34)
+        s.verify("A", "Ines", 34, "woman")
         tell(s)
         info = {i["key"]: i for i in s.slots["A"].info}
         self.assertEqual(info["me:craft"]["values"], ["bookbinding"])
@@ -267,7 +270,7 @@ class YourInfo(unittest.TestCase):
     def test_the_rule_based_agent_reads_the_chat_too(self):
         s = DemoSession(seed=7, agent=None)
         s.run_inline = True
-        s.verify("A", "Ines", 34)
+        s.verify("A", "Ines", 34, "woman")
         s.info_message("A", "Nothing much to say.")
         self.assertEqual(s.phone_state("A")["info_chat"][-1]["text"], your_info.NOTHING_ADDED)
         with self.assertRaises(DemoError):
@@ -538,7 +541,7 @@ class Limits(unittest.TestCase):
         self.assertEqual({p: s.warden._approaches_today(p) for p in shown}, {p: 1 for p in shown})
         # A listing at its daily limit isn't shown to anyone else.
         s.warden.approach_limit = 1
-        s.verify("B", "Bo", 30)
+        s.verify("B", "Bo", 30, "man")
         live(s, "B")
         tell(s, "B")
         s.set_tab("B", {"opportunities": True})

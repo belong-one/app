@@ -95,7 +95,7 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
@@ -748,7 +748,11 @@ class DemoSession:
 
     # -- 1. identity check (simulated KYC) ---------------------------------------
 
-    def verify(self, slot: str, name: str, age) -> None:
+    def verify(self, slot: str, name: str, age, gender=None) -> None:
+        """Sign-up through the simulated ID check (SPEC §2). Belong receives three facts: that they're verified, their
+        age band and their gender (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what
+        they type. The age band and gender are account facts from then on: no agent asks for them, and no listing can
+        say otherwise (Warden.kyc_problems)."""
         st = self._slot(slot)
         if st.taken_over:
             raise DemoError("This person is already verified.")  # their age band is on their live listing
@@ -761,18 +765,34 @@ class DemoSession:
             raise DemoError("Please enter your first name.")
         if not 18 <= age <= 99:
             raise DemoError("You must be 18 or older.")
+        if gender not in GENDERS:
+            raise DemoError("Please choose your gender.")
         band = AGE_BANDS[age_band_index(age)]
         first = st.person is None
-        st.person = Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now())
+        st.person = Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now(), gender=gender)
         st.name = name
         self._event("in", f"Identity check for phone {slot}",
-                    "The KYC provider saw the ID document. Belong received only these two facts:",
-                    payload={"verified": True, "age_band": band}, slots=[slot])
+                    "The KYC provider saw the ID document. Belong received only these three facts:",
+                    payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
         if first:
             # Their first sign-in: the phone opens their main agent on its greeting, which asks about them for Your
             # info (main_message reads their answer as that).
             st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
             st.greeted = True
+
+    @staticmethod
+    def _account(st: _Slot, mine: _Listing, draft):
+        """Their gender from the ID check on this draft wherever it carries the gender detail, never what an agent wrote
+        (agent.fill_account_gender), shown or hidden as they chose it for this listing. Returns the draft."""
+        return agent.fill_account_gender(draft, st.person.gender if st.person else "", mine.choices.get("gender"))
+
+    @staticmethod
+    def _gender_kw(llm, st: _Slot) -> dict:
+        """Their gender for a model agent that takes it (agent_llm.who_line: known, never asked); an agent of its own
+        that doesn't still has it put on its drafts (_account)."""
+        if llm is None or st.person is None or "gender" not in inspect.signature(llm.respond).parameters:
+            return {}
+        return {"gender": st.person.gender}
 
     def update_profile(self, slot: str, name: str) -> None:
         """Change the first name shown on all of this person's listings. Live listings are
@@ -1118,14 +1138,16 @@ class DemoSession:
             said = {"listing": self._said(listing), "separate": self._said_since(listing),
                     "answers": self._answers(listing)}
             knows = llm is not None and "said" in inspect.signature(llm.respond).parameters
+            gender = self._gender_kw(llm, st)
 
         reply = draft = None
         if llm is not None:
             try:
                 if knows:  # build_draft holds each save to the rule, and tells the agent
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said)
+                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said,
+                                               **gender)
                 else:  # an agent of its own that doesn't know the rule: held to it below all the same
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use)
+                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable as e:
                 with self.lock:
                     if self.llm is llm:
@@ -1166,7 +1188,7 @@ class DemoSession:
                     # What they typed for it: their messages from the one that led to this listing's last save (this
                     # one last).
                     new.said_before = said["separate"][:-1]
-                    new.draft = d if knows else self._grounded(d, said["separate"])
+                    new.draft = self._account(st, new, d if knows else self._grounded(d, said["separate"]))
                     new.about_me += [x for x in d.get("about_me", []) if x not in new.about_me]
                     self._note_ideally(new, kept_ideally, len(said["separate"]))
                     moved.append(new.id)
@@ -1187,7 +1209,7 @@ class DemoSession:
                 # A must only from what they typed, whatever agent wrote the draft (build_draft holds a model agent to
                 # it, and tells it): a wish saved as required that they didn't say is kept as ideally, and a must the
                 # draft already had stays.
-                listing.draft = d if knows else self._grounded(d, said["listing"], started)
+                listing.draft = self._account(st, listing, d if knows else self._grounded(d, said["listing"], started))
                 listing.about_me += [x for x in d.get("about_me", []) if x not in listing.about_me]
                 self._note_ideally(listing, kept_ideally, len(said["listing"]))
                 updated = True
@@ -1313,9 +1335,10 @@ class DemoSession:
         anything they'd refuse is said."""
         earlier = self._without_guesses(listing) if listing.draft else None
         for said in before:
-            earlier = agent.draft_from_message(said, st.name, st.person.age_band, words=words, earlier=earlier)
+            earlier = agent.draft_from_message(said, st.name, st.person.age_band, words=words, earlier=earlier,
+                                               gender=st.person.gender)
         draft = agent.draft_from_message(text, st.name, st.person.age_band, kind=kind, activity=activity, words=words,
-                                         earlier=earlier)
+                                         earlier=earlier, gender=st.person.gender)
         # The open details it can't write stay (a model agent's, before it became unavailable, or the person's), each
         # as it was: a must among them was held to the rule that a must comes from the person's own words when it was
         # saved, or came from what went live (agent.ground_wishes).
@@ -1328,7 +1351,7 @@ class DemoSession:
             draft["notes"].append(f"I took out {names} from before: with what you've written now, "
                                   f"{'it' if len(refused) == 1 else 'they'} couldn't be saved. {' '.join(why)}")
             draft["fields"] = [f for f in draft["fields"] if f["key"] not in refused]
-        listing.draft = draft
+        listing.draft = self._account(st, listing, draft)
         hidden = sum(1 for f in draft["fields"] if f["value"] and f["enabled"] and f["visibility"] == HIDDEN)
         reply = f"Here's what I understood: {draft['understood']}."
         # Only a profile on their screen is pointed to (_has_profile). Before there is one, the notes that follow
@@ -1468,6 +1491,13 @@ class DemoSession:
             if key in ("first_name", "age_band"):  # from the ID check: kept as it is
                 fields += [old] if old else []
                 continue
+            if key == "gender" and st.person.gender in GENDERS:  # from the ID check: only shown or hidden is theirs
+                vis = old.get("visibility") if old else mine.choices.get(key, spec.default)
+                fields.append({**(old or {"key": key, "label": agent.LABELS[key], "sensitive": spec.sensitive,
+                                          "multi": spec.multi, "locked": False}),
+                               "value": st.person.gender, "visibility": vis, "enabled": True, "fixed": True,
+                               "options": []})
+                continue
             if old is None:  # a row the kind they chose has (they changed the kind)
                 vis = f.get("visibility") if f.get("visibility") in (SHOWN, HIDDEN) else mine.choices.get(key, spec.default)
                 if mine.choices.get(key) == HIDDEN or (spec.sensitive and vis == SHOWN and not f.get("confirmed")):
@@ -1502,6 +1532,7 @@ class DemoSession:
         problems = self._save_problems(mine, fields, kind, intent, before)
         if problems:
             raise DemoError("; ".join(problems))
+        self._account(st, mine, {"kind": kind, "fields": fields})  # a dating draft carries their gender
         kept = read_exactness(mine.draft.get("exactness"))  # what's stored, always a number
         try:
             exactness = float(body.get("exactness", kept))
@@ -1881,6 +1912,12 @@ class DemoSession:
         intent = str(body.get("intent_text", ""))
         kind = next((f.value for f in fields if f.key == "kind"), None) or parse_intent(intent).kind
         fields = [f for f in fields if agent.carries(kind, f.key)]
+        # Their gender is the ID check's, whatever the phone sent (the Warden refuses any other, kyc_problems): on a
+        # dating listing always, shown or hidden as they chose.
+        sent = next((f for f in fields if f.key == "gender"), None)
+        if st.person.gender in GENDERS and (sent is not None or kind == "dating"):
+            vis = sent.visibility if sent is not None else mine.choices.get("gender", FIELD_REGISTRY["gender"].default)
+            fields = [f for f in fields if f.key != "gender"] + [Field("gender", st.person.gender, vis, False)]
         version = self.board.listing(mine.id).version + 1 if mine.id in self.board else 1
         try:
             exactness = float(body.get("exactness", 0.6))
@@ -3441,6 +3478,8 @@ class DemoSession:
         st = self._slot(slot)
         if st.person is not None:
             self._absorb_info(st)
+            for mine in st.listings:  # a draft shows their gender as the ID check's (_account)
+                self._account(st, mine, mine.draft)
         suggestion = self._suggestion(st)
         cards = self._opportunities(st)
         self._opportunity_ask(st)
@@ -3454,6 +3493,7 @@ class DemoSession:
              "followups": [], "intros": [], "hidden_keys": []}
         return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None, "name": st.name,
                 "age_band": st.person.age_band if st.person else None,
+                "gender": st.person.gender if st.person else None,  # from the ID check, like the age band
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.

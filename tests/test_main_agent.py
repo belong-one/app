@@ -57,8 +57,8 @@ class MainStub:
 def two_people(agent=None) -> DemoSession:
     s = DemoSession(seed=7, agent=agent)
     s.run_inline = True
-    s.verify("A", "Ines", 34)
-    s.verify("B", "Tomas", 36)
+    s.verify("A", "Ines", 34, "woman")
+    s.verify("B", "Tomas", 36, "man")
     return s
 
 

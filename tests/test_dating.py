@@ -21,7 +21,7 @@ from belong.matching.narrow import ShownView
 from belong.schema import HIDDEN, SHOWN, Field, Listing, Person
 from belong.sim import run
 from belong.synth import generate
-from tests.helpers import detail, warden
+from tests.helpers import gender_on, detail, warden
 from tests.test_demo import fill
 
 
@@ -198,7 +198,7 @@ class DatingWording(unittest.TestCase):
                 if headline:
                     fields.append(Field("headline", headline, headline_visibility, False))
                 listing = Listing(pid, intent, 0.6, tuple(fields), "t")
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), listing, board).accepted)
+                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted)
             return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
         self.assertEqual(pairs(SHOWN), {frozenset(("pa", "pb"))})
         self.assertEqual(pairs(HIDDEN), set())  # a hidden headline is never read
@@ -347,7 +347,7 @@ class DecadeAges(unittest.TestCase):
                           listing("older", "Hoping to meet a woman in Bath.", "man", "40-49", "woman", "25-34"))
                 for l in people:
                     r = w.admit(Person(l.person_id, True, dict(her="25-29", young="18-24", older="40-49")[l.person_id],
-                                       "t"), l, board)
+                                       "t", gender_on(l)), l, board)
                     self.assertTrue(r.accepted, r.problems)
                 introduced = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals
                               if not p.close and w.exit_introduction(p, board)}
@@ -415,7 +415,7 @@ class NoAgeRangeSaid(unittest.TestCase):
         w, board = warden(), Marketboard()
         from dataclasses import replace
         listing = replace(dating_listing("him", self.NO_AGES, "man", "30-34"), notify_questions=True)
-        self.assertTrue(w.admit(Person("him", True, "30-34", "t"), listing, board).accepted)
+        self.assertTrue(w.admit(Person("him", True, "30-34", "t", gender_on(listing)), listing, board).accepted)
         followups = OfflineMatcher().match(board).followups
         self.assertIn("age_range", [f.question_id for f in followups if f.person_id == "him"])
 
@@ -445,37 +445,59 @@ class YourGender(unittest.TestCase):
                  "I'm looking for a man": None, "I'm into jazz": None}
         for text, gender in cases.items():
             self.assertEqual(own_gender(text), gender, text)
-            self.assertEqual(agent.quick_facts(text).get("gender"), gender, text)
+            # The instant profile never takes it from what they type: it comes from their ID check.
+            self.assertNotIn("gender", agent.quick_facts(text), text)
 
-    def test_the_rule_based_agent_asks_for_gender_and_says_why(self):
-        draft = agent.draft_from_message("Looking to meet a man in Osaka, early 30s, who's into jazz.", "Mika", "30-34")
+    def test_the_rule_based_agent_never_asks_for_gender_it_comes_from_the_id_check(self):
+        def row(draft):
+            return next(f for f in draft["fields"] if f["key"] == "gender")
+        draft = agent.draft_from_message("Looking to meet a man in Osaka, early 30s, who's into jazz.", "Mika", "30-34",
+                                         gender="woman")
         self.assertEqual(draft["kind"], "dating")
-        self.assertTrue(any("people looking for a woman or a man can find you" in n for n in draft["notes"]))
-        draft = agent.draft_from_message("I am non-binary, looking for a relationship with anyone in Kyoto.", "Rei", "25-29")
-        self.assertEqual({f["key"]: f["value"] for f in draft["fields"]}["gender"], "nonbinary")
+        self.assertEqual((row(draft)["value"], row(draft)["fixed"]), ("woman", True))  # on the profile, can't be edited
+        self.assertFalse(any("gender" in n.lower() for n in draft["notes"]), draft["notes"])
+        # What they type never changes it: the ID check's gender is what the listing says.
+        draft = agent.draft_from_message("I'm a man looking for a relationship with anyone in Kyoto.", "Rei", "25-29",
+                                         gender="nonbinary")
+        self.assertEqual(row(draft)["value"], "nonbinary")
         self.assertTrue(any("you're open to 18 to 34" in n for n in draft["notes"]))  # no age range said
+        # A listing that isn't dating carries no gender at all.
+        draft = agent.draft_from_message("Looking for a climbing partner in Osaka.", "Rei", "25-29", gender="nonbinary")
+        self.assertNotIn("gender", [f["key"] for f in draft["fields"]])
+        # Without an ID check (a fixture), it is never asked for either.
+        draft = agent.draft_from_message("Looking to meet a man in Osaka, early 30s.", "Mika", "30-34")
+        self.assertFalse(any("gender" in n.lower() for n in draft["notes"]), draft["notes"])
 
-    def test_the_model_agent_is_asked_for_gender_and_ages_and_hidden_stays_hidden(self):
-        from belong.agent_llm import SYSTEM_PROMPT
-        for said in ("their own gender", '"wants_gender"', '"wants_age"', "around my age", "a hidden gender can't help "
-                     "others find them"):
+    def test_the_model_agent_is_told_their_gender_never_asks_and_hidden_stays_hidden(self):
+        from belong.agent_llm import SYSTEM_PROMPT, who_line
+        for said in ('"wants_gender"', '"wants_age"', "around my age", "a hidden gender can't help others find them",
+                     "never ask for any of them"):
             self.assertIn(said, SYSTEM_PROMPT)
+        self.assertNotIn("ask plainly", SYSTEM_PROMPT)
+        self.assertIn("gender woman", who_line("Mika", "30-34", "woman"))
         args = {"kind": "dating", "exactness": 0.6,
                 "intent_text": "Looking to meet a man in Osaka, around early 30s, who's into photography and jazz.",
                 "fields": [{"key": "city", "values": ["Osaka"], "visibility": SHOWN}]}
-        draft, problems, _ = build_draft(args, "Mika", "30-34")
+        draft, problems, _ = build_draft(args, "Mika", "30-34", gender="woman")
         self.assertEqual(problems, [])
-        self.assertTrue(any(m.startswith("their gender") for m in draft["missing"]))
+        # Her gender is on the draft from the ID check, shown by default, and nothing asks for it.
+        gender = next(f for f in draft["fields"] if f["key"] == "gender")
+        self.assertEqual((gender["value"], gender["visibility"], gender["fixed"]), ("woman", SHOWN, True))
+        self.assertFalse(any("gender" in m and "wants_gender" not in m for m in draft["missing"]), draft["missing"])
         # Who and what ages are recorded by the agent, worked out from what she said ("early 30s").
         self.assertTrue(any("wants_gender" in m for m in draft["missing"]))
         self.assertTrue(any("wants_age" in m and "open to 25 to 39" in m for m in draft["missing"]))
         args["fields"] += [{"key": "wants_gender", "values": ["man"], "visibility": SHOWN},
                            {"key": "wants_age", "values": ["30-33"], "visibility": SHOWN}]
-        draft, problems, _ = build_draft(args, "Mika", "30-34")
+        draft, problems, _ = build_draft(args, "Mika", "30-34", gender="woman")
         self.assertFalse(any("wants_" in m for m in draft["missing"]))
-        args["fields"].append({"key": "gender", "values": ["woman"], "visibility": HIDDEN})
-        draft, problems, notes = build_draft(args, "Mika", "30-34")
-        self.assertEqual(next(f["visibility"] for f in draft["fields"] if f["key"] == "gender"), HIDDEN)
+        # An agent that writes another gender is told it stays the ID check's; only hidden is the person's choice.
+        args["fields"].append({"key": "gender", "values": ["man"], "visibility": HIDDEN})
+        draft, problems, notes = build_draft(args, "Mika", "30-34", gender="woman")
+        self.assertEqual(problems, [])
+        gender = next(f for f in draft["fields"] if f["key"] == "gender")
+        self.assertEqual((gender["value"], gender["visibility"]), ("woman", HIDDEN))
+        self.assertTrue(any("comes from their ID check" in n for n in notes))
         self.assertTrue(any("fewer matches" in n for n in notes))
 
 
@@ -522,7 +544,7 @@ class Checklist(unittest.TestCase):
                 f["value"], f["visibility"] = change[f["key"]]
         return [{"draft": draft}, {"wants": agent.dating_wants(draft)}]
 
-    def test_dating_needs_who_you_want_your_gender_and_their_age_and_says_why(self):
+    def test_dating_needs_who_you_want_and_their_age_and_says_why_and_never_asks_your_gender(self):
         no_gender = self.case("Looking to meet a man in Osaka, who's into jazz.")
         with_suggestions = self.case("Looking to meet a man in Osaka, who's into jazz.")
         with_suggestions[0]["draft"]["suggestions"] = [{"label": "Your interests", "ask": "I'm into "}]
@@ -533,15 +555,15 @@ class Checklist(unittest.TestCase):
         for items in lists[:2]:  # with or without the agent's own suggestions
             by = {i["label"]: i for i in items}
             self.assertTrue(by["Who you'd like to meet"]["done"])
-            self.assertFalse(by["Your gender"]["done"])
-            self.assertIn("people looking for a woman or a man can find you", by["Your gender"]["why"])
+            self.assertNotIn("Your gender", by)  # it comes from the ID check: never asked for
             self.assertFalse(by["Their age"]["done"])
             self.assertIn("25–39", by["Their age"]["why"])
         by = {i["label"]: i for i in lists[2]}
-        self.assertTrue(by["Your gender"]["done"] and by["Their age"]["done"])  # "early 30s" is understood
-        self.assertFalse(by["Your gender"].get("warn"))
+        self.assertTrue(by["Their age"]["done"])  # "early 30s" is understood
+        self.assertNotIn("Your gender", by)
         by = {i["label"]: i for i in lists[3]}
         self.assertTrue(by["Your gender"]["done"] and by["Your gender"]["warn"])  # hidden is allowed, and explained
+        self.assertNotIn("ask", by["Your gender"])  # nothing to type: it isn't asked for
         self.assertIn("fewer matches", by["Your gender"]["why"])
         by = {i["label"]: i for i in lists[4]}
         self.assertFalse(by["Who you'd like to meet"]["done"])
@@ -556,7 +578,7 @@ class TheReportedCase(unittest.TestCase):
 
     def introduced(self, message):
         s = DemoSession(seed=7, agent=None)
-        s.verify("B", "Mika", 31)
+        s.verify("B", "Mika", 31, "woman")
         s.agent_message("B", message)
         s.submit("B", fill(s.slots["B"].draft))
         self.assertTrue(s.slots["B"].entry["accepted"])
@@ -579,11 +601,11 @@ class TheReportedCase(unittest.TestCase):
                                                                       "said": {"genders": ["man"], "ages": [30, 34]}})
         self.assertTrue(s.room_state()["leak_report"]["ok"])
 
-    def test_without_her_gender_men_looking_for_women_cant_find_her(self):
-        s, others, _ = self.introduced(self.MESSAGE)
-        self.assertNotIn("p003", others)
-        self.assertTrue(any("people looking for a woman or a man can find you" in m["text"]
-                            for m in s.slots["B"].chat))
+    def test_her_gender_comes_from_her_id_check_so_she_is_never_asked_and_men_looking_for_women_find_her(self):
+        s, others, _ = self.introduced(self.MESSAGE + " I like jazz too.")  # never says she's a woman: her ID check did
+        self.assertIn("p003", others)
+        self.assertFalse(any("gender" in m["text"].lower() for m in s.slots["B"].chat if m["from"] == "agent"))
+        self.assertEqual(s.board.listing("demoB-1").get("gender").value, "woman")
 
 
 class InspectorShowsBatchRunAnswers(unittest.TestCase):

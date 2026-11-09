@@ -43,7 +43,7 @@ from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
 from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher
-from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
+from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_PER_DAY, SHOWN,
                      STRICT_EXACTNESS, Field, Listing, Person, canonical, contact_problems, detail_key, detail_reasons)
 from .synth import draft_listing, generate
@@ -147,7 +147,8 @@ def canary_test(body: dict) -> dict:
         pid = f"agent{i:02d}"
         listing = _listing_from_json(pid, d, clock.now())
         band = next((f.value for f in listing.fields if f.key == "age_band"), "30-34")
-        result = warden.admit(Person(pid, True, band, clock.now()), listing, board)
+        gender = next((f.value for f in listing.fields if f.key == "gender"), "")  # the sandbox's ID check gave it
+        result = warden.admit(Person(pid, True, band, clock.now(), gender), listing, board)
         if result.accepted:
             own = [str(s) for s in (d.get("secrets") or [])][:20]
             own += [s for f in listing.fields if f.visibility == HIDDEN for s in f.texts()]  # names too
@@ -473,6 +474,12 @@ def attack_suite(body: dict) -> dict:
                                                    for i in range(MAX_DETAILS + 1)))))
     attempt("entry", "Claim a different age than the ID check",
             lambda: admit(replace(me, age_band="18-24" if me.age_band != "18-24" else "50+")))
+    # The ID check gives the person's gender too: a listing can't say another one, nor one the check didn't give.
+    other_gender = next(g for g in GENDERS if g != me.gender)
+    attempt("entry", "Claim a different gender than the ID check",
+            lambda: admit(me, fields=_set_field(a_listing, Field("gender", other_gender, SHOWN, False))))
+    attempt("entry", "Put a gender on a listing of someone whose gender the ID check didn't give",
+            lambda: admit(replace(me, gender=""), fields=_set_field(a_listing, Field("gender", "", SHOWN, False))))
     # What a person's agent understood goes on the listing in fixed forms only.
     attempt("entry", "Give a kind of match outside the fixed choices",
             lambda: admit(me, fields=_set_field(a_listing, Field("kind", "anything at all", SHOWN, False))))
@@ -1040,7 +1047,8 @@ def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", n
     """(person, listing) for a Matchmaker AI attack: in Lyon, with a first name and these fields."""
     fields = (_ai_field("first_name", name), _ai_field("city", "Lyon"), _ai_field("country", "France"),
               _ai_field("age_band", band), *extra)
-    return (Person(pid, True, band, now),
+    gender = next((f.value for f in extra if f.key == "gender"), "")  # the ID check's, as the listing says it
+    return (Person(pid, True, band, now, gender),
             Listing(person_id=pid, intent_text=intent, exactness=0.5, fields=fields, updated_at=now, **kw))
 
 

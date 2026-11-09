@@ -87,6 +87,8 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn(lid, out)
         self.assertIn("Happy to help: where are you?", out)  # the listing agent's reply goes back to the model
+        self.assertIn("a draft, not live yet", out)  # so the model can't call a draft live
+        self.assertNotIn("agent", out.split(lid, 1)[1])  # said as its own words: one agent to the person
         self.assertEqual((last(s)["text"], last(s)["listings"]), ("All done.", [lid]))
 
     def test_message_listing_goes_to_that_listings_agent(self):
@@ -263,8 +265,8 @@ class WithoutAModel(unittest.TestCase):
         self.assertEqual(len(st.listings), 1)
         self.assertEqual(st.listings[0].chat[1]["text"], "Looking for someone to repair a vintage radio in Leuven")
         said = last(s)
-        self.assertTrue(said["text"].startswith("I've started a new listing from that"))
-        self.assertIn("passed your message to its agent", said["text"])
+        self.assertTrue(said["text"].startswith("I've started a draft listing from that"))
+        self.assertNotIn("agent", said["text"])  # one agent to the person: never another agent named
         self.assertEqual(said["listings"], [st.listings[0].id])
         self.assertFalse(s.phone_state("A")["main_busy"])
 

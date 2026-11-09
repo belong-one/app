@@ -2698,7 +2698,8 @@ class DemoSession:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
             said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
-            return self._listing_state(mine)["title"], said
+            live = "live" if mine.id in self.board else "a draft, not live yet (it goes live when they start matching)"
+            return self._listing_state(mine)["title"], f"It is {live}. Say next, as your own words: {said}"
 
     def _main_create(self, slot: str, generation: int, request: str, typed: str) -> tuple:
         """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes
@@ -2715,8 +2716,8 @@ class DemoSession:
         request = self._main_text(args, "request", "Say what the listing is for.")
         lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)
-        done.append(f"I started a new listing{': ' + title if title else ''}.")
-        return f"Started listing {lid} ({title or 'untitled'}). Its agent replied: {said}"
+        done.append(f"I started a draft listing{': ' + title if title else ''}.")
+        return f"Started listing {lid} ({title or 'untitled'}). {said}"
 
     def _main_message_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         text = self._main_text(args, "text", "Say what to pass on.")
@@ -2725,8 +2726,8 @@ class DemoSession:
         self.agent_message(slot, text, lid, typed=typed, generation=generation)
         title, said = self._main_said(slot, generation, lid)
         opened.append(lid)
-        done.append(f"I passed that to the agent for {title or 'your listing'}.")
-        return f"Its agent replied: {said}"
+        done.append(f"I took that into {title or 'your listing'}.")
+        return said
 
     def _main_set_listing_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("active"), bool):
@@ -2848,7 +2849,7 @@ class DemoSession:
         opened.append(lid)
         done.append(f"I made a listing for {who}'s opportunity.")
         refused.append((f"send your yes to {who}", "The match couldn't go out just now." if live else
-                        "Its agent asks you something first: answer it in that listing."))
+                        "I need to ask you something first: answer it in that listing."))
         return "A listing was made, but no match went out: no yes was sent."
 
     def _main_answer_opportunity_question(self, slot, generation, args, done, refused, opened, typed) -> str:

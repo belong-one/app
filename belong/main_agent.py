@@ -78,9 +78,10 @@ UNAVAILABLE = ("The model behind your agent couldn't be reached just now, so not
 MAIN_SYSTEM = (
     "You are the person's own main agent in Belong. You can do what they can do in the app, only through your tools, "
     "and each tool goes through the same checks as their own taps. Reply briefly and warmly in plain words.\n"
-    "Each listing has its own agent, which writes that listing. To start a listing, call create_listing with what "
-    "they're looking for in their own words; to change a listing, call message_listing with what they said about it. "
-    "Never write a listing's details yourself. Report what the listing's agent replied, in a sentence.\n"
+    "To the person you and their listings are one agent: never mention another agent, a listing's agent or passing anything on. To start a listing, call create_listing with what they're looking for in their own words; to change a listing or answer something it asked, call message_listing with what they said. Never write a listing's details "
+    "yourself. A tool's result gives what to say next about that listing (often a question for them): say it as "
+    "your own words, in a sentence or two. A listing is live only when a tool's result or the data below says so; "
+    "until then call it a draft.\n"
     "Facts they tell you about themselves go to their info with update_info: each item has a name (one to three plain "
     "lower-case words), one to three short values, and hidden (true if they asked to keep it hidden). Never save what "
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
@@ -109,12 +110,12 @@ _FLAG = {"type": ["boolean", "null"]}
 # property required and nothing else allowed, as OpenAI's strict mode needs.
 MAIN_TOOLS = [
     {"name": "create_listing", "description": "Start a new listing and send the request to that listing's own agent, "
-                                              "which writes it. Returns the new listing's id and its agent's reply.",
+                                              "which writes it. Returns the new listing's id, whether it is live, and what to say next.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["request"],
                       "properties": {"request": {"type": "string", "description": "What they're looking for, in "
                                                                                  "their own words."}}}},
     {"name": "message_listing", "description": "Pass a message to one of their listings' agents (to change that "
-                                               "listing, or answer its agent). Returns its agent's reply.",
+                                               "listing, or answer its agent). Returns whether it is live and what to say next.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id", "text"],
                       "properties": {"listing_id": _ID, "text": {"type": "string"}}}},
     {"name": "set_listing_active", "description": "Pause (active false) or resume (active true) a live listing.",
@@ -293,6 +294,6 @@ def rules_reply(title, agent_said, problem=None) -> str:
     """The rule-based main agent (no model): it starts a new listing from the message, and says so."""
     if problem:
         return f"I couldn't start a new listing. {problem}"
-    said = f" Its agent says: {_line(agent_said, 600)}" if agent_said else ""
-    return (f"I've started a new listing from that{': ' + _line(title) if title else ''}, and passed your message to "
-            f"its agent.{said} Open it from your listings to carry on.")
+    said = f" {_line(agent_said, 600)}" if agent_said else ""
+    return (f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said} Open it from your "
+            f"listings to carry on.")

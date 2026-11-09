@@ -97,7 +97,7 @@ DEMAND_CAP = 300
 # someone's profile, so the Warden caps it as it caps introductions: at most OPPORTUNITIES_PER_DAY different listings
 # shown to one person in a day (dismissed ones count), and each listing shown counts against that listing's own daily
 # introduction limit, once per person a day.
-OPPORTUNITIES_MAX = 3
+OPPORTUNITIES_MAX = 9  # a few in each of a few categories (the owner's choice), the phone gathering them by category
 OPPORTUNITIES_PER_DAY = 2 * OPPORTUNITIES_MAX
 # A person's own info ("Your info", SPEC §6.1): the built-ins that say something about them (never what a request is
 # for, who they'd like to meet, or what the ID check gave), and their open details about themselves (about "me"). It is

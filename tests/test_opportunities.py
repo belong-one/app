@@ -20,7 +20,7 @@ from belong.agent_llm import ClaudeAgent
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
-from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_PER_DAY, SHOWN, Field, Listing, Person
+from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_MAX, OPPORTUNITIES_PER_DAY, SHOWN, Field, Listing, Person
 from belong.warden import Opportunity, Suggestion
 from tests.test_agent_llm import ScriptedClient, reply, text
 from tests.test_demo import _Page
@@ -334,7 +334,7 @@ class Opportunities(unittest.TestCase):
         tell(s)
         s.set_tab("A", {"opportunities": True})
         cards = s.phone_state("A")["opportunities"]
-        self.assertEqual(len(cards), 3)
+        self.assertEqual(len(cards), OPPORTUNITIES_MAX)
         for card in cards:
             self.assertEqual(card["view"]["fields"]["seeking"], WANTED)
             self.assertNotIn("employer", card["view"]["fields"])
@@ -343,10 +343,10 @@ class Opportunities(unittest.TestCase):
         phone = json.dumps(s.phone_state("A"))
         self.assertNotIn(SECRET, phone)
         self.assertNotIn("Acme Bindery", json.dumps(cards))
-        self.assertEqual(len(s.outputs["opportunities"]), 3)
+        self.assertEqual(len(s.outputs["opportunities"]), OPPORTUNITIES_MAX)
         report = s._leak_report()
         self.assertTrue(report["ok"], report["findings"])
-        self.assertEqual(report["checked"]["opportunities"], 3)
+        self.assertEqual(report["checked"]["opportunities"], OPPORTUNITIES_MAX)
 
     def test_never_dating_never_their_own_and_only_what_fits_their_info(self):
         s = session(wanters=0)
@@ -460,7 +460,7 @@ class Limits(unittest.TestCase):
             self.assertEqual(s.phone_state("A")["opportunities"], [])
         self.assertIn(("opportunity_own_listing", "fail"), [(r.check, r.result) for r in s.warden.receipts])
         lid = live(s)
-        self.assertEqual(len(s.phone_state("A")["opportunities"]), 3)
+        self.assertEqual(len(s.phone_state("A")["opportunities"]), OPPORTUNITIES_MAX)
         s.set_active("A", lid, False)  # paused: none again
         self.assertEqual(s.phone_state("A")["opportunities"], [])
 
@@ -489,7 +489,7 @@ class Limits(unittest.TestCase):
         s.set_tab("A", {"opportunities": True})
         s.phone_state("A")
         shown = {o["about"] for o in s.outputs["opportunities"]}
-        self.assertEqual(len(shown), 3)
+        self.assertEqual(len(shown), OPPORTUNITIES_MAX)
         self.assertEqual({p: s.warden._approaches_today(p) for p in shown}, {p: 1 for p in shown})
         seed(s, 1, "zz", seeking="a canoe repairer")  # the board changes elsewhere: shown again, not counted again
         s.phone_state("A")
@@ -515,7 +515,7 @@ class Limits(unittest.TestCase):
         before, mine = count(), len(s.slots["A"].receipts)
         for i in range(3):
             seed(s, 1, f"zz{i}", seeking="a canoe repairer")
-            self.assertEqual(len(s.phone_state("A")["opportunities"]), 3)
+            self.assertEqual(len(s.phone_state("A")["opportunities"]), OPPORTUNITIES_MAX)
         self.assertEqual((count(), len(s.slots["A"].receipts)), (before, mine))
 
 
@@ -649,9 +649,9 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         html = self.page(self.on)
         section = html[html.index('class="opps"'):]
         # Each card a bar that opens when tapped, the rest inside it.
-        self.assertEqual(section.count('<details class="card sm opp-card"'), 3)
-        self.assertEqual(section.count('<summary class="row opp-bar">'), 3)
-        self.assertEqual(section.count(">Interested</button>"), 3)
+        self.assertEqual(section.count('<details class="card sm opp-card"'), OPPORTUNITIES_MAX)
+        self.assertEqual(section.count('<summary class="row opp-bar">'), OPPORTUNITIES_MAX)
+        self.assertEqual(section.count(">Interested</button>"), OPPORTUNITIES_MAX)
         # Says what really happens: a direct match with their yes given, connected only if the other says yes too.
         self.assertEqual(section.count("Then they get a match with your yes already given, and you're connected only "
                                        "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]

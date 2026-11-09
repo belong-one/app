@@ -165,7 +165,10 @@
               padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-card);
               border: 1px solid var(--border-subtle); box-shadow: var(--shadow-md); font: var(--text-body-s); color: var(--text-secondary); }
   .opps .heading-s { margin: 0; }
-  .opps .opp-card > summary { list-style: none; cursor: pointer; align-items: center; }
+  .opps .opp-card > summary, .opps .opp-group > summary { list-style: none; cursor: pointer; align-items: center; }
+  .opps .opp-group > summary::-webkit-details-marker { display: none; }
+  .opps .opp-group-bar { gap: var(--space-2); padding: var(--space-2) var(--space-1); }
+  .opps .opp-group[open] > summary .opp-chev { transform: rotate(-135deg); margin-bottom: -4px; }
   .opps .opp-card > summary::-webkit-details-marker { display: none; }
   .opps .opp-chev { width: 8px; height: 8px; border-right: 2px solid var(--text-tertiary); border-bottom: 2px solid var(--text-tertiary);
                     transform: rotate(45deg); margin: 0 var(--space-1) 4px 0; transition: transform var(--duration-fast); }
@@ -1146,9 +1149,29 @@ function opportunitiesHtml(slot, p) {
   if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
   return `<section class="opps" aria-labelledby="opps-${slot}">${head}
-    ${cards.length ? `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`
+    ${cards.length ? oppGroups(slot, p, cards)
       : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;
+}
+// Cards gathered by what of the person's own info they fit (the word their info shares with what each listing looks
+// for: "Piano" for piano tutors), each group a bar that opens to its cards (the user's choice).
+function oppCategory(seeking, info) {
+  const words = t => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 3);
+  const mine = new Set((info || []).filter(i => i.visibility !== "hidden").flatMap(i => i.values.flatMap(words)));
+  const shared = words(seeking).find(w => [...mine].some(m => m.startsWith(w.slice(0, -1)) || w.startsWith(m.slice(0, -1))));
+  return cap(shared || seeking.replace(/^(a|an|the)\s+/i, ""));
+}
+function oppGroups(slot, p, cards) {
+  const groups = new Map();
+  for (const o of cards) {
+    const c = oppCategory(o.view.fields.seeking || "", p.info);
+    groups.set(c, [...(groups.get(c) || []), o]);
+  }
+  const open = local[slot].oppGroupOpen || {};
+  return `<div class="stack">${[...groups].map(([c, list]) => `<details class="opp-group"${open[c] ? " open" : ""}
+      ontoggle="local['${slot}'].oppGroupOpen = { ...(local['${slot}'].oppGroupOpen || {}), [this.dataset.c]: this.open }" data-c="${esc(c)}">
+    <summary class="row opp-group-bar"><span class="heading-s grow">${esc(c)} (${list.length})</span><span class="opp-chev" aria-hidden="true"></span></summary>
+    <div class="stack" style="margin-top: var(--space-2)">${list.map(o => opportunityCard(slot, o)).join("")}</div></details>`).join("")}</div>`;
 }
 function opportunityCard(slot, o) {
   // A one-line bar (who, and what they're looking for) that opens to the rest when tapped (the user's choice); which are

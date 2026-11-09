@@ -150,7 +150,7 @@
           min-height: calc(5 * var(--space-16) + var(--space-6));
           background: var(--surface-raised); border-top: 1px solid var(--border-subtle); box-sizing: border-box; }
   /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
-  .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); }
+  .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); min-height: 0; }
   .opps-head { gap: var(--space-3); }
   .opps .heading-s { margin: 0; }
   .opps .opp-card > summary { list-style: none; cursor: pointer; align-items: center; }
@@ -1122,11 +1122,8 @@ function opportunitiesHtml(slot, p) {
   const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2>
     <input type="checkbox" class="switch" role="switch" aria-labelledby="opps-${slot}" ${on ? "checked" : ""}
       onchange="setTab('${slot}','opportunities',this.checked)"><span class="grow"></span>
-    <button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button></div>`;
-  if (!on) {
-    return `<section class="opps off" aria-labelledby="opps-${slot}">${head}
-      <p class="body-s secondary">Listings by other people looking for what you could offer, found from your info: what your listings say about you and what you tell your agent. Only you see them.</p></section>`;
-  }
+    ${on ? `<button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button>` : ""}</div>`;
+  if (!on) return `<section class="opps off" aria-labelledby="opps-${slot}">${head}</section>`;  // off: the title bar alone
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
   return `<section class="opps" aria-labelledby="opps-${slot}">${head}
     ${cards.length ? `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`

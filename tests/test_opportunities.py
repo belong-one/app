@@ -630,16 +630,20 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertIn('role="switch"', section)  # on or off is the switch beside the name
         self.assertNotIn(" checked", re.search(r'<input[^>]*role="switch"[^>]*>', section).group(0))
         self.assertNotIn("Interested?", html)
-        # Where cards come from: their info, from their listings and what they tell their agent.
-        self.assertIn("what your listings say about you and what you tell your agent", section)
+        # Off, it is the title bar alone: no See your info, no text, no cards.
+        self.assertNotIn("openView('A','info')", section)
+        self.assertNotIn("<p ", section[:section.index("</section>")])
 
-    def test_shown_from_the_start_with_your_info_before_any_listing(self):
-        """The section shows from the start, off, with Your info and its agent there before any listing."""
+    def test_shown_from_the_start_and_your_info_before_any_listing_once_on(self):
+        """The section shows from the start, off, as its title bar; turned on, Your info and its agent are there before
+        any listing."""
         s = session()
-        html = self.page(json.loads(json.dumps(s.state())))
-        section = html[html.index('class="opps off"'):]
-        self.assertIn("openView('A','info')", section)
-        self.assertIn('role="switch"', section)
+        off = self.page(json.loads(json.dumps(s.state())))
+        self.assertIn('role="switch"', off[off.index('class="opps off"'):])
+        s.set_tab("A", {"opportunities": True})
+        on = self.page(json.loads(json.dumps(s.state())))
+        self.assertIn("openView('A','info')", on[on.index('class="opps"'):])
+        self.assertIn("Cards show once one of your listings is live", on)
 
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
         html = self.page(self.on)

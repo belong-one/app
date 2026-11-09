@@ -146,8 +146,10 @@
   .screen:has(> .opps) { display: flex; flex-direction: column; }
   .screen:has(> .opps) > :nth-last-child(2) { margin-bottom: var(--space-8); }
   .opps { margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5)); padding: var(--space-5); flex-shrink: 0;
-          background: color-mix(in srgb, var(--sf-ink-900) 4%, var(--phone-bg)); border-top: 1px solid var(--border-subtle);
-          box-sizing: border-box; }
+          background: var(--surface-raised); border-top: 1px solid var(--border-subtle); box-sizing: border-box; }
+  /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
+  .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); }
+  .opps-head { gap: var(--space-3); }
   .opps .heading-s { margin: 0; }
   .opps .opp-card > summary { list-style: none; cursor: pointer; align-items: center; }
   .opps .opp-card > summary::-webkit-details-marker { display: none; }
@@ -1118,19 +1120,21 @@ function suggestionLine(slot, p) {
 // what your info says you could offer, each showing only what that listing shows to anyone it's matched with.
 function opportunitiesHtml(slot, p) {
   const on = shownTab(slot, p).opportunities;
-  // Shown from the start; Your info (and its agent) is there before any listing, so a profile can be built first.
-  const head = `<div class="row"><h2 class="heading-s grow" id="opps-${slot}">Opportunities</h2><button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button></div>`;
+  // Shown from the start; Your info (and its agent) is there before any listing, so a profile can be built first. On or
+  // off is the switch beside the name (the user's choice).
+  const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2>
+    <label class="switch"><input type="checkbox" role="switch" aria-labelledby="opps-${slot}" ${on ? "checked" : ""}
+      onchange="setTab('${slot}','opportunities',this.checked)"><span class="track"></span></label><span class="grow"></span>
+    <button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button></div>`;
   if (!on) {
     return `<section class="opps off" aria-labelledby="opps-${slot}">${head}
-      <p class="body-s secondary">Listings by other people looking for what you could offer, found from your info: what your listings say about you and what you tell your agent. Only you see them.</p>
-      <div class="actions-row"><button class="btn secondary sm" onclick="setTab('${slot}','opportunities',true)">Turn on opportunities</button></div></section>`;
+      <p class="body-s secondary">Listings by other people looking for what you could offer, found from your info: what your listings say about you and what you tell your agent. Only you see them.</p></section>`;
   }
   const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
   return `<section class="opps" aria-labelledby="opps-${slot}">${head}
     ${cards.length ? `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`
       : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
-      : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}
-    <div class="actions-row"><span class="grow"></span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
+      : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;
 }
 function opportunityCard(slot, o) {
   // A one-line bar (who, and what they're looking for) that opens to the rest when tapped (the user's choice); which are

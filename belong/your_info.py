@@ -62,11 +62,17 @@ def _dating(kind) -> bool:
     return kind == "dating" or getattr(kind, "value", None) == "dating"
 
 
+# What the person told their listing's agent about themselves (agent_llm: about_me), kept in their info as one item.
+ABOUT_ME = "me:about me"
+
+
 def rows_of(draft) -> list:
     """The rows of a listing's draft that are info: about the person, turned on, with a value. What it offers is
     about them too (the role they'd fill), except on a dating listing, where it says who they are to a partner."""
     dating = _dating((draft or {}).get("kind"))
-    return [f for f in (draft or {}).get("fields", []) if isinstance(f, dict) and is_info_key(f.get("key"))
+    about = [x for x in (draft or {}).get("about_me", []) if isinstance(x, str)]
+    told = [{"key": ABOUT_ME, "value": about, "visibility": SHOWN}] if about else []
+    return told + [f for f in (draft or {}).get("fields", []) if isinstance(f, dict) and is_info_key(f.get("key"))
             and not (dating and f.get("key") == "offering") and f.get("enabled", True) and _values(f.get("value"))]
 
 

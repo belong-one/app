@@ -123,6 +123,23 @@ class WhatTheyOffer(unittest.TestCase):
         self.assertIsNone(your_info.find(dating, "offering"))
 
 
+class AboutMe(unittest.TestCase):
+    def test_what_they_tell_the_listings_agent_about_themselves_reaches_their_info_and_fits(self):
+        """The listing agent's save has a required about_me: what the person said about themselves (a hobby, a skill),
+        kept for their own info only, never a field of the listing; anything sensitive or with contact details is
+        dropped."""
+        from belong.agent_llm import UPDATE_LISTING_TOOL, _about_me
+        self.assertIn("about_me", UPDATE_LISTING_TOOL["input_schema"]["required"])
+        self.assertEqual(_about_me(["kayaking", "speaks Danish", "call me on 0612345678", "Catholic", 7]),
+                         ["kayaking", "speaks Danish"])
+        draft = {"kind": "other", "about_me": ["kayaking"], "fields": [{"key": "city", "value": "Oslo", "visibility": SHOWN}]}
+        info = []
+        your_info.absorb(info, your_info.rows_of(draft))
+        self.assertEqual(your_info.find(info, your_info.ABOUT_ME)["values"], ["kayaking"])
+        self.assertTrue(your_info.fit("a kayaking partner", info))
+        self.assertFalse(any(f["key"] == your_info.ABOUT_ME for f in draft["fields"]))  # never on the listing
+
+
 class YourInfo(unittest.TestCase):
     def test_it_gathers_from_listings_each_value_once_and_keeps_hidden_hidden(self):
         s = session()
@@ -544,7 +561,8 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertLess(html.index("suggest-line"), html.index('class="opps off"'))
         section = html[html.index('class="opps off"'):]
         self.assertIn(">Opportunities</h2>", section)
-        self.assertIn('class="btn secondary sm" onclick="setTab(\'A\',\'opportunities\',true)">Turn on opportunities', section)
+        self.assertIn('role="switch"', section)  # on or off is the switch beside the name
+        self.assertNotIn(" checked", section[:section.index("</label>")])
         self.assertNotIn("Interested?", html)
         # Where cards come from: their info, from their listings and what they tell their agent.
         self.assertIn("what your listings say about you and what you tell your agent", section)
@@ -555,7 +573,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         html = self.page(json.loads(json.dumps(s.state())))
         section = html[html.index('class="opps off"'):]
         self.assertIn("openView('A','info')", section)
-        self.assertIn("Turn on opportunities", section)
+        self.assertIn('role="switch"', section)
 
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
         html = self.page(self.on)
@@ -569,7 +587,8 @@ console.log(JSON.stringify({{ out }}));""")["out"]
                                        "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]
                                                                     if not c["missing"]))
         self.assertIn("See your info", section)
-        self.assertIn("setTab('A','opportunities',false)", section)
+        self.assertIn("onchange=\"setTab('A','opportunities',this.checked)\"", section)
+        self.assertIn(" checked", section[:section.index("</label>")])
         self.assertNotIn(SECRET, html)
         # Coral is the one action colour: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])

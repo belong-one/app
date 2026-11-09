@@ -204,6 +204,15 @@ UPDATE_LISTING_TOOL = {
                                "pottery teacher', 'make another listing for...'). false when it updates the "
                                "current listing.",
             },
+            "about_me": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "What the person says about themselves beyond this listing, each a few words: a "
+                               "hobby, a skill, a language, what they do ('running', 'speaks Portuguese', 'teaches "
+                               "guitar'). Never what they want in someone else, never anything sensitive (health, "
+                               "religion, politics, sexuality). It goes only on their own private profile, never on "
+                               "the listing. [] if they said nothing about themselves.",
+            },
             "singles_out": {
                 "type": "boolean",
                 "description": "Your judgement, from their words and the context: true when what they ask for "
@@ -214,7 +223,7 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "singles_out"],
+                     "about_me", "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -863,6 +872,14 @@ def read_exactness(value) -> float:
         return 0.6
 
 
+def _about_me(raw) -> list:
+    """What the agent says the person told it about themselves (about_me): short plain items the schema's rules for a
+    detail about them pass (your_info.item_problems: no contact details, nothing sensitive), at most a few."""
+    from .your_info import ABOUT_ME, item_problems
+    items = [x.strip() for x in raw if isinstance(x, str) and x.strip()][:5] if isinstance(raw, list) else []
+    return [x for x in items if not item_problems(ABOUT_ME, [x])]
+
+
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
                 said=None, start=...) -> tuple:
     """Check one update_listing call. Returns (draft or None, problems, notes).
@@ -1130,6 +1147,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         understood += ", with " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
+    about = _about_me(args.get("about_me"))
+    if about:
+        draft["about_me"] = about  # for their own info only (your_info.rows_of), never a field of the listing
     if ideally:
         draft[KEPT_IDEALLY] = ideally
     return draft, [], notes

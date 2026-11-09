@@ -1022,8 +1022,7 @@ const SCREENS = {
         <button class="btn ghost sm" onclick="answerAsk('${slot}',false)">No thanks</button></div>` : "";
     const opens = m => (m.listings || []).map(titled).filter(Boolean).map(l =>
       `<div class="bubble-note"><button class="btn secondary sm" onclick="openListing('${slot}','${l.id}')">Open ${esc(l.title || "listing")}</button></div>`).join("");
-    return `<div class="chat-sheet full"><div class="sheet-head static"><span class="eyebrow">Your agent</span>
-        <span class="caption secondary">It can do what you can here, through the same checks. It answers a match or takes an opportunity only when you ask.</span></div>
+    return `<div class="chat-sheet full"><div class="sheet-head static"><span class="eyebrow">Your agent</span></div>
       <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) + asked(m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
         ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
       <div class="composer-bar"><textarea class="textarea" id="main-${slot}" aria-label="Message to your agent" placeholder="What would you like to do?" oninput="local['${slot}'].mainText=this.value"

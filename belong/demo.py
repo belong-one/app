@@ -2432,6 +2432,29 @@ class DemoSession:
             raise DemoError(str(e))
         st.info_rev += 1
 
+    def edit_info(self, slot: str, key, visibility, values) -> None:
+        """The person edits one row of their info themselves (its shown or its hidden values): those values become
+        these, held to the schema's rules as anything in their info is (your_info.item_problems), on the same side.
+        The old ones aren't gathered from their listings again; nothing here reaches anyone else."""
+        st = self._verified(slot)
+        self._absorb_info(st)
+        if visibility not in (SHOWN, HIDDEN) or your_info.find(st.info, key) is None:
+            raise DemoError("No such item.")
+        values = [v.strip() for v in values if isinstance(v, str) and v.strip()] if isinstance(values, list) else []
+        if not values:
+            return self.remove_info(slot, key, None, visibility)
+        problems = your_info.item_problems(key, values)
+        if problems:
+            raise DemoError(problems[0])
+        try:
+            your_info.remove(st.info, key, st.info_removed, None, visibility)
+        except ValueError:
+            pass
+        st.info_removed -= {(key, canonical(v)) for v in values}
+        your_info.absorb(st.info, [{"key": key, "value": values, "visibility": visibility}], st.info_removed,
+                         by_person=True)
+        st.info_rev += 1
+
     def info_message(self, slot: str, text: str) -> None:
         """The person tells their agent about themselves for their info. Called WITHOUT the session lock, as
         agent_message is. A model agent saves through its save_info tool, each item held to the schema's rules
@@ -2450,13 +2473,17 @@ class DemoSession:
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, st.info_conversation
             so_far = your_info.info_so_far(st.info)
-        added_rows, refused, reply = [], [], None
+        added_rows, refused, reply, removals, saved = [], [], None, [], []
+        info_now = [dict(i) for i in st.info]
         if llm is not None and hasattr(llm, "info_respond"):
             def save(args):
                 rows, no = your_info.items_from_model(args)
                 added_rows.extend(rows)
                 refused.extend(no)
-                return your_info.save_result(rows, no)
+                out = your_info.removals_from_model(args, info_now)
+                removals.extend(out)
+                saved.append(True)
+                return your_info.save_result(rows, no) + (f" Taken out: {len(out)}." if out else "")
             try:
                 reply = llm.info_respond(conversation, text, name, so_far, save)
             except AgentUnavailable as e:
@@ -2476,8 +2503,20 @@ class DemoSession:
             if your_info.absorb(st.info, added_rows, st.info_removed, by_person=True):
                 st.info_rev += 1
             added = [i["label"] for i in st.info if any((i["key"], canonical(v)) not in before for v in i["values"])]
-            st.info_chat.append({"from": "agent", "text": your_info.info_reply(reply, added, refused),
-                                 "added": bool(added)})
+            gone = []
+            for key, value in removals:  # what they asked their agent to take out, as the trash button takes it out
+                item = your_info.find(st.info, key)
+                if item is None:
+                    continue
+                try:
+                    your_info.remove(st.info, key, st.info_removed, value=value)
+                except ValueError:
+                    continue
+                gone.append(value or item["label"])
+            if gone:
+                st.info_rev += 1
+            st.info_chat.append({"from": "agent", "text": your_info.info_reply(reply, added, refused, gone, bool(saved)),
+                                 "added": bool(added or gone)})
 
     def dismiss_suggestion(self, slot: str) -> None:
         """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""

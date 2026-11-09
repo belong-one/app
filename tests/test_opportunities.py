@@ -53,15 +53,15 @@ def seed(s: DemoSession, n: int, prefix: str, seeking=WANTED, kind="other", extr
 class InfoAgent:
     """A stand-in model agent for the info chat: it calls save_info with these items and replies."""
 
-    def __init__(self, items, words="Thanks, I've noted that."):
-        self.items, self.words, self.calls = items, words, []
+    def __init__(self, items, words="Thanks, I've noted that.", remove=()):
+        self.items, self.words, self.calls, self.remove = items, words, [], list(remove)
 
     def respond(self, *a, **kw):
         raise AssertionError("not used here")
 
     def info_respond(self, conversation, user_text, first_name, so_far, save):
         self.calls.append(so_far)
-        self.result = save({"items": self.items})
+        self.result = save({"items": self.items, "remove": self.remove})
         return self.words
 
 
@@ -168,6 +168,48 @@ class TheListingAgentStartsFromIt(unittest.TestCase):
         self.assertIn("never save one without their yes", said)
         lid = s.new_listing("A")
         self.assertIsNone(s.slots["A"].listing(lid).draft)  # nothing put on the listing by the app
+
+
+class TheInfoChatTakesThingsOut(unittest.TestCase):
+    def test_asked_to_take_a_value_out_it_does_and_says_only_what_happened(self):
+        """The info agent can take an item or one of its values out (remove), as the trash button does; and its reply
+        never claims a change its save didn't make."""
+        s = session()
+        tell(s)
+        st = s.slots["A"]
+        s._absorb_info(st)
+        s.llm = InfoAgent([{"name": "craft", "values": ["marbling"], "hidden": False}])
+        s.info_message("A", "I also do marbling.")
+        self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["bookbinding", "marbling"])
+        s.llm = InfoAgent([], words="Done, it's gone.", remove=[{"name": "Craft", "value": "marbling"}])
+        s.info_message("A", "take marbling out")
+        self.assertEqual(your_info.find(st.info, "me:craft")["values"], ["bookbinding"])
+        s.llm = InfoAgent([{"name": "craft", "values": ["bookbinding"], "hidden": False}], words="Removed it for you.")
+        s.info_message("A", "it's still there")  # a save that changed nothing: its words aren't used
+        self.assertNotEqual(st.info_chat[-1]["text"], "Removed it for you.")
+        s.llm = InfoAgent([], words="Gone.", remove=[{"name": "craft", "value": ""}])
+        s.info_message("A", "remove craft altogether")
+        self.assertIsNone(your_info.find(st.info, "me:craft"))
+        s._absorb_info(st)
+        self.assertIsNone(your_info.find(st.info, "me:craft"))  # not gathered back
+
+
+class EditingAnItem(unittest.TestCase):
+    def test_a_row_is_edited_as_a_whole_and_held_to_the_same_rules(self):
+        """Editing one row of their info: its values become the new ones on the same side, held to the rules (no
+        contact details), the old ones not gathered back; no values at all removes it."""
+        s = session()
+        tell(s)
+        st = s.slots["A"]
+        s._absorb_info(st)
+        s.edit_info("A", "me:craft", SHOWN, ["letterpress", "marbling"])
+        self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["letterpress", "marbling"])
+        with self.assertRaises(DemoError):
+            s.edit_info("A", "me:craft", SHOWN, ["call me on 0612345678"])
+        s._absorb_info(st)
+        self.assertNotIn("bookbinding", your_info.find(st.info, "me:craft")["values"])
+        s.edit_info("A", "me:craft", SHOWN, [])
+        self.assertIsNone(your_info.find(st.info, "me:craft"))
 
 
 class YourInfo(unittest.TestCase):
@@ -660,6 +702,17 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertNotIn(SECRET, html)
         # Coral is the one action colour: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])
+
+    def test_tapping_an_info_row_opens_its_edit_sheet(self):
+        """Each row of Your info opens a sheet, as highlighted text on a listing does: its values to edit, shown or
+        hidden, Remove and Done."""
+        html = self.page(self.on, "openView('A', 'info'); var out = phone('A');")
+        self.assertIn("openInfoEdit('A',this.dataset.key,this.dataset.vis)", html)
+        sheet = self.page(self.on, "openView('A','info'); openInfoEdit('A','me:craft','shown'); var out = infoSheet('A');")
+        self.assertIn('class="detail-sheet"', sheet)
+        self.assertIn('value="bookbinding"', sheet)
+        self.assertIn("infoSave('A')", sheet)
+        self.assertIn("infoDelete('A')", sheet)
 
     def test_a_match_from_a_card_is_shown_in_opportunities_not_as_a_listing(self):
         """Interested is a direct match: the listing made for it isn't among theirs to manage; the match is shown in

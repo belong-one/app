@@ -232,16 +232,23 @@ INFO_SYSTEM = ("You are the person's own agent in Belong. They are telling you a
                "and who they are: city, country, neighborhood, employer, children, gender, travel. Religion, "
                "politics, health and income go under those names and are always hidden. Never save what they want "
                "in someone else, anything about another person, or contact details. If they said nothing about "
-               "themselves, don't call the tool. Never say you saved something the tool didn't accept.")
+               "themselves, don't call the tool. To take something out, put it in remove (its name as their info shows it, and the "
+               "value, or an empty value for the whole item). Never say you saved or removed something the tool didn't.")
 SAVE_INFO_TOOL = {
     "name": "save_info",
-    "description": "Add facts the person said about themselves to their private info.",
-    "input_schema": {"type": "object", "additionalProperties": False, "required": ["items"],
+    "description": "Add facts the person said about themselves to their private info (items), and take out what they "
+                   "asked to remove (remove).",
+    "input_schema": {"type": "object", "additionalProperties": False, "required": ["items", "remove"],
                      "properties": {"items": {"type": "array", "items": {
                          "type": "object", "additionalProperties": False, "required": ["name", "values", "hidden"],
                          "properties": {"name": {"type": "string"},
                                         "values": {"type": "array", "items": {"type": "string"}},
-                                        "hidden": {"type": "boolean"}}}}}},
+                                        "hidden": {"type": "boolean"}}}},
+                                    "remove": {"type": "array", "description": "What they asked to take out: the "
+                                               "item's name as their info shows it, and one of its values, or an "
+                                               "empty value for the whole item. [] if nothing.", "items": {
+                         "type": "object", "additionalProperties": False, "required": ["name", "value"],
+                         "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}}}},
 }
 _BUILT_IN_NAMES = {**{canonical(k): k for k in INFO_BUILT_INS}, "income": "income_band"}
 
@@ -276,6 +283,27 @@ def items_from_model(raw) -> tuple:
     return rows, refused
 
 
+def removals_from_model(raw, info: list) -> list:
+    """The items a save_info call asks to take out, read strictly against their info as it is: (key, value or None for
+    the whole item), each naming an item their info has by its name or label, and a value it holds. Anything else is
+    ignored, never guessed."""
+    out = []
+    asked = raw.get("remove") if isinstance(raw, dict) else None
+    for it in asked if isinstance(asked, list) else []:
+        if not isinstance(it, dict) or not isinstance(it.get("name"), str):
+            continue
+        name = canonical(it["name"])
+        item = next((i for i in info if canonical(i["label"]) == name or i["key"] == (_BUILT_IN_NAMES.get(name)
+                                                                                     or f"me:{name}")), None)
+        if item is None:
+            continue
+        value = it.get("value") if isinstance(it.get("value"), str) and it.get("value").strip() else None
+        if value is not None and canonical(value) not in {canonical(v) for v in item["values"]}:
+            continue
+        out.append((item["key"], value))
+    return out
+
+
 def save_result(rows: list, refused: list) -> str:
     """What the save_info tool answers the model: what was added and what wasn't, and why."""
     parts = [f"Added: {', '.join(agent.label_for(r['key']) for r in rows)}." if rows else "Nothing was added."]
@@ -283,15 +311,17 @@ def save_result(rows: list, refused: list) -> str:
     return " ".join(parts)
 
 
-def info_reply(model_reply, added: list, refused: list) -> str:
-    """What the info chat says after a turn: the model's own words only when everything it tried to add was added;
-    otherwise (or with no model) what was added and what wasn't, in fixed words, so the reply never claims more than
-    happened."""
-    if not refused and isinstance(model_reply, str) and model_reply.strip():
+def info_reply(model_reply, added: list, refused: list, removed=(), saved=False) -> str:
+    """What the info chat says after a turn: the model's own words only when everything it tried was done, and, if it
+    saved, its save changed something; otherwise (or with no model) what was added, taken out and refused, in fixed
+    words, so the reply never claims more than happened."""
+    if not refused and (added or removed or not saved) and isinstance(model_reply, str) and model_reply.strip():
         return " ".join(model_reply.split())[:1000]
     parts = []
     if added:
         parts.append("Added to your info: " + ", ".join(added) + ".")
+    if removed:
+        parts.append("Taken out of your info: " + ", ".join(removed) + ".")
     for name, problems in refused:
         parts.append(f"I couldn't add {name!r}: {problems[0]}.")
     return " ".join(parts) or NOTHING_ADDED

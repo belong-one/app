@@ -183,6 +183,11 @@
   .info-row:first-child { border-top: 0; padding-top: 0; }
   .info-row .grow { min-width: 0; overflow-wrap: anywhere; }
   .info-row .label { display: block; margin-bottom: 2px; }
+  button.info-row { all: unset; box-sizing: border-box; display: flex; width: 100%; align-items: center; gap: var(--space-2);
+                    padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); cursor: pointer; }
+  button.info-row:first-child { border-top: 0; padding-top: 0; }
+  button.info-row:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  .info-chev { transform: rotate(-45deg); margin: 0 var(--space-1) 0 0; }
   .info-row .text-btn { flex-shrink: 0; }
   /* Room below Your info for its agent's chat sheet, minimised to a message, so the last item scrolls clear of it. */
   .profile-pane.info-pane { padding-bottom: calc(4 * var(--space-16)); }
@@ -812,7 +817,7 @@ function renderPhone(slot) {
   // A sheet is for the profile on screen: leaving it closes the sheet, so it never comes back unasked.
   if (!split) { for (const x of Object.values(L.ls)) x.detail = null; L.onProfile = null; }
   // One detail open in a sheet: the rest of the phone is dimmed and out of reach until it's done.
-  const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : "", inert = sheet ? " inert" : "";
+  const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
     : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${menu}</div>
@@ -958,10 +963,9 @@ const SCREENS = {
   // this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
   info(slot, p, L) {
     const items = p.info || [], shownItems = items.filter(i => i.visibility !== "hidden"), hiddenItems = items.filter(i => i.visibility === "hidden");
-    // Each item as a label over its value, with one action: hide it (or show it, in the hidden band) and remove it.
-    const row = i => `<div class="info-row"><span class="grow"><span class="label tertiary">${esc(i.label)}</span><span class="body">${esc(i.values.join(", "))}</span></span>
-        ${i.sensitive ? "" : `<button class="text-btn" data-key="${esc(i.key)}" onclick="infoVis('${slot}',this.dataset.key,'${i.visibility === "hidden" ? "shown" : "hidden"}')">${i.visibility === "hidden" ? "Show" : "Hide"}</button>`}
-        <button class="x-btn" data-key="${esc(i.key)}" onclick="infoRemove('${slot}',this.dataset.key,'${i.visibility === "hidden" ? "hidden" : "shown"}')" aria-label="Remove ${esc(i.label.toLowerCase())}" title="Remove">${TRASH}</button></div>`;
+    // Each item a row to tap, as highlighted text on a listing is: it opens a sheet to edit, hide or remove it.
+    const row = i => `<button class="info-row" data-key="${esc(i.key)}" data-vis="${i.visibility}" onclick="openInfoEdit('${slot}',this.dataset.key,this.dataset.vis)">
+        <span class="grow"><span class="label tertiary">${esc(i.label)}</span><span>${esc(i.values.join(", "))}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>`;
     // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimised to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
@@ -1228,6 +1232,42 @@ async function takeOpportunity(slot, id) {
   }
 }
 async function dismissOpportunity(slot, id) { await api("dismiss_opportunity", { slot, id }); renderPhone(slot); }
+// Your info's edit sheet, as a listing's detail sheet: its values one per line (one more empty line to add one), shown or
+// hidden, remove, and Done to keep the change.
+function openInfoEdit(slot, key, vis) {
+  const i = (S.phones[slot].info || []).find(x => x.key === key && x.visibility === vis);
+  if (!i) return;
+  local[slot].infoEdit = { key, vis, from: vis, label: i.label, sensitive: i.sensitive, values: [...i.values] };
+  renderPhone(slot);
+}
+function infoSheet(slot) {
+  const e = local[slot].infoEdit;
+  if (!e) return "";
+  const lines = [...e.values, ""];
+  return `<div class="scrim" onclick="local['${slot}'].infoEdit=null; renderPhone('${slot}')"></div>
+    <div class="detail-sheet" role="dialog" aria-label="${esc(e.label)}" tabindex="-1">
+      <div class="field"><div class="head"><span class="label">${esc(e.label)}</span></div>
+        ${lines.map((v, n) => `<input class="input" style="margin-top: var(--space-2)" aria-label="${esc(e.label)} ${n + 1}" value="${esc(v)}"
+          ${n === e.values.length ? `placeholder="Add another"` : ""} oninput="local['${slot}'].infoEdit.values[${n}]=this.value">`).join("")}
+        ${e.sensitive ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Always hidden: used for matching, never shown.</p>`
+          : `<div class="segmented" role="group" aria-label="Shown or hidden" style="margin-top: var(--space-3)">
+            <button class="${e.vis === "shown" ? "on" : ""}" onclick="local['${slot}'].infoEdit.vis='shown'; renderPhone('${slot}')">Shown</button>
+            <button class="hidden-choice ${e.vis === "hidden" ? "on" : ""}" onclick="local['${slot}'].infoEdit.vis='hidden'; renderPhone('${slot}')">Hidden</button></div>`}</div>
+      <div class="row actions"><button class="btn ghost" onclick="infoDelete('${slot}')">Remove</button>
+        <span class="grow"></span><button class="btn" onclick="infoSave('${slot}')">Done</button></div>
+    </div>`;
+}
+async function infoSave(slot) {
+  const e = local[slot].infoEdit, values = e.values.map(v => (v || "").trim()).filter(Boolean);
+  if (await api("info_edit", { slot, key: e.key, visibility: e.from || e.vis, values })) {
+    if (e.from && e.from !== e.vis) await api("info_visibility", { slot, key: e.key, visibility: e.vis });
+    local[slot].infoEdit = null; renderPhone(slot);
+  }
+}
+async function infoDelete(slot) {
+  const e = local[slot].infoEdit;
+  if (await api("info_remove", { slot, key: e.key, visibility: e.from || e.vis })) { local[slot].infoEdit = null; renderPhone(slot); }
+}
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
 async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
 async function sendInfo(slot) {

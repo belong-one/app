@@ -131,7 +131,6 @@ SETTINGS = ("always_close", "always_questions")
 # involve nobody else: one line from what many people near them look for), and opportunities, off until they turn them
 # on (real listings by other people looking for what they could offer, from their own info).
 TAB_SETTINGS = {"suggestions": True, "opportunities": False}
-OPPORTUNITY_LOOKS = 30  # at most this many listings that fit someone's info are tested by the rules each time
 
 
 # Words for the person being served; a listing looking for one is named by what it offers.
@@ -361,6 +360,9 @@ class _Slot:
         self.dismissed_suggestions, self.dismissed_opportunities = set(), set()
         self.suggestion = (None, None)  # (what it was worked out from, the Suggestion's dict or None)
         self.opportunities = (None, [])  # (what they were worked out from, the cards)
+        # Each listing already tested for them: (what it was tested from, {listing id: (that listing as it was, the
+        # card or None)}), so a check-in after an unrelated change asks the Warden nothing again (and adds no receipts).
+        self.opportunity_cache = (None, {})
 
     def listing(self, listing_id=None) -> _Listing:
         listing_id = listing_id or self.current
@@ -2400,13 +2402,13 @@ class DemoSession:
             raise DemoError(str(e))
         st.info_rev += 1
 
-    def remove_info(self, slot: str, key, value=None) -> None:
-        """The person removes an item of their info (or one of its values): it isn't gathered from their listings again
-        (their listings themselves don't change)."""
+    def remove_info(self, slot: str, key, value=None, visibility=None) -> None:
+        """The person removes an item of their info (or one of its values, or one of its rows: its shown or its hidden
+        values): it isn't gathered from their listings again (their listings themselves don't change)."""
         st = self._verified(slot)
         self._absorb_info(st)
         try:
-            your_info.remove(st.info, key, st.info_removed, value)
+            your_info.remove(st.info, key, st.info_removed, value, visibility if visibility in (SHOWN, HIDDEN) else None)
         except ValueError as e:
             raise DemoError(str(e))
         st.info_rev += 1
@@ -2485,9 +2487,10 @@ class DemoSession:
             if f["key"] == "offering":
                 f.update({"value": shown["seeking"], "visibility": SHOWN, "enabled": True})
             elif f["key"] in ("city", "country") and item is not None:
-                value = next((v for v in item["values"] if canonical(v) == canonical(shown[f["key"]])), shown[f["key"]])
-                f.update({"value": value, "visibility": item["visibility"], "enabled": True})
-                mine.choices[f["key"]] = item["visibility"]
+                value = next((v for v in item["values"] if canonical(v) == canonical(shown[f["key"]])), None)
+                vis = your_info.visibility_of(item, value) if value is not None else HIDDEN
+                f.update({"value": value or shown[f["key"]], "visibility": vis, "enabled": True})
+                mine.choices[f["key"]] = vis
         draft.update({"kind": "other", "by": "suggestion"})
         mine.draft = draft
         mine.chat = [{"from": "agent", "text": f"You could offer {shown['seeking']}: it's wanted in {shown['city']}. "
@@ -2541,95 +2544,54 @@ class DemoSession:
         introduced = {x for pair in self.introduced_pairs if pair & mine for x in pair}
         return st.dismissed_opportunities | {l.from_opportunity for l in st.listings if l.from_opportunity} | introduced
 
-    def _opportunity(self, st: _Slot, other: Listing, fit: int = 0):
-        """One card, or None: the listing this person would make from their info for that listing (your_info.candidate),
-        tested by the Matchmaker's own rules (_rules_pair) and passed by the Warden's checks (exit_opportunity). When the
-        other listing wishes for something their info lacks, the rules are run as if they'd said it, and the card says
-        what's missing; the Warden checks the listing as their info has it. ({card}, the candidate and its rows)."""
-        lid = f"{st.person_id}-opportunity"
-        now = self.clock.now()
-        missing = your_info.missing_wishes(other, st.info)
-        cand, rows = your_info.candidate(other, st.info, st.person_id, st.name, st.person.age_band, lid, now)
-        tested = cand if not missing else your_info.candidate(other, st.info, st.person_id, st.name,
-                                                              st.person.age_band, lid, now, assume=missing)[0]
-        proposal = self._rules_pair(tested, other, st.person)
-        if proposal is None:
-            return None
-        if missing:  # the reasons as the listing they have stands (the Warden accepts no other)
-            proposal = self._rules_reasons(proposal, cand, other)
-            if proposal is None:
-                return None
+    def _opportunity(self, st: _Slot, other: Listing):
+        """One card, or None: the listing this person would make from their info for that listing, tested by the
+        Matchmaker's own rules and let out only by the Warden's checks (your_info.opportunity, Warden.exit_opportunity),
+        each one let out kept for the leak audit (A10) with their info as they set it. ({card}, the candidate, its rows,
+        the other listing's id)."""
         start = len(self.warden.receipts)
-        made = self.warden.exit_opportunity(proposal, cand, st.person, self.board)
+        found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
+                                      f"{st.person_id}-opportunity", K_CROWD)
         self._receipts_since(start, st.slot)
-        if made is None:
+        if found is None:
             return None
-        record = {**made.to_dict(), "mine": {f.key: field_to_json(f) for f in cand.fields if f.visibility == SHOWN}}
+        made, cand, rows, missing, record = found
         if record not in self.outputs["opportunities"]:
             self.outputs["opportunities"].append(record)
         card = {"id": self._opportunity_id(st, other.person_id), "view": made.view,
-                "missing": [agent.label_for(f.key) for f in missing], "fit": fit}
+                "missing": [agent.label_for(f.key) for f in missing]}
         return card, cand, rows, other.person_id
 
-    def _rules_pair(self, cand: Listing, other: Listing, person: Person):
-        """The pair of a would-be listing and one on the board, decided by the Matchmaker's own rules (OfflineMatcher's
-        read and decide: kind, place and format, both people's phrases, every wish, never the only reason), on a scratch
-        board holding just the two (the candidate never goes on the real board, and nothing here is sent anywhere). A
-        mutual Proposal, or None."""
-        scratch = Marketboard()
-        scratch.put(self.board.person(other.person_id), other)
-        scratch.put(person, cand)
-        rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=1, shortlist_size=2)
-        run = rules.read(scratch, focus={cand.person_id})
-        pair = tuple(sorted((cand.person_id, other.person_id)))
-        if pair not in run.pairs:
-            return None
-        proposal, _ = rules.decide(run, *pair)
-        return proposal if proposal is not None and not proposal.close else None
-
-    def _rules_reasons(self, proposal: Proposal, cand: Listing, other: Listing):
-        """A proposal's reasons as the listing the person has stands (without what it was tested as if they'd said),
-        worked out by the Matchmaker's own rule (matcher.reason_fields), or None if none are left."""
-        from .matching.matcher import detail_refs, reason_fields, understood
-        from .matching.narrow import ONLINE, ShownView, how_they_meet
-        cv, ov = ShownView(cand), ShownView(other)
-        cp, op = understood(cv), understood(ov)
-        a, b = (cv, ov) if proposal.person_a == cand.person_id else (ov, cv)
-        ap, bp = (cp, op) if proposal.person_a == cand.person_id else (op, cp)
-        reasons = reason_fields(ap.kind, a, b, how_they_meet(ap, a, bp, b) == ONLINE, detail_refs(a, b))
-        return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
-
     def _opportunities(self, st: _Slot) -> list:
-        """The opportunity cards for this person's Belong tab (only once they turned opportunities on): up to
-        OPPORTUNITIES_MAX real, active listings by other people that aren't dating, whose "looking for" fits their info
-        (your_info.fit, the most words first), each passed by the rules and the Warden (_opportunity). Worked out again
-        only when the board, their info, their listings or what they dismissed changed."""
+        """The opportunity cards for this person's Belong tab (only once they turned opportunities on, and only while a
+        listing of theirs is live): up to OPPORTUNITIES_MAX real, active listings by other people that aren't dating,
+        whose "looking for" fits their info (your_info.looks), each passed by the rules and the Warden (_opportunity),
+        which also caps how many different listings they see a day. Worked out again only when the board, their info,
+        their listings or what they dismissed changed, and a listing already tested from the same info is not tested
+        again until it changes (or the day does)."""
         if not st.tab["opportunities"] or st.person is None:
             return []
         taken = self._taken(st)
-        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), tuple(self._offering_texts(st)))
+        offering = tuple(self._offering_texts(st))
+        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, self.clock.now()[:10])
         if st.opportunities[0] == key:
             return st.opportunities[1]
-        mine = {l.id for l in st.listings}
-        offering = self._offering_texts(st)
-        looks = []
-        for other in self.board.listings():
-            if other.person_id in taken or other.person_id in mine or other.owner == st.person_id or not other.active:
-                continue
-            shown = other.shown()
-            if shown.get("kind") == "dating" or not isinstance(shown.get("seeking"), str) \
-                    or your_info.covered(shown["seeking"], offering):  # a listing of theirs already offers it
-                continue
-            n = your_info.fit(shown["seeking"], st.info)
-            if n:
-                looks.append((-n, other.person_id))
         cards = []
-        for n, pid in sorted(looks)[:OPPORTUNITY_LOOKS]:
-            found = self._opportunity(st, self.board.listing(pid), -n)
-            if found is not None:
-                cards.append(found)
-            if len(cards) >= OPPORTUNITIES_MAX:
-                break
+        if your_info.has_live_listing(self.board, st.person_id):
+            tag = (self.generation, st.info_rev, offering, self.clock.now()[:10])
+            if st.opportunity_cache[0] != tag:
+                st.opportunity_cache = (tag, {})
+            tested = st.opportunity_cache[1]
+            skip = taken | {l.id for l in st.listings}
+            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip):
+                other = self.board.listing(pid)
+                was = tested.get(pid)
+                if was is None or was[0] is not other:
+                    tested[pid] = was = (other, self._opportunity(st, other))
+                if was[1] is not None:
+                    cards.append(was[1])
+                if len(cards) >= OPPORTUNITIES_MAX:
+                    break
         before = {c[0]["id"] for c in st.opportunities[1]}
         st.opportunities = (key, cards)
         if {c[0]["id"] for c in cards} != before and cards:
@@ -2652,12 +2614,13 @@ class DemoSession:
         st.opportunities = (None, [c for c in st.opportunities[1] if c[0]["id"] != card_id])
 
     def take_opportunity(self, slot: str, card_id) -> str:
-        """"Interested?": the listing they'd make from their info for it becomes a listing of theirs ("<what they offer>,
-        from an opportunity"), with their own shown or hidden choices (nothing hidden made shown), and goes through the
-        Warden's entry check like any listing. It is matched like any other, so the other person is only introduced, and
-        only connected once both say yes, through the usual introduction and its checks (and the daily limit). When the
-        other listing wishes for something their info lacks, the listing starts as a draft and their agent asks for that
-        first. The card is checked again first: one that no longer passes isn't taken."""
+        """"Interested?": the listing they'd make from their info for it becomes a draft listing of theirs ("<what they
+        offer>, from an opportunity"), with their own shown or hidden choices (nothing hidden made shown), opened for
+        them to check. Nothing goes live until they start matching, which goes through the Warden's entry check like
+        any listing; it is then matched like any other, so the other person sees it only in an introduction, and they
+        are connected only once both say yes (and the daily limits apply). When the other listing wishes for something
+        their info lacks, their agent asks for that first. The card is checked again first: one that no longer passes
+        isn't taken."""
         st = self._verified(slot)
         about = self._card(st, card_id)[3]
         if about not in self.board:
@@ -2673,19 +2636,18 @@ class DemoSession:
         mine.draft = your_info.draft_of(cand, rows, st.name, st.person.age_band)
         mine.choices.update({r["key"]: r["visibility"] for r in rows if r["key"] not in ("first_name", "age_band")})
         offering = cand.get("offering").value
-        theirs = card["view"]["fields"].get("first_name") or "They"
         if card["missing"]:
             mine.chat = [{"from": "agent", "text": f"This listing is for an opportunity: offering {offering}. Before it "
                                                    f"can match, they'd like to know your {_join([m.lower() for m in card['missing']])}. "
                                                    "Tell me and I'll add it, then you can start matching."}]
-            st.opportunities = (None, [])
-            self._event("in", f"{st.name} took an opportunity",
-                        "A draft listing from their own info; it isn't live until they start matching.", slots=[slot])
-            return lid
-        mine.chat = [{"from": "agent", "text": f"I've made this listing from your info, offering {offering}. It's "
-                                               f"matched like any listing, and {theirs} still has to say yes too."}]
-        self.submit(slot, your_info.submit_body(cand), lid)
+        else:
+            mine.chat = [{"from": "agent", "text": f"I've made this listing from your info, offering {offering}. Check "
+                                                   "it, then start matching when you're happy. Nothing goes live until "
+                                                   "then; after that it's matched like any listing, and you're only "
+                                                   "connected if you both say yes."}]
         st.opportunities = (None, [])
+        self._event("in", f"{st.name} took an opportunity",
+                    "A draft listing from their own info; it isn't live until they start matching.", slots=[slot])
         return lid
 
     # -- presenter: a compromised Matchmaker ---------------------------------------
@@ -2940,8 +2902,7 @@ class DemoSession:
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
-                "info": [{"key": i["key"], "label": i["label"], "values": list(i["values"]),
-                          "visibility": i["visibility"], "sensitive": i["sensitive"]} for i in st.info],
+                "info": your_info.rows_for_phone(st.info),
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},

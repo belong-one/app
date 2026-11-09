@@ -2,14 +2,14 @@
 
 "Your info" is one person's own profile, cumulative from all their listings: each built-in that says something about
 them (schema.INFO_BUILT_INS) and each open detail about themselves (about "me"), every value once, several values kept
-when listings differ, each item keeping shown or hidden (hidden wins when a listing hides it; a sensitive item is always
-hidden). It grows as listings are drafted, saved or go live (absorb), and with what the person tells their agent about
+when listings differ, each value keeping its own shown or hidden (hidden wins when a listing hides it; a sensitive item
+is always hidden). It grows as listings are drafted, saved or go live (absorb), and with what the person tells their agent about
 themselves (items_from_rules, items_from_model: only details about them, never a wish, held to the schema's rules by
 item_problems). It belongs to the person alone: only their own phone shows it (DemoSession.phone_state), it is never on
 the Marketboard, never sent to the Matchmaker, and the presenter's panel shows only how many items there are.
 
 What a person could offer is read from it by one fixed rule (fitting): a word of what someone is looking for, in some
-form (agent.same_word), grammar aside, in a value of an item they show that isn't sensitive and isn't where or who they
+form (agent.same_word), grammar aside, in a value they show of an item that isn't sensitive and isn't where or who they
 are. Only shown items, so nothing made from it shows what they hid. No word list: the agent supplies meaning.
 
 Suggestions (on unless the person turns them off): one line, "<what is wanted> is wanted in <city>", from the Warden's
@@ -17,20 +17,26 @@ Demand (what K_CROWD different people near them look for, built from the board a
 info and that no listing of theirs already offers (suggestion). The Warden checks it before it goes (exit_suggestion).
 
 Opportunities (off until the person turns them on): real listings by other people looking for what the person could
-offer. For each listing that fits, the listing they would make from their info is built (candidate: what it offers is
-what that listing looks for, and the other way round; their place and the details that listing wishes for, each with
-their own shown or hidden), and the pair is tested by the Matchmaker's own rules and the Warden's introduction checks
-(DemoSession._opportunities, Warden.exit_opportunity). Taking one makes that listing, through the entry check, and only
-a real introduction, which the other person still says yes to, connects them.
+offer. For each listing that fits (looks), the listing they would make from their info is built (candidate: what it
+offers is what that listing looks for, and the other way round; their place and the details that listing wishes for,
+each value with their own shown or hidden), and the pair is tested by the Matchmaker's own rules (rules_pair) and the
+Warden's introduction checks (opportunity, Warden.exit_opportunity), which also limit how many people a card shows:
+only with a live listing of their own, a few new listings a day, each counted against that listing's daily limit.
+Taking one makes that listing a draft for them to check; only once they start matching does it go through the entry
+check, and only a real introduction, which the other person still says yes to, connects them.
 """
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 
 from . import agent
+from .matching.marketboard import Marketboard
+from .matching.matcher import OfflineMatcher, detail_refs, reason_fields, understood
+from .matching.narrow import ONLINE, ShownView, how_they_meet
 from .schema import (FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_INS, INFO_ITEMS_MAX, INFO_NOT_FITTED,
                      INFO_VALUES_MAX, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
-                     display_form, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
+                     display_form, field_to_json, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
                      value_to_json)
 
 INFO_CHAT_START = ("This is your info: what your listings say about you, gathered in one place. Only you can see it. "
@@ -68,12 +74,45 @@ def find(info: list, key: str):
     return next((i for i in info if i["key"] == key), None)
 
 
+def visibility_of(item: dict, value: str) -> str:
+    """Shown or hidden for one value of an item: each value keeps its own (a value hidden on one listing stays hidden
+    even when another listing shows a different value of the same item)."""
+    return HIDDEN if item["sensitive"] else item["vis"].get(canonical(value), SHOWN)
+
+
+def values_at(item: dict, visibility: str) -> list:
+    """The item's values that are shown (or hidden)."""
+    return [v for v in item["values"] if visibility_of(item, v) == visibility]
+
+
+def rows_for_phone(info: list) -> list:
+    """The person's info as their phone shows it: one row per item and shown or hidden, so a row's switch only ever
+    covers values that are all shown or all hidden (switching it moves exactly those)."""
+    out = []
+    for i in info:
+        for vis in (SHOWN, HIDDEN):
+            values = values_at(i, vis)
+            if values:
+                out.append({"key": i["key"], "label": i["label"], "values": values, "visibility": vis,
+                            "sensitive": i["sensitive"]})
+    return out
+
+
+def snapshot(info: list) -> list:
+    """The person's info as they set it, each value with its own shown or hidden, read straight from what is stored
+    (not through visibility_of, which the would-be listing is made with), kept with each opportunity card for the leak
+    audit (A10), which checks the would-be listing against it with its own code."""
+    return [{"key": i["key"], "values": [{"value": v, "visibility": HIDDEN if i["sensitive"]
+                                          or i["vis"].get(canonical(v)) != SHOWN else SHOWN} for v in i["values"]]}
+            for i in info]
+
+
 def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bool:
     """Add what these rows say about the person to their info (in place); True if anything changed. Each value once
     (as schema.canonical compares it), at most INFO_VALUES_MAX per item and INFO_ITEMS_MAX items; a value the person
-    removed (removed: (key, canonical value)) comes back only if they add it themselves (by_person). Shown or hidden:
-    a sensitive item is always hidden; a row hidden on a listing makes the item hidden, unless the person chose the
-    item's shown or hidden themselves and the value isn't new to it."""
+    removed (removed: (key, canonical value)) comes back only if they add it themselves (by_person). Shown or hidden,
+    per value: a sensitive item is always hidden; a value hidden on a listing is hidden, unless the person chose its
+    shown or hidden themselves."""
     changed = False
     for row in rows:
         key = row.get("key")
@@ -86,48 +125,56 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
         if item is None:
             if not new or len(info) >= INFO_ITEMS_MAX:
                 continue
-            item = {"key": key, "label": agent.label_for(key), "values": [], "sensitive": sensitive,
-                    "visibility": HIDDEN if hidden else SHOWN, "chosen": False}
+            item = {"key": key, "label": agent.label_for(key), "values": [], "sensitive": sensitive, "vis": {},
+                    "chosen": set()}
             if is_detail_key(key):
                 item["compare"] = row.get("compare") if row.get("compare") in ("same", "steps") else "same"
                 item["steps"] = list(row.get("steps") or []) if item["compare"] == "steps" else []
             info.append(item)
             changed = True
-        have = {canonical(v) for v in item["values"]}
-        added = False
         for v in new:
-            if canonical(v) not in have and len(item["values"]) < INFO_VALUES_MAX:
+            c = canonical(v)
+            if c not in item["vis"]:
+                if len(item["values"]) >= INFO_VALUES_MAX:
+                    continue
                 item["values"].append(v)
-                have.add(canonical(v))
-                added = changed = True
-        if hidden and item["visibility"] != HIDDEN and (added or not item["chosen"]):
-            item["visibility"] = HIDDEN
-            changed = True
+                item["vis"][c] = HIDDEN if hidden else SHOWN
+                changed = True
+            elif hidden and item["vis"][c] != HIDDEN and c not in item["chosen"]:
+                item["vis"][c] = HIDDEN
+                changed = True
     info[:] = [i for i in info if i["values"]]
     return changed
 
 
 def set_visibility(info: list, key: str, visibility: str) -> None:
-    """The person switches an item shown or hidden. A sensitive item always stays hidden."""
+    """The person switches an item shown or hidden: every value of it (the phone's rows, rows_for_phone, each hold the
+    values that are all on the other side, so this moves exactly that row). A sensitive item always stays hidden."""
     item = find(info, key)
     if item is None or visibility not in (SHOWN, HIDDEN):
         raise ValueError("No such item.")
     if item["sensitive"] and visibility == SHOWN:
         raise ValueError("A sensitive detail always stays hidden.")
-    item["visibility"], item["chosen"] = visibility, True
+    for v in item["values"]:
+        item["vis"][canonical(v)] = visibility
+        item["chosen"].add(canonical(v))
 
 
-def remove(info: list, key: str, removed: set, value=None) -> None:
-    """The person removes an item (or one of its values). It isn't gathered from their listings again; they can always
-    tell their agent again."""
+def remove(info: list, key: str, removed: set, value=None, visibility=None) -> None:
+    """The person removes an item (or one of its values, or the values on one side: its shown or its hidden row). It
+    isn't gathered from their listings again; they can always tell their agent again."""
     item = find(info, key)
     if item is None:
         raise ValueError("No such item.")
-    gone = [v for v in item["values"] if value is None or canonical(v) == canonical(value)]
+    gone = [v for v in item["values"] if (value is None or canonical(v) == canonical(value))
+            and (visibility is None or visibility_of(item, v) == visibility)]
     if not gone:
         raise ValueError("No such item.")
     removed |= {(key, canonical(v)) for v in gone}
     item["values"] = [v for v in item["values"] if v not in gone]
+    for v in gone:
+        item["vis"].pop(canonical(v), None)
+        item["chosen"].discard(canonical(v))
     info[:] = [i for i in info if i["values"]]
 
 
@@ -188,7 +235,7 @@ def info_so_far(info: list) -> str:
     """What the person's info holds, for their own agent (it is their agent: it may see their hidden items)."""
     if not info:
         return "Their info is empty so far."
-    lines = [f"- {i['label']}: {', '.join(i['values'])} ({i['visibility']})" for i in info]
+    lines = [f"- {r['label']}: {', '.join(r['values'])} ({r['visibility']})" for r in rows_for_phone(info)]
     return "Their info so far:\n" + "\n".join(lines)
 
 
@@ -241,10 +288,10 @@ def _words(text) -> list:
     return [w for *_, w in agent._text_words(text) if not agent._grammar(w)]
 
 
-def fitted_items(info: list) -> list:
-    """The items that can say what a person could offer: shown, not sensitive, and not where or who they are
-    (INFO_NOT_FITTED). Only shown ones, so nothing made from them shows what they hid."""
-    return [i for i in info if not i["sensitive"] and i["visibility"] == SHOWN and i["key"] not in INFO_NOT_FITTED]
+def fitted_values(info: list) -> list:
+    """The values that can say what a person could offer: shown, of an item that isn't sensitive and isn't where or who
+    they are (INFO_NOT_FITTED). Only shown ones, so nothing made from them shows what they hid."""
+    return [v for i in info if not i["sensitive"] and i["key"] not in INFO_NOT_FITTED for v in values_at(i, SHOWN)]
 
 
 def fit(wanted: str, info: list) -> int:
@@ -254,10 +301,9 @@ def fit(wanted: str, info: list) -> int:
     longer = agent.SHORT_WORD + 1
     found = set()
     own = []
-    for item in fitted_items(info):
-        for v in item["values"]:
-            words = _words(v)
-            own += [(w, len(words) == 1) for w in words]
+    for v in fitted_values(info):
+        words = _words(v)
+        own += [(w, len(words) == 1) for w in words]
     for w in _words(wanted):
         if any(agent.same_word(w, x) and (len(w) > longer and len(x) > longer or whole and w == x)
                for x, whole in own):
@@ -335,15 +381,17 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             continue
         theirs = _shown(other, key)
         value = next((v for v in item["values"] if theirs and canonical(v) == canonical(theirs)), item["values"][0])
-        rows.append({"key": key, "value": value, "visibility": item["visibility"]})
+        rows.append({"key": key, "value": value, "visibility": visibility_of(item, value)})
     for f in other.fields:
         about, name = split_key(f.key)
         if about != "them" or f.visibility != SHOWN:
             continue
         item = find(info, f"me:{name}")
-        if item is not None and not item["sensitive"]:
-            values = item["values"][:1] if f.compare == "steps" else item["values"][:MAX_VALUES["me"]]
-            rows.append(agent.detail_row("me", name, f.compare, f.steps, values, item["visibility"]))
+        if item is not None and not item["sensitive"]:  # its shown values, or else its hidden ones, never mixed
+            vis = SHOWN if values_at(item, SHOWN) else HIDDEN
+            values = values_at(item, vis)
+            values = values[:1] if f.compare == "steps" else values[:MAX_VALUES["me"]]
+            rows.append(agent.detail_row("me", name, f.compare, f.steps, values, vis))
     for f in assume:
         rows.append(agent.detail_row("me", split_key(f.key)[1], f.compare, f.steps, list(f.strings())[:1], SHOWN))
     fields = []
@@ -383,3 +431,84 @@ def submit_body(listing: Listing) -> dict:
     return {"intent_text": listing.intent_text, "exactness": listing.exactness,
             "fields": [{"key": f.key, "value": value_to_json(f.value), "visibility": f.visibility}
                        for f in listing.fields]}
+
+
+# -- opportunities: the search, shared by the demo (DemoSession._opportunities) and the simulation (sim.belong_tab) --
+
+OPPORTUNITY_LOOKS = 30  # at most this many listings that fit someone's info are tested by the rules each time
+
+
+def has_live_listing(board, person_id: str) -> bool:
+    """Has this person a live, active listing (the Warden's own check, opportunity_own_listing, decides; this only
+    spares the search when it would refuse everything)."""
+    return any(l.owner == person_id and l.active for l in board.listings())
+
+
+def looks(board, person_id: str, info: list, offering=(), skip=frozenset()) -> list:
+    """The listings worth testing for this person, best first: active, not dating, by someone else, not skipped (their
+    own, dismissed, taken or introduced), whose shown "looking for" fits their info (fit, the most words first) and that
+    no listing of theirs already offers (covered). At most OPPORTUNITY_LOOKS ids."""
+    found = []
+    for other in board.listings():
+        if other.person_id in skip or other.owner == person_id or not other.active:
+            continue
+        shown = other.shown()
+        if shown.get("kind") == "dating" or not isinstance(shown.get("seeking"), str) \
+                or covered(shown["seeking"], offering):
+            continue
+        n = fit(shown["seeking"], info)
+        if n:
+            found.append((-n, other.person_id))
+    return [pid for _, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
+
+
+def rules_pair(cand: Listing, other: Listing, person, board, k_crowd: int):
+    """The pair of a would-be listing and one on the board, decided by the Matchmaker's own rules (OfflineMatcher's
+    read and decide: kind, place and format, both people's phrases, every wish, never the only reason), on a scratch
+    board holding just the two (the candidate never goes on the real board, and nothing here is sent anywhere). A
+    mutual Proposal, or None."""
+    scratch = Marketboard()
+    scratch.put(board.person(other.person_id), other)
+    scratch.put(person, cand)
+    rules = OfflineMatcher(k_crowd=k_crowd, max_per_person=1, shortlist_size=2)
+    run = rules.read(scratch, focus={cand.person_id})
+    pair = tuple(sorted((cand.person_id, other.person_id)))
+    if pair not in run.pairs:
+        return None
+    proposal, _ = rules.decide(run, *pair)
+    return proposal if proposal is not None and not proposal.close else None
+
+
+def rules_reasons(proposal, cand: Listing, other: Listing):
+    """A proposal's reasons as the listing the person has stands (without what it was tested as if they'd said),
+    worked out by the Matchmaker's own rule (matcher.reason_fields), or None if none are left."""
+    cv, ov = ShownView(cand), ShownView(other)
+    cp, op = understood(cv), understood(ov)
+    a, b = (cv, ov) if proposal.person_a == cand.person_id else (ov, cv)
+    ap, bp = (cp, op) if proposal.person_a == cand.person_id else (op, cp)
+    reasons = reason_fields(ap.kind, a, b, how_they_meet(ap, a, bp, b) == ONLINE, detail_refs(a, b))
+    return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
+
+
+def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int):
+    """One opportunity, or None: the listing this person would make from their info for that listing (candidate),
+    tested by the Matchmaker's own rules (rules_pair) and let out only by the Warden's checks (exit_opportunity). When
+    the other listing wishes for something their info lacks (missing_wishes), the rules are run as if they'd said it;
+    the Warden checks the listing as their info has it, with the reasons it gives. (the sealed Opportunity, the
+    candidate, its draft rows, the wishes missing, the leak audit's record of it)."""
+    now = warden.clock.now()
+    missing = missing_wishes(other, info)
+    cand, rows = candidate(other, info, person.id, first_name, person.age_band, listing_id, now)
+    tested = cand if not missing else candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
+                                                assume=missing)[0]
+    proposal = rules_pair(tested, other, person, board, k_crowd)
+    if proposal is not None and missing:  # the reasons as the listing they have stands (the Warden accepts no other)
+        proposal = rules_reasons(proposal, cand, other)
+    if proposal is None:
+        return None
+    made = warden.exit_opportunity(proposal, cand, person, board)
+    if made is None:
+        return None
+    record = {**made.to_dict(), "mine": {f.key: field_to_json(f) for f in cand.fields if f.visibility == SHOWN},
+              "info": snapshot(info)}
+    return made, cand, rows, missing, record

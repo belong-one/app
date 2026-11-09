@@ -151,9 +151,12 @@ never shown". Below the listings on the Belong tab (SPEC §6.1): a one-line sugg
 "Start a listing" as a text button, a small dismiss icon; on by default, off in Settings), then the Opportunities
 section, the lower half of the tab on `surface-sunken` grey so it reads as not one of your active listings: off by
 default with one line and a secondary "Turn on opportunities"; on, white cards with secondary "Interested?" and ghost
-"Not for me", a ghost "See your info" and "Turn off" (no coral there: the one primary stays the listings'). "Your info"
-is a menu-style page (home icon in the top bar): shown items on a card, hidden ones in the same red band, the Shown /
-Hidden segmented control and remove on each, and "Tell your agent more about you" chat below. Your info goes only to
+"Not for me", a ghost "See your info" and "Turn off" (no coral there: the one primary stays the listings'). Cards show
+only while a listing of the person's own is live, a few new ones a day (the Warden's caps, `exit_opportunity`), and
+their copy says what really happens: "Interested?" makes a draft listing to check, matched like any other once they
+start matching, never "nobody is told unless you both say yes". "Your info" is a menu-style page (home icon in the top
+bar): shown values on a card, hidden ones in the same red band (an item with both shows as two rows), the Shown /
+Hidden segmented control and remove on each row, and "Tell your agent more about you" chat below. Your info goes only to
 its own phone; opportunity cards and suggestions are Warden outputs (`Opportunity`, `Suggestion`) with audits A10, A9.
 
 ## Documentation

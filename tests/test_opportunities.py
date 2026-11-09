@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from unittest import mock
 
 from belong import your_info
 from belong.agent_llm import ClaudeAgent
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
-from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, SHOWN, Field, Listing, Person
+from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_PER_DAY, SHOWN, Field, Listing, Person
 from belong.warden import Opportunity, Suggestion
 from tests.test_agent_llm import ScriptedClient, reply, text
 from tests.test_demo import _Page
@@ -90,6 +91,16 @@ def tell(s: DemoSession, slot="A") -> None:
     s.info_message(slot, "I bind books by hand.")
 
 
+def start_matching(s: DemoSession, slot: str, lid: str) -> None:
+    """Start matching from the listing's draft, as the phone sends it (demo.html submit)."""
+    d = s.slots[slot].listing(lid).draft
+    keep = ("about", "name", "compare", "steps", "required")
+    fields = [{"key": f["key"], "value": f["value"], "visibility": f["visibility"], "confirmed": bool(f.get("confirmed")),
+               **({k: f[k] for k in keep if k in f} if ":" in f["key"] else {})}
+              for f in d["fields"] if f.get("enabled", True) and f.get("value") not in (None, "", [])]
+    s.submit(slot, {"intent_text": d["intent_text"], "exactness": d["exactness"], "fields": fields}, lid)
+
+
 class YourInfo(unittest.TestCase):
     def test_it_gathers_from_listings_each_value_once_and_keeps_hidden_hidden(self):
         s = session()
@@ -112,7 +123,7 @@ class YourInfo(unittest.TestCase):
         s = session(items=[{"name": "religion", "values": ["Quaker"], "hidden": False}])
         tell(s)
         item = your_info.find(s.slots["A"].info, "religion")
-        self.assertEqual(item["visibility"], HIDDEN)
+        self.assertEqual(your_info.values_at(item, HIDDEN), ["Quaker"])
         with self.assertRaises(DemoError):
             s.set_info_visibility("A", "religion", SHOWN)
 
@@ -120,7 +131,7 @@ class YourInfo(unittest.TestCase):
         s = session()
         live(s, hidden={"employer": "Acme Bindery"})
         s.set_info_visibility("A", "city", HIDDEN)
-        self.assertEqual(your_info.find(s.slots["A"].info, "city")["visibility"], HIDDEN)
+        self.assertEqual(your_info.values_at(your_info.find(s.slots["A"].info, "city"), SHOWN), [])
         s.remove_info("A", "employer")
         self.assertIsNone(your_info.find(s.phone_state("A")["info"] and s.slots["A"].info, "employer"))
         live(s, seeking="a rowing partner", hidden={"employer": "Acme Bindery"})
@@ -135,7 +146,7 @@ class YourInfo(unittest.TestCase):
         tell(s)
         info = {i["key"]: i for i in s.slots["A"].info}
         self.assertEqual(info["me:craft"]["values"], ["bookbinding"])
-        self.assertEqual(info["income_band"]["visibility"], HIDDEN)  # sensitive: hidden whatever the model said
+        self.assertEqual(your_info.values_at(info["income_band"], SHOWN), [])  # sensitive: hidden whatever the model said
         self.assertNotIn("me:partner", info)  # contact details are refused
         last = s.phone_state("A")["info_chat"][-1]["text"]
         self.assertNotIn("Saved it all", last)  # something was refused: the reply says what happened, not the model
@@ -284,6 +295,11 @@ class Opportunities(unittest.TestCase):
         s.set_tab("A", {"opportunities": True})
         card = s.phone_state("A")["opportunities"][0]
         lid = s.take_opportunity("A", card["id"])
+        # A draft for them to check first: nobody sees anything until they start matching.
+        state = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
+        self.assertEqual((state["title"], state["listed"], state["ready"]), (f"{WANTED}, from an opportunity", False, True))
+        self.assertIn("Nothing goes live until then", s.slots["A"].listing(lid).chat[0]["text"])
+        start_matching(s, "A", lid)
         state = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
         self.assertEqual((state["title"], state["listed"]), (f"{WANTED}, from an opportunity", True))
         made = s.board.listing(lid)
@@ -342,6 +358,150 @@ class Opportunities(unittest.TestCase):
             Opportunity(object(), "p", "q", 1, {"fields": {}, "reason": ""})
 
 
+class Limits(unittest.TestCase):
+    """A card is a look at someone's profile: only with a live listing of one's own, a few new listings a day whatever
+    one dismisses or rewrites in one's info, each counted against that listing's daily introduction limit."""
+
+    PLACE = [{"name": "city", "values": [CITY], "hidden": False}, {"name": "country", "values": [COUNTRY], "hidden": False}]
+
+    def test_no_cards_without_a_live_active_listing_of_their_own(self):
+        s = session(items=CRAFT + self.PLACE)
+        s.set_tab("A", {"opportunities": True})
+        tell(s)  # their info alone says where they are and what they do
+        self.assertEqual(s.phone_state("A")["opportunities"], [])
+        # The Warden refuses it too, not only the phone's search.
+        with mock.patch.object(your_info, "has_live_listing", lambda board, person_id: True):
+            s.slots["A"].opportunities = (None, [])
+            self.assertEqual(s.phone_state("A")["opportunities"], [])
+        self.assertIn(("opportunity_own_listing", "fail"), [(r.check, r.result) for r in s.warden.receipts])
+        lid = live(s)
+        self.assertEqual(len(s.phone_state("A")["opportunities"]), 3)
+        s.set_active("A", lid, False)  # paused: none again
+        self.assertEqual(s.phone_state("A")["opportunities"], [])
+
+    def test_dismissing_cards_or_rewriting_their_info_shows_no_more_than_the_daily_cap(self):
+        s = session(wanters=40)
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        seen = set()
+        for _ in range(60):
+            cards = s.phone_state("A")["opportunities"]
+            if not cards:
+                break
+            seen |= {c["view"]["fields"]["first_name"] for c in cards}
+            s.dismiss_opportunity("A", cards[0]["id"])
+        self.assertEqual(len(seen), OPPORTUNITIES_PER_DAY)
+        s.info_message("A", "I also repair book spines.")  # their info changes: still no new listing today
+        self.assertEqual(s.phone_state("A")["opportunities"], [])
+        s.clock.advance(days=1)  # the next day, a few more
+        self.assertTrue(s.phone_state("A")["opportunities"])
+
+    def test_each_card_counts_once_against_that_listings_daily_limit(self):
+        s = session()
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        s.phone_state("A")
+        shown = {o["about"] for o in s.outputs["opportunities"]}
+        self.assertEqual(len(shown), 3)
+        self.assertEqual({p: s.warden._approaches_today(p) for p in shown}, {p: 1 for p in shown})
+        seed(s, 1, "zz", seeking="a canoe repairer")  # the board changes elsewhere: shown again, not counted again
+        s.phone_state("A")
+        self.assertEqual({p: s.warden._approaches_today(p) for p in shown}, {p: 1 for p in shown})
+        # A listing at its daily limit isn't shown to anyone else.
+        s.warden.approach_limit = 1
+        s.verify("B", "Bo", 30)
+        live(s, "B")
+        tell(s, "B")
+        s.set_tab("B", {"opportunities": True})
+        s.phone_state("B")
+        theirs = {o["about"] for o in s.outputs["opportunities"] if o["person_id"] == s.slots["B"].person_id}
+        self.assertTrue(theirs)
+        self.assertFalse(theirs & shown)
+
+    def test_a_check_in_after_an_unrelated_change_asks_the_warden_nothing_again(self):
+        s = session()
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        s.phone_state("A")
+        count = lambda: sum(r.check == "opportunity_pair" for r in s.warden.receipts)
+        before, mine = count(), len(s.slots["A"].receipts)
+        for i in range(3):
+            seed(s, 1, f"zz{i}", seeking="a canoe repairer")
+            self.assertEqual(len(s.phone_state("A")["opportunities"]), 3)
+        self.assertEqual((count(), len(s.slots["A"].receipts)), (before, mine))
+
+
+class ShownPerValue(unittest.TestCase):
+    def test_a_value_hidden_on_one_listing_stays_hidden_beside_one_shown_on_another(self):
+        s = session()
+        live(s)
+        lid = s.new_listing("A")
+        s.submit("A", {"intent_text": "Looking for a rower in Antwerp.", "exactness": 0.5, "fields": [
+            *({"key": k, "value": v, "visibility": SHOWN} for k, v in
+              {"first_name": "Ines", "country": COUNTRY, "kind": "other", "seeking": "a rower", "offering": "a rower"}
+              .items()), {"key": "city", "value": "Antwerp", "visibility": HIDDEN}]}, lid)
+        rows = [(r["values"], r["visibility"]) for r in s.phone_state("A")["info"] if r["key"] == "city"]
+        self.assertEqual(rows, [([CITY], SHOWN), (["Antwerp"], HIDDEN)])
+        # The listing made from their info for something in Antwerp keeps that city hidden.
+        other = Listing("x1", "Looking for a teacher.", 0.5, (f("first_name", "Wren"), f("city", "Antwerp"),
+                        f("country", COUNTRY), f("kind", "other"), f("seeking", WANTED), f("offering", THEY_ARE)),
+                        "2026-10-01T09:00:00Z")
+        cand, _ = your_info.candidate(other, s.slots["A"].info, "p", "Ines", "30-34", "c1", "2026-10-02T09:00:00Z")
+        self.assertEqual((cand.get("city").value, cand.get("city").visibility), ("Antwerp", HIDDEN))
+        # Removing a row removes only its values; switching the hidden row to shown moves only what it holds.
+        s.remove_info("A", "city", visibility=HIDDEN)
+        rows = lambda: [(r["values"], r["visibility"]) for r in s.phone_state("A")["info"] if r["key"] == "city"]
+        self.assertEqual(rows(), [([CITY], SHOWN)])
+        s.set_info_visibility("A", "city", HIDDEN)
+        self.assertEqual(rows(), [([CITY], HIDDEN)])
+
+
+class TheAuditOfWouldBeListings(unittest.TestCase):
+    def test_a10_finds_a_value_the_person_hid_on_the_listing_made_from_their_info(self):
+        s = session()
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        s.phone_state("A")
+        good = s.outputs["opportunities"][0]
+        audit = lambda ops: leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, opportunities=ops)
+        self.assertTrue(audit([good])["ok"], audit([good])["findings"])
+        forged = json.loads(json.dumps(good))
+        for item in forged["info"]:
+            if item["key"] == "city":
+                for v in item["values"]:
+                    v["visibility"] = HIDDEN
+        self.assertIn("A10", [x["audit"] for x in audit([forged])["findings"]])
+        swapped = json.loads(json.dumps(good))
+        swapped["mine"]["offering"] = "a lute maker"
+        self.assertIn("A10", [x["audit"] for x in audit([swapped])["findings"]])
+
+    def test_a10_catches_a_bug_that_would_show_what_the_person_hid(self):
+        s = session()
+        live(s)
+        tell(s)
+        s.set_info_visibility("A", "city", HIDDEN)
+        s.set_tab("A", {"opportunities": True})
+        with mock.patch.object(your_info, "visibility_of", lambda item, value: SHOWN):  # a bug in making the listing
+            s.phone_state("A")
+        self.assertTrue(s.outputs["opportunities"])
+        report = s._leak_report()
+        self.assertIn("A10", [x["audit"] for x in report["findings"]])
+
+
+class TheSimulation(unittest.TestCase):
+    def test_belong_run_audits_real_suggestions_and_opportunity_cards(self):
+        from belong.sim import belong_tab
+        tab = belong_tab()
+        self.assertGreater(tab["suggestions"], 0)
+        self.assertGreater(tab["opportunities"], 0)
+        self.assertTrue(tab["leak_report"]["ok"], tab["leak_report"]["findings"][:5])
+        self.assertEqual(tab["leak_report"]["checked"]["opportunities"], tab["opportunities"])
+
+
 class OnThePhone(_Page, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -365,11 +525,18 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertIn(">Opportunities</h2>", section)
         self.assertIn('class="btn secondary sm" onclick="setTab(\'A\',\'opportunities\',true)">Turn on opportunities', section)
         self.assertNotIn("Interested?", html)
+        # Where cards come from: their info, from their listings and what they tell their agent.
+        self.assertIn("what your listings say about you and what you tell your agent", section)
 
     def test_on_the_cards_and_a_way_to_turn_it_off(self):
         html = self.page(self.on)
         section = html[html.index('class="opps"'):]
         self.assertEqual(section.count("Interested?"), 3)
+        # Says what really happens: a listing for them to check, matched like any other once they start matching.
+        self.assertNotIn("unless you both say yes", section)
+        self.assertNotIn("only introduced if you both say yes", section)
+        self.assertEqual(section.count("Nobody is told about this card. If you're interested, a listing is made from "
+                                       "your info for you to check."), 3)
         self.assertIn("See your info", section)
         self.assertIn("setTab('A','opportunities',false)", section)
         self.assertNotIn(SECRET, html)

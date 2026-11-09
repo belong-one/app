@@ -44,7 +44,7 @@ from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
-                     MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
+                     MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      TRAVEL, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_between, meeting_format, meets, mentions_sensitive,
                      name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
@@ -1276,6 +1276,10 @@ class Warden:
         self._demand = None  # today's Demand, once built (suggestions)
         self._kept_places: dict[str, list] = {}  # live listing id -> the listed places it was last accepted with
         self._approaches: dict[str, list[str]] = {}
+        # Each person's opportunity cards: listing id -> when it was first shown to them (exit_opportunity), so one
+        # person sees at most OPPORTUNITIES_PER_DAY different listings a day, and each counts once against that
+        # listing's daily introduction limit.
+        self._opportunity_views: dict[str, dict[str, str]] = {}
         self._decisions: dict[str, dict[str, bool]] = {}
         self._intros: dict[str, Introduction] = {}
         self._intro_owners: dict[str, tuple] = {}  # intro id -> the two listings' owners when it was sent
@@ -1610,8 +1614,16 @@ class Warden:
             self._kept_places.pop(listing_id, None)
         return ok
 
+    def _opportunities_today(self, person_id: str) -> dict:
+        """The listings shown to this person as opportunity cards in the last 24 hours (listing id -> when)."""
+        now = _parse(self.clock.now())
+        seen = {about: t for about, t in self._opportunity_views.get(person_id, {}).items()
+                if now - _parse(t) < timedelta(days=1)}
+        self._opportunity_views[person_id] = seen
+        return seen
+
     def _approaches_today(self, person_id: str) -> int:
-        """Introductions to this listing in the last 24 hours."""
+        """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity)."""
         now = _parse(self.clock.now())
         return sum(1 for t in self._approaches.get(person_id, []) if now - _parse(t) < timedelta(days=1))
 
@@ -1778,10 +1790,15 @@ class Warden:
         passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
         confirmed and the specific-person rules, as admit reads them); the other listing is active and open to it (opportunity_open: not dating, it shows what it
         looks for and what it is); two different people; built-in reasons both show and exactly the open-detail
-        reasons their shown details give; no hidden value used at all (opportunity_hidden_unused); the other listing
-        under the daily introduction limit (counted, not added to); and the view checks of an introduction
-        (_checked_views): only the other listing's shown fields, a reason that uses only fields both show, no hidden
-        value. Nothing is sent to the other person, and nobody is introduced: that takes a real introduction."""
+        reasons their shown details give; no hidden value used at all (opportunity_hidden_unused); and the view checks
+        of an introduction (_checked_views): only the other listing's shown fields, a reason that uses only fields both
+        show, no hidden value. A card is a look at someone's profile, so it is capped as introductions are: only for a
+        person with a live, active listing of their own that passed entry (opportunity_own_listing); at most
+        OPPORTUNITIES_PER_DAY different listings shown to one person in 24 hours, dismissed ones included
+        (opportunity_daily_cap); and each listing shown counts against that listing's daily introduction limit, once
+        per person a day (approach_limit), so neither rewriting one's info nor dismissing cards lists more people.
+        Showing the same card to the same person again that day counts nothing more. Nothing is sent to the other
+        person, and nobody is introduced: that takes a real introduction."""
         if not self._receipt("proposal_well_formed", _well_formed(proposal),
                              {"a": str(getattr(proposal, "person_a", ""))[:64], "b": str(getattr(proposal, "person_b", ""))[:64]}):
             return None
@@ -1795,6 +1812,8 @@ class Warden:
                 and mine in (proposal.person_a, proposal.person_b) and other_id != mine and other_id in board
                 and mine not in board and candidate.owner == person.id)
         if not self._receipt("opportunity_pair", pair, subject):
+            return None
+        if not self._receipt("opportunity_own_listing", _has_live_listing(board, person.id), subject):
             return None
         problems = self._schema_problems(person, candidate) + listing_person_problems(
             candidate.intent_text, candidate.fields, _places(self.listed_places()))
@@ -1821,11 +1840,20 @@ class Warden:
             return None
         if not self._receipt("opportunity_hidden_unused", not proposal.used_hidden_fields, subject):
             return None
-        if not self._receipt("approach_limit", self._approaches_today(other_id) < self.approach_limit, subject):
+        seen = self._opportunities_today(person.id)
+        again = other_id in seen  # shown to them already today: counted then
+        if not self._receipt("opportunity_daily_cap", again or len(seen) < OPPORTUNITIES_PER_DAY, subject):
+            return None
+        if not self._receipt("approach_limit", again or self._approaches_today(other_id) < self.approach_limit,
+                             subject):
             return None
         views = self._checked_views(candidate, other, reasons, subject)
         if views is None:
             return None
+        if not again:
+            now = self.clock.now()
+            seen[other_id] = now
+            self._approaches.setdefault(other_id, []).append(now)
         return Opportunity(_SEAL, person.id, other_id, other.version, views[0])
 
     def exit_judge_request(self, request, labels, board: Marketboard) -> bool:
@@ -2036,6 +2064,12 @@ def _demand_owner(listing: Listing) -> str:
 def _demand_shown(listing: Listing) -> dict:
     """What a listing shows (only that is ever counted)."""
     return listing.shown_fields()
+
+
+def _has_live_listing(board: Marketboard, person_id: str) -> bool:
+    """Does this person have a listing on the board (so one that passed entry) that is active: what opportunity cards
+    need, as matching needs it to see anyone."""
+    return any(l.owner == person_id and l.active for l in board.listings())
 
 
 def _opens_opportunities(listing: Listing) -> bool:

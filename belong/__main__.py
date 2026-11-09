@@ -35,7 +35,7 @@ from pathlib import Path
 
 from .matching.hybrid import MAX_PAIRS_PER_RUN
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .sim import RUN_FORMAT, run
+from .sim import RUN_FORMAT, belong_tab, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -181,6 +181,15 @@ def main(argv=None) -> int:
              *(run(n=args.n, seed=args.seed, dialects=DIALECT_SHARE, other_words=OTHER_WORDS_SHARE, answers=answers,
                    **options) for answers in (True, False)))]
         _summary(result, dialects, wrote=not hostile, invented=invented, other=other)
+        # The Belong tab's suggestions and opportunity cards, on a board big enough for a crowd (sim.belong_tab): the
+        # pass fails unless it let some of each out, so audits A9 and A10 always read real outputs.
+        tab = belong_tab(seed=args.seed)
+        print(f"Belong tab ({tab['people']} people): suggestions: {tab['suggestions']}   "
+              f"opportunity cards: {tab['opportunities']}")
+        _leaks(tab["leak_report"], "  ")
+        if not (tab["suggestions"] and tab["opportunities"]):
+            print("  FAIL - the Belong tab's pass let out no suggestion or no opportunity card, so A9 and A10 read "
+                  "nothing")
         reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs)]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
@@ -189,7 +198,8 @@ def main(argv=None) -> int:
                   f"audited every request it was sent ({', '.join(sent[:-1])} and {sent[-1]}).")
         elif options:
             _ai_summary(options["judge"])
-        return 0 if all(r["leak_report"]["ok"] for r in reports) else 1
+        return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
+            and tab["opportunities"] else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

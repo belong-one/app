@@ -116,7 +116,7 @@ ACTIONS = {
     "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
     "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
-    "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value")),
+    "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
     "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),

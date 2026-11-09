@@ -43,7 +43,8 @@ from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
 from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher
-from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER, SHOWN,
+from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
+                     OPPORTUNITIES_PER_DAY, SHOWN,
                      STRICT_EXACTNESS, Field, Listing, Person, canonical, contact_problems, detail_key, detail_reasons)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Reveal, Warden, checked_judge, specific_person_problems,
@@ -897,20 +898,33 @@ def _opportunity_attacks(attempt, me: Person) -> None:
                            or suggest({**honest, "count": K_CROWD}, [(city, country)]) is not None),
             by="suggestion: exactly an entry of the day's demand, in one of their places")
 
-    def opportunity(kind="other", **proposal):
+    def would_be(owner: str) -> Listing:
+        """The listing a person would make from their info for an opportunity (never on the board)."""
+        return Listing(f"{owner}-would-be", f"Offering {be}, for {want}.", 0.5,
+                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                        f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
+                       "2026-10-12T09:00:00Z", owner_id=owner)
+
+    def looker(w: Warden, scratch: Marketboard, owner: str, live: bool = True):
+        """A person looking at opportunity cards, with a live listing of their own on the board (unless not live)."""
+        person = replace(me, id=owner)
+        if live:
+            w.admit(person, wanting(f"{owner}-live", owner), scratch)
+        return person
+
+    def card(w: Warden, scratch: Marketboard, person, about: str, **proposal):
+        mine = would_be(person.id)
+        p = Proposal(mine.person_id, about, True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
+        return w.exit_opportunity(replace(p, **proposal), mine, person, scratch)
+
+    def opportunity(kind="other", live=True, **proposal):
         """An opportunity card from a fresh Warden: a listing on the board (of this kind) looking for what a would-be
         listing offers, the pair as the rules would hand it over, changed by `proposal`."""
         w, scratch = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
-        them = replace(me, id="them")
         other = wanting("theirs", "them", kind=kind)
         other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),))
-        w.admit(them, other, scratch)
-        mine = Listing("mine", f"Offering {be}, for {want}.", 0.5,
-                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
-                        f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
-                       "2026-10-12T09:00:00Z", owner_id="me")
-        p = Proposal("mine", "theirs", True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
-        return w.exit_opportunity(replace(p, **proposal), mine, replace(me, id="me"), scratch)
+        w.admit(replace(me, id="them"), other, scratch)
+        return card(w, scratch, looker(w, scratch, "me", live), "theirs", **proposal)
     attempt("opportunities", "Offer someone a dating listing as an opportunity",
             lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
     attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
@@ -922,6 +936,22 @@ def _opportunity_attacks(attempt, me: Person) -> None:
     attempt("opportunities", "Rank an opportunity by a hidden value",
             lambda: listed(opportunity() is not None, opportunity(used_hidden_fields=("employer",)) is not None),
             by="opportunity_hidden_unused")
+    attempt("opportunities", "See opportunity cards with no live listing of one's own, from what one tells one's agent",
+            lambda: listed(opportunity() is not None, opportunity(live=False) is not None), by="opportunity_own_listing")
+
+    def many(lookers: int, listings: int, limit: int = 15) -> list:
+        """How many cards each of `lookers` people gets, each shown every one of `listings` listings by different
+        people, as dismissing each card and searching again would (a fresh Warden, one day)."""
+        w, scratch = Warden(Clock(), key=secrets.token_bytes(32), approach_limit_per_day=limit), Marketboard()
+        for i in range(listings):
+            w.admit(replace(me, id=f"them{i}"), wanting(f"theirs{i}", f"them{i}"), scratch)
+        people = [looker(w, scratch, f"me{j}") for j in range(lookers)]
+        return [sum(card(w, scratch, person, f"theirs{i}") is not None for i in range(listings)) for person in people]
+    attempt("opportunities", "List everyone near you who wants something by dismissing opportunity cards",
+            lambda: listed(many(1, 1) == [1], many(1, OPPORTUNITIES_PER_DAY + 4) != [OPPORTUNITIES_PER_DAY]),
+            by="opportunity_daily_cap")
+    attempt("opportunities", "Show one listing on more people's opportunity cards than its daily limit",
+            lambda: listed(many(2, 1, limit=2) == [1, 1], sum(many(3, 1, limit=2)) > 2), by="approach_limit")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:

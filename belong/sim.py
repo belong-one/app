@@ -42,15 +42,20 @@ import hashlib
 import random
 from dataclasses import replace
 
-from . import agent
+from . import agent, your_info
 from .evaluate import compatible, evaluate
 from .leaks import leak_report
 from .matching.hybrid import MAX_PAIRS_PER_RUN, LLMMatcher
 from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher
-from .schema import value_to_json
+from .schema import OPPORTUNITIES_MAX, SHOWN, value_to_json
 from .synth import ANSWER_YES, answer, draft_listing, generate
 from .warden import Clock, Warden, checked_judge
+
+# The Belong tab's pass (belong_tab): enough synthetic people that some "looking for" is shown by K_CROWD different people
+# in one place (the 300 of a week never get there), the share who tell their agent about one more interest of theirs,
+# and the share who turn opportunities on.
+TAB_PEOPLE, TOLD_SHARE, OPPORTUNITIES_SHARE = 1200, 0.5, 0.15
 
 # The layout of out/run.json; a file in another layout is rebuilt rather than shown (__main__._current).
 RUN_FORMAT = 2
@@ -286,3 +291,57 @@ def _proposal_row(pr, personas) -> dict:
         "truly_compatible": compatible(personas[pr.person_a], personas[pr.person_b]),
         "close": pr.close,
     }
+
+
+def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 15) -> dict:
+    """The Belong tab's own outputs, audited (SPEC §6.1): suggestions and opportunity cards, from a board of n synthetic
+    people whose listings last changed days ago, so the leak report's audits of them (A9, A10) read real outputs.
+
+    Each person's info is gathered from their live listing (your_info.absorb), and a share (TOLD_SHARE) tell their agent
+    about one more interest: the topic of someone else's listing, as a detail about them (synthetic, like the rest).
+    Every person's one suggestion is chosen by the product's own fit rule (your_info.suggestion) from the Warden's Demand
+    and let out by Warden.exit_suggestion; a share (OPPORTUNITIES_SHARE) turn opportunities on, and theirs are found by
+    the demo's own search (your_info.looks, your_info.opportunity), the Matchmaker's rules and Warden.exit_opportunity,
+    with its daily caps. Returns the leak report and how many of each were let out."""
+    rng = random.Random(seed + 2)
+    personas = {p.person.id: p for p in generate(n, seed)}
+    clock = Clock()
+    warden = Warden(clock, key=hashlib.sha256(f"audit-key-tab-{seed}".encode()).digest(),
+                    approach_limit_per_day=approach_limit)
+    board = Marketboard()
+    for pid, p in personas.items():
+        warden.admit(p.person, draft_listing(p, clock.now()), board, history=True)
+    clock.advance(days=1)
+    live = [l for l in board.listings() if l.active]
+    topics = sorted({t for l in live for t in (l.shown().get("topics") or ()) if isinstance(t, str)})
+    suggestions, opportunities = [], []
+    demand = warden.demand(board)
+    for listing in live:
+        p = personas[listing.owner]
+        info = []
+        your_info.absorb(info, your_info.rows_of_listing(listing))
+        if topics and rng.random() < TOLD_SHARE:
+            your_info.absorb(info, [{"key": "me:interests", "value": [rng.choice(topics)], "visibility": SHOWN}],
+                             by_person=True)
+        offering = [str(listing.shown().get("offering", ""))]
+        chosen = your_info.suggestion(demand.wanted(), info, offering)
+        if chosen is not None:
+            made = warden.exit_suggestion(p.person.id, chosen, your_info.places(info), board)
+            if made is not None:
+                suggestions.append(made.to_dict())
+        if rng.random() >= OPPORTUNITIES_SHARE:
+            continue
+        name = listing.shown().get("first_name") or "Sam"
+        cards = 0
+        for pid in your_info.looks(board, p.person.id, info, offering, {listing.person_id}):
+            found = your_info.opportunity(warden, board, p.person, name, info, board.listing(pid),
+                                          f"{listing.person_id}-opportunity", k_crowd)
+            if found is not None:
+                opportunities.append(found[4])
+                cards += 1
+            if cards >= OPPORTUNITIES_MAX:
+                break
+    receipts = [r.to_dict() for r in warden.receipts]
+    report = leak_report(board, [], [], [], receipts, [], set(), {}, k_crowd, approach_limit,
+                         suggestions=suggestions, opportunities=opportunities)
+    return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "leak_report": report}

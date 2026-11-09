@@ -927,7 +927,7 @@ const SCREENS = {
         ${i.sensitive ? "" : `<span class="segmented" role="group" aria-label="${esc(i.label)}: shown or hidden">
           <button class="${i.visibility === "shown" ? "on" : ""}" data-key="${esc(i.key)}" onclick="infoVis('${slot}',this.dataset.key,'shown')">Shown</button>
           <button class="hidden-choice ${i.visibility === "hidden" ? "on" : ""}" data-key="${esc(i.key)}" onclick="infoVis('${slot}',this.dataset.key,'hidden')">Hidden</button></span>`}
-        <button class="x-btn" data-key="${esc(i.key)}" onclick="infoRemove('${slot}',this.dataset.key)" aria-label="Remove ${esc(i.label.toLowerCase())}" title="Remove">${TRASH}</button></div>`;
+        <button class="x-btn" data-key="${esc(i.key)}" onclick="infoRemove('${slot}',this.dataset.key,'${i.visibility === "hidden" ? "hidden" : "shown"}')" aria-label="Remove ${esc(i.label.toLowerCase())}" title="Remove">${TRASH}</button></div>`;
     const chat = p.info_chat || [], sending = L.infoSending;
     return `<h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
@@ -1111,14 +1111,15 @@ function opportunitiesHtml(slot, p) {
   const head = `<div class="row"><h2 class="heading-s grow" id="opps-${slot}">Opportunities</h2>${on ? `<button class="btn ghost sm" onclick="openView('${slot}','info')">See your info</button>` : ""}</div>`;
   if (!on) {
     return `<section class="opps off" aria-labelledby="opps-${slot}">${head}
-      <p class="body-s secondary">Listings by other people looking for what you could offer, found from what your own listings say about you. Only you see them.</p>
+      <p class="body-s secondary">Listings by other people looking for what you could offer, found from your info: what your listings say about you and what you tell your agent. Only you see them.</p>
       <div class="actions-row"><button class="btn secondary sm" onclick="setTab('${slot}','opportunities',true)">Turn on opportunities</button></div></section>`;
   }
-  const cards = p.opportunities || [];
+  const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active);
   return `<section class="opps" aria-labelledby="opps-${slot}">${head}
     ${cards.length ? `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`
+      : !live ? `<p class="body-s secondary">Opportunities show once one of your listings is live.</p>`
       : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}
-    <div class="actions-row"><span class="caption tertiary grow">Nobody is told unless you both say yes.</span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
+    <div class="actions-row"><span class="caption tertiary grow">Only you see these, a few new ones a day.</span><button class="btn ghost sm" onclick="setTab('${slot}','opportunities',false)">Turn off</button></div></section>`;
 }
 function opportunityCard(slot, o) {
   const f = o.view.fields, { facts, wishes } = matchFacts(f, false);
@@ -1132,7 +1133,7 @@ function opportunityCard(slot, o) {
     ${o.missing.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 0">They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))}. Your agent will ask you first.</p>` : ""}
     <div class="actions-row"><button class="btn ghost sm" onclick="dismissOpportunity('${slot}','${esc(o.id)}')">Not for me</button><span class="grow"></span>
       <button class="btn secondary sm" onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested?</button></div>
-    <p class="caption tertiary" style="margin: var(--space-2) 0 0">Yes makes a listing from your info. They're asked too, and you're only introduced if you both say yes.</p></div>`;
+    <p class="caption tertiary" style="margin: var(--space-2) 0 0">Nobody is told about this card. If you're interested, a listing is made from your info for you to check. Once you start matching, it's matched like any other: they see it only if it matches, and you're connected only if you both say yes.</p></div>`;
 }
 async function startSuggested(slot) {
   if (await api("start_suggested", { slot })) { local[slot].current = S.phones[slot].current; openView(slot, "profile"); }
@@ -1143,7 +1144,7 @@ async function takeOpportunity(slot, id) {
 }
 async function dismissOpportunity(slot, id) { await api("dismiss_opportunity", { slot, id }); renderPhone(slot); }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
-async function infoRemove(slot, key) { await api("info_remove", { slot, key }); renderPhone(slot); }
+async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
 async function sendInfo(slot) {
   const L = local[slot], text = (L.infoText || "").trim();
   if (!text || L.infoSending || S.phones[slot].info_busy) return;

@@ -300,6 +300,14 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "_unchanged_since", lambda updated_at, cutoff: True)],
             ("Offer someone a dating listing as an opportunity",): [
                 mock.patch.object(warden_module, "_opens_opportunities", lambda listing: True)],
+            # An opportunity card is a look at someone's profile: only with a live listing of one's own, a few new
+            # listings a day whatever one dismisses, each counted against that listing's daily limit.
+            ("See opportunity cards with no live listing of one's own, from what one tells one's agent",): [
+                mock.patch.object(warden_module, "_has_live_listing", lambda board, person_id: True)],
+            ("List everyone near you who wants something by dismissing opportunity cards",): [
+                mock.patch.object(warden_module, "OPPORTUNITIES_PER_DAY", 10 ** 6)],
+            ("Show one listing on more people's opportunity cards than its daily limit",): [
+                mock.patch.object(warden_module.Warden, "_approaches_today", lambda self, pid: 0)],
             # Past the update limit, an update counted as only turning something off as soon as it turns one off,
             # whatever else it changes, lets any change through.
             ("Get past the update limit by turning something off and changing something else",): [

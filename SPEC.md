@@ -360,8 +360,9 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 - **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`),
-  each value once, several values kept when listings differ, each keeping shown or hidden (hidden wins;
-  a sensitive one always hidden), plus what they tell their agent about themselves in its own chat (a
+  each value once, several values kept when listings differ, each value keeping its own shown or hidden
+  (hidden wins for that value; a sensitive one always hidden; the phone shows an item's shown and hidden
+  values as separate rows), plus what they tell their agent about themselves in its own chat (a
   model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based
   agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
   them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
@@ -384,10 +385,16 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   looking for what it offers, their place and the details it wishes for, with their own shown or hidden),
   the pair is decided by the Matchmaker's own rules, and the card is let out only through the checks an
   introduction passes (`Warden.exit_opportunity`): only what that listing shows to anyone it is matched
-  with, a reason from fields both show, no hidden value used. "Interested?" makes that listing theirs
-  through the entry check; it is matched like any listing, so the other person is introduced only by a
-  real introduction and both must say yes. A wish their info lacks is asked by their agent first.
-  Dismissed cards stay dismissed. Audit A10 checks each card.
+  with, a reason from fields both show, no hidden value used. A card is a look at someone's profile, so
+  the Warden caps it like an introduction: only for a person with a live, active listing of their own;
+  at most `OPPORTUNITIES_PER_DAY` (6) different listings shown to one person in 24 hours, dismissed ones
+  included; each listing shown counts once per person a day against that listing's daily introduction
+  limit. "Interested?" makes that listing a draft of theirs to check; once they start matching it goes
+  through the entry check and is matched like any listing, so the other person sees it only in a real
+  introduction and both must say yes. A wish their info lacks is asked by their agent first. Dismissed
+  cards stay dismissed. Audit A10 checks each card, and the would-be listing against the person's info
+  as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
+  always audit real outputs.
 
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 

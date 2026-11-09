@@ -73,7 +73,10 @@ Audits:
                               (same values) in the version it was made from, is never about a dating
                               listing or the person's own, and says nothing hidden by anyone except
                               what that person may see (the listing's shown values, and their own
-                              shown values of keys both show)
+                              shown values of keys both show); and the listing the person would make
+                              from their info shows only values their info shows (read against the
+                              info kept with the card, by its own code), with what it offers and looks
+                              for exactly what the other listing looks for and offers
 """
 from __future__ import annotations
 
@@ -365,7 +368,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
     doesn't depend on how many requests the Matchmaker still keeps.
     suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
-    with "mine", the shown fields (as views carry them) of the listing the person would make (audit A10).
+    with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
+    info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -515,11 +519,13 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     for op in opportunities:
         label = f"opportunity for {op.get('person_id')} about {op.get('about')}"
         theirs = versions.get((op.get("about"), op.get("version")))
-        view, mine = op.get("view"), op.get("mine")
+        view, mine, info = op.get("view"), op.get("mine"), op.get("info")
         if theirs is None or not isinstance(view, dict) or set(view) != {"fields", "reason"} \
-                or not isinstance(view.get("fields"), dict) or not isinstance(mine, dict):
+                or not isinstance(view.get("fields"), dict) or not isinstance(mine, dict) or not isinstance(info, list):
             find("A10", f"{label}: not an opportunity's shape, or about no listing that was on the board")
             continue
+        for problem in _would_be_problems(mine, info, theirs):
+            find("A10", f"{label}: {problem}")
         if theirs.owner == op.get("person_id") or _shown(theirs, "kind") in (None, "dating"):
             find("A10", f"{label}: about their own listing, or a dating one")
         for k, v in view["fields"].items():
@@ -852,6 +858,41 @@ def _list_problems(d: dict, board, k_crowd: int) -> list:
 
 
 # --------------------------------------------------------------------------------------
+# A10: the listing a person would make from their info for an opportunity, read against their info as they set it.
+_WOULD_BE_OWN = ("first_name", "age_band")  # their own name and age band: on every listing they make
+
+
+def _would_be_problems(mine: dict, info: list, theirs) -> list:
+    """What is wrong with the would-be listing's shown fields (mine): every value of a field that comes from the
+    person's info must be one their info shows (each value with its own shown or hidden); what it offers and looks for
+    must be exactly what the other listing shows it looks for and offers; its kind is never dating."""
+    shown = {}
+    for item in info:
+        if not isinstance(item, dict) or not isinstance(item.get("values"), list):
+            return ["their info isn't in its shape"]
+        for x in item["values"]:
+            if isinstance(x, dict) and x.get("visibility") == SHOWN and isinstance(x.get("value"), str):
+                shown.setdefault(item.get("key"), set()).add(canonical(x["value"]))
+    out = []
+    for k, v in mine.items():
+        if k in _WOULD_BE_OWN:
+            continue
+        if k in ("seeking", "offering"):
+            if v != _shown(theirs, "offering" if k == "seeking" else "seeking"):
+                out.append(f"what it {'looks for' if k == 'seeking' else 'offers'} isn't what the other listing "
+                           f"{'offers' if k == 'seeking' else 'looks for'}")
+            continue
+        if k == "kind":
+            if v not in MATCH_KINDS or v == "dating":
+                out.append(f"its kind {v!r} isn't one an opportunity can be")
+            continue
+        values = v.get("values", []) if isinstance(v, dict) else v if isinstance(v, list) else [v]
+        for x in values:
+            if not isinstance(x, str) or canonical(x) not in shown.get(k, ()):
+                out.append(f"their {k!r} value {x!r} isn't one their info shows")
+    return out
+
+
 # A9: suggestions, recounted here from the board (its own code; nothing from the Warden).
 # --------------------------------------------------------------------------------------
 

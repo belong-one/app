@@ -947,10 +947,10 @@ const SCREENS = {
     if (!shown.length) {
       return `<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
         <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
-        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${suggestionLine(slot, p)}${opportunitiesHtml(slot, p)}`;
+        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${opportunitiesHtml(slot, p)}`;
     }
     return `<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
-      <div class="stack">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${suggestionLine(slot, p)}${opportunitiesHtml(slot, p)}`;
+      <div class="stack">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${opportunitiesHtml(slot, p)}`;
   },
 
   // Your info: what your listings say about you, gathered in one place, and your chat with your agent about it. Only
@@ -1048,7 +1048,6 @@ const SCREENS = {
       <p class="caption secondary settings-foot">Each listing has its own settings too: tap the gear on it.</p>
       <p class="eyebrow group-title">Ideas for you</p>
       <div class="card pop-rows">
-        ${popRow("Suggestions", "A line under your listings: what many people near you look for", tab.suggestions, tabChange("suggestions"), false, "suggestions")}
         ${popRow("Opportunities", "Listings by other people looking for what you could offer", tab.opportunities, tabChange("opportunities"), false, "opportunities")}</div>
       <p class="eyebrow group-title">Your agent</p>
       <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>

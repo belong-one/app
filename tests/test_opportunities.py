@@ -617,9 +617,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
 
     def test_the_belong_tab_has_the_footnote_and_the_grey_section_off(self):
         html = self.page(self.off)
-        self.assertIn("A bookbinding teacher is wanted in Ghent.", html)
-        self.assertIn("startSuggested('A')", html)
-        self.assertLess(html.index("suggest-line"), html.index('class="opps off"'))
+        self.assertNotIn("suggest-line", html)  # no suggestions line under the listings (the owner's choice)
         section = html[html.index('class="opps off"'):]
         self.assertIn(">Opportunities</h2>", section)
         self.assertIn('role="switch"', section)  # on or off is the switch beside the name

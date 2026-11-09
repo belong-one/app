@@ -534,7 +534,7 @@ hidden leaks, built the way the service will run.
      rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
      shown text matters most there), one listing alone on gpt-6-luna with a second look on gpt-6.1-terra
-     when it flags one, refuses or answers nothing readable; the personal agents on gpt-6-luna (tool calls at
+     when it refuses or answers nothing readable (its flag stands: a second look only adds caution); the personal agents on gpt-6-luna (tool calls at
      reasoning effort "none"), stepping up only by fixed rules and only to a model that can call tools over
      Chat Completions.
 4. Warden exit check as plain code.

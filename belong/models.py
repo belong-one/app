@@ -22,8 +22,9 @@ Every use, its tier, its reasoning effort and why (ROUTES):
       matters most, and TERRA's lower hallucination and stronger reasoning pay for themselves; one short verdict per
       pair keeps it cheap (a request of 1-3k tokens costs about a cent).
   hunt      LUNA, "low": whether one listing alone seems to hunt one particular person is a tiny request, nearly always
-      "no", and the Warden's own fixed rules back it up; a flag, an unreadable answer or a refusal is looked at again
-      on TERRA (escalation), since a flag drops that listing's pairs.
+      "no", and the Warden's own fixed rules back it up; an unreadable answer or a refusal is looked at again on
+      TERRA (escalation). A flag stands: the check can only drop pairs (the AI only ever stricter), so a step up may
+      only add caution and never clears a flag, which would flag a listing only when both tiers said so.
 
 When a use steps up to TERRA (escalate), by fixed rules only:
   - a tool use (listing, edit, reword, info, main): after TOOL_ERRORS_TO_ESCALATE rounds in a row whose tool calls were
@@ -31,7 +32,7 @@ When a use steps up to TERRA (escalate), by fixed rules only:
     than LONG_TURN_CHARS (long, many-detail turns are where LUNA drops or invents details). Only if the TERRA model
     can call tools over Chat Completions (chat_tools): the default gpt-6.1-terra can't, so by default these stay on
     LUNA and the step up is recorded as skipped. Setting OPENAI_TERRA_MODEL to a model that can turns it on.
-  - hunt: a flag, an unreadable answer or a refusal from LUNA.
+  - hunt: an unreadable answer or a refusal from LUNA (never a flag, which stands).
   - judge and persona never step up: the judge is already on TERRA.
 
 If a model isn't available to the key (an unknown model), the call falls back once to the other tier's model, if that
@@ -83,7 +84,7 @@ ROUTES = {
     "judge": Route(TERRA, "low", None, False, ("OPENAI_MATCHMAKER_MODEL", "OPENAI_MODEL"),
                    "pair verdicts, where faithfulness to the shown text matters most"),
     "hunt": Route(LUNA, "low", TERRA, False, ("OPENAI_MATCHMAKER_MODEL", "OPENAI_MODEL"),
-                  "one listing alone, nearly always 'no'; a flag is looked at again on TERRA"),
+                  "one listing alone, nearly always 'no'; a refusal is looked at again on TERRA, a flag stands"),
 }
 
 

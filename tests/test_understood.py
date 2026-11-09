@@ -1216,6 +1216,11 @@ class AgesSaidCarefully(unittest.TestCase):
             self.assertIsNone(dating_wants(f"Looking for a woman, {text}.")[1], text)
         self.assertEqual(dating_wants("Looking for a woman, 30 years old.")[1], (27, 33))  # still an age
         self.assertEqual(dating_wants("Looking for a woman, 30 to 40, thanks.")[1], (30, 40))  # a grammar word
+        # A range is an age range whatever word in "s" follows it: after a range that word is as often a verb.
+        for text in ("Seeking a man 35 to 45 enjoys travel.", "Looking for a woman 30-40 lives nearby.",
+                     "Looking for a man 35 - 45 wants a family."):
+            self.assertEqual(dating_wants(text)[1][0] in (30, 35) and dating_wants(text)[1][1] in (40, 45), True, text)
+        self.assertEqual(dating_wants("Looking for a woman 30 to 40, I keep 12 hives.")[1], (30, 40))
 
     def test_relative_ages_with_not(self):
         from belong.matching.intent import relative_years

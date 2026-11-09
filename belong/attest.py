@@ -86,7 +86,7 @@ POLICY = {
                    "one listing alone, whether it seems to hunt one person (which can only drop its pairs); it never "
                    "adds a pair the hard rules refuse",
         "models": "which model answers each request is published in models.py: pair verdicts on the TERRA tier, one "
-                  "listing alone on the LUNA tier with a second look on TERRA when it flags one; every request to "
+                  "listing alone on the LUNA tier with a second look on TERRA when it refuses (a flag stands); every request to "
                   "the same endpoint, checked the same way",
     },
 }

@@ -722,7 +722,7 @@ ALONE = {"focus": "c1", "candidates": [], "listings": {"c1": REQUEST["listings"]
 
 class WhichModelAnswers(unittest.TestCase):
     """models.py's routing for the judge, on a stub HTTP layer: pair verdicts on the TERRA tier, one listing alone on
-    LUNA with a second look on TERRA, each pinned by the environment when set, and the presenter told the models that
+    LUNA with a second look on TERRA when LUNA refuses or answers nothing readable (a flag stands), each pinned by the environment when set, and the presenter told the models that
     actually answered."""
     LUNA, TERRA = models.TIER_MODELS[models.LUNA], models.TIER_MODELS[models.TERRA]
 
@@ -736,10 +736,9 @@ class WhichModelAnswers(unittest.TestCase):
         self.assertEqual(j.describe(), f"{self.TERRA}, {self.LUNA} at localhost")  # the models that answered
         self.assertEqual([r["use"] for r in j.state()["routes"]], ["judge", "hunt"])
 
-    def test_a_flag_a_refusal_or_an_unreadable_answer_from_luna_is_looked_at_again_on_terra(self):
-        flagged = reply({"pairs": [], "hunts_one_person": ["c1"]})
+    def test_a_refusal_or_an_unreadable_answer_from_luna_is_looked_at_again_on_terra(self):
         cleared = reply({"pairs": [], "hunts_one_person": []})
-        for first in (flagged, reply(content=None, refusal="no"), reply(content="not json")):
+        for first in (reply(content=None, refusal="no"), reply(content="not json")):
             j, stub, _ = judge(first, cleared)
             self.assertEqual(j(ALONE), {"pairs": [], "hunts_one_person": []})
             self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA, self.TERRA])
@@ -749,10 +748,20 @@ class WhichModelAnswers(unittest.TestCase):
         j(ALONE)
         self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA])
 
+    def test_a_flag_from_luna_stands_and_no_second_look_can_clear_it(self):
+        """The check of one listing alone can only drop pairs (TRUST #2, layer 3: the AI only ever stricter), so a step
+        up may only add caution: a flag from the LUNA tier is the answer, never sent on to a model that might clear it.
+        Otherwise a listing would be flagged only when both tiers said so, weaker than either one alone."""
+        flagged = {"pairs": [], "hunts_one_person": ["c1"]}
+        j, stub, _ = judge(reply(flagged), reply({"pairs": [], "hunts_one_person": []}))
+        self.assertEqual(j(ALONE), flagged)
+        self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA])
+        self.assertNotIn("escalated", j.log[-1])
+
     def test_the_second_look_is_checked_again_before_it_goes(self):
         """A second look is a later send: the caller's check runs again first, as for a retry (security review F02)."""
-        flagged = reply({"pairs": [], "hunts_one_person": ["c1"]})
-        j, stub, _ = judge(flagged, reply({"pairs": [], "hunts_one_person": []}))
+        refused = reply(content=None, refusal="no")  # what sends a request about one listing alone on to TERRA
+        j, stub, _ = judge(refused, reply({"pairs": [], "hunts_one_person": []}))
         with self.assertRaises(JudgeUnavailable):
             j(ALONE, recheck=lambda request: False)
         self.assertEqual([c["payload"]["model"] for c in stub.calls], [self.LUNA])

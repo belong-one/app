@@ -25,7 +25,7 @@ Configuration (environment variables):
   OPENAI_MATCHMAKER_MODEL    pins every request to one model, else OPENAI_MODEL does; otherwise each request goes to
                              the model models.py routes it to: a pair request to the TERRA tier (DEFAULT_MODEL,
                              OPENAI_TERRA_MODEL), a request about one listing alone to the LUNA tier (OPENAI_LUNA_MODEL),
-                             looked at again on TERRA when LUNA flags it, refuses or answers nothing readable
+                             looked at again on TERRA when LUNA refuses or answers nothing readable (a flag stands)
   BELONG_MATCHMAKER_TIMEOUT  seconds to wait for one answer, default TIMEOUT
 
 Each request is tried up to 1 + RETRIES times (a timeout, a lost connection, a rate limit or a server error), then
@@ -344,7 +344,7 @@ class OpenAIJudge:
     def _routed(self, request: dict, entry: dict) -> dict:
         """The answer from the model the request is routed to (route); once more from the other tier's if the server
         doesn't have that model (models.fallback_for); and for one listing alone, a second look on the TERRA tier when
-        the first model flags it, refuses or answers nothing readable (models.escalation_for). Every later send is
+        the first model refuses or answers nothing readable (models.escalation_for), never for a flag, which stands. Every later send is
         checked again first (_send, recheck), as a retry is."""
         use, model = self.route(request)
         try:
@@ -360,9 +360,8 @@ class OpenAIJudge:
                 return self._second_look(request, entry)
             else:
                 raise
-        if use == "hunt" and self.hunt_escalation and model != self.hunt_escalation \
-                and answer.get("hunts_one_person"):
-            return self._second_look(request, entry)
+        # A flag is the answer: this check can only drop pairs, so a second look may only add caution and is never
+        # asked to clear one (models.py).
         self._used(model)
         return answer
 

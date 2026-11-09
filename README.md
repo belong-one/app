@@ -229,7 +229,8 @@ OpenAI key in it (`OPENAI_API_KEY=...`), and restart `python3 -m belong serve`. 
 git-ignored. **Which OpenAI model does what** is one small table, `belong/models.py` (published, with its
 reasons): mostly gpt-6-luna (the agents' turns at reasoning effort "none", Your info, the main agent, synthetic
 people's replies, the Matchmaker AI's check of one listing alone), and gpt-6.1-terra where it pays: the Matchmaker AI's
-pair verdicts, and a second look when gpt-6-luna flags a listing as hunting one person. A personal agent's turn steps up
+pair verdicts, and a second look when gpt-6-luna refuses or answers nothing readable about one listing alone (a flag
+from gpt-6-luna stands: a second look may only add caution). A personal agent's turn steps up
 after two refused tool rounds in a row, or for a very long message, but only to a model that can call tools over Chat
 Completions (gpt-6.1-terra needs the Responses API for tools, so by default it stays on gpt-6-luna and the step up is
 logged as skipped). A model your key doesn't have falls back once to the other tier's. Settings: `OPENAI_LUNA_MODEL`,

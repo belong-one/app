@@ -187,7 +187,7 @@ Pure standard library: don't add dependencies without asking. The one exception 
 optional `anthropic` package (requirements.txt), used only by belong/agent_llm.py. The OpenAI
 agent (belong/agent_openai.py) uses the standard library. Which OpenAI model each use runs on is `belong/models.py`
 (published; fixed rules and their reasons): gpt-6-luna for nearly everything (tool uses at reasoning effort "none"),
-gpt-6.1-terra for the Matchmaker AI's pair verdicts and second looks; a step up only by its fixed rules and only to a
+gpt-6.1-terra for the Matchmaker AI's pair verdicts and second looks (never to clear a flag); a step up only by its fixed rules and only to a
 model that can call tools over Chat Completions. Settings: OPENAI_LUNA_MODEL, OPENAI_TERRA_MODEL, OPENAI_MODEL (pins
 every agent tool use, and the judge unless OPENAI_MATCHMAKER_MODEL is set), OPENAI_CHAT_MODEL, OPENAI_MATCHMAKER_MODEL.
 Agent choice: OPENAI_API_KEY ->

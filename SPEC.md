@@ -399,6 +399,25 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
   always audit real outputs.
 
+### 6.2 Your main agent (the chat icon in the top bar)
+
+- **One chat that can do what the person can do**, opened from the chat icon beside the profile icon on every
+  screen (not on its own screen). It looks like a listing's agent chat, full screen, headed "Your agent", and its
+  conversation is kept per person, on their phone only.
+- **Connected to the listing agents, not replacing them.** A new listing is started (`new_listing`) and the request
+  goes to that listing's own agent (`agent_message`), which writes it and is held to `build_draft`; a change to a
+  listing is passed to its agent the same way. The main agent never writes a listing itself.
+- **Through the same methods as the person's taps**, so every Warden check applies unchanged: pause, resume
+  (`set_active`) and delete (`delete_listing`) a listing; add to and take out of their info by Your info's own rules
+  (`your_info.items_from_model`, `removals_from_model`); their settings and Opportunities on or off (`set_settings`,
+  `set_tab`); answer a match (`decide`) and take an opportunity (`take_opportunity`), these two only by an explicit
+  tool call when the person clearly asked in that message, since they reach another person.
+- **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
+  refused with a short reason. The model is told only their own phone's view (`main_agent.context`), as data after its
+  instructions. Its reply never claims what didn't happen: when a tool was refused, the chat says what was and wasn't
+  done in fixed words (`main_agent.reply`).
+- **Without a model agent** it starts a new listing from the message and says so.
+
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:

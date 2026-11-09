@@ -115,6 +115,8 @@ ACTIONS = {
     # as "agent" is), the suggestion and the opportunity cards.
     "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
     "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
+    # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
+    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
     "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
@@ -123,7 +125,7 @@ ACTIONS = {
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
     "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
 }
-UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"]}
+UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 

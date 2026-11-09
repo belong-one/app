@@ -1568,6 +1568,39 @@ class ClaudeAgent:
             raise
         return "\n\n".join(replies).strip()
 
+    def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
+        """The person's chat with their main agent (main_agent.py, SPEC §6.2): append their message, let the model reply
+        and act through its tools (main_agent.MAIN_TOOLS), and return its reply. run(name, args) -> (done, what the tool
+        answers): the demo runs each call through the methods the person's own taps call, checking every id against
+        their own phone first (DemoSession._main_tool). `context` is their own account as their phone shows it, given
+        as data after the instructions. A turn which fails part-way is removed from `conversation` again."""
+        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, MAIN_TOOLS, TOOL_NAMES
+        start = len(conversation)
+        conversation.append({"role": "user", "content": user_text})
+        system = MAIN_SYSTEM + "\n" + context
+        replies = []
+        try:
+            for _ in range(MAIN_ROUNDS):
+                response = self._call(system, conversation, tools=MAIN_TOOLS)
+                if response.stop_reason == "refusal":
+                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
+                    return "I can't help with that one."
+                conversation.append({"role": "assistant", "content": response.content})
+                replies += [b.text for b in response.content if b.type == "text" and b.text.strip()]
+                uses = [b for b in response.content if b.type == "tool_use"]
+                if response.stop_reason != "tool_use" or not uses:
+                    break
+                results = []
+                for b in uses:
+                    ok, out = run(b.name, dict(b.input)) if b.name in TOOL_NAMES else (False, f"Unknown tool {b.name}")
+                    results.append({"type": "tool_result", "tool_use_id": b.id, "content": out,
+                                    **({} if ok else {"is_error": True})})
+                conversation.append({"role": "user", "content": results})
+        except AgentUnavailable:
+            del conversation[start:]
+            raise
+        return "\n\n".join(replies).strip()
+
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON (used for simulated people's chat replies). Claude answers in text
         and the JSON object is read out of it; `schema` is described in the system prompt."""

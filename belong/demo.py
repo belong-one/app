@@ -83,7 +83,7 @@ from collections import deque
 from datetime import datetime, timezone
 from dataclasses import replace
 
-from . import agent, persona_chat, your_info
+from . import agent, main_agent, persona_chat, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -360,6 +360,10 @@ class _Slot:
         self.info, self.info_removed, self.info_rev = [], set(), 0
         self.info_chat = [{"from": "agent", "text": your_info.INFO_CHAT_START}]
         self.info_conversation, self.info_busy = [], False
+        # Their chat with their main agent (main_agent.py), which acts for them through the same methods their taps
+        # call: only their phone ever shows it.
+        self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
+        self.main_conversation, self.main_busy = [], False
         self.dismissed_suggestions, self.dismissed_opportunities = set(), set()
         self.suggestion = (None, None)  # (what it was worked out from, the Suggestion's dict or None)
         self.opportunities = (None, [])  # (what they were worked out from, the cards)
@@ -2497,26 +2501,256 @@ class DemoSession:
             if reply is None:  # the rule-based agent, or the model is unavailable
                 added_rows = your_info.items_from_rules(text, name, band, agent.words_in_use(self.details_in_use()))
                 refused = []
-            before = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
-            for r in added_rows:  # what they say themselves comes back even if they removed it before
-                st.info_removed -= {(r["key"], canonical(v)) for v in your_info._values(r["value"])}
-            if your_info.absorb(st.info, added_rows, st.info_removed, by_person=True):
-                st.info_rev += 1
-            added = [i["label"] for i in st.info if any((i["key"], canonical(v)) not in before for v in i["values"])]
-            gone = []
-            for key, value in removals:  # what they asked their agent to take out, as the trash button takes it out
-                item = your_info.find(st.info, key)
-                if item is None:
-                    continue
-                try:
-                    your_info.remove(st.info, key, st.info_removed, value=value)
-                except ValueError:
-                    continue
-                gone.append(value or item["label"])
-            if gone:
-                st.info_rev += 1
+            added, gone = self._apply_info(st, added_rows, removals)
             st.info_chat.append({"from": "agent", "text": your_info.info_reply(reply, added, refused, gone, bool(saved)),
                                  "added": bool(added or gone)})
+
+    def _apply_info(self, st: _Slot, added_rows: list, removals: list) -> tuple:
+        """What the person told an agent about themselves, kept on their info (call with the lock held): rows already
+        held to the schema's rules (your_info.items_from_model or items_from_rules) added, and removals (key, value or
+        None) taken out as the trash button takes them out. Returns (labels added to, what was taken out)."""
+        before = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
+        for r in added_rows:  # what they say themselves comes back even if they removed it before
+            st.info_removed -= {(r["key"], canonical(v)) for v in your_info._values(r["value"])}
+        if your_info.absorb(st.info, added_rows, st.info_removed, by_person=True):
+            st.info_rev += 1
+        added = [i["label"] for i in st.info if any((i["key"], canonical(v)) not in before for v in i["values"])]
+        gone = []
+        for key, value in removals:  # what they asked their agent to take out, as the trash button takes it out
+            item = your_info.find(st.info, key)
+            if item is None:
+                continue
+            try:
+                your_info.remove(st.info, key, st.info_removed, value=value)
+            except ValueError:
+                continue
+            gone.append(value or item["label"])
+        if gone:
+            st.info_rev += 1
+        return added, gone
+
+    # -- the main agent (main_agent.py, SPEC §6.2) ----------------------------------------
+
+    def main_message(self, slot: str, text: str) -> None:
+        """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
+        lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
+        _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
+        it is told only what their own phone shows (main_agent.context). The rule-based agent starts a new listing from
+        the message and says so. The reply never claims what didn't happen (main_agent.reply)."""
+        with self.lock:
+            st = self._verified(slot)
+            text = (text or "").strip()[:2000]
+            if not text:
+                raise DemoError("Say what you'd like to do.")
+            if st.main_busy:
+                raise DemoError("Your agent is still replying.")
+            st.main_chat.append({"from": "me", "text": text})
+            st.main_busy = True
+            generation, llm = self.generation, self.llm
+            name, conversation = st.name, st.main_conversation
+            ctx = main_agent.context(self.phone_state(slot))
+        done, refused, opened = [], [], []
+
+        def run(tool, args):
+            return self._main_tool(slot, generation, tool, args, done, refused, opened)
+
+        reply = None
+        try:
+            if llm is not None and hasattr(llm, "main_respond"):
+                try:
+                    reply = llm.main_respond(conversation, text, name, ctx, run)
+                except AgentUnavailable as e:
+                    with self.lock:
+                        if self.llm is llm:
+                            self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+            if reply is None and not done and not refused:
+                # The rule-based agent (or the model is unavailable): a new listing from their message, said so.
+                try:
+                    lid, title, said = self._main_create(slot, generation, text)
+                    opened.append(lid)
+                    reply = main_agent.rules_reply(title, said)
+                except DemoError as e:
+                    reply = main_agent.rules_reply(None, None, str(e))
+            else:
+                reply = main_agent.reply(reply, done, refused)
+        finally:
+            with self.lock:
+                if generation == self.generation:
+                    st.main_busy = False
+                    if reply is None:
+                        reply = main_agent.reply(None, done, refused)
+                    entry = {"from": "agent", "text": reply}
+                    if opened:
+                        entry["listings"] = list(dict.fromkeys(opened))
+                    st.main_chat.append(entry)
+
+    _MAIN_WHAT = {"create_listing": "start that listing", "message_listing": "pass that on",
+                  "set_listing_active": "change that listing", "delete_listing": "delete that listing",
+                  "update_info": "change your info", "set_settings": "change your settings",
+                  "answer_match": "answer that match", "take_opportunity": "take that opportunity"}
+
+    def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list) -> tuple:
+        """One tool call of the main agent: (whether it was done, what the model is told). Each runs through the
+        methods the person's own taps call, so every rule and Warden check applies unchanged; every id must be one of
+        this person's own, as their phone shows it, and anything else is refused with a short reason. What was done
+        and what was refused are kept, in fixed words, for the reply."""
+        if tool not in main_agent.TOOL_NAMES or not isinstance(args, dict):
+            return False, "Refused: unknown tool, or its arguments aren't an object."
+        try:
+            text = getattr(self, "_main_" + tool)(slot, generation, args, done, refused, opened)
+        except DemoError as e:
+            refused.append((self._MAIN_WHAT[tool], str(e)))
+            return False, f"Refused: {e}"
+        return True, text
+
+    def _main_check(self, slot: str, generation: int) -> _Slot:
+        """Call with the lock held: the person, unless the demo was reset since the turn began."""
+        if generation != self.generation:
+            raise DemoError("The demo was reset.")
+        return self._verified(slot)
+
+    @staticmethod
+    def _main_listing(st: _Slot, listing_id) -> _Listing:
+        found = next((l for l in st.listings if isinstance(listing_id, str) and l.id == listing_id), None)
+        if found is None:
+            raise DemoError("That isn't one of your listings.")
+        return found
+
+    @staticmethod
+    def _main_text(args, key: str, missing: str) -> str:
+        value = args.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise DemoError(missing)
+        return value.strip()[:2000]
+
+    def _main_said(self, slot: str, generation: int, listing_id: str) -> tuple:
+        """After a listing's agent replied: (the listing's title, its agent's last reply)."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, listing_id)
+            said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
+            return self._listing_state(mine)["title"], said
+
+    def _main_create(self, slot: str, generation: int, request: str) -> tuple:
+        """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes
+        the lock itself): (its id, its title, its agent's reply)."""
+        with self.lock:
+            self._main_check(slot, generation)
+            lid = self.new_listing(slot)
+        self.agent_message(slot, request, lid)
+        title, said = self._main_said(slot, generation, lid)
+        return lid, title, said
+
+    def _main_create_listing(self, slot, generation, args, done, refused, opened) -> str:
+        request = self._main_text(args, "request", "Say what the listing is for.")
+        lid, title, said = self._main_create(slot, generation, request)
+        opened.append(lid)
+        done.append(f"I started a new listing{': ' + title if title else ''}.")
+        return f"Started listing {lid} ({title or 'untitled'}). Its agent replied: {said}"
+
+    def _main_message_listing(self, slot, generation, args, done, refused, opened) -> str:
+        text = self._main_text(args, "text", "Say what to pass on.")
+        with self.lock:
+            lid = self._main_listing(self._main_check(slot, generation), args.get("listing_id")).id
+        self.agent_message(slot, text, lid)
+        title, said = self._main_said(slot, generation, lid)
+        opened.append(lid)
+        done.append(f"I passed that to the agent for {title or 'your listing'}.")
+        return f"Its agent replied: {said}"
+
+    def _main_set_listing_active(self, slot, generation, args, done, refused, opened) -> str:
+        if not isinstance(args.get("active"), bool):
+            raise DemoError("Say whether to pause or resume it.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            self.set_active(slot, mine.id, args["active"])
+            title = self._listing_state(mine)["title"]
+        done.append(f"I {'resumed' if args['active'] else 'paused'} {title or 'that listing'}.")
+        return "Resumed." if args["active"] else "Paused."
+
+    def _main_delete_listing(self, slot, generation, args, done, refused, opened) -> str:
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            title = self._listing_state(mine)["title"]
+            self.delete_listing(slot, mine.id)
+        done.append(f"I deleted {title or 'that listing'}.")
+        return "Deleted."
+
+    def _main_update_info(self, slot, generation, args, done, refused, opened) -> str:
+        """Your info's own rules: each item read strictly (your_info.items_from_model), each removal against their info
+        as it is (your_info.removals_from_model), kept as their info chat keeps it (_apply_info)."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            self._absorb_info(st)
+            rows, no = your_info.items_from_model(args)
+            removals = your_info.removals_from_model(args, [dict(i) for i in st.info])
+            added, gone = self._apply_info(st, rows, removals)
+        if added:
+            done.append("I added to your info: " + ", ".join(added) + ".")
+        if gone:
+            done.append("I took out of your info: " + ", ".join(gone) + ".")
+        refused += [(f"add {name!r} to your info", f"{problems[0]}.") for name, problems in no]
+        return your_info.save_result(rows, no) + (f" Taken out: {len(gone)}." if gone else "")
+
+    def _main_set_settings(self, slot, generation, args, done, refused, opened) -> str:
+        names = {"always_close": "always include close matches", "always_questions": "always allow questions",
+                 "opportunities": "opportunities"}
+        if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
+            raise DemoError("Each setting is on, off, or kept as it is.")
+        asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}
+        if not asked:
+            return "Nothing changed."
+        with self.lock:
+            st = self._main_check(slot, generation)
+            if any(k in asked for k in SETTINGS):
+                self.set_settings(slot, {**st.settings, **{k: v for k, v in asked.items() if k in SETTINGS}})
+            if "opportunities" in asked:
+                self.set_tab(slot, {"opportunities": asked["opportunities"]})
+        done.append("I turned " + ", ".join(f"{names[k]} {'on' if v else 'off'}" for k, v in asked.items()) + ".")
+        return "Changed."
+
+    def _main_answer_match(self, slot, generation, args, done, refused, opened) -> str:
+        """Only an explicit tool call answers a match (the model is told: only when the person asked), and only one
+        waiting on this person's answer on their own phone; decide does the rest, as their own tap does."""
+        if not isinstance(args.get("yes"), bool):
+            raise DemoError("Say yes or no.")
+        with self.lock:
+            self._main_check(slot, generation)
+            waiting = {i["intro_id"]: i for _, i in main_agent.pending_matches(self.phone_state(slot))}
+            intro = waiting.get(args.get("intro_id")) if isinstance(args.get("intro_id"), str) else None
+            if intro is None:
+                raise DemoError("That isn't a match waiting on your answer.")
+            self.decide(slot, intro["intro_id"], args["yes"])
+        who = intro["view"]["fields"].get("first_name") or "them"
+        done.append(f"I said {'yes' if args['yes'] else 'no'} to {who}.")
+        return "Answered."
+
+    def _main_take_opportunity(self, slot, generation, args, done, refused, opened) -> str:
+        """Only an explicit tool call takes an opportunity (the model is told: only when the person asked), and only a
+        card on this person's own phone; take_opportunity does the rest, as their own tap does."""
+        answers = args.get("answers") if args.get("answers") is not None else []
+        if not isinstance(answers, list) or not all(isinstance(a, dict) and isinstance(a.get("name"), str)
+                                                    and isinstance(a.get("value"), str) for a in answers):
+            raise DemoError("Pick one of the choices.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            cards = {c["id"]: c for c in self.phone_state(slot)["opportunities"]}
+            card = cards.get(args.get("card_id")) if isinstance(args.get("card_id"), str) else None
+            if card is None:
+                raise DemoError("That opportunity isn't open any more.")
+            lid = self.take_opportunity(slot, card["id"], {a["name"]: a["value"] for a in answers} or None)
+            mine = st.listing(lid)
+            live, sent = lid in self.board, bool(mine.intro_ids)
+        who = card["view"]["fields"].get("first_name") or "them"
+        if sent:
+            done.append(f"I sent your yes to {who}. You're connected if they say yes too.")
+        elif live:
+            done.append(f"I made a listing for {who}'s opportunity, but the match couldn't go out just now.")
+        else:
+            done.append(f"I started a listing for {who}'s opportunity. Its agent asks what they'd like to know first.")
+        return "Done." if sent else "A listing was made, but no match went out."
 
     def dismiss_suggestion(self, slot: str) -> None:
         """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""
@@ -2998,6 +3232,8 @@ class DemoSession:
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
                 "info": your_info.rows_for_phone(st.info),
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
+                # Their chat with their main agent (main_agent.py), theirs alone.
+                "main_chat": st.main_chat, "main_busy": st.main_busy,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},
                 "opportunities": [{"id": c[0]["id"], "view": c[0]["view"], "missing": c[0]["missing"]} for c in cards],

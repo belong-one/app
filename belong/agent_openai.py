@@ -180,6 +180,46 @@ class OpenAIAgent:
             raise
         return "\n\n".join(replies).strip()
 
+    def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
+        """The person's chat with their main agent, as the Claude agent's (agent_llm.ClaudeAgent.main_respond): the
+        same instructions and the same tools, every call run by run(name, args) through the person's own methods."""
+        from .main_agent import MAIN_ROUNDS, MAIN_SYSTEM, TOOL_NAMES, openai_tools
+        start = len(conversation)
+        conversation.append({"role": "user", "content": user_text})
+        system = MAIN_SYSTEM + "\n" + context
+        replies = []
+        try:
+            for _ in range(MAIN_ROUNDS):
+                choice = self._call(system, conversation, tools=openai_tools())["choices"][0]
+                message = choice.get("message") or {}
+                if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
+                    conversation.append({"role": "assistant", "content": "I can't help with that one."})
+                    return "I can't help with that one."
+                calls = message.get("tool_calls") or []
+                entry = {"role": "assistant", "content": message.get("content") or ""}
+                if calls:
+                    entry["tool_calls"] = calls
+                conversation.append(entry)
+                if (message.get("content") or "").strip():
+                    replies.append(message["content"].strip())
+                if not calls:
+                    break
+                for call in calls:
+                    fn = call.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        args = None
+                    if fn.get("name") in TOOL_NAMES and isinstance(args, dict):
+                        _, result = run(fn["name"], args)
+                    else:
+                        result = "ERROR: call one of your tools with valid arguments."
+                    conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
+        except AgentUnavailable:
+            del conversation[start:]
+            raise
+        return "\n\n".join(replies).strip()
+
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON matching `schema` (used for simulated people's chat replies)."""
         for model in dict.fromkeys([self.chat_model, self.model]):

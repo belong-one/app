@@ -314,6 +314,9 @@ class _Listing:
         # to their agent's question whether it must be met (DemoSession._answers, agent.answered). Kept while the wish
         # is on the draft as ideally; the person's own listing state, never sent anywhere.
         self.ideally_since = {}
+        # What they told this listing's agent about themselves (agent_llm: about_me), kept here as it was saved, for
+        # their own info only (DemoSession._absorb_info): never on the listing, and a later save of the draft can't drop it.
+        self.about_me = []
         # Where they are, as the instant first draft guessed it from keywords, until an agent decides. Places
         # are the guesses that can say something about someone (an origin or a family's country), so a model
         # agent isn't handed them: it reads their words itself, and they're dropped unless its draft has them.
@@ -1112,6 +1115,7 @@ class DemoSession:
                     # one last).
                     new.said_before = said["separate"][:-1]
                     new.draft = d if knows else self._grounded(d, said["separate"])
+                    new.about_me += [x for x in d.get("about_me", []) if x not in new.about_me]
                     self._note_ideally(new, kept_ideally, len(said["separate"]))
                     moved.append(new.id)
                     continue
@@ -1132,6 +1136,7 @@ class DemoSession:
                 # it, and tells it): a wish saved as required that they didn't say is kept as ideally, and a must the
                 # draft already had stays.
                 listing.draft = d if knows else self._grounded(d, said["listing"], started)
+                listing.about_me += [x for x in d.get("about_me", []) if x not in listing.about_me]
                 self._note_ideally(listing, kept_ideally, len(said["listing"]))
                 updated = True
             if updated:
@@ -2392,6 +2397,9 @@ class DemoSession:
         changed = False
         for mine in st.listings:
             changed |= your_info.absorb(st.info, your_info.rows_of(mine.draft), st.info_removed)
+            if mine.about_me:
+                changed |= your_info.absorb(st.info, [{"key": your_info.ABOUT_ME, "value": list(mine.about_me),
+                                                       "visibility": SHOWN}], st.info_removed)
             if mine.id in self.board:
                 changed |= your_info.absorb(st.info, your_info.rows_of_listing(self.board.listing(mine.id)),
                                             st.info_removed)

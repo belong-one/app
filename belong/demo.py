@@ -1057,6 +1057,11 @@ class DemoSession:
             # What the instant first draft only guessed is left out: the model reads their words itself.
             current = ({**self._without_guesses(listing), "choices": dict(listing.choices)}
                        if listing.draft or listing.choices else None)
+            # What they've told Belong about themselves before (their own info), so their agent can start from it and
+            # confirm what's relevant here, never save it unasked (agent_llm.profile_so_far).
+            self._absorb_info(st)
+            if st.info:
+                current = {**(current or {}), "your_info": your_info.info_so_far(st.info)}
             chosen_before = dict(listing.choices)
             started = copy.deepcopy(listing.draft)  # the draft as the agent is given it
             in_use = self.details_in_use() if llm is not None else None

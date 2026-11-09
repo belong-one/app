@@ -158,6 +158,23 @@ class WhatTheRequestShares(unittest.TestCase):
         self.assertEqual([f.key for f in your_info.missing_wishes(other, cooks)], ["both:subject"])
 
 
+class TheListingAgentStartsFromIt(unittest.TestCase):
+    def test_a_new_listings_agent_is_given_their_info_to_confirm_never_to_save_unasked(self):
+        """Their own info goes to their own listing's agent as a starting point: it confirms what is relevant before
+        saving it, and nothing of it is put on the listing by the app."""
+        from belong.agent_llm import profile_so_far
+        s = session()
+        tell(s)
+        st = s.slots["A"]
+        s._absorb_info(st)
+        said = profile_so_far({"your_info": your_info.info_so_far(st.info)})
+        self.assertIn("bookbinding", said)
+        self.assertIn("ask them to confirm it", said)
+        self.assertIn("never save one without their yes", said)
+        lid = s.new_listing("A")
+        self.assertIsNone(s.slots["A"].listing(lid).draft)  # nothing put on the listing by the app
+
+
 class YourInfo(unittest.TestCase):
     def test_it_gathers_from_listings_each_value_once_and_keeps_hidden_hidden(self):
         s = session()
@@ -648,7 +665,12 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         band = html[html.index('class="hidden-band info-hidden"'):]
         self.assertIn("Acme Bindery", band)
         self.assertIn("Used for matching, never shown", band)
-        self.assertIn("Tell your agent more about you", html)
+        # Its agent in the same chat sheet as a listing's: minimised to its latest message, opening to the chat.
+        self.assertIn('<div class="chat-sheet min">', html)
+        self.assertIn('<span class="eyebrow">Your agent</span>', html)
+        opened = self.page(self.on, "var out = infoChatHtml('A', S.phones.A, { infoChatMin: false });")
+        self.assertIn('id="info-A"', opened)
+        self.assertIn("sendInfo('A')", opened)
 
 
 if __name__ == "__main__":

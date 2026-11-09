@@ -798,7 +798,7 @@ function renderPhone(slot) {
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
     : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${menu}</div>
-    <div class="screen${split ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
+    <div class="screen${split || screen === "info" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
     newSheet.scrollTop = sheetScroll;
@@ -942,19 +942,14 @@ const SCREENS = {
           <button class="${i.visibility === "shown" ? "on" : ""}" data-key="${esc(i.key)}" onclick="infoVis('${slot}',this.dataset.key,'shown')">Shown</button>
           <button class="hidden-choice ${i.visibility === "hidden" ? "on" : ""}" data-key="${esc(i.key)}" onclick="infoVis('${slot}',this.dataset.key,'hidden')">Hidden</button></span>`}
         <button class="x-btn" data-key="${esc(i.key)}" onclick="infoRemove('${slot}',this.dataset.key,'${i.visibility === "hidden" ? "hidden" : "shown"}')" aria-label="Remove ${esc(i.label.toLowerCase())}" title="Remove">${TRASH}</button></div>`;
-    const chat = p.info_chat || [], sending = L.infoSending;
-    return `<h2 class="heading-s page-title">Your info</h2>
+    // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimised to its latest message.
+    return `<div class="profile-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${hiddenItems.length ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
           <div style="margin-top: var(--space-2)">${hiddenItems.map(row).join("")}</div>
-          <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
-      <div class="info-chat"><div class="sheet-head static"><span class="eyebrow">Tell your agent more about you</span></div>
-        <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
-          ${p.info_busy || sending ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
-        <div class="composer-bar"><textarea class="textarea" id="info-${slot}" aria-label="Tell your agent about yourself" placeholder="What you do, what you're good at" oninput="local['${slot}'].infoText=this.value"
-            onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendInfo('${slot}')}">${esc(L.infoText || "")}</textarea>
-          <button class="btn secondary" ${p.info_busy || sending ? "disabled" : ""} onclick="sendInfo('${slot}')">Send</button></div></div>`;
+          <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}</div>
+      ${infoChatHtml(slot, p, L)}`;
   },
 
   found(slot, p, L) {
@@ -1498,6 +1493,26 @@ function editorHtml(slot, c) {
     </div>`;
 }
 
+// Your info's agent, in the same chat sheet as a listing's (chatHtml): its header opens or minimises it, and minimised
+// it shows the agent's latest message.
+function infoChatHtml(slot, p, L) {
+  const chat = p.info_chat || [], sending = L.infoSending, busy = p.info_busy || sending, min = L.infoChatMin !== false;
+  const last = [...chat].reverse().find(m => m.from === "agent");
+  const flip = `local['${slot}'].infoChatMin=${min ? "false" : "true"}; renderPhone('${slot}')`;
+  const head = `<button class="sheet-head" aria-expanded="${!min}" aria-label="Your agent: press to ${min ? "open" : "minimize"}" onclick="${flip}">
+      <span class="handle" aria-hidden="true"></span><span class="eyebrow">Your agent</span><span class="chevron" aria-hidden="true"></span></button>`;
+  if (min) {
+    const peek = busy ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Adding to your info</div>`
+      : last ? `<div class="bubble agent"><span class="clamp">${esc(last.text)}</span></div>` : "";
+    return `<div class="chat-sheet min">${head}${peek ? `<button class="peek" onclick="${flip}" aria-label="Open the chat with your agent">${peek}</button>` : ""}</div>`;
+  }
+  return `<div class="chat-sheet">${head}
+    <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+      ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
+    <div class="composer-bar"><textarea class="textarea" id="info-${slot}" aria-label="Tell your agent about yourself" placeholder="What you do, what you're good at" oninput="local['${slot}'].infoText=this.value"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendInfo('${slot}')}">${esc(L.infoText || "")}</textarea>
+      <button class="btn" ${busy ? "disabled" : ""} onclick="sendInfo('${slot}')">Send</button></div></div>`;
+}
 function chatHtml(slot, l, c) {
   const sc = SCENARIOS[scenario]?.[slot];
   // The scenario's opening line pre-fills the first listing's box, only before its first message.

@@ -350,7 +350,7 @@ Some of it is processed by AI providers on Belong's behalf:
   detail, a first name or an id. A description is sent although it is never shown to people, and a private
   thing written there in other words still reaches the model (limit 27).
 - **Your agent.** In the demo, your chat with your agent and the draft it writes (hidden details you tell
-  it included), and the shared list of details in use, go to the hosted model that powers it (OpenAI or
+  it included), and your info (what you've told Belong about yourself, hidden items included, as a starting point it confirms with you), and the shared list of details in use, go to the hosted model that powers it (OpenAI or
   Anthropic; limit 12). So do messages to simulated people, whose replies a model writes (limit 18);
   messages between two real people never go to a model. Through the connector, your AI assistant's
   provider handles your messages (limit 16).

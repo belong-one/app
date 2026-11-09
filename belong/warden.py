@@ -1826,8 +1826,8 @@ class Warden:
         of their own words and the place one of their own places; every listing behind it on the board and active, with
         a card about it for this person passed by this Warden's own checks at its current version (check_opportunity,
         nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
-        that place (K_CROWD different people); and at most OPPORTUNITY_ASKS_PER_DAY questions to one person in 24 hours
-        (ask_daily_cap), so asking about word after word says no more about who is looking than the capped cards would.
+        that place (K_CROWD different people); the place one every listing behind it shows it is near (ask_near); and
+        at most OPPORTUNITY_ASKS_PER_DAY questions to one person in 24 hours (ask_daily_cap), so asking about word after word says no more about who is looking than the capped cards would.
         The Warden never decides what fits a person: it only checks."""
         subject = {"ask": getattr(person, "id", ""), "ask_about": list(backing or ())[:OPPORTUNITIES_PER_DAY]}
         shaped = (isinstance(ask, dict) and set(ask) == {"category", "city", "country", "many"}
@@ -1850,6 +1850,13 @@ class Warden:
             b in board and board.listing(b).active and board.listing(b).owner != person.id
             and self._opportunity_checked.get((person.id, b)) == board.listing(b).version for b in backing)
         if not self._receipt("ask_backed", backed, subject):
+            return None
+        # The place it names is one every listing behind it shows it is near (the same city in the same country, or a
+        # known distance within MAX_TRAVEL_KM): "people near Ghent" is never said of people near somewhere else.
+        def near(shown):
+            km = km_between(ask["city"], ask["country"], shown.get("city"), shown.get("country"))
+            return km is not None and km <= MAX_TRAVEL_KM
+        if not self._receipt("ask_near", all(near(board.listing(b).shown()) for b in backing), subject):
             return None
         demand = self.demand(board)
         wanted = {_demand_identity(e) for e in demand.wanted()}

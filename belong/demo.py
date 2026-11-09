@@ -370,6 +370,9 @@ class _Slot:
         # never asked again), the one waiting on their answer (its words for it, or None), and the categories they said
         # no to; and what the last search for it was worked out from.
         self.asked, self.asking, self.declined, self.ask_key = set(), None, set(), None
+        # They turned opportunities off themselves after having them on: their own no to all of them, so the agent
+        # never asks again (they can turn them on in Settings, or ask it).
+        self.opps_turned_off = False
         # Their own opportunity scope and display preferences (preferences.py), set by telling their main agent.
         self.scope, self.scope_rev, self.view = preferences.empty_scope(), 0, preferences.default_view()
         self.card_seen = {}  # card id -> when it first showed on their phone (sorting newest first)
@@ -859,9 +862,11 @@ class DemoSession:
         what it was. Their own choice, about their own phone: nothing reaches anyone else."""
         st = self._verified(slot)
         settings = settings if isinstance(settings, dict) else {}
+        was_on = st.tab["opportunities"]
         st.tab = {k: settings[k] is True if k in settings else st.tab[k] for k in TAB_SETTINGS}
         if not st.tab["opportunities"]:
             st.opportunities = (None, [])
+            st.opps_turned_off = st.opps_turned_off or was_on  # off after on: never asked about them again
         elif st.asking is not None:
             self._asked_answered(st)  # turned on another way: that is their yes
         self._event("in", f"{st.name} changed their suggestions or opportunities",
@@ -2890,8 +2895,11 @@ class DemoSession:
         question is let out only by the Warden's check (exit_opportunity_ask: their own word and place, "many" only
         when its Demand backs it), each one kept for the leak audit (A11), and said in fixed words
         (main_agent.ask_text). One at a time, at most one a day (the Warden's ask_daily_cap), never while they're
-        replying or still answering the greeting."""
-        if st.person is None or st.tab["opportunities"] or st.asking is not None or st.main_busy or st.greeted:
+        replying or still answering the greeting, and never again once they turned opportunities off themselves.
+        The place it names is one of theirs that every listing behind it is near (your_info.near_place; the Warden's
+        ask_near)."""
+        if (st.person is None or st.tab["opportunities"] or st.opps_turned_off or st.asking is not None
+                or st.main_busy or st.greeted):
             return
         places = your_info.places(st.info)
         taken = self._taken(st)

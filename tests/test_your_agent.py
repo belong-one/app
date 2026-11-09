@@ -172,6 +172,37 @@ class TheQuestionBeforeOpportunities(unittest.TestCase):
         self.assertFalse(any(m.get("ask") for m in s.phone_state("A")["main_chat"]))
 
 
+    def test_the_place_it_names_is_where_the_people_behind_it_are(self):
+        # Her info has two places; the only person looking is near the second. The question names that one, never a
+        # place nobody behind it is near.
+        s = session(wanters=0)
+        answer_greeting(s, text="I live in Ghent, Belgium.")
+        tell(s)
+        live(s)
+        s.phone_state("A")  # her info takes in her listing's place (nobody is looking yet: nothing to ask)
+        seed(s, 1, "an", city="Antwerp")
+        st = s.slots["A"]
+        city = next(r for r in st.info if r["key"] == "city")
+        city["values"].append("Antwerp")
+        city["vis"]["antwerp"] = SHOWN
+        st.info_rev += 1
+        found = asks(s)
+        self.assertEqual([m["text"] for m in found], [main_agent.ask_text("bookbinding", "Antwerp", False)])
+
+    def test_turning_them_off_in_settings_ends_the_questions(self):
+        s = asked_session()
+        s.set_tab("A", {"opportunities": True})
+        s.set_tab("A", {"opportunities": False})  # their own no, stronger than any one word's
+        s.clock.advance(days=2)
+        s.info_message("A", "I also restore old maps.")
+        st = s.slots["A"]
+        st.asked.clear()  # even a word never asked about
+        st.info_rev += 1
+        s.phone_state("A")
+        self.assertEqual(len(asks(s)), 1)
+        self.assertIsNone(s.phone_state("A")["asking"])
+
+
 class TheWardensCheckOnTheQuestion(unittest.TestCase):
     def setUp(self):
         self.s = asked_session()
@@ -196,6 +227,11 @@ class TheWardensCheckOnTheQuestion(unittest.TestCase):
         self.assertIsNone(self.ask(backing=self.backing[:1], places=[("Bruges", "Belgium")]))
         self.assertIsNone(self.ask(backing=self.backing[:1], count=3))  # nothing rides along
         self.assertIsNone(self.ask(backing=self.backing[:1], category="call me on 0612345678"))
+
+    def test_only_a_place_every_listing_behind_it_is_near(self):
+        self.places = [("Ghent", "Belgium"), ("Arlon", "Belgium")]
+        self.assertIsNotNone(self.ask(backing=self.backing[:1], many=False))
+        self.assertIsNone(self.ask(backing=self.backing[:1], city="Arlon", many=False))  # nobody behind it is near Arlon
 
     def test_many_only_when_the_demand_has_it_in_that_place(self):
         fresh = asked_session(wanters=3)

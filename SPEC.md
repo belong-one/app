@@ -429,10 +429,11 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Opportunities hidden until asked.** The Opportunities section isn't on the Belong tab until the person says yes.
   When a card would pass for them now, the agent asks once per word of their own shown info (`main_agent.ask_text`:
   fixed words, their word, their place, "many people" only when the Warden's Demand backs what one listing behind it
-  looks for in that place, otherwise "some"). Working it out shows no card and counts nothing
+  looks for in that place, otherwise "some"). The place is one of theirs that every listing behind it shows it is near
+  (`your_info.near_place`, the Warden's `ask_near`). Working it out shows no card and counts nothing
   (`Warden.check_opportunity`); the question goes out only through `Warden.exit_opportunity_ask` (at most one a day)
   and is audited (A11). A yes turns opportunities on; a no keeps that word from being asked again. Turning them on in
-  Settings is a yes too.
+  Settings is a yes too; turning them off there after having them on ends the questions for good.
 - **Their own scope.** What they tell the agent about which opportunities they want becomes fixed kinds of filter on
   their account (`preferences.scope_from_model`): words of what the other listing looks for (only, not), its shown age
   band, its shown gender, how it shows it meets, the distance to its shown place, and the values of a detail it shows.

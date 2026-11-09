@@ -35,8 +35,8 @@ from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher, detail_refs, reason_fields, understood
 from .matching.narrow import ONLINE, ShownView, how_they_meet
 from .schema import (FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_INS, INFO_ITEMS_MAX, INFO_NOT_FITTED,
-                     INFO_VALUES_MAX, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
-                     display_form, field_to_json, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
+                     INFO_VALUES_MAX, MAX_TRAVEL_KM, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
+                     display_form, field_to_json, is_detail_key, km_between, mentions_sensitive, says_nothing, split_key, text_problems,
                      value_to_json)
 
 INFO_CHAT_START = ("This is your info: what your listings say about you, gathered in one place. Only you can see it. "
@@ -577,6 +577,14 @@ def opportunity_possible(warden, board, person, first_name: str, info: list, oth
     return proposal is not None and warden.check_opportunity(proposal, cand, person, board)
 
 
+def near_place(place, shown: dict) -> bool:
+    """Does a listing that shows these fields show it is near this (city, country) of the person's: the same city in
+    the same country, or a known distance within MAX_TRAVEL_KM (schema.km_between)? Only what it shows is read."""
+    city, country = place
+    km = km_between(city, country, shown.get("city"), shown.get("country"))
+    return km is not None and km <= MAX_TRAVEL_KM
+
+
 def fitting_value(wanted: str, info: list):
     """The value of the person's own shown info that what someone is looking for fits (fit's own rule, one value at a
     time): the word their info gives for it, or None."""
@@ -605,7 +613,7 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     places_ = places(info)
     if not places_:
         return None
-    category, backing = None, []
+    category, place, backing = None, None, []
     for pid in looks(board, person.id, info, offering, skip):
         other = board.listing(pid)
         if keep is not None and not keep(other.shown()):
@@ -613,12 +621,17 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
         word = fitting_value(other.shown()["seeking"], info)
         if word is None or canonical(word) in asked or (category and canonical(word) != canonical(category)):
             continue
+        # The place it names is one of theirs that this listing shows it is near (near_place): never a place nobody
+        # behind the question is near. A listing near none of their places backs nothing.
+        near = [p for p in places_ if near_place(p, other.shown())]
+        if not near or (place is not None and place not in near):
+            continue
         if opportunity_possible(warden, board, person, first_name, info, other, f"{person.id}-opportunity", k_crowd):
-            category = category or word
+            category, place = category or word, place or near[0]
             backing.append(pid)
     if category is None:
         return None
-    city, country = places_[0]
+    city, country = place
     demand = {(canonical(e["seeking"]), canonical(e["city"]), canonical(e["country"]))
               for e in warden.demand(board).wanted()}
     backed_by = next((board.listing(b).shown()["seeking"] for b in backing

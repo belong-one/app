@@ -2621,13 +2621,29 @@ class DemoSession:
             raise DemoError("That opportunity isn't open any more.")
         return found
 
+    def _answer_wishes(self, st: _Slot, other, answers) -> None:
+        """What the person picked on a card for what the other listing wishes for and their info lacks: for each such
+        wish (your_info.missing_wishes), one of the values that listing itself shows for it, saved to their info as
+        theirs (shown, as they chose it on the card), so the match can go out at once. Anything else is refused."""
+        if not isinstance(answers, dict):
+            raise DemoError("Pick one of the choices.")
+        wished = {split_key(f.key)[1]: f for f in your_info.missing_wishes(other, st.info)}
+        rows = []
+        for name, value in answers.items():
+            f = wished.get(name)
+            if f is None or not isinstance(value, str) or canonical(value) not in {canonical(x) for x in f.strings()}:
+                raise DemoError("Pick one of the choices.")
+            rows.append({"key": f"me:{name}", "value": [value], "visibility": SHOWN})  # theirs, in their info
+        if your_info.absorb(st.info, rows, st.info_removed, by_person=True):
+            st.info_rev += 1
+
     def dismiss_opportunity(self, slot: str, card_id) -> None:
         """The person dismisses an opportunity: it isn't offered again."""
         st = self._verified(slot)
         st.dismissed_opportunities.add(self._card(st, card_id)[3])
         st.opportunities = (None, [c for c in st.opportunities[1] if c[0]["id"] != card_id])
 
-    def take_opportunity(self, slot: str, card_id) -> str:
+    def take_opportunity(self, slot: str, card_id, answers=None) -> str:
         """"Interested?": a direct match. The listing they'd make from their info for it becomes a listing of theirs
         ("<what they offer>, from an opportunity", with their own shown or hidden choices: nothing hidden made shown),
         goes live through the Warden's entry check like any listing, and is proposed to that one listing through the
@@ -2639,6 +2655,8 @@ class DemoSession:
         about = self._card(st, card_id)[3]
         if about not in self.board:
             raise DemoError("That opportunity isn't open any more.")
+        if answers:
+            self._answer_wishes(st, self.board.listing(about), answers)
         found = self._opportunity(st, self.board.listing(about))
         if found is None:
             st.opportunities = (None, [])

@@ -394,6 +394,23 @@ class Opportunities(unittest.TestCase):
         self.assertNotIn(lid, s.board)
         self.assertIn("binding style", s.slots["A"].listing(lid).chat[0]["text"])
 
+    def test_picking_what_they_wish_for_on_the_card_makes_it_a_direct_match(self):
+        """What their listing wishes for that the person's info lacks is picked on the card, from that listing's own
+        values: it goes into their info and Interested is a direct match; a value of their own making is refused."""
+        from tests.helpers import detail
+        s = session(wanters=0)
+        seed(s, 3, "yr", extra=(detail("binding style", "coptic", about="them"),))
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        card = s.phone_state("A")["opportunities"][0]
+        with self.assertRaises(DemoError):
+            s.take_opportunity("A", card["id"], {"binding style": "anything I like"})
+        lid = s.take_opportunity("A", card["id"], {"binding style": "coptic"})
+        self.assertIn(lid, s.board)  # live at once
+        self.assertTrue(s.slots["A"].listing(lid).intro_ids)  # and the match went out
+        self.assertIn("coptic", your_info.find(s.slots["A"].info, "me:binding style")["values"])
+
     def test_the_audit_finds_a_card_that_shows_a_hidden_detail(self):
         s = session()
         live(s)

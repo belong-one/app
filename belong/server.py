@@ -120,7 +120,7 @@ ACTIONS = {
     "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
     "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
-    "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id")),
+    "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}

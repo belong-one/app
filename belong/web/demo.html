@@ -1142,8 +1142,19 @@ function opportunityCard(slot, o) {
   // A one-line bar (who, and what they're looking for) that opens to the rest when tapped (the user's choice); which are
   // open is kept on the page, so a redraw doesn't close one.
   const f = o.view.fields, { facts, wishes } = matchFacts(f, false), open = (local[slot].oppOpen || {})[o.id];
-  const go = o.missing.length
-    ? `They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))} first: your agent asks you, then you can start matching.`
+  // What they wish for that your info lacks is asked right here, from the choices their own listing shows; once picked,
+  // Interested is a direct match.
+  const picks = (local[slot].oppPicks || {})[o.id] || {};
+  const asks = o.missing.map(label => {
+    const key = Object.keys(f).find(k => /^(them|both):/.test(k) && cap(k.split(":")[1]) === label);
+    const opts = key ? [].concat(f[key]).filter(x => typeof x === "string") : [];
+    return { label, name: key ? key.split(":")[1] : label.toLowerCase(), opts };
+  });
+  const ready = asks.every(a => picks[a.name]);
+  const askHtml = asks.map(a => `<div style="margin-top: var(--space-3)"><p class="caption secondary" style="margin: 0 0 var(--space-1)">Your ${esc(a.label.toLowerCase())}?</p>
+      <div>${a.opts.map(v => `<button class="tag${picks[a.name] === v ? " on" : ""}" onclick="oppPick('${slot}','${esc(o.id)}','${esc(a.name)}','${esc(v)}')">${esc(v)}</button>`).join(" ")}</div></div>`).join("");
+  const go = asks.length && !ready
+    ? `They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))}. Pick one, then tap Interested.`
     : "Nobody is told unless you tap Interested. Then they get a match with your yes already given, and you're connected only if they say yes too.";
   return `<details class="card sm opp-card"${open ? " open" : ""} ontoggle="oppToggle('${slot}','${esc(o.id)}',this.open)">
     <summary class="row opp-bar"><span class="monogram" aria-hidden="true">${esc((f.first_name || "?").slice(0, 1).toUpperCase())}</span>
@@ -1152,17 +1163,29 @@ function opportunityCard(slot, o) {
     ${o.view.reason ? `<p class="reason">${esc(o.view.reason)}</p>` : ""}
     ${facts.length ? `<div style="margin-top: var(--space-3)">${tags(facts)}</div>` : ""}
     ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}
+    ${askHtml}
     <div class="actions-row"><button class="btn ghost sm" onclick="dismissOpportunity('${slot}','${esc(o.id)}')">Not for me</button><span class="grow"></span>
-      <button class="btn secondary sm" onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested</button></div>
+      <button class="btn secondary sm" ${ready ? "" : "disabled"} onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested</button></div>
     <p class="caption tertiary" style="margin: var(--space-2) 0 0">${go}</p></details>`;
 }
 function oppToggle(slot, id, open) { local[slot].oppOpen = { ...(local[slot].oppOpen || {}), [id]: open }; }
+function oppPick(slot, id, name, value) {
+  const all = local[slot].oppPicks || (local[slot].oppPicks = {});
+  all[id] = { ...(all[id] || {}), [name]: value };
+  renderPhone(slot);
+}
 async function startSuggested(slot) {
   if (await api("start_suggested", { slot })) { local[slot].current = S.phones[slot].current; openView(slot, "profile"); }
 }
 async function dismissSuggestion(slot) { await api("dismiss_suggestion", { slot }); renderPhone(slot); }
+// A direct match: the listing is made and live, and the match is sent with their yes; they stay on Belong and are told.
 async function takeOpportunity(slot, id) {
-  if (await api("take_opportunity", { slot, id })) { local[slot].current = S.phones[slot].current; openView(slot, "profile"); }
+  const answers = (local[slot].oppPicks || {})[id] || {};
+  if (await api("take_opportunity", { slot, id, answers })) {
+    const l = S.phones[slot].listings.find(x => x.id === S.phones[slot].current);
+    toast(l && l.listed ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
+    renderPhone(slot);
+  }
 }
 async function dismissOpportunity(slot, id) { await api("dismiss_opportunity", { slot, id }); renderPhone(slot); }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }

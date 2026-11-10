@@ -1,173 +1,154 @@
-# The Belong standard (draft 0.1)
+# The Belong standard (draft 0.2)
 
-**In one paragraph.** You tell your own AI what you're looking for, in your own words, and what to show
-or hide. It files that as a listing with Belong. Belong's matcher compares everyone's listings in private.
-If someone fits, you both see a match carrying only what the other chose to show. If you both say yes,
-Belong introduces you and opens a channel where you can talk, from whatever app each of you uses.
-Otherwise nothing happens, and nobody is told anything.
+**In one paragraph.** You tell your own AI what you're looking for or offering, in your own words, and
+what to show or hide. It files that as a listing with Belong. Belong's matcher compares everyone's listings
+in private. If someone fits, you both see a match carrying only what the other chose to show. If you both
+say yes, Belong introduces you: each of your apps hands the other a private address for this one
+introduction, and Belong steps out. Otherwise nothing happens, and nobody is told anything.
 
 ## 1. What Belong is
 
-Belong is a standard for people to find each other, the way email is a standard for people to write to
-each other: public infrastructure, open source, run at cost. Simple, trustworthy, easy for anyone to use.
-The less there is, the better.
-
-Any AI or app can be a **front end**: the Belong app (the reference one), ChatGPT, Claude, a person's own
-client. Agents never talk to each other. Nobody browses anyone. Belong is not a social network, a feed, a
-search engine for people, or an app.
+Belong is a standard for people to find each other, the way email is for writing to each other: public
+infrastructure, open source, run at cost. Any AI or app can be a **front end**: the Belong app (the
+reference one), ChatGPT, Claude, a person's own client. Nobody browses anyone. Belong makes introductions;
+talking happens between front ends.
 
 ## 2. Roles
 
-- **Person.** Decides everything: what to ask for, what to show, what to hide, their limits, yes or no.
-- **Front end and its agent.** Helps the person write a listing and shows them their matches. Belong
-  treats every front end as possibly broken or malicious.
+- **Person.** Decides what to list, show and hide, their limits, yes or no.
+- **Front end and its agent.** Writes listings with the person, shows matches, carries conversations.
+  Belong treats it as possibly broken or malicious.
 - **Belong server:**
   - **ID check.** An outside ID provider confirms the person is real. Belong keeps four facts: verified,
-    age band, gender, and a keyed hash of the provider's pseudonymous subject, kept only to refuse a
-    second account for the same human. Nothing a listing says can change them.
-  - **Matcher.** Reads every listing, shown and hidden parts, and proposes pairs. It can send nothing out
-    except proposals to the Warden. It is open source and still treated as hostile.
-  - **Warden.** Fixed rules, no AI judgement. Checks every listing coming in and builds every output
-    going out. It never decides who matches.
-  - **Receipts.** A public, append-only, hash-chained log of every check, with no content in it.
+    age band, gender, and a keyed one-way hash of the provider's pseudonymous subject, used only to refuse
+    a second account for the same human. Nothing a listing says can change them.
+  - **Matcher.** Reads every listing, hidden parts included, and proposes pairs to the Warden, its only
+    output. Open source, still treated as hostile.
+  - **Warden.** Fixed rules, no AI judgement. Checks every listing in and builds every output out. It
+    never decides who matches.
 
 ## 3. Wire
 
-HTTPS with JSON bodies under `/v0/`. Ids are opaque strings assigned by the server. Times are RFC 3339 UTC.
-Lists page with a cursor. An MCP connector maps one tool to each call in section 5.
+HTTPS, JSON, under `/v0/`. Ids are opaque, server-assigned, never reused. Times are RFC 3339 UTC. Lists
+page with a cursor. An MCP connector maps one tool to each call in section 5.
 
-**Access.** A person grants each front end its own token through a consent step that names the front end
-(OAuth-style, after the ID check). Tokens are secret, scoped, expire, and can be revoked one front end at a
-time. A token never appears inside any object. ID proofs are single-use and bound to Belong as audience.
-Every call is authorised by its token against the object's owner or party; anything else gets
-`not_yours`, which never says whether the object exists, was deleted, or is someone else's.
+**Tokens and handles.** After the ID check, a person grants each front end its own token through a
+consent step naming it (OAuth-style). Tokens are secret, scoped, expiring, revocable one front end at a
+time, and never inside any object. Ids are handles, not keys: each call is authorised by its token against
+the object's owner or party, and anything else gets `not_yours`, which never says whether the object
+exists, was withdrawn or is someone else's. ID proofs are single-use, with Belong as audience.
 
-**Problems.** Every refusal is a list of `{code, field?, message}`. `message` is safe to show the person
-word for word. Codes: `unverified`, `unauthorized`, `not_yours`, `gone`, `schema`, `specific_person`,
-`identifier`, `sensitive_needs_confirm`, `listing_cap`, `rate_limited` (with `retry_after`).
+**Problems.** A refusal is a list of `{code, field?, message}`; `message` is safe to show the person. Codes: `unverified`, `second_account`, `unauthorized`, `not_yours`, `gone`, `schema`,
+`specific_person`, `identifier`, `sensitive_needs_confirm`, `listing_cap`, `address`, `rate_limited`
+(with `retry_after`).
 
 ## 4. Objects
 
-**Listing.** One thing a person is looking for. At most 5 live listings per person.
+**Listing.** Anything a person wants to list, looking for something or offering something, in their own
+words. At most 5 live listings per person.
 
 | Field | Meaning |
 |---|---|
-| `id` | Set by the server on `submit`. Never shown to anyone but the owner. |
-| `kind` | `dating` or `other` (`offer` with the extension in section 7). |
-| `description` | What they want, in their own words. Read by the matcher, never shown to anyone. |
-| `fields` | Built-in details, each `{key, value, visibility: shown or hidden, confirmed?}`. The keys and their allowed values are fixed (belong/schema.py, `FIELD_REGISTRY`). |
-| `details` | Open details the agent names: `{name, about: me, them or both, values, compare: same or steps, steps?, required, visibility}`. `steps` is the ordered scale the agent writes out. A `them` or `both` detail with `required: true` is a hard limit: it must be met, never only preferred. One fixed rule decides what is allowed (`detail_problems`): plain short names that can't pass for a built-in or for something Belong vouches for, at most 12 details, intimacy only on dating. |
+| `id` | Set by the server. Shown only to the owner. |
+| `kind` | `dating` or `other`. |
+| `description` | In their own words. Read by the matcher, never shown to anyone. |
+| `fields` | Built-in details, each `{key, value, visibility: shown or hidden, confirmed?}`. Keys and allowed values are fixed (belong/schema.py, `FIELD_REGISTRY`). |
+| `details` | Open details the agent names: `{name, about: me, them or both, values, compare: same or steps, steps?, required, visibility}`. `required` on a `them` or `both` detail makes it a hard limit. One fixed rule decides what is allowed (`detail_problems`); at most 12. |
 | `notify_close` | Opt-in to close matches (section 7). Starts off. |
-| `active` | `false` pauses matching. Pausing, hiding a field or turning off an opt-in never counts toward a limit. |
+| `active` | `false` pauses matching. |
 | `version`, `updated_at` | Set by the server. |
 
-Who and what ages (`wants_gender`, `wants_age`) are allowed only on dating listings, ages 18 to 99.
-Sensitive fields (religion, politics, health, income, intimacy) start hidden. One sent as shown without
-`confirmed: true` is refused with `sensitive_needs_confirm`; the front end must get that confirmation from
-the person themselves.
+Who and what ages (`wants_gender`, `wants_age`, 18 to 99) and intimacy go only on dating listings.
+Sensitive fields (religion, politics, health, income, intimacy) start hidden; showing one needs
+`confirmed: true`, from the person themselves.
 
 **Match**, as a front end receives it: `{match_id, listing_id (yours), other_shown, reason, one_way,
-state: waiting, yes_sent, introduced or closed, relay_id?}`. `other_shown` holds only the other person's
-shown fields; `reason` is written by the Warden from a fixed template using only fields both show. A match
-never carries the other person's account, listing id or what they see of you.
+state: waiting, yes_sent, introduced or closed, their_address?}`. `other_shown` holds only what the other
+person shows; `reason` is the Warden's fixed template over fields both show. A match never carries the
+other person's account or listing id.
 
-**Relay channel.** A mailbox for one introduction. Only its two people can read or write it, from any front
-end. Text only, size-capped and rate-limited. They talk without exchanging contact details and may share
-them there if they choose. Either can `leave`, which closes it for both; the other is told only "closed",
-and may report. Messages are deleted a fixed time after the last one, or on leave.
+**Reach-me address.** An `https` URL the front end creates for one introduction: opaque, unique to it,
+never an account id, never reused, revocable by its owner. It accepts `POST {"text": ...}`; replies go to
+the sender's own address. A front end that can't host one may use any provider (the reference app offers
+one). Belong refuses an address it has seen before.
 
-**Receipt.** Exactly `{seq, check, result, hour, commitment, hash}`. `commitment` is a keyed hash of what
-was checked; `hash` chains to the previous receipt. Times are rounded to the hour so nobody can tie a
-receipt to another person's action.
+**Receipt.** `{seq, check, result, at, commitment, hash}`: one per check, no content. `commitment` is a
+keyed hash of what was checked; `hash` chains to the previous receipt.
 
 ## 5. Calls (front end to Belong server)
 
 | Call | Input | Output |
 |---|---|---|
-| `verify` | Proof from the ID provider. | A token for this front end. The same human always gets the same account. |
+| `verify` | Proof from the ID provider. | A token for this front end, or `second_account`. |
 | `front_ends` | List, or revoke one. | The front ends holding a token for this person. |
-| `listings` | None. | The person's own listings, in full, to their owner only. |
-| `submit` | A listing. | Its new id, or problems. |
+| `listings` | None. | The person's own listings, in full. |
+| `submit` | A listing. | Its id, or problems. |
 | `update` | Listing id and the new listing. | Same as `submit`. At most 5 a listing a day. |
-| `withdraw` | Listing id. | Done. Never matched again. |
+| `withdraw` | Listing id. | Done. Never matched again; its content deleted. |
 | `matches` | Optional state filter. | This person's matches. Never who said no. |
-| `answer` | Match id, yes or no. | Recorded, final, idempotent. Two yeses open a relay. |
-| `relay` | Relay id; `read(since)`, `write(text)` or `leave`. | Messages, only for its two people. |
-| `details_in_use` | None. | The Warden's shared list of details in use (section 6), as data. |
-| `delete_account` | None. | Withdraws every listing and leaves every relay. |
-| `receipts` | Starting sequence number. | The public receipt log. Anyone may call it. |
+| `answer` | Match id, yes (with a reach-me address) or no. | Recorded, final, idempotent. |
+| `close` | Match id; optional report, with message text only if the reporter attaches it. | Done. The other person sees only `closed`. |
+| `details_in_use` | None. | The Warden's shared list of details in use, as data. |
+| `receipts` | Starting sequence number. | This person's own receipts. |
+| `delete_account` | None. | Withdraws every listing and closes every match. |
+
+**Introductions.** When both have said yes, each person's next `matches` carries the other's address in
+`their_address`, once. Belong then deletes both addresses. Messages never pass through Belong; its only
+part afterwards is `close` and reports. Only the matched person gets an address, and its owner can revoke
+it.
 
 ## 6. Guarantees
 
-Each holds whatever a front end or the matcher does. The ones marked * are not yet enforced by a separate
-server or not yet tested; Appendix A maps the rest to code and tests, and TRUST.md has the full list.
+Each holds whatever a front end or the matcher does. * means not yet built or tested; Appendix A maps
+the rest to code and tests.
 
 - Only verified people enter, one account per human*, and the ID check's facts can't be changed.
-- A listing that names or describes one individual is refused. Narrow mixes of shown details are limited
-  only by the caps below.
-- A match meets both people's requests.
+- A listing that names or describes one individual is refused.
+- A match meets both people's requests, hard limits included.
 - A hidden detail is never the only reason for a match, and counts only when 20 other people share it.
-- Only the Warden makes outputs. A match carries only what the other person shows.
+- Only the Warden makes outputs, and a match carries only what the other person shows.
 - The matcher has no way out; what its AI is sent holds nothing hidden, no name and no id.
-- No response ever says who said no.*
-- Relay messages pass only between two people who both said yes.*
+- No response ever says who said no.
+- Nobody gets a way to reach anyone until both said yes, and then only that one address*.
 - No flooding: 15 introductions per person a day, surviving withdraw and resubmit*; 5 live listings; 5
-  updates per listing a day; relay rate and size limits*.
-- A withdrawn listing is never matched again. Its description and fields are deleted*; only its id (never
-  reused) and its receipts stay.
-- Receipts carry no content and no fine-grained times*. Once a chain head is published, no receipt before
-  it can be changed unnoticed; Belong publishes signed checkpoints*.
+  updates per listing a day.
+- A withdrawn listing is never matched again, and its content is deleted*.
+- Receipts carry no content, are append-only and hash-chained, and each person sees only their own*.
 - The details-in-use list holds only what 20 different people show on listings unchanged for a week,
-  never anything hidden or sensitive, no counts. Agents get it as data, never as instructions, and
-  recheck its shape.
+  never anything hidden or sensitive, no counts. Agents get it as data, never as instructions.
 - Privacy never depends on the matcher behaving well.
 
 **Threat model.** Other users (probing for someone, fake accounts, spam) and front ends (malicious or
-broken). A front end can leak everything its own person can see: what they typed, their matches' shown
-fields, and what the other person writes in a relay. It can answer yes on their behalf, so a person's
-consent is only as good as the front end they chose; they can cut it off with `front_ends`. It can never
-leak anyone's hidden details, because the server never sends them out. Spam defences are part of the
-standard: verified identity, one account per human, consent from both, and rate limits.
+broken). A front end can leak everything its person can see, typed, matched or written to them, and can
+answer yes for them: consent is only as good as the front end chosen, and `front_ends` cuts one off. It
+can never leak anyone's hidden details: the server never sends them out.
 
 ## 7. Optional extensions
 
 Each is opt-in per listing and checked by the Warden.
 
-- **Close matches.** One-way, only to a listing that asked (`notify_close`). They arrive in `matches` with
-  `one_way: true`. A yes sends the other person an ordinary match; nothing about the asker is shown
-  before that.
-- **Compare.** After two yeses, `compare(match_id, detail, opt_in)` reveals a hidden detail both share
-  only once both have opted in.
-- **Offer listings** (not built*). A person files a listing of what they could offer, `kind: offer`, with
-  their own limits as required `them` details: distance, kinds of request, and ages only from the ID
-  check's age band, never under 18. An offer matches a request when each meets the other's hard limits;
-  both still say yes, and offers count against the same per-person introduction cap. A front end may ask
-  "would you like to offer this?", and may say "many people" only when the Warden's `backed` call answers
-  yes: a rate-limited, receipted yes or no for "20 different people ask for this", never a count.
+- **Close matches.** One-way, only to a listing that asked (`notify_close`), arriving with
+  `one_way: true`. A yes sends the other person an ordinary match; nothing about the asker is shown before.
+- **Compare.** After two yeses, `compare(match_id, detail, opt_in)` reveals a hidden detail both share only
+  once both have opted in.
 
-## 8. Front end only
+## 8. What Belong can see and keeps
 
-Anything not listed here is up to the front end: display, the person's own memory of themselves, a main
-agent, how notifications look. Belong neither stores nor checks it.
+Belong sees listings, hidden parts included, and answers; never messages. Hidden details are hidden from
+other people and front ends. Trust in Belong as operator comes from published code (belong/attest.py) and
+keeping little: a listing's content while it is live, addresses until handed over, receipts for good.
+Everything else (display, memory, notifications, chat) is up to the front end. While the matcher's AI runs on OpenAI's API, Belong runs on synthetic and test profiles
+only.
 
-## 9. What Belong can see and keeps
+## 9. Status
 
-Belong runs the matcher, so it can see what people give it: listings with their hidden details and
-descriptions, answers, and relay messages. The promise of hidden details is between people: no other
-person and no front end ever learns what you hide. Trust in Belong as operator comes from openness:
-published code (belong/attest.py lists it), the public receipt log, and keeping as little as possible.
-Belong keeps a listing's content only while it is live, relay messages only until they expire or someone
-leaves, and receipts for good (they carry no content). While the matcher's AI runs on OpenAI's API, Belong
-is run on synthetic and test profiles only.
-
-## 10. Status
-
-The matcher, the Warden, the ID check's facts, listings, matches, answers, close matches, Compare,
-receipts and the audits are built as a prototype (SPEC.md, TRUST.md). Not built yet: everything marked *,
-the server and front end split (the core calls are not a separate API; `DemoSession` in belong/demo.py
-mixes both), tokens per front end, relay channels across front ends, and offer listings. Today a withdrawn
-listing's content is still kept (`Marketboard._withdrawn`), front ends choose listing ids, and receipts
-carry exact timestamps.
+Built as a prototype (SPEC.md, TRUST.md): the matcher, the Warden, the ID check, listings, matches,
+answers, close matches, Compare, receipts, the audits. Not built: everything marked *; the
+server and front end split (`DemoSession` in belong/demo.py mixes both); tokens per front end; the address
+handover, which replaces today's in-app messaging; the per-person introduction cap (per listing today);
+deleting a withdrawn listing's content (`Marketboard._withdrawn` keeps it); server-assigned ids (front ends
+choose them today); `close` with reports. Receipts are private for now; a public log may come later, and
+so may proactive offers.
 
 ## Appendix A. Where today's guarantees are enforced and proved
 
@@ -180,14 +161,15 @@ carry exact timestamps.
 | Hidden never alone; crowd of 20 | `ShownView`, `hidden_overlap`, `K_CROWD` | `test_removing_hidden_fields_never_removes_a_match`, `test_crowd_threshold_blocks_rare_hidden_values` (test_matching) |
 | Only the Warden; shown only | The seal; `exit_introduction`, `no_hidden_values` | test_isolation; `test_hidden_field_as_a_reason_is_rejected` (test_privacy); audits A1, A2 |
 | No way out | Import rule; `exit_judge_request` | test_isolation; `test_planted_leaks_never_go` (test_ai_security); audit A8 |
-| No one told who said no | `DemoSession.phone_state` (moves to `matches`) | `test_a_no_is_never_attributed` (test_demo) |
-| Messages after two yeses | `DemoSession.send_message` (moves to `relay`) | `test_no_messages_until_both_say_yes` (test_demo) |
-| Caps | `approach_limit` (per listing today), `listing_cap`, `_within_update_limit` | `test_approach_limit_is_enforced` (test_privacy), `test_listing_update_rate_limit` (test_entry) |
+| No one told who said no | `DemoSession.phone_state` | `test_a_no_is_never_attributed` (test_demo) |
+| Contact only after two yeses | `DemoSession.send_message` (today's messaging) | `test_no_messages_until_both_say_yes` (test_demo) |
+| Caps | `approach_limit`, `listing_cap`, `_within_update_limit` | `test_approach_limit_is_enforced` (test_privacy), `test_listing_update_rate_limit` (test_entry) |
 | Withdrawn never matched | `Warden.withdraw` | `test_a_deleted_listing_is_never_matched_again` (test_demo) |
 | Receipts | `_receipt`, `chain_hash`, `verify_chain` | `test_receipts_have_fixed_fields_and_no_content` (test_privacy); audits A5, A6 |
 | Details in use | `Warden.details_in_use` | audit A7; attacks in belong/probe.py |
 | Matcher hostile | Warden never imports matcher files (attest.py) | `test_the_warden_never_depends_on_the_matchmaker` (test_trust); `attack_suite` |
 
-Tests still to write, against the call layer: one account per human; per-person introduction cap through
-withdraw and resubmit; withdrawn content deleted; receipts without fine times; relay limits and leave;
-`not_yours` alike for deleted and foreign ids; call-level authorisation; `backed` (with a leak audit).
+Tests still to write, against the call layer: one account per human; per-person cap through withdraw and
+resubmit; withdrawn content deleted; addresses handed over once, never reused, never before two yeses;
+`close` tells the other only "closed"; `not_yours` alike for withdrawn and foreign ids; call-level
+authorisation; receipts readable only by their owner.

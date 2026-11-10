@@ -99,8 +99,21 @@ POLICY = {
 }
 
 
+_HASHED: dict = {}  # rel -> ((mtime_ns, size), sha256): a file is hashed again only once it changes
+
+
 def file_sha256(rel: str) -> str:
-    return hashlib.sha256((PKG / rel).read_bytes()).hexdigest()
+    """A published file's SHA-256, worked out again whenever its modification time or size changes (so a measurement
+    is always of the file as it is now, without re-reading the world city list on every request)."""
+    path = PKG / rel
+    st = path.stat()
+    stamp = (st.st_mtime_ns, st.st_size)
+    kept = _HASHED.get(rel)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    _HASHED[rel] = (stamp, digest)
+    return digest
 
 
 def measurements() -> dict:

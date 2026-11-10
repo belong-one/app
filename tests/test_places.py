@@ -2,11 +2,12 @@
 particular places anywhere in the code. Every place here is outside the demo's own stories."""
 from __future__ import annotations
 
+import copy
 import unittest
 from dataclasses import replace
 from unittest import mock
 
-from belong import agent_llm, attest, places
+from belong import agent, agent_llm, attest, places
 from belong.matching.contract import Proposal
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import OfflineMatcher, ShownView
@@ -44,23 +45,73 @@ class Resolve(unittest.TestCase):
         self.assertEqual(at("bogota")[1], "Colombia")
         self.assertEqual(at("montreal", "Canada"), ("Montréal", "Canada"))
         self.assertEqual(at("Nairobi"), ("Nairobi", "Kenya"))
-        self.assertEqual(at("st. gallen"), at("Sankt Gallen"))
+        self.assertEqual(at("st. gallen", "Switzerland"), at("Sankt Gallen"))
         self.assertEqual(at("Zurich")[1], "Switzerland")
         self.assertEqual(at("  Wellington ", "new zealand"), ("Wellington", "New Zealand"))
-        self.assertEqual(at("Ulaanbaatar")[1], "Mongolia")
+        self.assertEqual(at("Ulaanbaatar", "Mongolia")[1], "Mongolia")
 
-    def test_other_names_people_type(self):
-        self.assertEqual(at("Saigon"), ("Ho Chi Minh City", "Vietnam"))
-        self.assertEqual(at("Bombay"), ("Mumbai", "India"))
-        self.assertEqual(at("Wien"), ("Vienna", "Austria"))
-        self.assertEqual(at("Praha"), ("Prague", "Czechia"))
-        self.assertEqual(at("Den Haag")[1], "The Netherlands")
-        self.assertEqual(at("NYC"), ("New York City", "United States"))
+    def test_other_names_people_type_read_in_their_country(self):
+        self.assertEqual(at("Saigon", "Vietnam"), ("Ho Chi Minh City", "Vietnam"))
+        self.assertEqual(at("Bombay", "IN"), ("Mumbai", "India"))
+        self.assertEqual(at("Wien", "Austria"), ("Vienna", "Austria"))
+        self.assertEqual(at("Praha", "cz"), ("Prague", "Czechia"))
+        self.assertEqual(at("Den Haag", "nl")[1], "The Netherlands")
+        self.assertEqual(at("NYC", "usa"), ("New York City", "United States"))
 
-    def test_an_ambiguous_name_is_read_in_the_country_given_else_the_biggest(self):
-        self.assertEqual(at("Córdoba")[1], "Argentina")
+    def test_another_name_alone_never_places_anyone(self):
+        """Without a country, only a city's own name is read: another name a city goes by never renames or places
+        anyone on its own."""
+        for text in ("Saigon", "Bombay", "Wien", "Praha", "NYC", "st. gallen"):
+            self.assertIsNone(resolve(text), text)
+        self.assertEqual(places.shared_by("Wien"), ["Austria"])  # the agent is asked to say which country
+
+    def test_a_small_towns_other_name_never_places_anyone_at_it(self):
+        """cities15000 doesn't say which other names are historic, so the list keeps only those of a big city or
+        sharing a word with the city's own name: in a country, a name that is only an old name of some small town
+        there gives no place, never that town."""
+        from tools.make_gazetteer import OTHER_NAME_MIN
+        for line in places.DATA.read_text(encoding="utf-8").splitlines():
+            cols = line.split("\t")
+            if line.startswith("#") or cols[0] == "=" or not cols[6] or int(cols[5]) >= OTHER_NAME_MIN:
+                continue
+            words = {w for n in cols[:2] for w in places.key(n).split() if len(w) >= 3}
+            for other in cols[6].split("|"):
+                self.assertTrue(words & set(places.key(other).split()), (cols[0], other))
+        # Two capitals' names, each also a historic name of a small town in another country, and a big city's
+        # current other name in the same place.
+        for capital in ("Berlin", "Moscow"):
+            home = resolve(capital)
+            for p in places.candidates(capital):
+                if p.code != home.code:
+                    self.assertEqual(places.key(p.name), places.key(capital), (capital, p))  # only by its own name
+        self.assertEqual(at("Saint Albans", "United Kingdom"), ("St Albans", "United Kingdom"))  # shares a word
+
+    def test_a_name_several_countries_cities_share_is_no_guess(self):
+        """Without a country, a name whose cities are in more than one country stands for the biggest only when it
+        has DOMINANT times the people of the biggest elsewhere; otherwise no place, and shared_by says where."""
+        for text in ("Victoria", "Kingston", "Cambridge", "Valencia", "Hamilton", "Córdoba"):
+            self.assertIsNone(resolve(text), text)
+            self.assertGreater(len(places.shared_by(text)), 1, text)
+            self.assertEqual(canonical_place(text, None), (text, None))
+        self.assertIn("Canada", places.shared_by("Victoria"))
+        self.assertEqual(at("Victoria", "Canada"), ("Victoria", "Canada"))
+        self.assertEqual(at("Portland")[1], "United States")  # every city of the name in one country
+        self.assertEqual(places.shared_by("Portland"), [])
+        self.assertEqual(at("Reykjavik"), ("Reykjavík", "Iceland"))  # the only one
+
+    def test_a_country_typed_as_a_city_is_never_another_countrys_city(self):
+        for text in ("India", "Jordan", "Mexico", "Georgia", "us", "NZL"):
+            self.assertIsNone(resolve(text), text)
+            self.assertEqual(canonical_place(text, None), (text, None))
+            self.assertEqual(places.shared_by(text), [])
+        self.assertIsNone(resolve("Mexico", "Philippines"))  # nor in another country given with it
+        self.assertEqual(at("Mexico", "Mexico"), ("Mexico City", "Mexico"))  # in its own country, by another name
+        self.assertEqual(at("Singapore"), ("Singapore", "Singapore"))  # a city of that country by its own name
+
+    def test_an_ambiguous_name_is_read_in_the_country_given(self):
         self.assertEqual(at("Cordoba", "Spain"), ("Córdoba", "Spain"))
-        self.assertEqual(at("Paris")[1], "France")
+        self.assertEqual(at("Cordoba", "Argentina"), ("Córdoba", "Argentina"))
+        self.assertEqual(at("Paris")[1], "France")  # many times bigger than any other Paris
         self.assertEqual(at("Paris", "United States")[1], "United States")
         self.assertEqual(at("London", "CA")[1], "Canada")
         self.assertEqual(at("Valencia", "Spain")[1], "Spain")
@@ -172,6 +223,31 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
                          ("You're near one another: Johannesburg and Pretoria.",
                           "You're near one another: Pretoria and Johannesburg."))
 
+    def test_the_leak_report_checks_where_reasons_are_true_by_its_own_reading(self):
+        """leaks.py reads the published list itself (A12): a "near one another" for cities too far apart, or a "both
+        in" for two different cities, is a finding, even when the Warden's own reading is switched off."""
+        from belong.leaks import leak_report
+
+        def placed_in(pid, city):
+            return listing(pid, "Looking for a roommate, moving in March.", [
+                fld("first_name", pid.title()), fld("city", city), fld("country", "South Africa"),
+                fld("seeking", "a roommate"), fld("offering", "a roommate")])
+
+        def audit(b_city, a_reason):
+            w, board = warden(), Marketboard()
+            for l in (placed_in("pa", "Johannesburg"), placed_in("pb", b_city)):
+                assert w.admit(person(l.person_id), l, board, history=True).accepted
+            d = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board).to_dict()
+            if a_reason:
+                d["a_view"]["reason"] = a_reason
+            with mock.patch.object(places, "_data", lambda: (_ for _ in ()).throw(AssertionError("read places.py"))):
+                return [f["audit"] for f in leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]]
+        self.assertEqual(audit("Pretoria", None), [])  # the Warden's own "near one another", true
+        self.assertEqual(audit("Cape Town", None), [])  # "You're in ...; they're in ..."
+        self.assertEqual(audit("Cape Town", "You're near one another: Johannesburg and Cape Town."), ["A12"])
+        self.assertEqual(audit("Cape Town", "You're both in Cape Town."), ["A12"])
+        self.assertEqual(audit("Pretoria", "You're both in Pretoria."), ["A12"])  # near, but not one city
+
     def test_matching_never_reads_the_list(self):
         """The listings carry their centres; matching runs with the list's reader switched off."""
         far = "Up to 100 km"
@@ -188,7 +264,8 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
 
 class AgentsSaveTheListsNames(unittest.TestCase):
     def test_canonical_place(self):
-        self.assertEqual(canonical_place("lisboa", None), ("Lisbon", "Portugal"))
+        self.assertEqual(canonical_place("lisboa", "pt"), ("Lisbon", "Portugal"))
+        self.assertEqual(canonical_place("lisboa", None), ("lisboa", None))  # another name alone: kept, never a guess
         self.assertEqual(canonical_place("nyc", "usa"), ("New York City", "United States"))
         self.assertEqual(canonical_place("Qwertyburg", "kenya"), ("Qwertyburg", "Kenya"))  # kept, never a guess
         self.assertEqual(canonical_place("Lagos", "Narnia"), ("Lagos", "Narnia"))
@@ -202,13 +279,83 @@ class AgentsSaveTheListsNames(unittest.TestCase):
                            {"key": "offering", "values": ["a chess partner"], "visibility": "shown"}]}
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}
+        self.assertEqual((by["city"], by["country"]), ("saigon", None))  # another name alone: no guess, it asks
+        self.assertTrue(any("Ask them which country" in n and "Vietnam" in n for n in notes), notes)
+        args["fields"].append({"key": "country", "values": ["vietnam"], "visibility": "shown"})
+        draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
+        by = {f["key"]: f["value"] for f in draft["fields"]}
         self.assertEqual((by["city"], by["country"]), ("Ho Chi Minh City", "Vietnam"))
         self.assertTrue(any("Ho Chi Minh City, Vietnam" in n for n in notes), notes)
-        args["fields"].append({"key": "country", "values": ["Narnia"], "visibility": "shown"})
+        args["fields"][-1] = {"key": "country", "values": ["Narnia"], "visibility": "shown"}
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}
         self.assertEqual((by["city"], by["country"]), ("saigon", "Narnia"))
         self.assertTrue(any("'Narnia' isn't a country" in n for n in notes), notes)
+
+
+def chess(city, country_text=None, visibility="shown"):
+    fields = [{"key": "city", "values": [city], "visibility": visibility},
+              {"key": "seeking", "values": ["a chess partner"], "visibility": "shown"},
+              {"key": "offering", "values": ["a chess partner"], "visibility": "shown"}]
+    if country_text:
+        fields.append({"key": "country", "values": [country_text], "visibility": "shown"})
+    draft, problems, notes = agent_llm.build_draft({"intent_text": "Looking for a chess partner, weekday evenings.",
+                                                    "kind": "other", "exactness": 0.6, "fields": fields}, "Ana", "30-34")
+    return {f["key"]: f for f in draft["fields"]}, draft, notes
+
+
+class AModelAgentsSaveNeverGuessesACountry(unittest.TestCase):
+    def test_a_shared_city_name_gets_no_country_and_the_agent_is_asked(self):
+        for city in ("Victoria", "Kingston", "Valencia"):
+            by, _, notes = chess(city)
+            self.assertEqual(by["city"]["value"], city)
+            self.assertIn(by.get("country", {}).get("value"), (None, "", []), city)
+            self.assertTrue(any(n.startswith(f"The world city list has more than one {city} (") for n in notes), notes)
+        by, _, notes = chess("Victoria", "Canada")
+        self.assertEqual((by["city"]["value"], by["country"]["value"]), ("Victoria", "Canada"))
+        self.assertFalse(any("more than one" in n for n in notes), notes)
+
+    def test_a_country_saved_as_the_city_stays_as_written(self):
+        for text in ("India", "Jordan", "Mexico"):
+            by, _, notes = chess(text)
+            self.assertEqual(by["city"]["value"], text)
+            self.assertIn(by.get("country", {}).get("value"), (None, "", []), text)
+            self.assertFalse(any("Saved the place as" in n for n in notes), notes)
+
+    def test_a_country_filled_in_is_always_said(self):
+        by, draft, notes = chess("Graz")
+        self.assertEqual(by["country"]["value"], "Austria")
+        self.assertIn("Saved the country as Austria, from the city Graz. If they're in a Graz in another country, "
+                      "ask them and save that country.", notes)
+        self.assertTrue(draft.get(agent.FROM_CITY))
+        by, draft, notes = chess("Graz", "Austria")  # given by the agent: nothing filled in, nothing said
+        self.assertFalse(any(n.startswith("Saved the country as") for n in notes), notes)
+        self.assertFalse(draft.get(agent.FROM_CITY))
+
+    def test_hiding_the_city_hides_the_country_it_filled_in(self):
+        _, draft, _ = chess("Graz")
+        self.assertEqual({f["key"]: f["visibility"] for f in draft["fields"]}["country"], "shown")
+        # The rule itself, then through the phone's editor.
+        hidden = {**draft, "fields": [{**f, "visibility": HIDDEN} if f["key"] == "city" else dict(f)
+                                      for f in draft["fields"]]}
+        self.assertTrue(agent.country_follows_city(hidden))
+        self.assertEqual({f["key"]: f["visibility"] for f in hidden["fields"]}["country"], HIDDEN)
+        chose = {**draft, "fields": [{**f, "visibility": HIDDEN} if f["key"] == "city" else dict(f)
+                                     for f in draft["fields"]]}
+        self.assertFalse(agent.country_follows_city(chose, {"city": HIDDEN, "country": "shown"}))  # their own choice
+        from belong.demo import DemoSession
+        s = DemoSession(seed=7, agent=None)
+        s.verify("A", "Mika", 31, "woman")
+        s.agent_message("A", "Looking for a chess partner, weekday evenings.")
+        mine = s.slots["A"].listing()
+        mine.draft = copy.deepcopy(draft)  # as a model agent's save left it
+        s.set_visibility("A", mine.id, {"city": HIDDEN})
+        self.assertEqual({f["key"]: f["visibility"] for f in mine.draft["fields"]}["country"], HIDDEN)
+        s.set_visibility("A", mine.id, {"city": "shown"})
+        self.assertEqual({f["key"]: f["visibility"] for f in mine.draft["fields"]}["country"], "shown")
+        s.set_visibility("A", mine.id, {"country": "shown"})  # chosen themselves: it no longer follows
+        s.set_visibility("A", mine.id, {"city": HIDDEN})
+        self.assertEqual({f["key"]: f["visibility"] for f in mine.draft["fields"]}["country"], "shown")
 
 
 class Published(unittest.TestCase):

@@ -136,8 +136,12 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
   `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
   (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
-  read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa" ->
-  Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a guess.
+  read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa",
+  Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a
+  guess. A city without a country is read only by its own name and only if it can be one city (all of that name in
+  one country, or the biggest ten times any elsewhere; a country's name is never another country's city): otherwise
+  no country is filled in and the agent is told to ask. A country filled in from the city is said to the agent and
+  follows the city's shown or hidden until the person chooses its own.
   The Warden puts the shown city's centre on every listing it admits (`Listing.centre`, `places.placed`), the
   plain data matching reads, so nothing in matching opens a file;
 - what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,

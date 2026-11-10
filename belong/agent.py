@@ -1301,8 +1301,8 @@ def _title(place: str) -> str:
 
 
 def city_country(city, words=None):
-    """The country of a city: a listed place's, when it is listed in only one, else the world city list's (the most
-    populous city of that name, places.resolve), else None."""
+    """The country of a city: a listed place's, when it is listed in only one, else the world city list's (the one city
+    of that name it can be, places.resolve), else None: never a guess."""
     countries = _words(words).cities.get((plain_place(city) or "").lower(), set()) if city else set()
     if len(countries) == 1:
         return next(iter(countries))
@@ -1359,9 +1359,9 @@ def _listed_cities_in(sentence: str) -> list:
         for n in (3, 2, 1):
             if i + n <= len(words):
                 span = sentence[m.start():words[i + n - 1].end()]
-                place = None if (plain_place(span) or "") in _COUNTRY_BY_PLAIN else places.resolve(span, own_name=True)
-                if place:
-                    found.append(("city", place.name, m.start()))
+                named = [] if (plain_place(span) or "") in _COUNTRY_BY_PLAIN else places.candidates(span, own_name=True)
+                if named:  # a city's own name, even one several countries' cities have (city_country then gives none)
+                    found.append(("city", named[0].name, m.start()))
                     break
     return found
 
@@ -1598,6 +1598,25 @@ def empty_draft(first_name: str, age_band: str) -> dict:
                        "locked": key == "age_band", "options": options.get(key, [])})
     return {"intent_text": "", "exactness": 0.6, "kind": None, "fields": fields, "understood": "",
             "notes": [], "missing": [], "complete": False, "by": "quick"}
+
+
+# A draft whose country was filled in from its city (agent_llm.build_draft) says so under this key: until the person
+# chooses the country's shown or hidden themselves, or changes it, it follows the city's (country_follows_city).
+FROM_CITY = "country_from_city"
+
+
+def country_follows_city(draft, choices=None) -> bool:
+    """A country filled in from the city (FROM_CITY) takes the city's shown or hidden, unless the person chose the
+    country's themselves (`choices`: their choices for this listing). Hiding the city never leaves the country it
+    alone gave on show. Returns whether it changed anything."""
+    if not (draft or {}).get(FROM_CITY) or "country" in (choices or {}):
+        return False
+    by = {f.get("key"): f for f in draft.get("fields") or []}
+    city, where = by.get("city"), by.get("country")
+    if not city or not where or city.get("visibility") not in (SHOWN, HIDDEN) or where.get("visibility") == city["visibility"]:
+        return False
+    where["visibility"] = city["visibility"]
+    return True
 
 
 def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:

@@ -36,7 +36,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import attest, probe
+from . import attest, places, probe
 from .demo import DemoError, DemoSession
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -460,6 +460,8 @@ def _match_if_due(session: DemoSession) -> None:
 
 def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     """Listen on loopback only (IPv4 and IPv6) unless a host is given (the hosted container)."""
+    places._data()  # read the world city list now, not inside the first listing's admission
+    attest.measurements()  # and hash the published files once
     httpd = ThreadingHTTPServer((host, port), _Handler)
     if host == "127.0.0.1":
         try:

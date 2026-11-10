@@ -77,6 +77,12 @@ Audits:
                               from their info shows only values their info shows (read against the
                               info kept with the card, by its own code), with what it offers and looks
                               for exactly what the other listing looks for and offers
+  A12 where reasons are true  (a truth check, not a leak) an introduction's "You're near one another:
+                              X and Y." names the two people's shown cities, in one shown country, whose
+                              centres are within the longest travel distance anyone can choose; and its
+                              "You're both in X." for two differently named shown cities, one shown
+                              country, centres under 1 km apart. Where a city is comes from the
+                              published world city list (places.tsv), read here by its own code
 """
 from __future__ import annotations
 
@@ -86,11 +92,14 @@ import math
 import re
 import unicodedata
 from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 
 from .schema import (CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
-                     MATCH_KINDS, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons, mentions_sensitive)
+                     MATCH_KINDS, MAX_TRAVEL_KM, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons, km_apart,
+                     mentions_sensitive, plain_place)
 
 RECEIPT_KEYS = {"seq", "check", "result", "timestamp", "commitment", "hash"}
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -352,6 +361,79 @@ def view_said(view, allowed: set) -> Said:
     return Said(text, fixed | _may_see_at(text, allowed))
 
 
+# A12: the published world city list (places.tsv), read by this module's own code, never places.py or the Warden's.
+_WORLD = Path(__file__).resolve().parent / "places.tsv"
+
+
+def _place_key(text) -> str:
+    """A place name as the list is looked up by: plain_place, apostrophes out, any other mark a space."""
+    plain = plain_place(text) if isinstance(text, str) else None
+    if not plain:
+        return ""
+    return " ".join("".join("" if c in "'’ʼ`" else c if c.isalnum() else " " for c in plain).split())
+
+
+@lru_cache(maxsize=1)
+def _world():
+    """(country key -> code, (city key, code) -> (lat, lon) of the city it stands for there: its own name before another
+    name it goes by, then the bigger city, then the first in the file)."""
+    countries, best = {}, {}
+    with open(_WORLD, encoding="utf-8") as f:
+        for i, line in enumerate(f):
+            cols = line.rstrip("\n").split("\t")
+            if not line.strip() or line.startswith("#"):
+                continue
+            if cols[0] == "=":
+                for text in cols[1:4]:
+                    countries.setdefault(_place_key(text), cols[1])
+                continue
+            name, ascii_name, code, lat, lon, population, others = cols
+            for tier, text in [(0, name), (0, ascii_name)] + [(1, o) for o in others.split("|") if o]:
+                k = _place_key(text)
+                if not k:
+                    continue
+                rank = (tier, -int(population), i)
+                kept = best.get((k, code))
+                if kept is None or rank < kept[0]:
+                    best[(k, code)] = (rank, (float(lat), float(lon)))
+    return countries, {k: v[1] for k, v in best.items()}
+
+
+def _centre_at(city, country_text):
+    """Where a city is, read in the country shown with it, or None (no such country, or no such city there; a country's
+    own name is only ever a city of that country)."""
+    countries, at = _world()
+    code = countries.get(_place_key(country_text))
+    named = countries.get(_place_key(city))
+    if code is None or named is not None and named != code:
+        return None
+    return at.get((_place_key(city), code))
+
+
+def _where_untrue(reason, mine, theirs) -> list:
+    """What A12 finds in a reason sent to the owner of `mine` about `theirs` (see the docstring)."""
+    if not isinstance(reason, str):
+        return []
+    city = lambda l: _shown(l, "city")
+    where = lambda l: _shown(l, "country")
+    my_city, their_city, my_country, their_country = city(mine), city(theirs), where(mine), where(theirs)
+    if not all(isinstance(x, str) for x in (my_city, their_city)):
+        return []
+    one_country = isinstance(my_country, str) and isinstance(their_country, str) \
+        and plain_place(my_country) == plain_place(their_country)
+    a = _centre_at(my_city, my_country) if one_country else None
+    b = _centre_at(their_city, their_country) if one_country else None
+    km = km_apart(a, b) if a and b else None
+    found = []
+    if f"You're near one another: {my_city} and {their_city}." in reason and (km is None or km > MAX_TRAVEL_KM):
+        found.append(f"says {my_city} and {their_city} are near one another, but they aren't "
+                     f"({'not in one shown country, or not in the list' if km is None else f'{km:.0f} km'})")
+    if f"You're both in {their_city}." in reason and plain_place(my_city) != plain_place(their_city) \
+            and not (one_country and plain_place(their_city) == plain_place(their_country)) and (km is None or km >= 1):
+        found.append(f"says both are in {their_city}, but one is in {my_city}")
+    return found
+
+
 def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
@@ -410,6 +492,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             for s in hidden_in(said.text):
                 if said.says(s):
                     find("A2", f"{intro['intro_id']} {key}: hidden value {s!r} reached {viewer}")
+            for problem in _where_untrue(view.get("reason"), mine, theirs):
+                find("A12", f"{intro['intro_id']} {key}: {problem}")
 
     # A3: follow-ups
     for fu in followups:

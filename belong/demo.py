@@ -1452,6 +1452,7 @@ class DemoSession:
                 fields[key]["visibility"] = vis
                 if sensitive and vis == SHOWN:
                     fields[key]["confirmed"] = True
+        agent.country_follows_city(mine.draft, mine.choices)  # a country filled in from the city goes with it
 
     def save_draft(self, slot: str, body: dict, listing_id=None) -> None:
         """Save draft: the person's own changes are kept on the listing's draft without it going live, so they
@@ -1559,6 +1560,8 @@ class DemoSession:
         mine.choices.update({key: HIDDEN for key in hide})
         mine.draft = {**copy.deepcopy(mine.draft), "fields": fields, "kind": kind, "intent_text": intent,
                       "exactness": exactness if 0.0 <= exactness <= 1.0 else kept}
+        if changed & GUESSED_PLACES:
+            mine.draft.pop(agent.FROM_CITY, None)  # a place they changed: the country is theirs now, not the city's
         mine.provisional -= changed  # a guessed place they changed is theirs now; one they left stays a guess
 
     def _save_problems(self, mine: _Listing, fields: list, kind, intent: str, before: dict) -> list:

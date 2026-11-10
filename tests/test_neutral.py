@@ -256,8 +256,9 @@ class StartMatchingByOneRule(unittest.TestCase):
         drafts.append(save("other", ("offering", "a sailor"), ("city", "Graz"))[0])  # who they're looking for: missing
         hidden = save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("city", "Graz"))[0]
         for f in hidden["fields"]:
-            if f["key"] in ("city", "country"):  # the save filled in Graz's country from the world city list
+            if f["key"] == "city":
                 f["visibility"] = HIDDEN  # a hidden place never decides
+        agent.country_follows_city(hidden)  # nor the country the save filled in from that city
         drafts.append(hidden)
         drafts.append(save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("city", "Graz"))[0])
         cases = [[{"draft": d}, {"wants": agent.dating_wants(d), "listed": False}] for d in drafts]

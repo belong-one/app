@@ -3,13 +3,17 @@
 Reads places.tsv once, the first time a place is asked about. That file is built from GeoNames
 (https://www.geonames.org, the cities15000 dump and countryInfo, licensed CC BY 4.0) by
 tools/make_gazetteer.py: every city of 15,000 people or more, with its country, approximate centre,
-population and a few Latin-script other names people type ("Lisboa", "NYC"). Data only: nothing in it is
+population and a few Latin-script other names people type ("Lisboa", "NYC"), read only with a country. Data only: nothing in it is
 about a person.
 
   - resolve(text, country=None): the place a city name stands for, compared ignoring case, accents and
     punctuation ("sao paulo" == "São Paulo", "St. Gallen" == "st gallen"). With a country, only a city in that
-    country (an unknown country, or a city not in it, is no place); without one, the most populous city of that
-    name. A name the city itself goes by wins over another city's other name; then the bigger city.
+    country (an unknown country, or a city not in it, is no place), its own name before another name it goes by,
+    then the bigger city. Without one, never a guess: only a city whose own name it is (another name never places
+    anyone on its own), and only when every city of that name is in one country or the biggest has at least
+    DOMINANT times the people of the biggest in any other country; otherwise no place (shared_by says where they
+    are, so the agent can ask). A country's name or code is never read as a city of another country: with no
+    country given, only as a city of that country by its own name.
   - country(text): a country by its English name, or its two- or three-letter ISO code.
   - centre(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
     as before: no country, or a city the list doesn't know there, is no distance, never a guess.
@@ -29,6 +33,8 @@ from typing import Optional
 from .schema import SHOWN, Listing, km_apart, plain_place
 
 DATA = Path(__file__).resolve().parent / "places.tsv"
+DOMINANT = 10  # without a country, the biggest city of a name stands for it only with this many times the people of
+#                the biggest of that name in any other country
 
 
 @dataclass(frozen=True)
@@ -107,25 +113,47 @@ def country_name(text) -> Optional[str]:
 
 
 def candidates(text, country_text=None, own_name=False) -> list:
-    """Every city a name can stand for, best first (resolve's order), in the given country only when one is given;
-    own_name: only cities whose own name it is (never another name a city goes by)."""
+    """Every city a name can stand for, best first (its own name before another name it goes by, then the bigger
+    city), in the given country only when one is given; own_name: only cities whose own name it is. A country's name
+    or code is only ever a city of that country (and, with no country given, by its own name)."""
     data, k = _data(), key(text)
     if not k:
         return []
-    hits = [h for h in data.names.get(k, ()) if not own_name or h[0] == 0]
+    hits = data.names.get(k, ())
+    named = data.countries.get(k)  # the text is a country's name or code
     if country_text is not None and str(country_text).strip():
         found = country(country_text)
-        if found is None:
+        if found is None or named is not None and named[0] != found[0]:
             return []
         hits = [h for h in hits if data.places[h[1]].code == found[0]]
+    elif named is not None:
+        hits = [h for h in hits if data.places[h[1]].code == named[0] and h[0] == 0]
+    if own_name:
+        hits = [h for h in hits if h[0] == 0]
     ranked = sorted(hits, key=lambda h: (h[0], -data.places[h[1]].population, h[1]))
     return [data.places[i] for _, i in ranked]
 
 
 def resolve(text, country=None, own_name=False) -> Optional[Place]:
-    """The place a city name stands for, read in `country` when one is given (see the module's docstring)."""
-    found = candidates(text, country, own_name)
-    return found[0] if found else None
+    """The place a city name stands for, read in `country` when one is given (see the module's docstring): without
+    one, a city by its own name only, and only if it is the one city of that name it can be."""
+    if country is not None and str(country).strip():
+        found = candidates(text, country, own_name)
+        return found[0] if found else None
+    own = candidates(text, None, own_name=True)
+    if not own:
+        return None
+    top, elsewhere = own[0], [p for p in own if p.code != own[0].code]
+    return top if not elsewhere or top.population >= DOMINANT * elsewhere[0].population else None
+
+
+def shared_by(text) -> list:
+    """The countries (English names, the biggest city's first) of the cities a name can stand for, by its own name or
+    another, when it is given without a country and resolve can't tell which one it is; [] when it can, or when the
+    list has no city of that name."""
+    if resolve(text) is not None:
+        return []
+    return list(dict.fromkeys(p.country for p in candidates(text)))
 
 
 def centre(city, country_text) -> Optional[tuple]:
@@ -169,8 +197,9 @@ def placed(listing: Listing) -> Listing:
 
 def canonical_place(city, country_text) -> tuple:
     """(city, country) as the list writes them, for an agent's save: a city the list knows, read in the country
-    given (or, with none, the most populous of that name), takes its own name and its country's; a country alone
-    takes its English name. What the list doesn't know is kept exactly as written (no distance, never a guess)."""
+    given (or, with none, the one city of that name it can be: resolve), takes its own name and its country's; a
+    country alone takes its English name. What the list doesn't know, or can't tell, is kept exactly as written (no
+    distance, never a guess)."""
     city = city if isinstance(city, str) and city.strip() else None
     country_text = country_text if isinstance(country_text, str) and country_text.strip() else None
     if city:

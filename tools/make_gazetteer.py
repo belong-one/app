@@ -15,7 +15,10 @@ diffs cleanly:
 
 Other names: at most OTHER_NAMES per city, shortest first, in Latin script, capitalised as names are (GeoNames'
 lower-case entries are machine transliterations), without digits, each reading differently from the city's own
-names (places.key). Nothing is added or left out for any particular place.
+names (places.key). Then, since cities15000 doesn't say which other names are current and which historic, only
+those of a city of OTHER_NAME_MIN people or more, or sharing a word (of three letters or more) with its own name, are
+kept (_kept): a small town's old name, which may be another city's name, never places anyone at that town. Nothing is
+added or left out for any particular place.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from belong.places import key  # noqa: E402  (the same reading the lookups use)
 
 OTHER_NAMES = 80
+OTHER_NAME_MIN = 100_000
 NAME_MAX = 40
 HEADER = """\
 # Belong's world city list: every city of 15,000 people or more, with its country, approximate centre,
@@ -59,6 +63,15 @@ def _others(own: set, alternates: str) -> list:
     return sorted(out, key=lambda t: (len(t), t))[:OTHER_NAMES]
 
 
+def _kept(own: set, others: list, population: int) -> list:
+    """The other names a city keeps (see the docstring): all of a city of OTHER_NAME_MIN people or more, else only those
+    sharing a word of three letters or more with one of its own names (own: their keys)."""
+    if population >= OTHER_NAME_MIN:
+        return others
+    words = {w for k in own for w in k.split() if len(w) >= 3}
+    return [o for o in others if words & set(key(o).split())]
+
+
 def main(cities_path: str, countries_path: str, out_path: str) -> None:
     countries = []
     for line in Path(countries_path).read_text(encoding="utf-8").splitlines():
@@ -76,7 +89,8 @@ def main(cities_path: str, countries_path: str, out_path: str) -> None:
         if not name or name.startswith(("#", "=")):
             continue
         ascii_name = ascii_name if key(ascii_name) != key(name) else ""
-        others = _others({key(name), key(ascii_name)} - {""}, cols[3])
+        own = {key(name), key(ascii_name)} - {""}
+        others = _kept(own, _others(own, cols[3]), int(cols[14] or 0))
         rows.append((cols[8], key(name), name, ascii_name, f"{float(cols[4]):.3f}", f"{float(cols[5]):.3f}",
                      str(int(cols[14] or 0)), "|".join(others)))
     rows.sort()

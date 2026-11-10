@@ -66,7 +66,8 @@ import json
 import re
 import unicodedata
 
-from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, DATING_ONLY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES, asked_about,
+from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
+                    asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
                     ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
@@ -833,6 +834,10 @@ def _named(key: str) -> str:
 # Where the person is, as the world city list (places.py) names it: the save takes its names, and says so.
 PLACE_NAMED = ("Saved the place as {place}: the names the world city list knows it by. Use these names from now on; "
                "if it isn't where they meant, ask them.")
+PLACE_COUNTRY_FILLED = ("Saved the country as {country}, from the city {city}. If they're in a {city} in another "
+                        "country, ask them and save that country.")
+PLACE_WHICH_COUNTRY = ("The world city list has more than one {city} ({countries}), so no country was saved for it and "
+                       "no distance to anyone can be worked out. Ask them which country they're in and save it.")
 PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
                          "worked out: save the country's English name instead.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
@@ -898,6 +903,11 @@ def _about_me(raw) -> list:
     from .your_info import ABOUT_ME, item_problems
     items = [x.strip() for x in raw if isinstance(x, str) and x.strip()][:5] if isinstance(raw, list) else []
     return [x for x in items if not item_problems(ABOUT_ME, [x])]
+
+
+def _value_of(draft, key):
+    """A built-in detail's value on a draft (None if it has none)."""
+    return next((f.get("value") for f in (draft or {}).get("fields") or [] if f.get("key") == key), None)
 
 
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
@@ -1104,7 +1114,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 and places.country_name(where) and places.country_name(where) == places.country_name(was_country):
             by["country"]["value"] = where = was_country
     else:
-        # The world city list's names for where they are ("lisboa" -> Lisbon, Portugal; "usa" -> United States); a place
+        # The world city list's names for where they are ("lisboa", "pt" -> Lisbon, Portugal; "usa" -> United States); a place
         # it doesn't know is kept as written and simply has no distance, never a guess.
         named_city, named_country = places.canonical_place(city, where)
         if city and named_city != city or where and named_country != where:
@@ -1117,12 +1127,24 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             notes.append(PLACE_COUNTRY_UNKNOWN.format(country=where))
         known_city = named_country if city and places.resolve(city, where or None) else None
     country = known_city or (city_country(city, in_use) if city else None)  # the world city list's, or a listed place's
-    if country and by.get("country", {}).get("value") in (None, "", []):
+    no_country = by.get("country", {}).get("value") in (None, "", [])
+    if country and no_country:
         # A city we know: fill in its country, shown or hidden as the person chose for it, else as the city is (a hidden
-        # city never puts where it is on show).
+        # city never puts where it is on show), and say so. Until the person chooses the country's shown or hidden
+        # themselves, it follows the city's (agent.country_follows_city).
         fill_gaps(draft, {"country": country},
                   {"country": ((current or {}).get("choices") or {}).get("country", by["city"].get("visibility", SHOWN))})
         by = {f["key"]: f for f in draft["fields"]}
+        draft[FROM_CITY] = True
+        notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
+    elif city and no_country:
+        shared = places.shared_by(city)  # a name more than one country's cities have: never a guess, the agent asks
+        if shared:
+            notes.append(PLACE_WHICH_COUNTRY.format(city=city, countries=", ".join(shared[:5])
+                                                    + (" and others" if len(shared) > 5 else "")))
+    elif city and (current or {}).get(FROM_CITY) and by.get("country", {}).get("value") == _value_of(current, "country") \
+            and by["city"].get("value") == _value_of(current, "city"):
+        draft[FROM_CITY] = True  # the same city and the country filled in from it, kept from before
     merged = {k: (tuple(f["value"]) if isinstance(f["value"], list) else f["value"]) for k, f in by.items()
               if f.get("enabled", True) and f["value"] not in (None, "", [])}
     shown = lambda key: key in merged and by[key]["visibility"] == SHOWN

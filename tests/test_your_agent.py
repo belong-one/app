@@ -180,14 +180,14 @@ class TheQuestionBeforeOpportunities(unittest.TestCase):
         tell(s)
         live(s)
         s.phone_state("A")  # her info takes in her listing's place (nobody is looking yet: nothing to ask)
-        seed(s, 1, "an", city="Antwerp")
+        seed(s, 1, "an", city="Liège")  # about 140 km from Ghent
         st = s.slots["A"]
         city = next(r for r in st.info if r["key"] == "city")
-        city["values"].append("Antwerp")
-        city["vis"]["antwerp"] = SHOWN
+        city["values"].append("Liège")
+        city["vis"]["liege"] = SHOWN  # keyed canonically
         st.info_rev += 1
         found = asks(s)
-        self.assertEqual([m["text"] for m in found], [main_agent.ask_text("bookbinding", "Antwerp", False)])
+        self.assertEqual([m["text"] for m in found], [main_agent.ask_text("bookbinding", "Liège", False)])
 
     def test_turning_them_off_in_settings_ends_the_questions(self):
         s = asked_session()

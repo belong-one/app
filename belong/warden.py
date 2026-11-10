@@ -40,13 +40,14 @@ from datetime import datetime, timedelta
 
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
+from .places import km_between, placed
 from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      TRAVEL, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
-                     field_to_json, is_detail_key, is_reason_ref, km_between, meeting_format, meets, mentions_sensitive,
+                     field_to_json, is_detail_key, is_reason_ref, meeting_format, meets, mentions_sensitive,
                      name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
 
 _SEAL = object()  # private to this module; see tests/test_isolation.py
@@ -1114,7 +1115,7 @@ def _where_text(key: str, mine, theirs, countries=None) -> str:
             return _say("You're both in {}.", theirs)
         km = km_between(mine, my_country, theirs, their_country)
         if km is not None and km < 1:
-            return _say("You're both in {}.", theirs)  # two names for one city, as the table of centres lists them
+            return _say("You're both in {}.", theirs)  # two names for one city in the world city list (places.py)
         if km is not None and km <= MAX_TRAVEL_KM:
             return _say("You're near one another: {} and {}.", mine, theirs)
     return _say("You're in {}; they're in {}.", mine, theirs)
@@ -1401,7 +1402,9 @@ class Warden:
             return EntryResult(False, failed, problems)
         if not history:
             listing = replace(listing, updated_at=self.clock.now())
-        board.put(person, listing)
+        # Where its shown city is, read by the Warden from the world city list (places.placed), never what the listing
+        # came with: matching reads this plain data and so never opens a file.
+        board.put(person, placed(listing))
         self._kept_places[listing.person_id] = places
         return EntryResult(True)
 

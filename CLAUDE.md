@@ -181,7 +181,13 @@ python3 -m belong run       # 300-person simulation, then again with agent diale
 python3 -m belong run --matcher hostile   # the same with a stand-in Matchmaker AI that answers as badly as it can (no network)
 python3 tools/compare_judges.py           # rules vs the Matchmaker AI (live, costs money: sends nothing without --yes; never in tests)
 python3 -m belong serve     # demo / (and /demo), connector mockup /connector, landing /welcome, trust /trust, inspector /inspector
+python3 -I tools/make_gazetteer.py <dir>/cities15000.txt <dir>/countryInfo.txt belong/places.tsv   # rebuild the world city list
 ```
+
+The world city list (`belong/places.tsv`, read only through `belong/places.py`) is built from GeoNames' cities15000 and
+countryInfo dumps (CC BY 4.0: keep the credit in README and on the trust page). Download them into a folder of their own
+and pass their paths; the output is sorted, so a rebuild diffs cleanly. It is published and measured with the Warden
+(`attest.WARDEN_DATA`). Matching never opens it: the Warden puts each listing's shown city centre on it (`Listing.centre`).
 
 Pure standard library: don't add dependencies without asking. The one exception is the
 optional `anthropic` package (requirements.txt), used only by belong/agent_llm.py. The OpenAI

@@ -1409,7 +1409,7 @@ class WhereAndWhileReplying(unittest.TestCase):
                 "Originally from London, now living in Tokyo": ("Tokyo", "Japan"),
                 "I'm from Brazil but now I'm in Portugal": (None, "Portugal"),
                 "I moved to Spain last year and want a tennis partner": (None, "Spain"),
-                "i live in malaga, spain, looking to meet people": (None, "Spain"),
+                "i live in malaga, spain, looking to meet people": ("Málaga", "Spain"),
                 "Actually I need a roommate in Tokyo from November.": ("Tokyo", "Japan"),
                 "Visiting Osaka and looking to meet a woman around my age": ("Osaka", "Japan"),
                 "Need someone to belay with at Osaka gyms, weekends.": ("Osaka", "Japan"),

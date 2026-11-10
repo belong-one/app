@@ -34,9 +34,10 @@ from . import agent
 from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher, detail_refs, reason_fields, understood
 from .matching.narrow import ONLINE, ShownView, how_they_meet
+from .places import km_between, placed
 from .schema import (FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_INS, INFO_ITEMS_MAX, INFO_NOT_FITTED,
                      INFO_VALUES_MAX, MAX_TRAVEL_KM, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
-                     display_form, field_to_json, is_detail_key, km_between, mentions_sensitive, says_nothing, split_key, text_problems,
+                     display_form, field_to_json, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
                      value_to_json)
 
 INFO_CHAT_START = ("This is your info: what your listings say about you, gathered in one place. Only you can see it. "
@@ -555,7 +556,7 @@ def rules_pair(cand: Listing, other: Listing, person, board, k_crowd: int):
     mutual Proposal, or None."""
     scratch = Marketboard()
     scratch.put(board.person(other.person_id), other)
-    scratch.put(person, cand)
+    scratch.put(person, placed(cand))  # where its city is, as the Warden's entry check would put it
     rules = OfflineMatcher(k_crowd=k_crowd, max_per_person=1, shortlist_size=2)
     run = rules.read(scratch, focus={cand.person_id})
     pair = tuple(sorted((cand.person_id, other.person_id)))
@@ -600,7 +601,7 @@ def opportunity_possible(warden, board, person, first_name: str, info: list, oth
 
 def near_place(place, shown: dict) -> bool:
     """Does a listing that shows these fields show it is near this (city, country) of the person's: the same city in
-    the same country, or a known distance within MAX_TRAVEL_KM (schema.km_between)? Only what it shows is read."""
+    the same country, or a known distance within MAX_TRAVEL_KM (places.km_between)? Only what it shows is read."""
     city, country = place
     km = km_between(city, country, shown.get("city"), shown.get("country"))
     return km is not None and km <= MAX_TRAVEL_KM

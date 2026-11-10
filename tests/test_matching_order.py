@@ -13,7 +13,8 @@ from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import (OfflineMatcher, ShownView, _minutes, index_words, parse_intent,
                                      recently_updated, understood)
 from belong.matching.narrow import meeting_modes, shortlists, within_reach
-from belong.schema import HIDDEN, km_between, meeting_format, travel_choice
+from belong.places import km_between, placed
+from belong.schema import HIDDEN, meeting_format, travel_choice
 from belong.synth import draft_listing, generate
 from belong.warden import reason_text
 from tests.helpers import detail, fld, listing, person, warden
@@ -166,7 +167,7 @@ class TravelDistance(unittest.TestCase):
         self.assertGreater(km_between("Cambridge", "United States", "London", "United Kingdom"), 5000)
         self.assertLess(km_between("Cambridge", "United States", "Boston", "United States"), 10)
         self.assertIsNone(km_between("Cambridge", None, "London", "United Kingdom"))
-        self.assertIsNone(km_between("Boston", "United Kingdom", "London", "United Kingdom"))  # not known there
+        self.assertIsNone(km_between("Osaka", "United Kingdom", "London", "United Kingdom"))  # not known there
         far = "Up to 100 km"
 
         def uk(pid, city):
@@ -191,7 +192,7 @@ class TravelDistance(unittest.TestCase):
         ]
         for a, b, met in cases:
             where = (a.shown().get("city"), a.shown().get("country"), b.shown().get("city"), b.shown().get("country"))
-            self.assertEqual(within_reach(ShownView(a), ShownView(b)) == "city", met, where)
+            self.assertEqual(within_reach(ShownView(placed(a)), ShownView(placed(b))) == "city", met, where)
             self.assertEqual(pairs(board_of(a, b)[1]) == {frozenset(("pa", "pb"))}, met, where)
         # Narrowing looks only at cities in reach in the shown country.
         _, board = board_of(us("cam", "Cambridge"), uk("lon", "London"), us("bos", "Boston"), uk("camuk", "Cambridge"))

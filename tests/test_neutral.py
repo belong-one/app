@@ -256,7 +256,7 @@ class StartMatchingByOneRule(unittest.TestCase):
         drafts.append(save("other", ("offering", "a sailor"), ("city", "Graz"))[0])  # who they're looking for: missing
         hidden = save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("city", "Graz"))[0]
         for f in hidden["fields"]:
-            if f["key"] == "city":
+            if f["key"] in ("city", "country"):  # the save filled in Graz's country from the world city list
                 f["visibility"] = HIDDEN  # a hidden place never decides
         drafts.append(hidden)
         drafts.append(save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("city", "Graz"))[0])

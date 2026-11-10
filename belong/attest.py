@@ -28,6 +28,7 @@ WARDEN_FILES = [
     "warden.py",          # entry + exit checks, sealed outputs, receipt chain
     "leaks.py",           # independent leak audit
     "attest.py",          # this file
+    "places.py",          # the world city list's reader: where a shown city is, how far apart two are
     "matching/__init__.py",   # isolation rules for matching code
     "matching/contract.py",   # the only shapes the Matchmaker may hand the Warden
     "matching/marketboard.py",
@@ -43,8 +44,14 @@ MATCHMAKER_FILES = [
     "matching/narrow.py",
     "matching/text.py",
 ]
-# Everything published for anyone to read and scrutinise.
+# Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
+# by tools/make_gazetteer.py; plain UTF-8 text).
+WARDEN_DATA = [
+    "places.tsv",
+]
+# Everything published for anyone to read and scrutinise: the code of both agents (OPEN_SOURCE), and the Warden's data.
 OPEN_SOURCE = WARDEN_FILES + MATCHMAKER_FILES
+PUBLISHED = OPEN_SOURCE + WARDEN_DATA
 
 POLICY = {
     "matching_output": "Warden exit checks only",
@@ -97,13 +104,14 @@ def file_sha256(rel: str) -> str:
 
 
 def measurements() -> dict:
-    files = {rel: file_sha256(rel) for rel in OPEN_SOURCE}
+    files = {rel: file_sha256(rel) for rel in PUBLISHED}
+    warden = WARDEN_FILES + WARDEN_DATA
     return {
-        "warden": _combined({rel: files[rel] for rel in WARDEN_FILES}),
+        "warden": _combined({rel: files[rel] for rel in warden}),
         "matchmaker": _combined({rel: files[rel] for rel in MATCHMAKER_FILES}),
         "policy": hashlib.sha256(json.dumps(POLICY, sort_keys=True).encode()).hexdigest(),
         "open_source_files": files,
-        "groups": {"warden": WARDEN_FILES, "matchmaker": MATCHMAKER_FILES},
+        "groups": {"warden": warden, "matchmaker": MATCHMAKER_FILES},
     }
 
 
@@ -128,7 +136,8 @@ def attestation(nonce: str) -> dict:
 
 
 def open_source_text(rel: str):
-    """Source of an open-source file, or None if it isn't one."""
-    if rel not in OPEN_SOURCE:
+    """Source of an open-source file (or the Warden's published data), or None if it isn't one. Read as bytes and
+    decoded, so what is served hashes exactly to its measurement."""
+    if rel not in PUBLISHED:
         return None
-    return (PKG / rel).read_text()
+    return (PKG / rel).read_bytes().decode("utf-8")

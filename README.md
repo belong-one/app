@@ -137,11 +137,12 @@ above):
 2. **Where, by travel distance.** Two people in the same city can meet. Two people in different
    cities can meet only if the distance between them is within what *both* said they'd travel:
    Osaka and Kobe (about 28 km) need "up to 30 km" from both; Osaka and Kyoto (about 43 km) need
-   "up to 100 km". Someone who doesn't say stays in their own city. Distances come from a short
-   list of approximate city centres, each known only in its own country, and are used only when
-   both people show the same country: a Cambridge in the United States is never near London. Any
-   other city, or a city shown without a country, only matches a city of the same name. Someone
-   who gives a country but no city is open to anywhere in it.
+   "up to 100 km". Someone who doesn't say stays in their own city. Distances come from the world
+   city list (`belong/places.tsv`: every city of 15,000 people or more, from GeoNames), each city
+   read only in the country shown with it, and are used only when both people show the same
+   country: a Cambridge in the United States is never near London. A city the list doesn't know
+   there, or a city shown without a country, only matches a city of the same name. Someone who
+   gives a country but no city is open to anywhere in it.
 3. **What, by meaning.** Dating is compared with dating. Everything else is compared by its
    "looking for" and "you are" phrases, but only with listings that share a word (or the start of
    one, so "repair" meets "repairman") between what one looks for and what the other is, shows
@@ -329,6 +330,10 @@ belong/                                    [open] = published as open source
                           Matchmaker AI is sent)
   attest.py        [open] measurements, simulated attestation, the
                           list of published files
+  places.py        [open] the world city list: resolve a city, how     §5
+                          far apart two are (reads places.tsv)
+  places.tsv       [open data] the world city list itself, built by
+                          tools/make_gazetteer.py from GeoNames
   matching/        private matching: no network, files or logging
     __init__.py    [open] isolation rules for matching code
     contract.py    [open] the only shapes the Matchmaker may hand the Warden
@@ -361,5 +366,10 @@ belong/                                    [open] = published as open source
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust
 tools/             compare_narrowing.py, compare_judges.py (rules vs the Matchmaker AI;
-                   live, opt-in), make_tokens_css.py
+                   live, opt-in), make_tokens_css.py, make_gazetteer.py (the world city list)
 ```
+
+## Credits
+
+The world city list (`belong/places.tsv`) is built from [GeoNames](https://www.geonames.org) data
+(cities15000 and countryInfo), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

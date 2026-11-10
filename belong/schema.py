@@ -18,7 +18,8 @@ import this one. It defines:
 
 Some read helpers read a value the same way everywhere it matters: a place name, how someone will meet
 (in person or online), how far they'll travel, the ages a dating listing asks for, and the distance
-between two cities (approximate city centres; SPEC §5 matching rules).
+between two city centres (km_apart; where each city is comes from the world city list, places.py, outside this
+module, as plain data on the listing: Listing.centre; SPEC §5 matching rules).
 """
 from __future__ import annotations
 
@@ -226,29 +227,6 @@ TRAVEL = {"Same city": 0, "Up to 30 km": 30, "Up to 100 km": 100}
 TRAVEL_DEFAULT = "Same city"
 MAX_TRAVEL_KM = max(TRAVEL.values())
 
-# Approximate city centres (latitude, longitude), by plain city name and plain country (see plain_place; the
-# keys are put through it at import, below canonical): a city's centre is known only in its own country, so a
-# "Cambridge" shown with another country, or with none, has no known centre and is only ever "the same city"
-# as itself. Data only: nothing here is about a person.
-CITY_COORDS = {
-    **{(city, "japan"): at for city, at in {
-        "osaka": (34.694, 135.502), "kyoto": (35.012, 135.768), "kobe": (34.690, 135.196),
-        "nara": (34.685, 135.805), "tokyo": (35.676, 139.650), "yokohama": (35.444, 139.638),
-        "kawasaki": (35.531, 139.703), "saitama": (35.862, 139.646), "nagoya": (35.182, 136.907)}.items()},
-    **{(city, "germany"): at for city, at in {
-        "berlin": (52.520, 13.405), "potsdam": (52.391, 13.065), "hamburg": (53.551, 9.994),
-        "munich": (48.135, 11.582), "munchen": (48.135, 11.582), "frankfurt": (50.111, 8.682),
-        "cologne": (50.938, 6.960), "koln": (50.938, 6.960)}.items()},
-    **{(city, "united kingdom"): at for city, at in {
-        "london": (51.507, -0.128), "oxford": (51.752, -1.258), "cambridge": (52.205, 0.122),
-        "brighton": (50.823, -0.137), "manchester": (53.481, -2.243), "liverpool": (53.408, -2.992)}.items()},
-    **{(city, "portugal"): at for city, at in {
-        "lisbon": (38.722, -9.139), "lisboa": (38.722, -9.139), "sintra": (38.803, -9.382),
-        "cascais": (38.698, -9.422), "porto": (41.158, -8.629), "braga": (41.545, -8.427)}.items()},
-    # Another Cambridge, an ocean away from the one above.
-    **{(city, "united states"): at for city, at in {
-        "cambridge": (42.373, -71.119), "boston": (42.360, -71.058)}.items()},
-}
 EARTH_RADIUS_KM = 6371.0
 
 
@@ -262,26 +240,10 @@ def plain_place(value) -> Optional[str]:
     return " ".join(unicodedata.normalize("NFC", bare).split()) or None
 
 
-def city_centre(city, country) -> Optional[tuple]:
-    """A city's approximate centre, read in the country given with it (by plain names), or None if
-    that city isn't known in that country, or no country is given."""
-    return CITY_COORDS.get((plain_place(city), plain_place(country)))
-
-
-def km_between(city_a, country_a, city_b, country_b) -> Optional[float]:
-    """Great-circle distance between two cities, each read in its own country: 0 for the same city
-    (by plain name) in the same country, None if either country is missing or either city's centre
-    isn't known in its country."""
-    a, b = plain_place(city_a), plain_place(city_b)
-    ca, cb = plain_place(country_a), plain_place(country_b)
-    if not (a and b and ca and cb):
-        return None
-    if (a, ca) == (b, cb):
-        return 0.0
-    pa, pb = CITY_COORDS.get((a, ca)), CITY_COORDS.get((b, cb))
-    if pa is None or pb is None:
-        return None
-    lat1, lon1, lat2, lon2 = (math.radians(x) for x in (*pa, *pb))
+def km_apart(a, b) -> float:
+    """Great-circle distance in km between two (latitude, longitude) points: where two cities are is read
+    outside this module (places.py, the world city list) and given here as plain data (Listing.centre)."""
+    lat1, lon1, lat2, lon2 = (math.radians(x) for x in (*a, *b))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(h)))
 
@@ -443,6 +405,10 @@ class Listing:
     notify_questions: bool = False
     # A paused listing stays on the board but isn't matched: no new introductions or questions.
     active: bool = True
+    # The approximate centre (latitude, longitude) of the city it shows, read in the country it shows, or () when
+    # either is hidden or the world city list doesn't know that city there. Never what an agent writes: the Warden
+    # puts it on every listing it admits (places.placed), and matching reads it as plain data (narrow.within_reach).
+    centre: tuple = ()
 
     @property
     def owner(self) -> str:
@@ -515,10 +481,6 @@ def _canonical(text: str) -> str:
             base = c
         kept.append(c)
     return " ".join(_SEPARATORS.sub(" ", unicodedata.normalize("NFC", "".join(kept))).split())
-
-
-# The city centres, keyed the way every place is compared (plain_place, which needs canonical).
-CITY_COORDS = {(plain_place(city), plain_place(country)): at for (city, country), at in CITY_COORDS.items()}
 
 
 def display_form(text) -> str:

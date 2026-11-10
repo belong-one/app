@@ -71,6 +71,7 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, DATING_ONLY, LABELS, NOTHING
                     fill_gaps,
                     ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
                     wants_text)
+from . import places
 from .matching.intent import ages_text, default_age_range, parse_intent
 from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
@@ -829,6 +830,11 @@ def _named(key: str) -> str:
 # A wish saved as a must that stays one by none of the rules (agent.ground_wishes) is kept as ideally: the agent is
 # told, as a note (never a refusal, so the save goes through), so it can ask them whether it must be met, and their
 # answer, quoted, makes it one (agent.answered: only the message they type next, after this save, is their answer).
+# Where the person is, as the world city list (places.py) names it: the save takes its names, and says so.
+PLACE_NAMED = ("Saved the place as {place}: the names the world city list knows it by. Use these names from now on; "
+               "if it isn't where they meant, ask them.")
+PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
+                         "worked out: save the country's English name instead.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
                 "as it is, and ask them whether it must be met. If they say it must, save it as a must with "
                 "their_words copied from their answer. If they say it needn't be, keep it as ideally and don't ask "
@@ -1084,11 +1090,38 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         if "topics" in by and isinstance(by["topics"]["value"], list):
             by["topics"]["value"] = by["topics"]["value"][:5]
     city = by["city"]["value"] if "city" in by and isinstance(by["city"]["value"], str) else None
-    country = city_country(city, in_use) if city else None  # a known centre, or a listed place
+    where = by["country"]["value"] if "country" in by and isinstance(by["country"]["value"], str) else None
+    known_city = None
+    if edit:
+        # In the turn after a change the person made themselves, the draft they kept stands as they wrote it (keep_edit):
+        # a place this call writes that the list reads as the same place they kept is written as they kept it.
+        saved = {f.get("key"): f.get("value") for f in (edit.get("saved") or {}).get("fields") or []}
+        was_city, was_country = saved.get("city"), saved.get("country")
+        if city and isinstance(was_city, str) and city != was_city \
+                and places.canonical_place(city, where) == places.canonical_place(was_city, was_country):
+            by["city"]["value"] = city = was_city
+        if where and isinstance(was_country, str) and where != was_country \
+                and places.country_name(where) and places.country_name(where) == places.country_name(was_country):
+            by["country"]["value"] = where = was_country
+    else:
+        # The world city list's names for where they are ("lisboa" -> Lisbon, Portugal; "usa" -> United States); a place
+        # it doesn't know is kept as written and simply has no distance, never a guess.
+        named_city, named_country = places.canonical_place(city, where)
+        if city and named_city != city or where and named_country != where:
+            if city and named_city != city:
+                by["city"]["value"] = city = named_city
+            if where and named_country != where:
+                by["country"]["value"] = where = named_country
+            notes.append(PLACE_NAMED.format(place=", ".join(x for x in (named_city, named_country) if x)))
+        if where and where.strip() and places.country(where) is None:
+            notes.append(PLACE_COUNTRY_UNKNOWN.format(country=where))
+        known_city = named_country if city and places.resolve(city, where or None) else None
+    country = known_city or (city_country(city, in_use) if city else None)  # the world city list's, or a listed place's
     if country and by.get("country", {}).get("value") in (None, "", []):
-        # A city we know: fill in its country, shown unless the person chose to hide it.
+        # A city we know: fill in its country, shown or hidden as the person chose for it, else as the city is (a hidden
+        # city never puts where it is on show).
         fill_gaps(draft, {"country": country},
-                  {"country": ((current or {}).get("choices") or {}).get("country", SHOWN)})
+                  {"country": ((current or {}).get("choices") or {}).get("country", by["city"].get("visibility", SHOWN))})
         by = {f["key"]: f for f in draft["fields"]}
     merged = {k: (tuple(f["value"]) if isinstance(f["value"], list) else f["value"]) for k, f in by.items()
               if f.get("enabled", True) and f["value"] not in (None, "", [])}

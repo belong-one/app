@@ -10,12 +10,13 @@ import random
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
-from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, CITY_COORDS, FIELD_REGISTRY, FORMATS,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, Field, Listing, age_span, canonical, detail_key,
                      display_form, is_detail_key, mentions_sensitive, only_said, plain_place, said, says_nothing,
                      split_key)
 from .schema import _CONTRACTED
+from . import places
 
 
 def with_wants_age(fields: tuple, value: str) -> tuple:
@@ -287,9 +288,8 @@ class Words:
     listed topics, never one that reads as dating. values: {value: (about, name, compare, steps)} for each
     listed value it may write as the person's own (me) or the request's (both), and every step of a listed
     scale about the person or the request (the scale is listed, so each of its steps is a listed word): only
-    one listed under exactly one name, never "any". cities: {plain city: {countries}}, the cities with a known
-    centre (schema.CITY_COORDS) and the listed places; a city in two countries ("Cambridge") has no country of
-    its own."""
+    one listed under exactly one name, never "any". cities: {plain city: {countries}}, the listed places (every
+    other city is looked up in the world city list, places.py)."""
     activities: tuple = ()
     values: dict = field(default_factory=dict)
     cities: dict = field(default_factory=dict)
@@ -336,8 +336,6 @@ def words_in_use(vocabulary=None) -> Words:
     values = {_lower(v[4]): v[:4] for names in found.values() if len(names) == 1 for v in names.values()}
 
     cities: dict = {}
-    for city, where in CITY_COORDS:
-        cities.setdefault(city, set()).add(_country(where) or _title(where))
     for e in _entries(vocabulary, "places"):
         city, country = plain_place(e.get("city")), e.get("country")
         if city and isinstance(country, str) and not mentions_sensitive(city):
@@ -1303,9 +1301,13 @@ def _title(place: str) -> str:
 
 
 def city_country(city, words=None):
-    """The country of a known city, when it is in only one ("Cambridge" is in two: None)."""
+    """The country of a city: a listed place's, when it is listed in only one, else the world city list's (the most
+    populous city of that name, places.resolve), else None."""
     countries = _words(words).cities.get((plain_place(city) or "").lower(), set()) if city else set()
-    return next(iter(countries)) if len(countries) == 1 else None
+    if len(countries) == 1:
+        return next(iter(countries))
+    place = places.resolve(city) if city and not countries else None
+    return place.country if place else None
 
 
 # Where someone is (the offline agent; the instant first draft only when there's no model agent). People can
@@ -1343,9 +1345,32 @@ _PLACE_THEN_COUNTRY = _re.compile(r"(?:\b(?:i|we)\s+(?:now\s+)?live\s+in|\b(?:i'
 _FROM = _re.compile(r"\bfrom\s+(?:the\s+)?(?:[a-z]+\s+)?$")  # "from Brazil", "from northern Spain": not where they are
 
 
+_A_WORD = _re.compile(r"[^\W\d_][\w'-]*")
+
+
+def _listed_cities_in(sentence: str) -> list:
+    """(kind, name, where it starts) for the cities of the world city list a sentence names right where it says where
+    the person is (_counts): one to three words, the longest the list knows as a city's own name (never only another
+    name it goes by, nor a country's name)."""
+    found, words = [], list(_A_WORD.finditer(sentence))
+    for i, m in enumerate(words):
+        if not _counts(sentence, sentence[:m.start()], "city"):
+            continue
+        for n in (3, 2, 1):
+            if i + n <= len(words):
+                span = sentence[m.start():words[i + n - 1].end()]
+                place = None if (plain_place(span) or "") in _COUNTRY_BY_PLAIN else places.resolve(span, own_name=True)
+                if place:
+                    found.append(("city", place.name, m.start()))
+                    break
+    return found
+
+
 def _places_in(sentence: str, words: Words) -> list:
-    """(kind, name, where it starts) for the known cities and countries a sentence names."""
+    """(kind, name, where it starts) for the known cities (the listed places, then the world city list) and countries
+    a sentence names."""
     found = [("city", m.group(1), m.start()) for m in words._city_rx.finditer(sentence)] if words._city_rx else []
+    found += [f for f in _listed_cities_in(sentence) if not any(at == f[2] for _, _, at in found)]
     found += [("country", _COUNTRY_BY_PLAIN[m.group(1)], m.start()) for m in _COUNTRY_RX.finditer(sentence)]
     return found
 
@@ -1363,7 +1388,7 @@ def _counts(sentence: str, before: str, kind: str) -> bool:
 
 def where_they_are(text, words=None) -> tuple:
     """(city or None, country or None) for where the person is, only from the explicit forms above, among
-    the known cities (schema.CITY_COORDS and the listed places, words_in_use) and countries."""
+    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries."""
     words = _words(words)
     low = plain_place(" ".join(str(text or "").lower().split())) or ""
     cities, countries = [], []
@@ -1372,7 +1397,7 @@ def where_they_are(text, words=None) -> tuple:
             if not _counts(sentence, sentence[:at], kind):
                 continue
             if kind == "city":
-                cities.append(_title(name))
+                cities.append(_title(name) if name == name.lower() else name)  # the world city list's own name
             else:
                 countries.append(_country(name) or _title(name))
     cities, countries = list(dict.fromkeys(cities)), list(dict.fromkeys(countries))
@@ -1436,7 +1461,7 @@ def quick_facts(text: str, words=None) -> dict:
     """Built-in facts stated plainly in one message, as field -> value, only in words the agent recognises:
     a known city and its country, a country, an amount of pay, how they'll meet and how far they'll travel
     (fixed choices), and a listed activity they teach or want to learn. Nothing else from the message is copied:
-    "I live in Galway" (not a known city) or "I'm in therapy" sets no city, "I'm offering bible study lessons" no
+    "I live in Kinvara" (not on the world city list) or "I'm in therapy" sets no city, "I'm offering bible study lessons" no
     teaching phrase. Never their gender: that comes from the ID check (fill_account_gender)."""
     low = " ".join(text.lower().split())
     out = {}

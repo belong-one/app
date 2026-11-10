@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .schema import TRAVEL, km_between
+from .places import km_between, placed
+from .schema import TRAVEL
 from .synth import CITIES, COUNTRY_NAMES, Persona, Truth, draft_listing
 
 
@@ -158,7 +159,7 @@ def compare_narrowing(personas: list, shortlist_size: int = 40) -> dict:
 
     board, by_id = Marketboard(), {p.person.id: p for p in personas}
     for p in personas:
-        board.put(p.person, draft_listing(p, "2026-10-12T09:00:00Z"))
+        board.put(p.person, placed(draft_listing(p, "2026-10-12T09:00:00Z")))
     listings = {l.person_id: l for l in board.listings()}
     views = {pid: ShownView(l) for pid, l in listings.items()}
     parsed = {pid: understood(views[pid]) for pid in listings}  # read exactly as the Matchmaker reads them

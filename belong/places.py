@@ -1,0 +1,182 @@
+"""The world city list (SPEC §5, where and how far): where a shown city is, and how far apart two are.
+
+Reads places.tsv once, the first time a place is asked about. That file is built from GeoNames
+(https://www.geonames.org, the cities15000 dump and countryInfo, licensed CC BY 4.0) by
+tools/make_gazetteer.py: every city of 15,000 people or more, with its country, approximate centre,
+population and a few Latin-script other names people type ("Lisboa", "NYC"). Data only: nothing in it is
+about a person.
+
+  - resolve(text, country=None): the place a city name stands for, compared ignoring case, accents and
+    punctuation ("sao paulo" == "São Paulo", "St. Gallen" == "st gallen"). With a country, only a city in that
+    country (an unknown country, or a city not in it, is no place); without one, the most populous city of that
+    name. A name the city itself goes by wins over another city's other name; then the bigger city.
+  - country(text): a country by its English name, or its two- or three-letter ISO code.
+  - centre(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
+    as before: no country, or a city the list doesn't know there, is no distance, never a guess.
+  - placed(listing): a listing with the centre of its shown city in its shown country on it (Listing.centre), the
+    plain data matching reads, so nothing in belong/matching ever opens this file. The Warden puts it on every
+    listing it admits (Warden.admit), whatever the listing came with.
+
+Published with the Warden's files (attest.WARDEN_FILES, the data in attest.WARDEN_DATA), since the Warden reads it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
+
+from .schema import SHOWN, Listing, km_apart, plain_place
+
+DATA = Path(__file__).resolve().parent / "places.tsv"
+
+
+@dataclass(frozen=True)
+class Place:
+    name: str          # the city's own name in the list ("Lisbon", "Frankfurt am Main")
+    country: str       # its country's English name ("Portugal")
+    code: str          # its country's two-letter ISO code ("PT")
+    lat: float
+    lon: float
+    population: int
+
+    @property
+    def centre(self) -> tuple:
+        return (self.lat, self.lon)
+
+
+def key(text) -> str:
+    """A place name as it is looked up: plain_place (case, width, accents), then apostrophes taken out and
+    every other mark that isn't a letter or digit read as a space ("St. John's" == "st johns")."""
+    plain = plain_place(text) if isinstance(text, str) else None
+    if not plain:
+        return ""
+    out = []
+    for c in plain:
+        if c in "'’ʼ`":
+            continue
+        out.append(c if c.isalnum() else " ")
+    return " ".join("".join(out).split())
+
+
+@dataclass(frozen=True)
+class _Data:
+    places: tuple            # Place, in file order
+    names: dict              # key -> ((tier, index), ...): tier 0 the city's own name, 1 another name it goes by
+    countries: dict          # key of a name or code -> (code, English name)
+
+
+@lru_cache(maxsize=1)
+def _data() -> _Data:
+    places, names, countries = [], {}, {}
+    with open(DATA, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if cols[0] == "=":  # = <code> <code3> <English name>
+                _, code, code3, name = cols
+                for k in (key(code), key(code3), key(name)):
+                    countries.setdefault(k, (code, name))
+                continue
+            name, ascii_name, code, lat, lon, population, others = cols
+            i = len(places)
+            places.append((name, code, float(lat), float(lon), int(population)))
+            seen = set()
+            for tier, text in [(0, name), (0, ascii_name)] + [(1, o) for o in others.split("|") if o]:
+                k = key(text)
+                if k and k not in seen:
+                    seen.add(k)
+                    names.setdefault(k, []).append((tier, i))
+    by_code = {code: name for code, name in countries.values()}
+    built = tuple(Place(n, by_code.get(c, c), c, la, lo, p) for n, c, la, lo, p in places)
+    return _Data(built, {k: tuple(v) for k, v in names.items()}, countries)
+
+
+def country(text) -> Optional[tuple]:
+    """(two-letter code, English name) of a country written as its English name or ISO code, or None."""
+    k = key(text)
+    return _data().countries.get(k) if k else None
+
+
+def country_name(text) -> Optional[str]:
+    """A country's English name as the list writes it ("usa" -> "United States"), or None if it isn't one."""
+    found = country(text)
+    return found[1] if found else None
+
+
+def candidates(text, country_text=None, own_name=False) -> list:
+    """Every city a name can stand for, best first (resolve's order), in the given country only when one is given;
+    own_name: only cities whose own name it is (never another name a city goes by)."""
+    data, k = _data(), key(text)
+    if not k:
+        return []
+    hits = [h for h in data.names.get(k, ()) if not own_name or h[0] == 0]
+    if country_text is not None and str(country_text).strip():
+        found = country(country_text)
+        if found is None:
+            return []
+        hits = [h for h in hits if data.places[h[1]].code == found[0]]
+    ranked = sorted(hits, key=lambda h: (h[0], -data.places[h[1]].population, h[1]))
+    return [data.places[i] for _, i in ranked]
+
+
+def resolve(text, country=None, own_name=False) -> Optional[Place]:
+    """The place a city name stands for, read in `country` when one is given (see the module's docstring)."""
+    found = candidates(text, country, own_name)
+    return found[0] if found else None
+
+
+def centre(city, country_text) -> Optional[tuple]:
+    """A city's approximate centre, read in the country given with it, or None (no country, or not known there)."""
+    if not (isinstance(country_text, str) and country_text.strip()):
+        return None
+    place = resolve(city, country_text)
+    return place.centre if place else None
+
+
+def distance_km(a: Place, b: Place) -> float:
+    """Great-circle distance between two places' centres."""
+    return km_apart(a.centre, b.centre)
+
+
+def km_between(city_a, country_a, city_b, country_b) -> Optional[float]:
+    """Great-circle distance between two cities, each read in its own country: 0 for the same city (by plain name)
+    in the same country, None if either country is missing or either city isn't known in its country."""
+    a, b, ca, cb = (plain_place(x) if isinstance(x, str) else None for x in (city_a, city_b, country_a, country_b))
+    if not (a and b and ca and cb):
+        return None
+    if (a, ca) == (b, cb):
+        return 0.0
+    pa, pb = centre(city_a, country_a), centre(city_b, country_b)
+    if pa is None or pb is None:
+        return None
+    return km_apart(pa, pb)
+
+
+def placed(listing: Listing) -> Listing:
+    """The listing with the centre of the city it shows, read in the country it shows (Listing.centre), or none:
+    a hidden city or country, or a place the list doesn't know there, gives no centre. Whatever centre it came with
+    is replaced."""
+    city, where = listing.get("city"), listing.get("country")
+    at = ()
+    if city is not None and where is not None and city.visibility == SHOWN == where.visibility \
+            and isinstance(city.value, str) and isinstance(where.value, str):
+        at = centre(city.value, where.value) or ()
+    return listing if listing.centre == at else replace(listing, centre=at)
+
+
+def canonical_place(city, country_text) -> tuple:
+    """(city, country) as the list writes them, for an agent's save: a city the list knows, read in the country
+    given (or, with none, the most populous of that name), takes its own name and its country's; a country alone
+    takes its English name. What the list doesn't know is kept exactly as written (no distance, never a guess)."""
+    city = city if isinstance(city, str) and city.strip() else None
+    country_text = country_text if isinstance(country_text, str) and country_text.strip() else None
+    if city:
+        if country_text and country(country_text) is None:
+            return city, country_text  # a country the list doesn't know: nothing to read the city in
+        place = resolve(city, country_text)
+        if place:
+            return place.name, place.country
+    return city, (country_name(country_text) or country_text) if country_text else None

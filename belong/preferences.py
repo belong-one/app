@@ -16,7 +16,8 @@ Plain data in, plain data out: nothing here reaches anyone but the person.
 from __future__ import annotations
 
 from . import your_info
-from .schema import AGE_BANDS, GENDERS, canonical, km_between, meeting_format, split_key, text_problems
+from .places import km_between
+from .schema import AGE_BANDS, GENDERS, canonical, meeting_format, split_key, text_problems
 
 # -- the scope ----------------------------------------------------------------------------------------------------
 

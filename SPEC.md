@@ -134,7 +134,12 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
 - from sign-up and the ID check: `first_name`, `age_band`, and on a dating listing `gender` (filled in from the
   account; the person chooses only shown or hidden);
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
-  `travel` (same city, up to 30 km, up to 100 km);
+  `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
+  (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
+  read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa" ->
+  Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a guess.
+  The Warden puts the shown city's centre on every listing it admits (`Listing.centre`, `places.placed`), the
+  plain data matching reads, so nothing in matching opens a file;
 - what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
   `topics`, `pay`;
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
@@ -182,6 +187,11 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 ## 5. Matching rules
 
 - **One kind of match.** No tiers. The person's intent text + exactness define it.
+- **Where.** In person, two cities are in reach when the distance between their centres (`Listing.centre`,
+  from the world city list, each read in the country its listing shows) is within both people's `travel`;
+  a distance needs both to show the same country, and a city with no centre only meets a city of the same
+  name. The Warden's "near one another" reason and an opportunity's "near *city*" use the same list and the
+  same rule (`places.km_between`, within the longest travel distance).
 - **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
   an age in the other's range). Everything else is "other": what one is looking for must be what
   the other is, by their "looking for" / "you are" phrases. There is no list of activities, roles,

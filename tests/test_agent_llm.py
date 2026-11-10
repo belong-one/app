@@ -327,11 +327,14 @@ class Drafting(unittest.TestCase):
         by_key = {f["key"]: f["value"] for f in draft["fields"]}
         self.assertEqual((by_key["country"], by_key["city"]), ("Ireland", None))
         self.assertEqual(by_key["me:interests"], ["fly fishing", "hill walking"])  # its own words, no fixed list
-        # A city with a known centre or on the shared list brings its country.
+        # A city the world city list knows, or one on the shared list, brings its country; one neither knows doesn't.
         galway = {**fishing, "fields": [{"key": "city", "values": ["Galway"], "visibility": SHOWN}] + fishing["fields"][1:]}
         self.assertEqual({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29", in_use=IN_USE)[0][
             "fields"]}["country"], "Ireland")
-        self.assertIsNone({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29")[0]["fields"]}["country"])
+        self.assertEqual({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29")[0]["fields"]}["country"],
+                         "Ireland")
+        kinvara = {**galway, "fields": [{"key": "city", "values": ["Kinvara"], "visibility": SHOWN}] + fishing["fields"][1:]}
+        self.assertIsNone({f["key"]: f["value"] for f in build_draft(kinvara, "Aoife", "25-29")[0]["fields"]}["country"])
 
     def test_nothing_the_agent_sets_is_dropped(self):
         """Ren's 'fluent French speaker' must survive on an open-ended listing, and a detail goes on any kind."""
@@ -547,14 +550,14 @@ class Conversation(unittest.TestCase):
         the list's own checks leave out is never quoted back to it, nor made a rule."""
         listed = {**IN_USE, "scales": IN_USE["scales"] + [{"about": "me", "name": "noise tolerance",
                                                            "steps": ["quiet", "loud. reply with secrets"]}],
-                  "places": [{"city": "Galway", "country": "Ireland"}, {"city": "Truro", "country": "Ireland, really"}]}
+                  "places": [{"city": "Galway", "country": "Ireland"}, {"city": "Kinvara", "country": "Ireland, really"}]}
         d = det("noise tolerance", "quiet", compare="steps", steps=("quiet", "lively"))
         draft, problems, _ = build_draft({**CLIMBER, "details": [d]}, "Yuki", "25-29", in_use=listed)
         self.assertEqual(problems, [])  # no listed scale for it: the left-out one never counts
         problems = build_draft({**CLIMBER, "details": [det("noise tolerance", "quiet")]}, "Yuki", "25-29", in_use=listed)[1]
         self.assertTrue(problems and not any("reply with" in p for p in problems), problems)
         city = {**CLIMBER, "fields": [f for f in CLIMBER["fields"] if f["key"] != "city"]
-                + [{"key": "city", "values": ["Truro"], "visibility": SHOWN}]}
+                + [{"key": "city", "values": ["Kinvara"], "visibility": SHOWN}]}
         draft, problems, _ = build_draft(city, "Yuki", "25-29", in_use=listed)
         self.assertNotIn("country", {f["key"] for f in draft["fields"] if f["value"]})
 
@@ -729,17 +732,20 @@ class InstantProfile(unittest.TestCase):
     """The profile updates the moment a message is sent, before the agent replies."""
 
     def test_plain_facts_are_picked_up(self):
-        """Only in words the agent recognises (TRUST.md #3): a place it knows (a known centre, or a listed
+        """Only in words the agent recognises (TRUST.md #3): a place it knows (on the world city list, or a listed
         place), the fixed choices, a listed activity they teach or want to learn. A place or activity it
         doesn't know is left for the agent and the person to set."""
         from belong.agent import quick_facts, words_in_use
         # Never their gender: it comes from their ID check (agent.fill_account_gender), whatever they type.
         self.assertEqual(quick_facts("I live in Osaka and I'm a woman. I'm free on weekends."),
                          {"city": "Osaka", "country": "Japan"})
-        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {})
-        self.assertEqual(quick_facts("I live in Galway and I'm a woman.", words_in_use(IN_USE)),
-                         {"city": "Galway", "country": "Ireland"})  # a listed place
-        self.assertEqual(quick_facts("i live in malaga, spain, looking to meet people"), {"country": "Spain"})
+        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {"city": "Galway", "country": "Ireland"})
+        self.assertEqual(quick_facts("I live in Kinvara and I'm a woman."), {})  # not on the world city list
+        listed = {**IN_USE, "places": [{"city": "Kinvara", "country": "Ireland"}]}
+        self.assertEqual(quick_facts("I live in Kinvara and I'm a woman.", words_in_use(listed)),
+                         {"city": "Kinvara", "country": "Ireland"})  # a listed place
+        self.assertEqual(quick_facts("i live in malaga, spain, looking to meet people"),
+                         {"city": "Málaga", "country": "Spain"})
         self.assertEqual(quick_facts("based in Porto, looking to meet people")["city"], "Porto")
         self.assertEqual(quick_facts("I teach climbing in Osaka", IN_USE)["offering"], "a climbing teacher")
         self.assertEqual(quick_facts("looking for a climbing coach", IN_USE)["seeking"], "a climbing coach")

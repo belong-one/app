@@ -58,6 +58,30 @@ class RoomHasNoWayOut(unittest.TestCase):
         self.assertTrue(result["leak_report"]["ok"])
 
 
+    def test_matching_never_opens_a_file_not_even_the_world_city_list(self):
+        """Where a city is reaches matching as plain data on the listing (Listing.centre, put on by the Warden from
+        places.py): matching runs, distances included, with every way to open a file switched off."""
+        import builtins
+        import io
+
+        from belong.matching.marketboard import Marketboard
+        from belong.places import resolve
+        from tests.helpers import fld, listing, person, warden
+        resolve("Pretoria")  # the list is read once, before matching runs
+        w, board = warden(), Marketboard()
+        for pid, city in (("pa", "Johannesburg"), ("pb", "Pretoria")):
+            l = listing(pid, f"Looking for a roommate in {city}.", [
+                fld("first_name", pid.title()), fld("city", city), fld("country", "South Africa"),
+                fld("travel", "Up to 100 km"), fld("seeking", "a roommate"), fld("offering", "a roommate")])
+            assert w.admit(person(pid), l, board, history=True).accepted
+
+        def no_files(*a, **kw):
+            raise AssertionError("matching tried to open a file")
+        with mock.patch.object(builtins, "open", no_files), mock.patch.object(io, "open", no_files):
+            found = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+        self.assertEqual(found, {frozenset(("pa", "pb"))})
+
+
 class OnlyTheWardenCreatesOutputs(unittest.TestCase):
     def test_output_objects_refuse_construction_without_the_seal(self):
         with self.assertRaises(PermissionError):

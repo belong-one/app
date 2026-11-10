@@ -543,8 +543,9 @@ hidden leaks, built the way the service will run.
      focus listing, verdicts kept per pair of listing versions, at most 80 pairs a run (the rest by the
      rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
-     shown text matters most there), one listing alone on gpt-6-luna with a second look on gpt-6.1-terra
-     when it refuses or answers nothing readable (its flag stands: a second look only adds caution); the personal agents on gpt-6-luna (tool calls at
+     shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the
+     stronger reasoner (gpt-6-luna only if the key lacks it; a flag stands and nothing asks to clear it, since the
+     check may only ever be stricter); the personal agents on gpt-6-luna (tool calls at
      reasoning effort "none"), stepping up only by fixed rules and only to a model that can call tools over
      Chat Completions.
 4. Warden exit check as plain code.

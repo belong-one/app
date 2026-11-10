@@ -92,9 +92,9 @@ POLICY = {
         "answers": "verdicts only, read strictly: match, close or no each way, a fit from 0 to 1, and, asked about "
                    "one listing alone, whether it seems to hunt one person (which can only drop its pairs); it never "
                    "adds a pair the hard rules refuse",
-        "models": "which model answers each request is published in models.py: pair verdicts on the TERRA tier, one "
-                  "listing alone on the LUNA tier with a second look on TERRA when it refuses (a flag stands); every request to "
-                  "the same endpoint, checked the same way",
+        "models": "which model answers each request is published in models.py: pair verdicts and the check of one "
+                  "listing alone on the TERRA tier, on LUNA only if the server lacks TERRA's model; a flag stands and "
+                  "nothing asks to clear it; every request to the same endpoint, checked the same way",
     },
 }
 

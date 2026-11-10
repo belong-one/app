@@ -23,9 +23,9 @@ Configuration (environment variables):
   OPENAI_API_KEY             sent only to OpenAI's own endpoint, when BELONG_MATCHMAKER_KEY isn't set (a self-hosted
                              server never gets the OpenAI key); not needed for a server that takes no key
   OPENAI_MATCHMAKER_MODEL    pins every request to one model, else OPENAI_MODEL does; otherwise each request goes to
-                             the model models.py routes it to: a pair request to the TERRA tier (DEFAULT_MODEL,
-                             OPENAI_TERRA_MODEL), a request about one listing alone to the LUNA tier (OPENAI_LUNA_MODEL),
-                             looked at again on TERRA when LUNA refuses or answers nothing readable (a flag stands)
+                             the model models.py routes it to: pair requests and requests about one listing alone
+                             both to the TERRA tier (DEFAULT_MODEL, OPENAI_TERRA_MODEL), and to the LUNA tier
+                             (OPENAI_LUNA_MODEL) only if the server doesn't have TERRA's model; a flag stands
   BELONG_MATCHMAKER_TIMEOUT  seconds to wait for one answer, default TIMEOUT
 
 Each request is tried up to 1 + RETRIES times (a timeout, a lost connection, a rate limit or a server error), then
@@ -47,7 +47,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
-from .models import ROUTES, TIER_MODELS, escalation_for, fallback_for, model_for, table
+from .models import ROUTES, TIER_MODELS, fallback_for, model_for, table
 from .models import effort as reasoning_for
 from .matching.hybrid import REMOVED, answer_schema
 from .schema import MATCH_KINDS, STRICT_EXACTNESS
@@ -223,7 +223,6 @@ class OpenAIJudge:
             settings = {**settings, "OPENAI_MATCHMAKER_MODEL": model}
         self.model = model_for("judge", settings)  # pair requests
         self.hunt_model = model_for("hunt", settings)  # a request about one listing alone
-        self.hunt_escalation = escalation_for("hunt", settings)  # its second look, or None
         self._fallback = {use: {m: fallback_for(use, m, settings) for m in (self.model, self.hunt_model)}
                           for use in ("judge", "hunt")}
         self._missing = set()  # models the server said it doesn't have: the fallback is used for them from then on
@@ -342,10 +341,10 @@ class OpenAIJudge:
         return answer
 
     def _routed(self, request: dict, entry: dict) -> dict:
-        """The answer from the model the request is routed to (route); once more from the other tier's if the server
-        doesn't have that model (models.fallback_for); and for one listing alone, a second look on the TERRA tier when
-        the first model refuses or answers nothing readable (models.escalation_for), never for a flag, which stands. Every later send is
-        checked again first (_send, recheck), as a retry is."""
+        """The answer from the model the request is routed to (route), and once more from the other tier's if the
+        server doesn't have that model (models.fallback_for), checked again first (_send, recheck) as a retry is. Nothing
+        else is asked again: a refusal or an unreadable answer is no answer (the listing hasn't passed), and a flag
+        about one listing alone is the answer, from whichever model gave it."""
         use, model = self.route(request)
         try:
             answer = self._ask(request, entry, model)
@@ -355,20 +354,10 @@ class OpenAIJudge:
                 self._missing.add(model)
                 entry["fallback"] = fallback
                 model, answer = fallback, self._ask(request, entry, fallback)
-            elif use == "hunt" and self.hunt_escalation and model != self.hunt_escalation \
-                    and f.why in ("the model refused", "unreadable answer"):
-                return self._second_look(request, entry)
             else:
                 raise
-        # A flag is the answer: this check can only drop pairs, so a second look may only add caution and is never
-        # asked to clear one (models.py).
+        # A flag is the answer: this check can only drop pairs, so no other model is ever asked to clear one (models.py).
         self._used(model)
-        return answer
-
-    def _second_look(self, request: dict, entry: dict) -> dict:
-        entry["escalated"] = self.hunt_escalation
-        answer = self._ask(request, entry, self.hunt_escalation)
-        self._used(self.hunt_escalation)
         return answer
 
     def _used(self, model: str) -> None:

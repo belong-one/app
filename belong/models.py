@@ -10,8 +10,10 @@ Two tiers, mostly the first:
          one public measure) and is much weaker on hard reasoning. Over Chat Completions it calls tools only with
          reasoning_effort "none".
   TERRA  gpt-6.1-terra: far more faithful to what it is shown and much stronger at reasoning, for 10x the price. Over
-         Chat Completions it answers in a JSON schema with reasoning on, but it calls tools only through the Responses
-         API, which this app doesn't use yet (chat_tools below).
+         Chat Completions it lists structured outputs (a JSON schema) as supported, though OpenAI doesn't say so for
+         reasoning on (the judge moves to plain JSON by itself if the server refuses a format), and it calls tools only
+         through the Responses API, which this app doesn't use yet (chat_tools below). The judge and the one-listing
+         check call no tools, so they run on it over Chat Completions.
 
 Every use, its tier, its reasoning effort and why (ROUTES):
   listing, edit, reword, info, main   LUNA, effort "none": strict tool calls over Chat Completions, which LUNA makes
@@ -21,10 +23,14 @@ Every use, its tier, its reasoning effort and why (ROUTES):
   judge     TERRA, "low": whether two listings give each other what they want is where faithfulness to the shown text
       matters most, and TERRA's lower hallucination and stronger reasoning pay for themselves; one short verdict per
       pair keeps it cheap (a request of 1-3k tokens costs about a cent).
-  hunt      LUNA, "low": whether one listing alone seems to hunt one particular person is a tiny request, nearly always
-      "no", and the Warden's own fixed rules back it up; an unreadable answer or a refusal is looked at again on
-      TERRA (escalation). A flag stands: the check can only drop pairs (the AI only ever stricter), so a step up may
-      only add caution and never clears a flag, which would flag a listing only when both tiers said so.
+  hunt      TERRA, "low": whether one listing alone seems to hunt one particular person is a reasoning question (is
+      this listing really after one particular person, or only specific?), so the stronger reasoner decides every
+      such case from the start; it is a tiny request, once per version of a listing, so TERRA's price hardly shows.
+      If TERRA isn't available to the key, LUNA answers instead (the fallback below). Whichever answered, a flag
+      stands: the check can only drop pairs (the AI only ever stricter), so nothing is ever asked to clear a flag,
+      which would flag a listing only when two models both said so, weaker than either alone. An unreadable answer
+      or a refusal is no answer: the listing hasn't passed, and it is asked again later, checked again before each
+      send.
 
 When a use steps up to TERRA (escalate), by fixed rules only:
   - a tool use (listing, edit, reword, info, main): after TOOL_ERRORS_TO_ESCALATE rounds in a row whose tool calls were
@@ -32,13 +38,15 @@ When a use steps up to TERRA (escalate), by fixed rules only:
     than LONG_TURN_CHARS (long, many-detail turns are where LUNA drops or invents details). Only if the TERRA model
     can call tools over Chat Completions (chat_tools): the default gpt-6.1-terra can't, so by default these stay on
     LUNA and the step up is recorded as skipped. Setting OPENAI_TERRA_MODEL to a model that can turns it on.
-  - hunt: an unreadable answer or a refusal from LUNA (never a flag, which stands).
-  - judge and persona never step up: the judge is already on TERRA.
+  - judge, hunt and persona never step up: the judge and the one-listing check already run on TERRA, and the persona
+    isn't worth it.
 
 If a model isn't available to the key (an unknown model), the call falls back once to the other tier's model, if that
 one can do what the use needs, and the fallback is recorded; otherwise it fails as before.
 
-The ids are the research's (November 2026, OpenAI's model pages); each is a default only, overridable without code:
+The ids are the research's (OpenAI's model pages and changelog, checked 2026-11-10): the newest of each tier. There is
+no gpt-6.1-luna (the 6.1 line has only Sol and Terra), and neither model has dated snapshots or aliases on OpenAI's
+pages. Each is a default only, overridable without code:
   OPENAI_LUNA_MODEL, OPENAI_TERRA_MODEL     the two tiers' models
   OPENAI_MODEL                              pins every personal-agent tool use to one model (no tiers, no step up), and
                                             the judge too unless OPENAI_MATCHMAKER_MODEL is set
@@ -83,8 +91,9 @@ ROUTES = {
     "persona": Route(LUNA, "none", None, False, ("OPENAI_CHAT_MODEL",), "a few friendly sentences in a JSON schema"),
     "judge": Route(TERRA, "low", None, False, ("OPENAI_MATCHMAKER_MODEL", "OPENAI_MODEL"),
                    "pair verdicts, where faithfulness to the shown text matters most"),
-    "hunt": Route(LUNA, "low", TERRA, False, ("OPENAI_MATCHMAKER_MODEL", "OPENAI_MODEL"),
-                  "one listing alone, nearly always 'no'; a refusal is looked at again on TERRA, a flag stands"),
+    "hunt": Route(TERRA, "low", None, False, ("OPENAI_MATCHMAKER_MODEL", "OPENAI_MODEL"),
+                  "one listing alone, decided by the stronger reasoner; LUNA if TERRA isn't available; a flag "
+                  "stands and nothing clears it"),
 }
 
 

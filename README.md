@@ -229,22 +229,23 @@ rule-based agent, and the presenter panel says so): copy `.env.example` to `.env
 OpenAI key in it (`OPENAI_API_KEY=...`), and restart `python3 -m belong serve`. `.env` is
 git-ignored. **Which OpenAI model does what** is one small table, `belong/models.py` (published, with its
 reasons): mostly gpt-6-luna (the agents' turns at reasoning effort "none", Your info, the main agent, synthetic
-people's replies, the Matchmaker AI's check of one listing alone), and gpt-6.1-terra where it pays: the Matchmaker AI's
-pair verdicts, and a second look when gpt-6-luna refuses or answers nothing readable about one listing alone (a flag
-from gpt-6-luna stands: a second look may only add caution). A personal agent's turn steps up
+people's replies), and gpt-6.1-terra where it pays: the Matchmaker AI's pair verdicts, and its check of whether one
+listing alone seems to hunt one particular person, which takes the stronger reasoner (gpt-6-luna answers only if your
+key doesn't have gpt-6.1-terra; a flag from either stands, and nothing asks to clear it). A personal agent's turn steps up
 after two refused tool rounds in a row, or for a very long message, but only to a model that can call tools over Chat
 Completions (gpt-6.1-terra needs the Responses API for tools, so by default it stays on gpt-6-luna and the step up is
 logged as skipped). A model your key doesn't have falls back once to the other tier's. Settings: `OPENAI_LUNA_MODEL`,
 `OPENAI_TERRA_MODEL` (the two tiers), `OPENAI_MODEL` (pins every agent tool use to one model, and the Matchmaker AI
 unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The presenter panel shows the models that actually
-answered. The ids are November 2026 defaults; check them against OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
+answered. The ids are the newest of each tier as of November 2026 (there is no gpt-6.1-luna); check them against
+OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
 `ANTHROPIC_API_KEY`, and leave `OPENAI_API_KEY` empty (or set `BELONG_AGENT=claude`).
 
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
 "Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
 "Matchmaker: rules"). `BELONG_MATCHMAKER=rules` turns it off, `BELONG_MATCHMAKER=ai` on. Its settings:
-`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else pair verdicts on gpt-6.1-terra and the check of one listing
-alone on gpt-6-luna, `belong/models.py`); `BELONG_MATCHMAKER_URL` to use another
+`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else pair verdicts and the check of one listing alone both on
+gpt-6.1-terra, `belong/models.py`); `BELONG_MATCHMAKER_URL` to use another
 server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
 or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY`
 if it needs one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default

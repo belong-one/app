@@ -19,7 +19,8 @@
       border-bottom: 1px solid var(--border-subtle); }
     .site-nav .site-nav-inner { max-width: var(--content-max); margin: 0 auto;
       padding: 0 var(--page-margin, 24px); height: 60px; display: flex; align-items: center; gap: var(--space-6); }
-    .site-nav .wordmark { font-size: 22px; margin-right: auto; }
+    .site-nav a.site-nav-home { display: inline-flex; margin-right: auto; border-radius: var(--radius-sm); }
+    .site-nav .wordmark { height: 26px; display: block; }
     .site-nav .site-nav-links { display: flex; gap: var(--space-6); }
     .site-nav a.site-nav-link { all: unset; cursor: pointer; font: var(--text-body-s); font-weight: 500;
       color: var(--text-secondary); padding: 6px 0; border-bottom: 2px solid transparent;
@@ -29,7 +30,7 @@
     .site-nav button.site-nav-menu { all: unset; box-sizing: border-box; display: none; flex: none; cursor: pointer;
       border: 1px solid var(--border-strong); color: var(--text-primary); border-radius: var(--radius-md);
       padding: 6px 12px; font: var(--text-label); font-weight: 600; }
-    .site-nav a.site-nav-link:focus-visible, .site-nav button.site-nav-menu:focus-visible {
+    .site-nav a.site-nav-home:focus-visible, .site-nav a.site-nav-link:focus-visible, .site-nav button.site-nav-menu:focus-visible {
       outline: 2px solid var(--focus-ring); outline-offset: 2px; }
     @media (max-width: 720px) {
       .site-nav button.site-nav-menu { display: block; }
@@ -48,7 +49,7 @@
   nav.className = "site-nav";
   nav.setAttribute("aria-label", "Site");
   nav.innerHTML = `<div class="site-nav-inner">
-      <a class="wordmark" href="/">Belong.</a>
+      <a class="site-nav-home" href="/"><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"></a>
       <button class="site-nav-menu" type="button" aria-expanded="false">Menu</button>
       <div class="site-nav-links">${LINKS.map(l => {
         const on = l.href === here || (l.also || []).includes(here);

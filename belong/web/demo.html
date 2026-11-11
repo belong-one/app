@@ -11,6 +11,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Belong demo</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/belong.css">
 <link rel="stylesheet" href="/ds/theme-dark.css">
@@ -26,7 +27,7 @@
            display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--shadow-lg); }
   .phone .top { padding: var(--space-4) var(--space-5) var(--space-3); border-bottom: 1px solid var(--border-subtle);
                 display: flex; align-items: center; gap: var(--space-2); background: var(--phone-bg); }
-  .phone .top .wordmark { font-size: 19px; }
+  .phone .top .wordmark { height: 22px; }
   .phone .top .who { font: var(--text-body-s); color: var(--text-secondary); }
   .phone .top .badge { margin-left: auto; }
   .screen { flex: 1; overflow-y: auto; padding: var(--space-5); }
@@ -337,7 +338,7 @@
   .signin-body > .body-s { margin: 0 0 var(--space-6); }
   .signin-foot { padding-top: var(--space-6); }
   .start { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .start .wordmark { font-size: 56px; }
+  .start .wordmark { height: 56px; }
   /* The title screen's way in is orange text alone, not a button shape, in the coral line's deeper orange at regular
      weight (the user's choice, knowing it is lighter than the contrast the design system asks of small text). */
   .start .start-link { position: absolute; left: 0; right: 0; bottom: var(--space-6); margin: 0 auto; width: max-content;
@@ -346,7 +347,7 @@
   .start .start-link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .start .start-link:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
   .welcome { text-align: center; padding: var(--space-10) var(--space-2) var(--space-8); }
-  .welcome .wordmark { font-size: 44px; display: block; margin-bottom: var(--space-4); }
+  .welcome .wordmark { height: 44px; display: block; margin: 0 auto var(--space-4); }
   .welcome p { color: var(--text-secondary); margin: 0; font: var(--text-body-s); }
   .form-row + .form-row { margin-top: var(--space-4); }
   /* Looks like a link; not clickable yet (bring-your-own-agent isn't built). */
@@ -756,7 +757,7 @@ function renderPhone(slot) {
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
-    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${menu}</div>
+    : `<div class="top"${inert}><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">${status}${home}${menu}</div>
     <div class="screen${split ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
@@ -848,7 +849,7 @@ const SCREENS = {
   verify(slot, p, L) {
     const sc = SCENARIOS[scenario]?.[slot] || {};
     if (!L.signin) {
-      return `<div class="start"><span class="wordmark">Belong.</span>
+      return `<div class="start"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong">
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
     return `<div class="signin">
@@ -972,7 +973,7 @@ const SCREENS = {
   },
 
   signedout(slot, p, L) {
-    return `<div class="welcome"><span class="wordmark">Belong.</span><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
+    return `<div class="welcome"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
       <button class="btn block" onclick="local['${slot}'].signedOut=false; go('${slot}','belong')">Log in as ${esc(p.name)}</button>`;
   },
 

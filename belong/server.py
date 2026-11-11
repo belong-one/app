@@ -279,10 +279,11 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, route[0].read_bytes(), route[1])
 
     def _design_file(self, rel: str):
-        """Belong design system files (tokens, components, fonts). Fixed list, no paths from the URL."""
+        """Belong design system files (tokens, components, fonts, logo). Fixed list, no paths from the URL."""
         files = {"tokens.css": "text/css; charset=utf-8", "belong.css": "text/css; charset=utf-8",
                  "theme-dark.css": "text/css; charset=utf-8"}
         files.update({f"fonts/{f.name}": "font/woff2" for f in (WEB / "ds" / "fonts").glob("*.woff2")})
+        files.update({f"logo/{f.name}": "image/svg+xml" for f in (WEB / "ds" / "logo").glob("*.svg")})
         ctype = files.get(rel)
         if ctype is None:
             return self.send_error(404)

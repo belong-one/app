@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Belong connector</title>
 <meta name="description" content="Mockup of the Belong connector: Belong inside your AI assistant, following the Apps SDK UI guidelines.">
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
 <link rel="stylesheet" href="/ds/tokens.css">
 <style>
   /* A mockup of Belong as an app inside ChatGPT, built to OpenAI's Apps SDK UI guidelines
@@ -26,8 +27,6 @@
   }
   * { box-sizing: border-box; }
   /* The demo site's menu sits above the mockup (it isn't part of the chat app). */
-  .site-nav .wordmark { font-family: var(--font-display); font-weight: 700; letter-spacing: var(--tracking-tight);
-                        color: var(--text-primary); text-decoration: none; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--sys-bg); color: var(--sys-text); font: 16px/1.5 var(--sys-font); }
   button { font: inherit; color: inherit; }
@@ -139,7 +138,7 @@
   .popup .chrome { background: #ececec; color: #555; font: 12px var(--sys-font); padding: 8px 12px; display: flex; gap: 8px; align-items: center; }
   .popup .chrome .url { background: #fff; border-radius: 6px; padding: 3px 10px; flex: 1; }
   .popup .body { padding: 24px; background: var(--sf-paper-100); }
-  .popup .wordmark { font-family: var(--font-display); font-weight: 700; font-size: 26px; letter-spacing: var(--tracking-tight); }
+  .popup .wordmark { height: 30px; display: block; }
   .popup h3 { font: var(--text-heading-m); margin: 16px 0 6px; }
   .popup p { color: var(--text-secondary); margin: 0 0 14px; }
   .popup label.f { display: block; font: var(--text-label); color: var(--text-secondary); margin: 10px 0 4px; }
@@ -548,7 +547,7 @@ function renderLayer() {
     const step = L.popup.step;
     layer.innerHTML = `<div class="scrim"><div class="popup" role="dialog" aria-modal="true" aria-label="Sign in to Belong">
       <div class="chrome"><span>●●●</span><span class="url">belong.example/connect</span></div>
-      <div class="body"><span class="wordmark">Belong.</span>
+      <div class="body"><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">
       ${step === 0 ? `<h3>Connect to ChatGPT</h3><p>Sign in with your verified Belong account. An independent ID provider checks your document; we receive only that you're verified and your age band.</p>
         <label class="f" for="pn">First name</label><input class="i" id="pn" value="${esc(L.form.name || "")}" oninput="L.form.name=this.value">
         <label class="f" for="pa">Age</label><input class="i" id="pa" type="number" value="${esc(L.form.age || "")}" oninput="L.form.age=this.value">

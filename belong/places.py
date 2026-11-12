@@ -15,6 +15,9 @@ about a person.
     are, so the agent can ask). A country's name or code is never read as a city of another country: with no
     country given, only as a city of that country by its own name.
   - country(text): a country by its English name, or its two- or three-letter ISO code.
+  - countries_named(text): the countries a person's own words name by those same names and codes, for the app's
+    agent check that a country it saves is one the person gave (agent_llm.own_country): a name in any case, a code
+    only typed in capitals in words that aren't all capitals ("us", "can" or "IN" in a shouted line are words).
   - centre(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
     as before: no country, or a city the list doesn't know there, is no distance, never a guess.
   - placed(listing): a listing with the centre of its shown city in its shown country on it (Listing.centre), the
@@ -25,6 +28,7 @@ Published with the Warden's files (attest.WARDEN_FILES, the data in attest.WARDE
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -104,6 +108,33 @@ def country(text) -> Optional[tuple]:
     """(two-letter code, English name) of a country written as its English name or ISO code, or None."""
     k = key(text)
     return _data().countries.get(k) if k else None
+
+
+NAME_WORDS = 8  # the most words a country's English name in the list has (none has more)
+
+
+def countries_named(text) -> set:
+    """The two-letter codes of the countries the text names: any run of its words that is a country's English name
+    (compared as key compares, any case), or a word that is a country's two- or three-letter ISO code typed in
+    capitals, in a text that has small letters too (else every short word could be a code). Nothing else counts:
+    another name a country goes by that the list doesn't have is not read as it."""
+    if not isinstance(text, str) or not text.strip():
+        return set()
+    data, found = _data(), set()
+    lowered = any(c.islower() for c in text)
+    for raw in re.findall(r"[^\W_]+", text):
+        hit = data.countries.get(key(raw))
+        if hit and lowered and raw.isupper() and len(raw) in (2, 3) and key(raw) != key(hit[1]):
+            found.add(hit[0])
+    words = key(text).split()
+    codes = {k for k, (code, name) in data.countries.items() if k != key(name)}
+    for size in range(1, NAME_WORDS + 1):
+        for i in range(len(words) - size + 1):
+            run = " ".join(words[i:i + size])
+            hit = data.countries.get(run)
+            if hit and run not in codes:
+                found.add(hit[0])
+    return found
 
 
 def country_name(text) -> Optional[str]:

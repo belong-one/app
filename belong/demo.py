@@ -1215,6 +1215,9 @@ class DemoSession:
                 # own choice of shown or hidden for every detail the agent didn't set on purpose (build_draft
                 # does this already; this also covers any agent that hands back a draft of its own).
                 agent.carry_over(d, self._without_guesses(listing), listing.choices)
+                # A country its save left out on purpose (its agent asks which country: agent_llm.own_country) stays
+                # out, whatever was on the profile before.
+                agent.withhold_country(d)
                 if ended is not None:
                     d, _ = agent.keep_meanwhile(d, started, ended)
                 # A choice of shown or hidden the person made while the agent was replying wins over the
@@ -1562,6 +1565,14 @@ class DemoSession:
                       "exactness": exactness if 0.0 <= exactness <= 1.0 else kept}
         if changed & GUESSED_PLACES:
             mine.draft.pop(agent.FROM_CITY, None)  # a place they changed: the country is theirs now, not the city's
+        if "country" in changed:
+            # A country they set on their profile themselves is theirs (agent_llm.own_country): their agent keeps it.
+            country = next((f.get("value") for f in fields if f["key"] == "country"), None)
+            mine.draft.pop(agent.COUNTRY_ASKED, None)
+            if isinstance(country, str) and country.strip():
+                mine.draft[agent.COUNTRY_THEIRS] = country
+            else:
+                mine.draft.pop(agent.COUNTRY_THEIRS, None)
         mine.provisional -= changed  # a guessed place they changed is theirs now; one they left stays a guess
 
     def _save_problems(self, mine: _Listing, fields: list, kind, intent: str, before: dict) -> list:

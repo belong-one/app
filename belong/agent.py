@@ -1301,10 +1301,11 @@ def _title(place: str) -> str:
 
 
 def city_country(city, words=None):
-    """The country of a city: a listed place's, when it is listed in only one, else the world city list's (the one city
-    of that name it can be, places.resolve), else None: never a guess."""
+    """The country of a city: a listed place's, when it is listed in only one and the world city list doesn't have the
+    name in more than one country, else the world city list's (the one city of that name it can be, places.resolve),
+    else None: never a guess."""
     countries = _words(words).cities.get((plain_place(city) or "").lower(), set()) if city else set()
-    if len(countries) == 1:
+    if len(countries) == 1 and len(places.shared_by(city)) <= 1:
         return next(iter(countries))
     place = places.resolve(city) if city and not countries else None
     return place.country if place else None
@@ -1603,6 +1604,26 @@ def empty_draft(first_name: str, age_band: str) -> dict:
 # A draft whose country was filled in from its city (agent_llm.build_draft) says so under this key: until the person
 # chooses the country's shown or hidden themselves, or changes it, it follows the city's (country_follows_city).
 FROM_CITY = "country_from_city"
+# Where a country on a draft came from, for the app's own agent check (agent_llm.own_country): COUNTRY_THEIRS holds the
+# country the person gave or confirmed (their words named it, they set it on their profile themselves, or they answered
+# after their agent asked which one), and COUNTRY_ASKED {"city": the city's key, "typed": how many messages they had
+# typed} says their agent was told to ask which country that city is in: any message they type after it is their
+# answer. Both are the person's own data, kept on their own draft only.
+COUNTRY_THEIRS = "country_theirs"
+COUNTRY_ASKED = "country_asked"
+
+
+def withhold_country(draft) -> bool:
+    """A draft whose save left the country out on purpose (COUNTRY_ASKED: its agent was told to ask which country) has
+    none, whatever a later step carried over from the profile before (carry_over fills empty fields). Returns whether it
+    took one off."""
+    if not (draft or {}).get(COUNTRY_ASKED):
+        return False
+    took = False
+    for f in draft.get("fields") or []:
+        if f.get("key") == "country" and f.get("value") not in (None, "", []):
+            f["value"], took = None, True
+    return took
 
 
 def country_follows_city(draft, choices=None) -> bool:

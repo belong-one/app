@@ -60,7 +60,7 @@ HIKER = args(intent="Looking for a hiking buddy around Innsbruck on Saturdays.",
                      ("offering", "a hiking buddy", SHOWN), ("headline", "Hiking around Innsbruck", SHOWN)],
              details=[must("transport", "has a car", "have a car")])
 PORTO = "Looking for a flatmate in Porto."
-BERGEN = "Looking for a choir to sing with in Bergen."
+BERGEN = "Looking for a choir to sing with in Bergen, Norway."  # the person says the country: Bergen is in two
 FLAT = args(intent=PORTO,
             fields=[("city", "Porto", SHOWN), ("country", "Portugal", SHOWN), ("seeking", "a flatmate", SHOWN),
                     ("offering", "a room", SHOWN), ("headline", "Sharing a flat in Porto", SHOWN)])

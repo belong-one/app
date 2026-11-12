@@ -173,6 +173,11 @@ from `schema` rather than hard-coding it.
 Answer: `{"id": "lst_4hd81", "version": 1}`, or `400` with problems; show each `message` to the person.
 `update` sends the `version` it read and gets `conflict` if another front end changed it first.
 
+**Where the person is.** Send only a city and country the person gave or confirmed. Many city names are
+in more than one country; if they named one of those and no country, ask them which before you send one.
+Belong never guesses a country for such a city and checks every place it receives, but it can't know what
+the person said: a country you send is taken as theirs, so confirming it with them is your job.
+
 **`matches`**, polled at most once a minute:
 
 ```json

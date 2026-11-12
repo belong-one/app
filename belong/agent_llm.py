@@ -35,8 +35,9 @@ tool call is checked here before it touches the draft:
     which wishes it kept so (KEPT_IDEALLY) for the demo to remember on the person's own listing,
   - the agent never picks a country for a city name the world city list has in more than one country
     (own_country, SPEC §4, TRUST.md #57): one the person didn't give (named in their own words for the listing,
-    set on their profile themselves, or answered after their agent asked which one) is left out, and the agent is
-    told to ask,
+    set on their profile themselves, or answered after their agent asked which one, for that city) is left out,
+    the country they gave before put back, and with none the agent is told to ask; a region or country written
+    into the city itself is read the same way,
   - what the agent understood is recorded on the listing as shown details the person can check:
     the kind of match it chose ("kind": dating, or other) and, for dating, who they'd like to meet and
     those people's ages in years ("wants_gender", "wants_age"), in the fixed forms the Warden accepts.
@@ -70,7 +71,7 @@ import json
 import re
 import unicodedata
 
-from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
+from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, COUNTRY_ANSWERED, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
@@ -357,7 +358,8 @@ if they have one, "city" (e.g. "Galway"). If they're happy anywhere in a country
 only the country. Never list example cities or suggest they're limited to certain places. Save a \
 country only when they said it, or their city is in one country only. Many city names are in more \
 than one country: if they named one of those and no country, save the city alone and ask which \
-country they're in before saving one. Never fill in a country yourself.
+country they're in before saving one. Never fill in a country yourself, and never change one they \
+gave. Put only the city's own name in "city": no region or country after it.
 - How they meet: for every kind except dating, set "format": "In person", "Online" or "In person or \
 online". Two people are matched online only if both are happy online; then where they live doesn't \
 matter. Dating is always in person. For anything in person, set "travel" when they say how far \
@@ -852,6 +854,15 @@ PLACE_WHICH_COUNTRY_ASKED = ("The world city list has more than one {city} ({cou
 # the person didn't give is left out, and the agent is told why.
 PLACE_COUNTRY_UNSAID = ("'{country}' wasn't saved as their country: they haven't said it, and the world city list has "
                         "a {city} in more than one country. Never fill in a country yourself.")
+PLACE_COUNTRY_KEPT = ("'{country}' wasn't saved as their country: they haven't said it, and the world city list has a "
+                      "{city} in more than one country. Their country stays {kept}, as they gave it. Never fill in or "
+                      "change a country yourself.")
+PLACE_COUNTRY_NOT_ANSWER = ("'{country}' wasn't saved as their country: their answer after you asked named {named}, "
+                            "not it. Save the country their answer gave.")
+PLACE_CITY_ONLY = ("Saved the city as {city}: the city holds the city's own name alone, and '{rest}' wasn't kept "
+                   "because they haven't said it.")
+PLACE_COUNTRY_IN_TEXT = ("The listing's words name {names}, which they haven't said, and the world city list has a "
+                         "{city} in more than one country: take it out, and ask them which country they're in.")
 PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
                          "worked out: save the country's English name instead.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
@@ -939,39 +950,93 @@ def _asked(current, city) -> dict:
     return rec if ok else {}
 
 
+def _in_city(city, code) -> bool:
+    """Whether the world city list has a city of this name in the country with this code."""
+    return any(p.code == code for p in places.candidates(city))
+
+
+def _named_in(texts, city) -> set:
+    """The countries the texts name (places.countries_named) that the list has a city of this name in."""
+    found = set().union(*(places.countries_named(t) for t in texts if isinstance(t, str))) if texts else set()
+    return {c for c in found if _in_city(city, c)}
+
+
 def own_country(city: str, country: str, texts: list, current) -> tuple:
-    """Whether the app's own agent may save `country` with `city` (both as the list writes them), as (keep, theirs).
+    """Whether the app's own agent may save `country` with `city` (both as the list writes them), as (keep, how).
 
     The Belong standard checks what it gets: a country a front end sends is that person's claim. In this app the
-    agent is ours, so it never picks one of the countries a city name could be in (SPEC §5): when the world city list
+    agent is ours, so it never picks one of the countries a city name could be in (SPEC §4): when the world city list
     has the city in more than one country, the country is kept only if
-      - the person gave it (theirs): their own words in this listing's conversation (texts: what they typed, a
-        message their main agent passed on read as what they typed to it) name it by a name or code the list reads
-        as it (places.countries_named); or they set it on their profile themselves (COUNTRY_THEIRS on `current`,
-        the same country); or they typed anything after their agent was told to ask which country this city is in
-        (COUNTRY_ASKED): that is their answer, read by the agent, whatever words it used, so it is never asked twice;
+      - the person gave it: their own words in this listing's conversation (texts: what they typed, a message their
+        main agent passed on read as what they typed to it) name it by a name or code the list reads as it
+        (places.countries_named) and the list has a city of that name there ("named"); or they set it on their
+        profile themselves (COUNTRY_THEIRS on `current`, the same country), theirs whatever the city ("profile");
+      - or they answered after their agent was told to ask which country this city is in (COUNTRY_ASKED), and their
+        answer names no country the list has this city in, or names this one: their agent read it, whatever words
+        it used, so they are never asked in a loop ("answered", theirs for this city only: COUNTRY_ANSWERED). An
+        answer that names another country is not an answer for this one ("contradicted": left out, asked again);
+      - or it was kept from such an answer for the same city before (COUNTRY_ANSWERED, "answered");
       - or it is the one the list reads the name as on its own (places.resolve: the city that is far the biggest of
         that name), as it would fill it in anyway;
       - or it is unchanged from `current` (the profile this save replaces) with the same city: it passed this check,
         or the person put it there, when it was saved.
-    A city the list has in one country only, or doesn't know, is left as before: kept."""
+    A city the list has in one country only, or doesn't know, is left as before: kept ("named" when their words
+    name it). how is "" for a country kept that isn't the person's own."""
     was = current or {}
     code = places.country(country)
-    if code and any(code[0] in places.countries_named(t) for t in texts if isinstance(t, str)):
-        return True, True
+    if len({p.code for p in places.candidates(city)}) <= 1:
+        named = code and any(code[0] in places.countries_named(t) for t in texts if isinstance(t, str))
+        return True, "named" if named else ""
+    if code and code[0] in _named_in(texts, city):
+        return True, "named"
+    if _same_country(was.get(COUNTRY_THEIRS), country):
+        return True, "profile"  # set on their profile themselves: theirs, whatever the city
+    rec = was.get(COUNTRY_ANSWERED)
+    if isinstance(rec, dict) and rec.get("city") == places.key(city) and _same_country(rec.get("country"), country):
+        return True, "answered"
     asked = _asked(current, city)
     if asked and len(texts) > asked["typed"]:
-        return True, True
-    if _same_country(was.get(COUNTRY_THEIRS), country):
-        return True, True  # set on their profile themselves: theirs, whatever the city
-    if len({p.code for p in places.candidates(city)}) <= 1:
-        return True, False
+        named = _named_in(texts[asked["typed"]:], city)
+        if not named or code and code[0] in named:
+            return True, "answered"
+        return False, "contradicted"
     own = places.resolve(city)
     if own and _same_country(own.country, country):
-        return True, False
-    if _same_country(_value_of(current, "country"), country) and _value_of(current, "city") == city:
-        return True, False
-    return False, False
+        return True, ""
+    if _same_country(_value_of(current, "country"), country) and places.key(_value_of(current, "city")) == places.key(city):
+        return True, ""
+    return False, ""
+
+
+def _theirs_before(city: str, texts: list, current):
+    """The country on the profile a save replaces that is the person's own for `city`, to put back when the save's
+    country isn't (own_country): one they set on their profile (theirs whatever the city), one their words for the
+    listing name that the list has this city in, or one kept with the same city before. None if there is none."""
+    was = _value_of(current, "country")
+    if not isinstance(was, str) or not was.strip():
+        return None
+    code = places.country(was)
+    if _same_country((current or {}).get(COUNTRY_THEIRS), was) or code and code[0] in _named_in(texts, city):
+        return was
+    return was if places.key(_value_of(current, "city")) == places.key(city) else None
+
+
+def _split_city(city: str, texts: list) -> tuple:
+    """A city written with more after its name ("Name, More" or "Name (More)"), as (city, country, rest dropped).
+
+    When the text as a whole is no city the list knows and the name before it is: a country after it is read as the
+    save's country (so the same check runs on it), and anything else is kept only if the person typed it, else left
+    off (never a region the agent chose). Anything else is returned as it is."""
+    m = re.fullmatch(r"\s*(.+?)\s*(?:,\s*(.+?)|\(\s*(.+?)\s*\))\s*", city or "")
+    if not m or places.candidates(city) or not places.candidates(m.group(1)):
+        return city, None, None
+    lead, rest = m.group(1), m.group(2) or m.group(3)
+    if places.country(rest):
+        return lead, rest, None
+    typed = places.key(" ".join(t for t in texts if isinstance(t, str)))
+    if places.key(rest) and f" {places.key(rest)} " in f" {typed} ":
+        return city, None, None
+    return lead, None, rest
 
 
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
@@ -1165,7 +1230,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             by["topics"]["value"] = by["topics"]["value"][:5]
     city = by["city"]["value"] if "city" in by and isinstance(by["city"]["value"], str) else None
     where = by["country"]["value"] if "country" in by and isinstance(by["country"]["value"], str) else None
-    known_city = None
+    known_city, reask = None, False
     if edit:
         # In the turn after a change the person made themselves, the draft they kept stands as they wrote it (keep_edit):
         # a place this call writes that the list reads as the same place they kept is written as they kept it.
@@ -1178,8 +1243,38 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 and places.country_name(where) and places.country_name(where) == places.country_name(was_country):
             by["country"]["value"] = where = was_country
     else:
+        if typed is not None and city:
+            # A region or country the save wrote into the city itself is read as if written apart (_split_city).
+            lead, also, rest = _split_city(city, typed[0])
+            if lead != city:
+                by["city"]["value"] = city = lead
+                if also and not (where and where.strip()) and "country" in by:
+                    by["country"]["value"] = where = also
+                if rest:
+                    notes.append(PLACE_CITY_ONLY.format(city=city, rest=rest))
+        if typed is not None and city and where and where.strip():
+            # The app's agent never picks a country for a city name in more than one country (own_country).
+            keep, how = own_country(city, where, typed[0], current)
+            if how in ("named", "profile"):
+                draft[COUNTRY_THEIRS] = where
+            elif how == "answered":
+                draft[COUNTRY_ANSWERED] = {"city": places.key(city), "country": where}
+            if not keep:
+                back = _theirs_before(city, typed[0], current)
+                if how == "contradicted":
+                    named = sorted(places.country_name(c) or c for c in _named_in(
+                        typed[0][_asked(current, city)["typed"]:], city))
+                    notes.append(PLACE_COUNTRY_NOT_ANSWER.format(country=where, named=" or ".join(named)))
+                    reask = True
+                elif back:
+                    notes.append(PLACE_COUNTRY_KEPT.format(country=where, city=city, kept=back))
+                else:
+                    notes.append(PLACE_COUNTRY_UNSAID.format(country=where, city=city))
+                # What the person gave before stays (their profile's, their words', the same city's), else none.
+                by["country"]["value"] = where = back if how != "contradicted" else None
         # The world city list's names for where they are ("lisboa", "pt" -> Lisbon, Portugal; "usa" -> United States); a place
-        # it doesn't know is kept as written and simply has no distance, never a guess.
+        # it doesn't know is kept as written and simply has no distance, never a guess. Read after the check above (which
+        # reads the city and country as saved), so a country the person never gave can't first make the city another.
         named_city, named_country = places.canonical_place(city, where)
         if city and named_city != city or where and named_country != where:
             if city and named_city != city:
@@ -1187,14 +1282,10 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             if where and named_country != where:
                 by["country"]["value"] = where = named_country
             notes.append(PLACE_NAMED.format(place=", ".join(x for x in (named_city, named_country) if x)))
-        if typed is not None and city and where and where.strip():
-            # The app's agent never picks a country for a city name in more than one country (own_country).
-            keep, theirs = own_country(city, where, typed[0], current)
-            if theirs:
-                draft[COUNTRY_THEIRS] = where
-            elif not keep:
-                notes.append(PLACE_COUNTRY_UNSAID.format(country=where, city=city))
-                by["country"]["value"] = where = None
+        if COUNTRY_THEIRS in draft and where:
+            draft[COUNTRY_THEIRS] = where  # in the list's names
+        if COUNTRY_ANSWERED in draft and city and where:
+            draft[COUNTRY_ANSWERED] = {"city": places.key(city), "country": where}
         if where and where.strip() and places.country(where) is None:
             notes.append(PLACE_COUNTRY_UNKNOWN.format(country=where))
         place = places.resolve(city, where or None) if city else None
@@ -1215,18 +1306,33 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         if shared:
             asked = _asked(current, city)
             answered = typed is not None and asked and len(typed[0]) > asked["typed"]
-            notes.append((PLACE_WHICH_COUNTRY_ASKED if answered else PLACE_WHICH_COUNTRY).format(
+            notes.append((PLACE_WHICH_COUNTRY_ASKED if answered or reask else PLACE_WHICH_COUNTRY).format(
                 city=city, countries=", ".join(shared[:5]) + (" and others" if len(shared) > 5 else "")))
             if typed is not None or asked:
-                # Asked as of this many messages typed (the first time it was asked about this city): any message
-                # they type after it is their answer (own_country).
+                # Asked as of this many messages typed (the first time it was asked about this city, or now when
+                # their answer named another country): a message they type after it is their answer (own_country).
                 draft[COUNTRY_ASKED] = {"city": places.key(city),
-                                        "typed": asked["typed"] if asked else len(typed[0])}
+                                        "typed": len(typed[0]) if reask or not asked else asked["typed"]}
     elif city and (current or {}).get(FROM_CITY) and by.get("country", {}).get("value") == _value_of(current, "country") \
             and by["city"].get("value") == _value_of(current, "city"):
         draft[FROM_CITY] = True  # the same city and the country filled in from it, kept from before
     if COUNTRY_THEIRS not in draft and _same_country((current or {}).get(COUNTRY_THEIRS), _value_of(draft, "country")):
         draft[COUNTRY_THEIRS] = _value_of(draft, "country")  # still the country they gave (a save with no rule, an edit)
+    rec = (current or {}).get(COUNTRY_ANSWERED)
+    if COUNTRY_ANSWERED not in draft and isinstance(rec, dict) and rec.get("city") == places.key(_value_of(draft, "city")) \
+            and _same_country(rec.get("country"), _value_of(draft, "country")):
+        draft[COUNTRY_ANSWERED] = dict(rec)  # still the city and the country they answered for it
+    if typed is not None and isinstance(city, str) and places.shared_by(city):
+        # The listing's own words never name a country for a shared city name that the person hasn't said.
+        said_codes = set().union(*(places.countries_named(t) for t in typed[0] if isinstance(t, str))) \
+            if typed[0] else set()
+        mine = places.country(_value_of(draft, "country") or "")
+        free = [draft.get("intent_text")] + [_value_of(draft, k) for k in ("headline", "seeking", "offering")]
+        extra = set().union(*(places.countries_named(t) for t in free if isinstance(t, str))) - said_codes \
+            - ({mine[0]} if mine else set())
+        if extra:
+            notes.append(PLACE_COUNTRY_IN_TEXT.format(
+                names=" and ".join(sorted(places.country_name(c) or c for c in extra)), city=city))
     merged = {k: (tuple(f["value"]) if isinstance(f["value"], list) else f["value"]) for k, f in by.items()
               if f.get("enabled", True) and f["value"] not in (None, "", [])}
     shown = lambda key: key in merged and by[key]["visibility"] == SHOWN

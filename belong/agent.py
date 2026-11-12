@@ -1604,12 +1604,15 @@ def empty_draft(first_name: str, age_band: str) -> dict:
 # A draft whose country was filled in from its city (agent_llm.build_draft) says so under this key: until the person
 # chooses the country's shown or hidden themselves, or changes it, it follows the city's (country_follows_city).
 FROM_CITY = "country_from_city"
-# Where a country on a draft came from, for the app's own agent check (agent_llm.own_country): COUNTRY_THEIRS holds the
-# country the person gave or confirmed (their words named it, they set it on their profile themselves, or they answered
-# after their agent asked which one), and COUNTRY_ASKED {"city": the city's key, "typed": how many messages they had
-# typed} says their agent was told to ask which country that city is in: any message they type after it is their
-# answer. Both are the person's own data, kept on their own draft only.
+# Where a country on a draft came from, for the app's own agent check (agent_llm.own_country). COUNTRY_THEIRS holds the
+# country the person gave for the listing as a whole (they set it on their profile themselves, or their words named
+# it): theirs whatever the city. COUNTRY_ANSWERED {"city": the city's key, "country": ...} holds a country their agent
+# saved from their answer after it asked which country that city is in: theirs for that city only, so a new city of a
+# shared name is asked about again. COUNTRY_ASKED {"city": the city's key, "typed": how many messages they had typed}
+# says their agent was told to ask which country that city is in: a message they type after it is their answer. All
+# three are the person's own data, kept on their own draft only.
 COUNTRY_THEIRS = "country_theirs"
+COUNTRY_ANSWERED = "country_answered"
 COUNTRY_ASKED = "country_asked"
 
 

@@ -50,7 +50,8 @@ class TheModelsCountryForASharedName(unittest.TestCase):
         for city in SHARED:
             picked = other_country(city)
             draft, notes = build(city, picked, [f"Someone to play chess with on weekends in {city}"])
-            self.assertEqual(place(draft), (places.canonical_place(city, picked)[0], None), city)
+            # Named as the list names the city alone: the country it left out never renames the city either.
+            self.assertEqual(place(draft), (places.canonical_place(city, None)[0], None), city)
             self.assertIn(agent_llm.PLACE_COUNTRY_UNSAID.format(country=picked, city=place(draft)[0]), notes)
             self.assertTrue(any(n.startswith(f"The world city list has more than one {place(draft)[0]} (")
                                 for n in notes), notes)
@@ -59,7 +60,7 @@ class TheModelsCountryForASharedName(unittest.TestCase):
 
     def test_without_the_rule_the_models_country_would_stand(self):
         # Remove the rule: the model's own pick is taken as the person's, which the test above refuses.
-        with mock.patch.object(agent_llm, "own_country", return_value=(True, False)):
+        with mock.patch.object(agent_llm, "own_country", return_value=(True, "")):
             draft, _ = build("Kingston", "Canada", ["Someone to play chess with in Kingston"])
         self.assertEqual(place(draft), ("Kingston", "Canada"))
         draft, _ = build("Kingston", "Canada", ["Someone to play chess with in Kingston"])
@@ -107,12 +108,13 @@ class TheModelsCountryForASharedName(unittest.TestCase):
         answered, notes = build("San Jose", "Costa Rica", ["Chess on weekends in San Jose", "the tico one, yes"],
                                 current=again)
         self.assertEqual(place(answered), ("San José", "Costa Rica"))  # the list's own name
-        self.assertEqual(answered[agent.COUNTRY_THEIRS], "Costa Rica")
-        # From then on it is theirs, carried on every save.
+        self.assertEqual(answered[agent.COUNTRY_ANSWERED], {"city": places.key("San José"), "country": "Costa Rica"})
+        self.assertNotIn(agent.COUNTRY_THEIRS, answered)  # theirs for this city, not whatever the city
+        # From then on it is theirs for this city, carried on every save.
         later, _ = build("San Jose", None, ["Chess on weekends in San Jose", "the tico one, yes", "evenings too"],
                          current=answered)
         self.assertEqual(place(later), ("San José", "Costa Rica"))
-        self.assertEqual(later[agent.COUNTRY_THEIRS], "Costa Rica")
+        self.assertEqual(later[agent.COUNTRY_ANSWERED]["country"], "Costa Rica")
 
     def test_an_answer_about_another_city_is_not_an_answer_about_this_one(self):
         first, _ = build("Kingston", "Jamaica", ["Chess in Kingston"])
@@ -136,6 +138,141 @@ class TheModelsCountryForASharedName(unittest.TestCase):
         again, notes = build("Valencia", None, ["Chess in Valencia, Venezuela", "weekends"], current=first)
         self.assertEqual(place(again), ("Valencia", "Venezuela"))
         self.assertFalse(any("wasn't saved" in n for n in notes), notes)
+
+
+def with_country(draft, country_text, theirs=False):
+    """The draft with this country on it (as the person's own, COUNTRY_THEIRS, when theirs), nothing asked."""
+    out = {**draft, "fields": [f if f["key"] != "country" else {**f, "value": country_text} for f in draft["fields"]]}
+    for k in (agent.COUNTRY_ASKED, agent.COUNTRY_THEIRS, agent.COUNTRY_ANSWERED):
+        out.pop(k, None)
+    if theirs:
+        out[agent.COUNTRY_THEIRS] = country_text
+    return out
+
+
+class WhatThePersonGaveStays(unittest.TestCase):
+    def test_a_model_switching_a_country_set_on_the_profile_puts_theirs_back(self):
+        first, _ = build("Hamilton", None, ["Chess on Sundays in Hamilton"])
+        mine = with_country(first, "New Zealand", theirs=True)  # they set it on their profile themselves
+        draft, notes = build("Hamilton", "Canada", ["Chess on Sundays in Hamilton", "mornings suit me"], current=mine)
+        self.assertEqual(place(draft), ("Hamilton", "New Zealand"))
+        self.assertEqual(draft[agent.COUNTRY_THEIRS], "New Zealand")
+        self.assertNotIn(agent.COUNTRY_ASKED, draft)  # never asked again
+        self.assertIn(agent_llm.PLACE_COUNTRY_KEPT.format(country="Canada", city="Hamilton", kept="New Zealand"), notes)
+        self.assertFalse(any("more than one Hamilton (" in n for n in notes), notes)
+
+    def test_a_model_switching_a_country_they_named_puts_theirs_back(self):
+        first, _ = build("Valencia", "Venezuela", ["chess in Valencia, Venezuela"])
+        draft, notes = build("Valencia", "Spain", ["chess in Valencia, Venezuela", "weekday evenings"], current=first)
+        self.assertEqual(place(draft), ("Valencia", "Venezuela"))
+        self.assertNotIn(agent.COUNTRY_ASKED, draft)
+
+    def test_without_putting_it_back_they_would_be_asked_again(self):
+        # Remove the rule: the profile's country is lost with the model's, which the tests above refuse.
+        first, _ = build("Hamilton", None, ["Chess on Sundays in Hamilton"])
+        mine = with_country(first, "New Zealand", theirs=True)
+        with mock.patch.object(agent_llm, "_theirs_before", return_value=None):
+            draft, _ = build("Hamilton", "Canada", ["Chess on Sundays in Hamilton", "mornings"], current=mine)
+        self.assertEqual(place(draft), ("Hamilton", None))
+
+    def test_through_the_claude_agent_after_a_profile_edit(self):
+        client = ScriptedClient(reply(tool(save("Córdoba"))), reply(text("Which Córdoba?")))
+        s = ThroughTheApp.session(None, ClaudeAgent(client=client))
+        s.agent_message("A", "Chess in Córdoba")
+        mine = s.slots["A"].listing()
+        d = mine.draft
+        s.save_draft("A", {"intent_text": d["intent_text"], "exactness": d["exactness"],
+                           "fields": [{"key": f["key"], "value": "Spain" if f["key"] == "country" else f["value"],
+                                       "enabled": f.get("enabled", True)} for f in d["fields"]]}, mine.id)
+        client.responses += [reply(tool(save("Córdoba", "Argentina"))), reply(text("Saved."))]
+        s.agent_message("A", "Saturdays are best")
+        self.assertEqual(place(mine.draft), ("Córdoba", "Spain"))
+        self.assertEqual(mine.draft[agent.COUNTRY_THEIRS], "Spain")
+
+
+class TheirAnswer(unittest.TestCase):
+    def test_an_answer_naming_another_country_is_not_the_models(self):
+        first, _ = build("Hamilton", None, ["Chess in Hamilton"])
+        said = ["Chess in Hamilton", "New Zealand"]
+        draft, notes = build("Hamilton", "Canada", said, current=first)
+        self.assertEqual(place(draft), ("Hamilton", None))
+        self.assertNotIn(agent.COUNTRY_ANSWERED, draft)
+        self.assertIn(agent_llm.PLACE_COUNTRY_NOT_ANSWER.format(country="Canada", named="New Zealand"), notes)
+        self.assertEqual(draft[agent.COUNTRY_ASKED]["typed"], 2)  # asked again as of now
+        # The country their answer gave is kept.
+        fixed, _ = build("Hamilton", "New Zealand", said, current=draft)
+        self.assertEqual(place(fixed), ("Hamilton", "New Zealand"))
+        # And if they then change their mind in words the list doesn't read, their agent's save stands: no loop.
+        later, _ = build("Hamilton", "Bermuda", said + ["no wait, the island one"], current=draft)
+        self.assertEqual(place(later), ("Hamilton", "Bermuda"))
+
+    def test_without_the_rule_any_answer_would_do(self):
+        first, _ = build("Hamilton", None, ["Chess in Hamilton"])
+        with mock.patch.object(agent_llm, "_named_in", return_value=set()):
+            draft, _ = build("Hamilton", "Canada", ["Chess in Hamilton", "New Zealand"], current=first)
+        self.assertEqual(place(draft), ("Hamilton", "Canada"))
+
+    def test_through_the_openai_agent(self):
+        post = ScriptedPost(oa_tool(save("Victoria")), oa_text("Which Victoria?"))
+        s = ThroughTheApp.session(None, OpenAIAgent(api_key="test", post=post))
+        s.agent_message("A", "Looking for a chess partner in Victoria")
+        mine = s.slots["A"].listing()
+        post.responses += [oa_tool(save("Victoria", "Philippines")), oa_text("Saved.")]
+        s.agent_message("A", "Canada, the one on the island")
+        self.assertEqual(place(mine.draft), ("Victoria", None))
+
+    def test_an_answer_for_one_city_is_asked_again_for_another(self):
+        first, _ = build("Hamilton", "Canada", ["Chess in Hamilton"])
+        said = ["Chess in Hamilton", "the Waikato one"]
+        answered, _ = build("Hamilton", "New Zealand", said, current=first)
+        self.assertEqual(place(answered), ("Hamilton", "New Zealand"))
+        moved, notes = build("Richmond", "New Zealand", said + ["I've moved, make it Richmond"], current=answered)
+        self.assertEqual(place(moved), ("Richmond", None))
+        self.assertTrue(any(n.startswith("The world city list has more than one Richmond (") for n in notes), notes)
+        # The same answer as a country set on the profile (the old record) would have followed them: it doesn't.
+        old = with_country(answered, "New Zealand", theirs=True)
+        stays, _ = build("Richmond", "New Zealand", said + ["I've moved, make it Richmond"], current=old)
+        self.assertEqual(place(stays), ("Richmond", "New Zealand"))
+
+
+class ThePlaceWrittenIntoTheCity(unittest.TestCase):
+    def test_a_country_in_the_city_is_checked_like_one_saved_apart(self):
+        draft, notes = build("Valencia, Venezuela", None, ["Chess partner in Valencia"])
+        self.assertEqual(place(draft), ("Valencia", None))
+        self.assertIn(agent.COUNTRY_ASKED, draft)
+        draft, _ = build("Córdoba (Spain)", None, ["Chess partner in Córdoba, Spain"])
+        self.assertEqual(place(draft), ("Córdoba", "Spain"))
+
+    def test_a_region_they_didnt_type_is_left_off_and_they_are_asked(self):
+        draft, notes = build("Hamilton, Ontario", None, ["Chess partner in Hamilton"])
+        self.assertEqual(place(draft), ("Hamilton", None))
+        self.assertIn(agent_llm.PLACE_CITY_ONLY.format(city="Hamilton", rest="Ontario"), notes)
+        self.assertIn(agent.COUNTRY_ASKED, draft)
+        # Their own words stay as they wrote them.
+        draft, _ = build("Hamilton, Waikato", None, ["Chess partner in Hamilton, Waikato"])
+        self.assertEqual(place(draft)[0], "Hamilton, Waikato")
+
+    def test_a_country_in_the_listings_words_they_didnt_say_is_pointed_out(self):
+        args = {**save("Victoria"), "intent_text": "Looking for a chess partner in Victoria, Canada."}
+        _, _, notes = build_draft(args, "Ana", "30-34", said=["chess partner in Victoria"])
+        self.assertTrue(any(n.startswith("The listing's words name Canada, which they haven't said") for n in notes))
+        _, _, notes = build_draft(args, "Ana", "30-34", said=["chess partner in Victoria, Canada"])
+        self.assertFalse(any(n.startswith("The listing's words name") for n in notes), notes)
+
+
+class ACountryInsideALongerName(unittest.TestCase):
+    def test_a_country_name_inside_another_name_is_no_country(self):
+        self.assertEqual(places.countries_named("chess in Durango, New Mexico"), set())
+        self.assertEqual(places.countries_named("Papua New Guinea"), {"PG"})
+        self.assertEqual(places.countries_named("Guinea-Bissau"), {"GW"})
+        self.assertEqual(places.countries_named("In Canada, near Hamilton"), {"CA"})  # a sentence's first word
+        self.assertEqual(places.countries_named("Hamilton Canada"), {"CA"})  # a city beside it
+        draft, _ = build("Durango", "Mexico", ["chess in Durango, New Mexico"])
+        self.assertEqual(place(draft), ("Durango", None))
+
+    def test_a_country_without_a_city_of_that_name_is_asked_about(self):
+        draft, _ = build("Hamilton", "Mexico", ["chess in Hamilton, Mexico"])
+        self.assertEqual(place(draft), ("Hamilton", None))
 
 
 class OtherPlacesAsToday(unittest.TestCase):
@@ -170,7 +307,8 @@ class OtherPlacesAsToday(unittest.TestCase):
 
 
 class ThroughTheApp(unittest.TestCase):
-    def session(self, agent_):
+    @staticmethod
+    def session(_self, agent_):
         s = DemoSession(seed=7, agent=agent_)
         s.run_inline = True
         s.verify("A", "Mika", 31, "woman")
@@ -178,7 +316,7 @@ class ThroughTheApp(unittest.TestCase):
 
     def test_the_openai_agent(self):
         post = ScriptedPost(oa_tool(save("Richmond", "Australia")), oa_text("Which country's Richmond is it?"))
-        s = self.session(OpenAIAgent(api_key="test", post=post))
+        s = self.session(self, OpenAIAgent(api_key="test", post=post))
         s.agent_message("A", "I want someone to play chess with on weekends in Richmond")
         mine = s.slots["A"].listing()
         self.assertEqual(place(mine.draft), ("Richmond", None))
@@ -191,7 +329,7 @@ class ThroughTheApp(unittest.TestCase):
 
     def test_the_claude_agent(self):
         client = ScriptedClient(reply(tool(save("Valencia", "Spain"))), reply(text("Which Valencia?")))
-        s = self.session(ClaudeAgent(client=client))
+        s = self.session(self, ClaudeAgent(client=client))
         s.agent_message("A", "Chess partner wanted, Valencia")
         mine = s.slots["A"].listing()
         self.assertEqual(place(mine.draft), ("Valencia", None))
@@ -202,7 +340,7 @@ class ThroughTheApp(unittest.TestCase):
     def test_a_country_on_the_profile_before_never_comes_back_for_a_new_shared_city(self):
         client = ScriptedClient(reply(tool(save("Kingston", "Jamaica"))), reply(text("Saved.")),
                                 reply(tool(save("Hamilton"))), reply(text("Which Hamilton?")))
-        s = self.session(ClaudeAgent(client=client))
+        s = self.session(self, ClaudeAgent(client=client))
         s.agent_message("A", "Chess in Kingston, Jamaica")
         mine = s.slots["A"].listing()
         self.assertEqual(place(mine.draft), ("Kingston", "Jamaica"))
@@ -210,7 +348,7 @@ class ThroughTheApp(unittest.TestCase):
         self.assertEqual(place(mine.draft), ("Hamilton", "Jamaica"))  # "Jamaica" is in their own words
         client = ScriptedClient(reply(tool(save("Kingston"))), reply(text("Which Kingston?")),
                                 reply(tool(save("Hamilton"))), reply(text("Which Hamilton?")))
-        s = self.session(ClaudeAgent(client=client))
+        s = self.session(self, ClaudeAgent(client=client))
         s.agent_message("A", "Chess in Kingston")
         mine = s.slots["A"].listing()
         mine.draft = {**mine.draft, "fields": [f if f["key"] != "country" else {**f, "value": "Canada"}
@@ -221,7 +359,7 @@ class ThroughTheApp(unittest.TestCase):
 
     def test_a_country_they_set_on_their_profile_is_theirs(self):
         client = ScriptedClient(reply(tool(save("Kingston", "Canada"))), reply(text("Which Kingston?")))
-        s = self.session(ClaudeAgent(client=client))
+        s = self.session(self, ClaudeAgent(client=client))
         s.agent_message("A", "Chess in Kingston")
         mine = s.slots["A"].listing()
         self.assertEqual(place(mine.draft), ("Kingston", None))
@@ -252,7 +390,7 @@ class ThroughTheApp(unittest.TestCase):
         post = ScriptedPost(oa_tool(save("Córdoba", "Mexico")), oa_text("Which Córdoba?"))
         main = Main(api_key="test", post=post)
         main.calls = [("create_listing", {"request": "Chess partner in Córdoba, Mexico"})]  # its words, not theirs
-        s = self.session(main)
+        s = self.session(self, main)
         s.main_message("A", "Start a listing: a chess partner in Córdoba")
         mine = s.slots["A"].listings[0]
         self.assertEqual(place(mine.draft), ("Córdoba", None))
@@ -260,7 +398,7 @@ class ThroughTheApp(unittest.TestCase):
         post = ScriptedPost(oa_tool(save("Córdoba", "Mexico")), oa_text("Saved."))
         main = Main(api_key="test", post=post)
         main.calls = [("create_listing", {"request": "Chess partner in Córdoba, Mexico"})]
-        s = self.session(main)
+        s = self.session(self, main)
         s.main_message("A", "Start a listing: a chess partner in Córdoba, Mexico")
         self.assertEqual(place(s.slots["A"].listings[0].draft), ("Córdoba", "Mexico"))
 

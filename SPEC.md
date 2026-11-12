@@ -144,9 +144,12 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
   follows the city's shown or hidden until the person chooses its own.
   The app's own agent never picks a country for such a city itself (`agent_llm.own_country`): for a city name the
   list has in more than one country, a country it saves is kept only if the person gave it (their own words for the
-  listing name it by a name or code the list knows; they set it on their profile; or they replied after their agent
-  asked which country, `COUNTRY_ASKED`), it is the one city the list reads the name as, or it is unchanged with the
-  same city; otherwise it is left out and the agent asks. The Belong standard checks the data it receives, so a
+  listing name it by a name or code the list knows, not as part of a longer name, and the list has the city there;
+  they set it on their profile, theirs whatever the city, `COUNTRY_THEIRS`; or they replied after their agent asked
+  which country, `COUNTRY_ASKED`, with no other country the list has the city in, theirs for that city only,
+  `COUNTRY_ANSWERED`), it is the one city the list reads the name as, or it is unchanged with the same city;
+  otherwise the country they gave before stays if there is one, else it is left out and the agent asks. A region or
+  country written into the city itself is read the same way. The Belong standard checks the data it receives, so a
   country another front end sends is that person's claim; confirming it with them is the front end's job;
   The Warden puts the shown city's centre on every listing it admits (`Listing.centre`, `places.placed`), the
   plain data matching reads, so nothing in matching opens a file;

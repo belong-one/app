@@ -1569,6 +1569,7 @@ class DemoSession:
             # A country they set on their profile themselves is theirs (agent_llm.own_country): their agent keeps it.
             country = next((f.get("value") for f in fields if f["key"] == "country"), None)
             mine.draft.pop(agent.COUNTRY_ASKED, None)
+            mine.draft.pop(agent.COUNTRY_ANSWERED, None)
             if isinstance(country, str) and country.strip():
                 mine.draft[agent.COUNTRY_THEIRS] = country
             else:

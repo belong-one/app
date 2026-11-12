@@ -17,7 +17,9 @@ about a person.
   - country(text): a country by its English name, or its two- or three-letter ISO code.
   - countries_named(text): the countries a person's own words name by those same names and codes, for the app's
     agent check that a country it saves is one the person gave (agent_llm.own_country): a name in any case, a code
-    only typed in capitals in words that aren't all capitals ("us", "can" or "IN" in a shouted line are words).
+    only typed in capitals in words that aren't all capitals ("us", "can" or "IN" in a shouted line are words), and
+    never a country's name that is only part of a longer name (a longer country's, or a capitalised name it is
+    joined to).
   - centre(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
     as before: no country, or a city the list doesn't know there, is no distance, never a guess.
   - placed(listing): a listing with the centre of its shown city in its shown country on it (Listing.centre), the
@@ -117,23 +119,51 @@ def countries_named(text) -> set:
     """The two-letter codes of the countries the text names: any run of its words that is a country's English name
     (compared as key compares, any case), or a word that is a country's two- or three-letter ISO code typed in
     capitals, in a text that has small letters too (else every short word could be a code). Nothing else counts:
-    another name a country goes by that the list doesn't have is not read as it."""
+    another name a country goes by that the list doesn't have is not read as it.
+
+    A country's name that is only part of a longer name is not that country: a run inside a longer country's name
+    (the longest run wins), and, in a text with small letters, a run joined by a space alone to a capitalised word
+    on either side that is neither a city nor a country the list knows, unless that word starts the text or a
+    sentence (where any word is capitalised). So a state, region or street named after a country is no country."""
     if not isinstance(text, str) or not text.strip():
         return set()
     data, found = _data(), set()
     lowered = any(c.islower() for c in text)
-    for raw in re.findall(r"[^\W_]+", text):
+    tokens = list(re.finditer(r"[^\W_]+(?:['’ʼ`][^\W_]+)*", text))
+    for m in tokens:
+        raw = m.group()
         hit = data.countries.get(key(raw))
         if hit and lowered and raw.isupper() and len(raw) in (2, 3) and key(raw) != key(hit[1]):
             found.add(hit[0])
-    words = key(text).split()
+    # Each word as key compares it, with the token it came from.
+    words = [(w, t) for t, m in enumerate(tokens) for w in key(m.group()).split()]
     codes = {k for k, (code, name) in data.countries.items() if k != key(name)}
-    for size in range(1, NAME_WORDS + 1):
+    runs = []
+    for size in range(NAME_WORDS, 0, -1):
         for i in range(len(words) - size + 1):
-            run = " ".join(words[i:i + size])
+            run = " ".join(w for w, _ in words[i:i + size])
             hit = data.countries.get(run)
-            if hit and run not in codes:
-                found.add(hit[0])
+            if hit and run not in codes and not any(a <= i and i + size <= b for a, b, _ in runs):
+                runs.append((i, i + size, hit[0]))
+
+    def joined(t: int, before: bool) -> bool:
+        """Whether token t is a capitalised word joined by a space alone to the run beside it, and no place itself."""
+        if t < 0 or t >= len(tokens):
+            return False
+        m, other = tokens[t], tokens[t + 1] if before else tokens[t - 1]
+        gap = text[m.end():other.start()] if before else text[other.end():m.start()]
+        if gap.strip() or not gap or not m.group()[:1].isupper():
+            return False
+        if before and not text[:m.start()].strip() or before and re.search(r"[.!?\n]\s*$", text[:m.start()]):
+            return False  # the first word of the text or of a sentence
+        k = key(m.group())
+        return k not in data.names and k not in data.countries
+
+    for i, j, code in runs:
+        first, last = words[i][1], words[j - 1][1]
+        if lowered and (joined(first - 1, True) or joined(last + 1, False)):
+            continue
+        found.add(code)
     return found
 
 

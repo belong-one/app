@@ -39,6 +39,11 @@ their region, and plain Python.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
+- **Belong by email (simulated).** People can use Belong entirely by email (`belong/mail.py`, SPEC §6.3):
+  sign up by writing to Belong (a link to the same ID check), talk to their agent, start matching by replying
+  "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
+  address. Nothing is really sent: each address has a mailbox in memory (`/api/mail`; the mailbox page comes
+  next). Forged mail is ignored; TRUST.md #58 to #63 say what Belong's emails can and can't contain.
 - **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
   app through a connector, in dark mode: connecting, drafting, going live and
   matches, all in the conversation. Saying yes and going live always need the person's own tap.

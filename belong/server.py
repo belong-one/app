@@ -13,7 +13,17 @@ a cookie that proves it without containing it.
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
                             single-phone page), that phone's state alone. A "slot" must be a phone that exists: A,
-                            B, or someone taken over (the connector's session: A or B only)
+                            B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
+                            session: A or B only)
+
+Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mailbox in memory, and nothing is sent.
+  GET  /api/mail?address=<a>            that address's own mailbox (or ?phone=<slot>: the mailbox of the address
+                                        linked to that phone)
+  POST /api/mail/send                   {from, to, subject, body, auth: "pass"|"forged"}: an email arriving at Belong
+  POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page (the ID check)
+  POST /api/mail/confirm                {token}: the confirmation link, opened
+  Each answers {"address", "slot", "messages", ...}. A phone's own address and choices go through /api/email_address
+  and /api/email_settings, like any phone action.
 
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
@@ -38,6 +48,7 @@ from pathlib import Path
 
 from . import attest, places, probe
 from .demo import DemoError, DemoSession
+from .mail import MailError, address as mail_address, simulated_auth
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -83,7 +94,7 @@ def chat_state(session: DemoSession) -> dict:
 # action -> function(session, body)
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender")),
+    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email")),
     "new_listing": lambda s, b: s.new_listing(b.get("slot")),
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
@@ -127,9 +138,48 @@ ACTIONS = {
     "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
     # A yes or no to the main agent's one question before opportunities are on (its buttons in the chat).
     "opportunity_ask": lambda s, b: s.answer_ask(b.get("slot"), b.get("yes")),
+    # Belong by email (mail.py): the phone's own address (confirmed by email), and its choices.
+    "email_address": lambda s, b: s.set_email(b.get("slot"), b.get("address")),
+    "email_settings": lambda s, b: s.set_email_prefs(b.get("slot"), b.get("settings")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
+
+
+def mailbox(session: DemoSession, address: str) -> dict:
+    """One address's own mailbox, for the demo's mailbox page: its mail both ways, and the phone it's linked to (or
+    None: no account yet). Call with the session's lock held."""
+    a = mail_address(address)
+    return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a)}
+
+
+def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
+    """The mailbox page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
+    With ?phone=, only that phone's own address may send."""
+    if name == "send":
+        sender = body.get("from")
+        if phone is not None:
+            with session.lock:
+                mine = session.mail.of.get(phone)
+            if not mine or mail_address(sender) != mine["address"]:
+                raise MailError("This page is another address.")
+        auth = body.get("auth")
+        mail = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
+                "auth": auth if isinstance(auth, dict) else simulated_auth(str(sender or ""), auth)}
+        result = session.mail.receive(mail)
+        with session.lock:
+            return {"result": result, **mailbox(session, sender)}
+    if name == "signup":
+        slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"))
+        with session.lock:
+            return {**mailbox(session, session.mail.of[slot]["address"]), "slot": slot}
+    if name == "confirm":
+        with session.lock:
+            return mailbox(session, session.confirm_email(body.get("token")))
+    raise KeyError(name)
+
+
+MAIL_POSTS = {"send", "signup", "confirm"}
 
 
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
@@ -270,6 +320,19 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._json(404, {"error": "No such phone."})
                     return self._json(200, {"phones": {phone: SESSION.phone_state(phone)}})
                 return self._json(200, SESSION.state())
+        if path == "/api/mail":
+            q = self._query()
+            with SESSION.lock:
+                _match_if_due(SESSION)
+                SESSION.mail.sync()
+                if q.get("phone") is not None:
+                    mine = SESSION.mail.of.get(q["phone"]) if q["phone"] in SESSION.slots else None
+                    if mine is None:
+                        return self._json(404, {"error": "That phone has no email address."})
+                    return self._json(200, mailbox(SESSION, mine["address"]))
+                if not mail_address(q.get("address")):
+                    return self._json(400, {"error": "Give an email address."})
+                return self._json(200, mailbox(SESSION, q["address"]))
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
@@ -369,6 +432,28 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
+        if path.startswith("/api/mail/"):
+            name = path.removeprefix("/api/mail/")
+            if name not in MAIL_POSTS:
+                return self.send_error(404)
+            length = self._body_length()
+            if length is None:
+                return self._json(400, {"error": "Bad request: Content-Length"})
+            if length > MAX_BODY:
+                return self._json(413, {"error": "Request too large."})
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._json(400, {"error": "Bad request."})
+            try:
+                out = mail_post(SESSION, name, body, self._query().get("phone"))
+            except (DemoError, MailError) as e:
+                return self._json(400, {"error": str(e)})
+            with SESSION.lock:
+                SESSION.changes += 1
+            return self._json(200, out)
         session, shape = SESSION, lambda s: s.state()
         phone = self._query().get("phone")
         if phone is not None and not path.startswith("/api/chat/"):

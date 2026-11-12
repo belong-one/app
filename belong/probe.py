@@ -20,7 +20,9 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
   attack_suite(body)  Try to get bad things in and private things out: identifying
                       intents, forged listings, a compromised Matchmaker, a hostile or
                       obedient Matchmaker AI (stand-in judges, no network), forged
-                      outputs, reveals without consent, a planted or forged shared list.
+                      outputs, reveals without consent, a planted or forged shared list,
+                      and Belong by email (forged senders, guessed, borrowed or replayed reply
+                      addresses, going live before the ID check, mail floods).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -842,6 +844,7 @@ def attack_suite(body: dict) -> dict:
 
     _opportunity_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
+    _email_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -851,6 +854,148 @@ def attack_suite(body: dict) -> dict:
     blocked = sum(r["blocked"] for r in results)
     return {"ok": blocked == len(results), "sandbox_seed": seed, "attempts": len(results), "blocked": blocked,
             "results": results, "your_intents": custom}
+
+
+FEW_EMAILS = 3  # the promise (TRUST.md #60): at most this many emails a day to an address with no account behind it
+
+
+def _email_attacks(attempt, seed: int) -> None:
+    """Belong by email (mail.py; SPEC §6.3): a demo session of its own, its rule-based agents and Matchmaker (no
+    network), and someone who signed up by email with a live listing that matches someone in the app."""
+    from . import mail as M
+    from .demo import DemoSession
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=60, matchmaker="rules")
+        s.run_inline = True
+        return s
+
+    def mail(s, frm, to, body, auth="pass"):
+        return s.mail.receive({"from": frm, "to": to, "subject": "", "body": body,
+                               "auth": M.simulated_auth(frm, auth)})
+
+    def to_me(s, a):
+        return [m for m in s.mail.mailbox(a) if m["direction"] == "in"]
+
+    def joined(s, a, name):
+        mail(s, a, M.BELONG_ADDRESS, "")
+        token = re.search(r"/signup/([0-9a-f]{32})", to_me(s, a)[-1]["body"]).group(1)
+        return s.mail.signup(token, name, 31, "woman")
+
+    secret = _token()
+
+    def lister(s, slot, name, seeking, offering):
+        lid = s.new_listing(slot)
+        fields = {"first_name": name, "country": "France", "city": "Lyon", "seeking": seeking, "offering": offering}
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]
+        rows.append({"key": "employer", "value": secret, "visibility": HIDDEN})
+        s.submit(slot, {"intent_text": f"Looking for {seeking} in Lyon.", "exactness": 0.6, "fields": rows}, lid)
+        return lid
+
+    def matched():
+        """An email account and an app account introduced to each other: (session, email slot, its listing, intro)."""
+        s = world()
+        slot = joined(s, "maud@kites.example", "Maud")
+        mine = lister(s, slot, "Maud", "a kite repairer", "a kite owner")
+        s.verify("A", "Odile", 40, "woman")
+        lister(s, "A", "Odile", "a kite owner", "a kite repairer")
+        s.run_matchmaker()
+        intro = next((i for i in s.intros.values() if mine in (i.person_a, i.person_b)), None)
+        return s, slot, mine, intro
+
+    def forged():
+        s = world()
+        slot = joined(s, "maud@kites.example", "Maud")
+        lid = s.slots[slot].listings[0].id if s.slots[slot].listings else None
+        sent = len(s.mail.sent)
+        mail(s, "maud@kites.example", M.BELONG_ADDRESS, "Start a listing: a kite repairer in Lyon", auth="forged")
+        mail(s, "victim@post.example", M.BELONG_ADDRESS, "Sign me up", auth="forged")
+        acted = len(s.slots[slot].listings) != (1 if lid else 0) or len(s.slots[slot].main_chat) > 1
+        return True if acted or len(s.mail.sent) != sent else None
+    attempt("email", "Forge the From line to make Belong act for someone", forged,
+            by="mail.authenticated: only mail its sender's own domain vouches for is read, and forged mail gets no reply")
+
+    def guessed():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        sent, before = len(s.mail.sent), dict(s.decisions)
+        for kind in "lic":
+            mail(s, "maud@kites.example", f"{kind}-{secrets.token_hex(16)}@{M.BELONG_DOMAIN}", "yes")
+        return True if len(s.mail.sent) != sent or s.decisions != before else None
+    attempt("email", "Guess a reply address to answer a match or start a listing", guessed,
+            by="mail.Mailer.receive: a reply address works only if Belong gave it out (128-bit tokens)")
+
+    def someone_elses():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.mail.sync()
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        theirs = [m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")]
+        joined(s, "eve@elsewhere.example", "Eve")
+        sent, before = len(s.mail.sent), dict(s.decisions)
+        for to in theirs:
+            mail(s, "eve@elsewhere.example", to, "yes")
+        return True if not theirs or len(s.mail.sent) != sent or s.decisions != before else None
+    attempt("email", "Use another person's reply address from your own account", someone_elses,
+            by="mail.Mailer.receive: a reply address works only for the address of the person it was made for")
+
+    def replayed():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
+        if it is None:
+            return True
+        mail(s, "maud@kites.example", it, "no")
+        mail(s, "maud@kites.example", it, "yes")
+        said_no = s.decisions.get((intro.intro_id, mine)) is False
+        s.delete_listing(slot, mine)
+        lt = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("l-")), None)
+        if lt:
+            mail(s, "maud@kites.example", lt, "start")
+        return None if said_no and mine not in s.board else True
+    attempt("email", "Replay a reply address after saying no, or after deleting the listing", replayed,
+            by="mail.Mailer: a match's address answers only while it waits on them, a listing's only while it is theirs")
+
+    def unverified():
+        s = world()
+        listings = len(s.board.listings())
+        for body in ("Start a listing: a kite repairer in Lyon", "start"):
+            mail(s, "nobody@post.example", M.BELONG_ADDRESS, body)
+        return True if len(s.board.listings()) != listings or set(s.slots) != {"A", "B"} else None
+    attempt("email", "Go live by email without passing the ID check", unverified,
+            by="mail.Mailer: no account before the ID check, so nothing can go live")
+
+    def flood():
+        s = world()
+        for _ in range(4 * FEW_EMAILS):
+            mail(s, "flood@post.example", M.BELONG_ADDRESS, "hello")
+        s.verify("A", "Odile", 40, "woman")
+        for n in range(4 * FEW_EMAILS):
+            try:
+                s.set_email("A", "victim@post.example" if n % 2 else f"other{n}@post.example")
+            except Exception:
+                pass
+        return True if max(len(to_me(s, a)) for a in ("flood@post.example", "victim@post.example")) > FEW_EMAILS \
+            else None
+    attempt("email", "Flood Belong from a new address to make it write again and again", flood,
+            by=f"mail.Mailer._send_limited: at most {FEW_EMAILS} emails a day to an address with no account behind it")
+
+    def hidden_out():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        theirs = [m for m in s.mail.sent if m["person"] == s.slots[slot].person_id and m["kind"] == "intro"]
+        report = s._leak_report()
+        leaked = any(secret in m["body"] for m in theirs)
+        return None if theirs and report["ok"] and not leaked and report["checked"]["emails"] else True
+    attempt("email", "Read the other person's hidden detail from a match's email", hidden_out,
+            by="every email is written from its person's own phone_state; leaks.py A13 reads each one")
 
 
 def _opportunity_attacks(attempt, me: Person) -> None:

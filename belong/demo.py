@@ -88,6 +88,7 @@ from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, Agent
                         read_exactness)
 from .agent_openai import OpenAIAgent
 from .leaks import leak_report
+from .mail import Mailer, MailError, address as mail_address
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
@@ -601,6 +602,9 @@ class DemoSession:
         self.held_back = {}
         self.held_questions = {}  # (listing, question, about) -> listing version it was held back at
         self.at_limit = {}  # listing -> when a pair with it hit the daily introduction limit
+        # Belong by email (mail.py, SPEC §6.3): its mailboxes, accounts' addresses and reply addresses. It acts only
+        # through the methods below, and writes only what each person's own phone_state shows.
+        self.mail = Mailer(self)
 
     def _event(self, kind: str, title: str, text: str = "", payload=None, receipts=None, slots=()):
         self.events.append({"n": len(self.events), "kind": kind, "title": title, "text": text,
@@ -758,12 +762,15 @@ class DemoSession:
 
     # -- 1. identity check (simulated KYC) ---------------------------------------
 
-    def verify(self, slot: str, name: str, age, gender=None) -> None:
+    def verify(self, slot: str, name: str, age, gender=None, email=None) -> None:
         """Sign-up through the simulated ID check (SPEC §2). Belong receives three facts: that they're verified, their
         age band and their gender (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what
         they type. The age band and gender are account facts from then on: no agent asks for them, and no listing can
-        say otherwise (Warden.kyc_problems)."""
+        say otherwise (Warden.kyc_problems). An email address given at sign-up is theirs for Belong by email once they
+        confirm it (mail.Mailer.set_email; SPEC §6.3)."""
         st = self._slot(slot)
+        if email and not mail_address(email):
+            raise DemoError("That doesn't look like an email address.")
         if st.taken_over:
             raise DemoError("This person is already verified.")  # their age band is on their live listing
         name = (name or "").strip()[:30]
@@ -797,6 +804,30 @@ class DemoSession:
         # about them for Your info (main_message reads their answer as that).
         st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
         st.greeted = True
+        if email:
+            self.set_email(slot, email)
+
+    # -- Belong by email (mail.py, SPEC §6.3): the account's own address and choices ------------------------
+
+    def set_email(self, slot: str, address) -> None:
+        """Their address for Belong by email: confirmed by replying to Belong's email or opening its link."""
+        try:
+            self.mail.set_email(slot, address)
+        except MailError as e:
+            raise DemoError(str(e))
+
+    def confirm_email(self, token) -> str:
+        try:
+            return self.mail.confirm(token)
+        except MailError as e:
+            raise DemoError(str(e))
+
+    def set_email_prefs(self, slot: str, prefs) -> None:
+        """Belong by email on or off, and email updates on or off (off for an app account until they turn it on)."""
+        try:
+            self.mail.set_prefs(slot, prefs)
+        except MailError as e:
+            raise DemoError(str(e))
 
     @staticmethod
     def _account(st: _Slot, mine: _Listing, draft):
@@ -2025,7 +2056,14 @@ class DemoSession:
     def run_matchmaker(self, quiet: bool = False) -> bool:
         """quiet: the automatic run. It only leaves a trace in the presenter's log when something
         happens: a new introduction or question, or one the Warden held back. Returns whether it
-        sent anything (then there may be more waiting for the next run)."""
+        sent anything (then there may be more waiting for the next run). Then whoever has email updates on is
+        emailed what their phone now shows (mail.Mailer.sync)."""
+        try:
+            return self._run_matchmaker(quiet)
+        finally:
+            self.mail.sync()
+
+    def _run_matchmaker(self, quiet: bool) -> bool:
         demo_ids = self._demo_listing_ids()
         if not demo_ids:
             raise DemoError("Neither phone has a listing yet.")
@@ -2365,6 +2403,7 @@ class DemoSession:
                         "Both said yes, so each can now be put in touch.", slots=slots)
             if self._slot_of(other) is None and not self.threads.get(intro_id):
                 self._persona_turn(intro_id, other)  # a simulated person you matched with says hello first
+        self.mail.sync()
 
     def _record(self, intro_id: str, listing_id: str, yes: bool) -> None:
         self.decisions[(intro_id, listing_id)] = yes
@@ -2443,6 +2482,7 @@ class DemoSession:
                     slots=[s for s in (slot, self._slot_of(other)) if s])
         if self._slot_of(other) is None:
             self._persona_turn(intro_id, other)  # a simulated person answers, since someone wrote to them
+        self.mail.sync()  # to the other person by email, if they have email updates on
 
     def _persona_turn(self, intro_id: str, me: str) -> None:
         """A simulated person writes (and maybe reacts): a hello when a real person matches with
@@ -2493,6 +2533,7 @@ class DemoSession:
                         "Its content isn't logged.", slots=[s for s in [self._slot_of(other)] if s])
             if any(m["from"] != me for m in live[len(thread):]):
                 self._persona_turn(intro_id, me)  # they wrote again while this reply was being written
+            self.mail.sync()
 
     def react(self, slot: str, intro_id: str, index, emoji: str) -> None:
         """React to a message in a conversation with a match: one of a fixed few, one per
@@ -3536,6 +3577,8 @@ class DemoSession:
                 "age_band": st.person.age_band if st.person else None,
                 "gender": st.person.gender if st.person else None,  # from the ID check, like the age band
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
+                # Their own address for Belong by email and its choices (mail.py), or None: theirs alone.
+                "email": self.mail.state_for(slot),
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
                 "info": your_info.rows_for_phone(st.info),
@@ -3588,7 +3631,8 @@ class DemoSession:
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
                len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
-               len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count())
+               len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count(),
+               len(self.mail.sent))
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
         report = self._audit[1]
@@ -3619,7 +3663,7 @@ class DemoSession:
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
-                             asks=self.outputs["asks"])
+                             asks=self.outputs["asks"], email=self.mail.audit_input())
         if current or not self.last_proposals:
             return report
         then = Marketboard()

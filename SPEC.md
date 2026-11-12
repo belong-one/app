@@ -485,6 +485,53 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   hide opportunities or close matches; a compact match list; reset. The usual layout is the default; it changes only
   that person's phone, and sorting reads only what a match shows.
 
+### 6.3 Belong by email (simulated in the demo)
+
+Belong is a standard with the app as one front end; email is another. A person can use Belong entirely by email
+(`belong/mail.py`, called by `DemoSession`). In the demo it is simulated: mailboxes in memory, nothing sent, no mail
+provider; inbound mail is a plain dict `{from, to, subject, body, auth}`, where `auth` stands for the receiving server's
+SPF, DKIM and DMARC results.
+
+- **The same methods as the app.** Email acts only through the methods a phone's taps call (`main_message`,
+  `agent_message`, `submit`, `answer_followup`, `decide`, `send_message`, `verify`), so every Warden check and hard
+  rule applies unchanged. Every email about the person's account is written from their own `phone_state`.
+- **Only mail its sender's domain vouches for** is read (`mail.authenticated`: DMARC passed, aligned to the From
+  address's domain, SPF or DKIM passing). Forged mail gets no action and no reply, so nobody can make Belong write to
+  someone else.
+- **Sign-up by email.** Mail from an address with no account gets one reply with a link to the ID check, the same
+  `verify` as the app's sign-up (first name, age, gender). Until it passes there is no account: nothing goes live and
+  nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main agent once they're
+  verified. An address with no account behind it (or with Belong by email off) gets at most `UNVERIFIED_PER_DAY` (3)
+  emails in any 24 hours, in fixed words; Belong reads at most `INBOUND_PER_DAY` emails from one address a day.
+- **App accounts.** The app's sign-up (and later its settings) can take an email address; it counts once confirmed
+  (reply to Belong's email, or open its link). An address belongs to at most one account, and adding one that another
+  account has sends nothing and says the same as any other, so nobody learns whose it is. An account can ask to link
+  an address at most `ADDRESS_CHANGES_PER_DAY` times a day.
+- **Talking.** Mail to `hello@` goes to the person's main agent; Belong's reply carries its answer, and each listing
+  it starts gets its own email from that listing's reply address (`l-<token>@`). Mail to a listing's address goes to
+  that listing's own agent; "start" (alone) starts matching or saves changes through `submit` and the entry check; a
+  plain yes or no answers the one question waiting on it. The listing email shows the profile as the phone does,
+  shown details, then hidden ones under "Hidden, used for matching, never shown": hidden details are shown to their
+  owner in Belong's emails to that owner, never to anyone else.
+- **Matches.** A new introduction is emailed as the phone shows it (the other person's shown details and the
+  Warden's reason) from that introduction's own reply address (`i-<token>@`). A match is answered only by "yes" or
+  "no" alone (or through the main agent's `answer_match` tool, which needs their clear words). After both said yes,
+  replies to that address are messages (`send_message`), and the other person's messages come back from the same
+  address; each sees only Belong's relay address, never the other's real one, and the messages show in the app's
+  Found chat too.
+- **Reply addresses** carry 128-bit random tokens. A token works only for mail from the address of the person it was
+  made for, and only while what it is about is theirs (a deleted listing, or a match they said no to, does nothing);
+  anything else is ignored without a reply.
+- **Updates.** Belong emails matches, questions, being connected and messages without being written to first only
+  to an account with email updates on (on for someone who signed up by email, off for an app account until they turn
+  it on); since it sends only what the phone already shows, close matches and questions follow the listing's own
+  choices. The account's address and its two choices (Belong by email on or off; updates on or off) are on their own
+  phone only (`phone_state["email"]`).
+- **Audited.** Every email sent is kept and read by the independent audit (`leaks.py`, A13).
+- **Not built yet:** comparing hidden details (`reveal`) by email; the mailbox page (the server's `/api/mail` is
+  ready for it); real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
+  emails included (TRUST.md §5).
+
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:

@@ -224,6 +224,21 @@ yes to every pair, one that answers out of shape, one that does whatever a listi
 | 53 | **Your limits on opportunities read only what other listings show.** Tell your agent which opportunities you want ("only one subject, not another", some ages, only women, online too, within 10 km, a value of a detail) and it keeps them as fixed kinds of filter on your account: subjects, read in what the other listing shows it is looking for and in the topics it shows (only or not), their shown age band, their shown gender, how they show they meet, the distance to their shown place (the same distances matching uses), and the values of a detail they show. They are applied strictly in code before a card is made, so a listing they leave out is never shown and never counted. Every filter is handed only the other listing's shown fields: an "only" filter keeps a listing only when what it shows says so, a "not" filter drops one only when what it shows says so, and a listing that doesn't show a field is decided the same way whatever it hides there, so your limits can never tell you anything about what anyone hides. Anything else, the agent says it can't filter by. It repeats your limits back, and Your info shows them under "Opportunities". | `preferences.scope_from_model`, `keeps`, `scope_words` in [preferences.py](belong/preferences.py); `DemoSession._opportunities` (the scope before each card), `_main_set_opportunity_scope`; the scope row in Your info in [demo.html](belong/web/demo.html) | [tests/test_your_agent.py](tests/test_your_agent.py): `test_it_is_read_strictly_into_fixed_filters`, `test_every_filter_reads_only_what_the_other_listing_shows`, `test_categories_formats_ages_and_distance`, `test_it_is_applied_before_a_card_is_made_so_a_listing_it_leaves_out_is_never_shown_or_counted`, `test_it_is_repeated_back_and_shown_in_your_info`, `test_your_info_shows_the_scope_and_opens_the_agent_to_change_it` |
 | 54 | **Your layout is yours, and changing it changes nothing anyone else gets.** Your agent can change how your own phone lays things out, from a fixed set only: your listings or opportunities first, matches sorted (newest, waiting on you, youngest or oldest, nearest, most in common), opportunities by category, newest or age, hiding opportunities or close matches from view, a compact match list; "reset my layout" brings back the usual one, which is the default. Sorting by age or distance reads only the age band and place a match shows, and "most in common" counts the reasons the Warden wrote from what you both show. It is kept on your account and sent only to your phone. | `preferences.view_from_model`, `view_words`, `sort_intros`, `sort_cards`; `DemoSession._main_set_view`, `phone_state` (sorted for that person); `viewOf`, `shownIntros` in [demo.html](belong/web/demo.html) | [tests/test_your_agent.py](tests/test_your_agent.py): `test_a_fixed_set_and_reset_restores_the_usual_layout`, `test_the_agent_sets_it_per_account_and_the_phone_gets_it`, `test_sorting_reads_only_what_a_match_shows`, `test_display_preferences_change_only_this_phones_layout`, `test_hidden_close_matches_leave_the_list_and_its_count` |
 
+### Belong by email (simulated in the demo)
+
+People can use Belong entirely by email, as another front end ([mail.py](belong/mail.py), SPEC §6.3). In the demo it is
+simulated: mailboxes in memory, nothing sent, no mail provider. It acts only through the methods a phone's own taps
+call, so every promise above holds for email unchanged.
+
+| # | Promise | Enforced by | Proved by |
+|---|---|---|---|
+| 58 | **Belong's emails to you say only what your phone shows you.** Every email about your account is written from your own phone state: a match is the other person's shown details and the Warden's reason, never anything else; no other person's hidden detail, no first name before your phone shows it, no id, no email address but yours and Belong's, nothing of how matching decided. Your own hidden details are in your own listing's emails (under "Hidden, used for matching, never shown"), to you alone. The independent audit reads every email Belong sent, by its own code (A13). | `mail.Mailer._listing_mail`, `_sync_intro`, `_profile` (each from `DemoSession.phone_state`); [leaks.py](belong/leaks.py) A13 (`_email_problems`), run in the presenter's leak report (`DemoSession._leak_report`) | [test_mail.py](tests/test_mail.py) (`test_the_intro_email_is_what_their_phone_shows_and_nothing_hidden`, `test_the_draft_email_shows_hidden_details_to_their_owner_only`, `TheAuditReadsEveryEmail`); attack "Read the other person's hidden detail from a match's email" in [probe.py](belong/probe.py) |
+| 59 | **Forged mail does nothing.** Belong reads an email only when its sender's own domain vouches for it (DMARC passed, aligned to the From address's domain, with SPF or DKIM passing). Anything else gets no action and no reply, so nobody can use Belong to act for you or to send mail to someone else. | `mail.authenticated`, `mail.Mailer.receive` | `ForgedMailIsIgnored` in [test_mail.py](tests/test_mail.py), with `test_take_the_rule_away_and_a_forged_from_gets_mail_sent_to_its_victim`; attack "Forge the From line to make Belong act for someone" and its remove-the-rule case (`test_take_a_rule_away_and_its_email_attack_gets_through`) |
+| 60 | **No account, no matching, and almost no mail.** Mail from an address with no account gets a link to the ID check (the app's own: first name, age, gender). Until it passes there is no account: nothing goes live and nobody is matched; what you wrote waits for your agent (at most 5 messages). An address with no account behind it, or with Belong by email off, gets at most 3 emails in any 24 hours, in fixed words that say nothing about anyone; Belong reads at most 50 emails a day from one address. An account can ask to link an address at most 3 times a day, and an address belongs to at most one account: adding one another account has sends nothing and looks the same as any other, so nobody learns whose it is. | `mail.Mailer._unknown`, `_send_limited` (`UNVERIFIED_PER_DAY`, `INBOUND_PER_DAY`, `HELD_MAX`), `signup` (`DemoSession.verify`), `set_email`, `confirm` (`ADDRESS_CHANGES_PER_DAY`) | `SignUpByEmail` and `AppAccounts` in [test_mail.py](tests/test_mail.py); attacks "Go live by email without passing the ID check" and "Flood Belong from a new address to make it write again and again" (with its remove-the-rule case) |
+| 61 | **Reply addresses can't be guessed or borrowed.** Each listing and each introduction has its own reply address with a 128-bit random token. It works only for mail from the address of the person it was made for, and only while what it is about is still theirs: after you delete the listing, or say no to the match, it does nothing. A guessed, passed-on or stolen one gets no action and no reply. A match is answered only by a reply that is just "yes" or "no" (or through your main agent's own way of answering, which needs your clear words). | `mail.Mailer.receive`, `_to_listing`, `_to_intro`, `_reply_address`, `one_word` | `test_a_reply_address_works_only_for_its_own_person_and_never_guessed`, `test_a_token_replayed_after_a_no_or_after_the_listing_is_deleted_does_nothing`, `test_a_match_is_answered_only_by_a_plain_yes_or_no`; attacks "Guess a reply address...", "Use another person's reply address...", "Replay a reply address..." |
+| 62 | **Messages by email only between connected people, never with your real address.** Only after you both said yes do replies to a match's address reach the other person, through the same `send_message` as the app (so they show in the app's Found chat too); their messages come back the same way. Each of you sees only Belong's relay address, never the other's real one. | `mail.Mailer._to_intro` (`DemoSession.send_message`), `_sync_intro` | `test_messages_only_after_both_said_yes_and_never_with_real_addresses`; A13's relay check (`test_relays_and_match_emails_only_between_the_right_people`) |
+| 63 | **Email updates follow your choices.** Belong emails matches, questions, being connected and messages without your writing first only with email updates on (on if you signed up by email, off for an app account until you turn it on), and only what your phone already shows, so close matches and questions still follow each listing's own switches. Belong by email can be turned off; your address and these choices are shown only to you. | `mail.Mailer.sync` (from `run_matchmaker`, `decide`, `send_message` and a simulated person's reply), `set_prefs`; `DemoSession.phone_state` (`email`) | `UpdatesFollowTheListingsOwnChoices`, `test_with_belong_by_email_off_mail_is_not_read` in [test_mail.py](tests/test_mail.py) |
+
 ### Testing Belong with your own agent
 
 The trust page and its API (in [probe.py](belong/probe.py)) let anyone, or their agent,
@@ -301,7 +316,12 @@ asked before opportunities were on (audit A11): exactly its shape (a word, a pla
 own info showed and a place of theirs (read against their info kept with it), and any "many" recounted the same way as a
 suggestion. And, as a check of truth rather than of leaks, every introduction's "near one another" and "both in" (audit
 A12): it reads the published world city list with its own code and finds two cities too far apart, or two different
-cities, said to be near or the same.
+cities, said to be near or the same. And every email Belong sent (audit A13, #58): from Belong's own addresses;
+one to an address with no account behind it saying nothing about anyone, at most the day's few; every other only
+to the person its address was linked to, one about a match only to someone who knows of it, a relayed message only
+between connected people and one the other really sent; and no other person's hidden text or first name beyond what
+the recipient may see (their own listings and words, the shared list, what a match of theirs shows, read against
+the board as it was when the email went), no id and no email address but theirs and Belong's.
 
 It also rebuilds every shared list of details in use that was handed out (audit A7), with its own
 code, from the board as it was when the list was built, and fails unless the list is exactly the
@@ -327,7 +347,10 @@ included, a listing id taken by another person or used again after its listing w
 the Matchmaker AI was sent, a hidden value or detail, a first name, an id, a field never sent, another
 listing's description, a label that is an id, a request on the wire that wasn't kept or that the Warden
 never passed, a hidden text or first name with its marks written differently, a first name since changed, in
-[test_ai_security.py](tests/test_ai_security.py)) and confirms the audit catches it
+[test_ai_security.py](tests/test_ai_security.py); and in an email, another person's hidden detail, a first name
+they may not know, an id, an email address, an email to the wrong person, from outside Belong's addresses, a relay
+between people who aren't connected, a match email about a match they don't know of, and more than the day's few to
+an address with no account, in [test_mail.py](tests/test_mail.py), `TheAuditReadsEveryEmail`) and confirms the audit catches it
 ([test_reasons.py](tests/test_reasons.py) holds the reason and reissue cases).
 
 During the build we also sabotaged the Warden on purpose by disabling its string
@@ -347,6 +370,7 @@ Adding `import logging` to a matching file failed the isolation test. Both guard
 | Matchmaker | Everything on the Marketboard | Proposals and fixed-menu follow-up IDs, only to the Warden. It has no input to the shared list. With the Matchmaker AI on, requests to its judge (below), each passed by the Warden first (#44), and nothing else. |
 | Matchmaker AI (OpenAI's API, or a self-hosted model; the demo's profiles are synthetic) | For each pair the hard rules allow: what both listings show (phrases, topics, pay, open details) and their descriptions, with every first name, id and hidden text taken out, under labels of that request (#40). Never a hidden detail, a first name or an id, and never the fields for where or how anyone meets, ages or genders (a description still says what its writer wrote). OpenAI processes what it is sent under its API terms (limit 27). | Verdicts to the Matchmaker only: per pair "match", "close" or "no" each way and a number, and which listings seem to hunt one person, all read strictly (#41) |
 | Marketboard | n/a (it stores listings; nothing on it acts) | Nothing |
+| Your mail provider (Belong by email, #58; simulated in the demo) | Every email between you and Belong: what your phone would show you, your own hidden details in your own listing's emails included, and your messages with people you're connected with | n/a (it delivers mail; Belong reads only mail your domain vouches for, #59) |
 
 ### What Belong can see
 
@@ -773,6 +797,14 @@ here so nobody mistakes the prototype for the finished service.
       same either way (`OnThePhone` in [test_said_wishes.py](tests/test_said_wishes.py)). There is no
       control yet to make a wish a must or not, and values you type on your profile don't count as your
       words yet.
+
+29. **Email is simulated, and mail providers keep what they carry (#58 to #63).** In the demo nothing is
+    sent and no mail provider is involved. Once email is real, your mail provider (and the other person's,
+    for messages) stores every email it carries, including your own hidden details in your own listing's
+    emails, so hidden details are only as private there as your mailbox. The authentication rule trusts
+    the receiving server's SPF, DKIM and DMARC results, as any mail service does. Comparing hidden details
+    by email isn't built yet, and an account made by email is one per address: the simulated ID check
+    can't tell that the same person already has an app account under another address.
 
 ---
 

@@ -971,6 +971,8 @@ const SCREENS = {
             const stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
             return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" data-gender="${v}" onclick="pickGender('${slot}','${v}')">${label}</button>`;
           }).join("")}</div></div>
+        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value">
+          <p class="caption secondary" style="margin: var(--space-1) 0 0">To use Belong by email too. Belong emails you a code to type in Settings.</p></div>
       </div>
       <div class="signin-foot">
         <button class="btn block lg" onclick="verify('${slot}')">Verify with the ID provider</button>
@@ -1133,6 +1135,8 @@ const SCREENS = {
       <p class="eyebrow group-title">Ideas for you</p>
       <div class="card pop-rows">
         ${popRow("Opportunities", "Listings by other people looking for what you could offer", tab.opportunities, tabChange("opportunities"), false, "opportunities")}</div>
+      <p class="eyebrow group-title">Email</p>
+      ${emailSettings(slot, p, L)}
       <p class="eyebrow group-title">Your agent</p>
       <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>
         <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>`;
@@ -1154,6 +1158,51 @@ const SCREENS = {
 // ---------------------------------------------------------------------------------
 // Listings: every listing, each with its matches in a collapsible section
 // ---------------------------------------------------------------------------------
+// Belong by email in Settings (mail.py, SPEC §6.3): their own address, shown to them alone. It counts once they type
+// here the code Belong emailed to it; then Belong by email and email updates can be turned on or off.
+function emailSettings(slot, p, L) {
+  const e = p.email, typed = L.emailTyped || {};
+  if (!e) {
+    return `<div class="card md stack">
+        <div><label class="field-label" for="email-add-${slot}">Email address</label>
+          <div class="row"><input class="input" id="email-add-${slot}" type="email" autocomplete="email" value="${esc(typed.address ?? "")}" oninput="(local['${slot}'].emailTyped ||= {}).address=this.value">
+          <button class="btn secondary sm" onclick="addEmail('${slot}')">Add</button></div></div>
+        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.</p></div>`;
+  }
+  if (!e.confirmed) {
+    return `<div class="card md stack">
+        <div class="row"><span class="body-s grow">${esc(e.address)}</span>${badge("warning", "Not confirmed yet")}</div>
+        <div><label class="field-label" for="email-code-${slot}">The code Belong emailed you</label>
+          <div class="row"><input class="input" id="email-code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(typed.code ?? "")}" oninput="(local['${slot}'].emailTyped ||= {}).code=this.value">
+          <button class="btn secondary sm" onclick="confirmEmail('${slot}')">Confirm</button></div></div>
+        <div><button class="btn ghost sm" onclick="setEmail('${slot}', '')">Take it off</button></div></div>`;
+  }
+  const change = key => `setEmailPref('${slot}','${key}',this.checked)`;
+  return `<div class="card md"><div class="row"><span class="body-s grow">${esc(e.address)}</span>${badge("", "Confirmed")}</div></div>
+      <div class="card pop-rows" style="margin-top: var(--space-2)">
+        ${popRow("Belong by email", "Read and answer what you send from this address", e.on, change("on"), false, "email_on")}
+        ${popRow("Email updates", "Matches, questions and messages by email, as your listings' own switches allow", e.updates, change("updates"), false, "email_updates")}</div>
+      <p class="caption settings-foot"><button class="btn ghost sm" onclick="setEmail('${slot}', '')">Take this address off</button></p>`;
+}
+async function addEmail(slot) {
+  const a = ($("email-add-" + slot)?.value || "").trim();
+  if (a && await setEmail(slot, a)) toast("Belong emailed a code to that address. Type it here to confirm it.");
+}
+async function setEmail(slot, address) {
+  const ok = await api("email_address", { slot, address });
+  if (ok) local[slot].emailTyped = {};
+  renderPhone(slot);
+  return ok;
+}
+async function confirmEmail(slot) {
+  const code = ($("email-code-" + slot)?.value || "").trim();
+  if (await api("email_confirm", { slot, code })) { local[slot].emailTyped = {}; toast("Your address is confirmed."); }
+  renderPhone(slot);
+}
+async function setEmailPref(slot, key, on) {
+  await api("email_settings", { slot, settings: { [key]: on } });
+  renderPhone(slot); refocusSwitch(slot, key === "on" ? "email_on" : "email_updates");
+}
 // A row of a settings menu (a listing's gear, and the menu's Settings page): a label, a short line under it, a switch
 // (id: which one, so focus can come back to it after the redraw its answer makes).
 function popRow(label, note, on, change, disabled, id = "") {
@@ -2136,9 +2185,11 @@ function genderKey(e, slot) {
 }
 async function verify(slot) {
   const sc = SCENARIOS[scenario]?.[slot] || {};
-  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value, gender: local[slot].form.gender ?? sc.gender };
+  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value, gender: local[slot].form.gender ?? sc.gender,
+                       email: $("email-" + slot).value.trim() };
   // The first sign-in opens their agent, which greets them and asks about them for Your info.
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender })) {
+  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
+                            email: local[slot].form.email || null })) {
     go(slot, "belong");
     if (S.phones[slot].greeted) openView(slot, "agent");
   }

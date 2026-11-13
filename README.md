@@ -44,7 +44,8 @@ their region, and plain Python.
   "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
   address. Nothing is really sent: each address has a mailbox in memory. The demo's mailbox page, `/mail`
   (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
-  write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Forged mail is ignored; TRUST.md #58 to #63 say what Belong's emails can and can't contain.
+  write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Someone registered in
+  the app adds their address at sign-up or in Settings, and it counts once they type the code Belong emails to it. Forged mail is ignored; TRUST.md #58 to #64 say what Belong's emails can and can't contain.
 - **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
   app through a connector, in dark mode: connecting, drafting, going live and
   matches, all in the conversation. Saying yes and going live always need the person's own tap.

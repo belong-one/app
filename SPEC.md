@@ -503,10 +503,15 @@ SPF, DKIM and DMARC results.
   nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main agent once they're
   verified. An address with no account behind it (or with Belong by email off) gets at most `UNVERIFIED_PER_DAY` (3)
   emails in any 24 hours, in fixed words; Belong reads at most `INBOUND_PER_DAY` emails from one address a day.
-- **App accounts.** The app's sign-up (and later its settings) can take an email address; it counts once confirmed
-  (reply to Belong's email, or open its link). An address belongs to at most one account, and adding one that another
-  account has sends nothing and says the same as any other, so nobody learns whose it is. An account can ask to link
-  an address at most `ADDRESS_CHANGES_PER_DAY` times a day.
+- **App accounts.** The app's sign-up (and later Settings, "Email") can take an email address; it counts once the
+  code Belong emails to it is typed on the phone that added it (`confirm`, at most `CONFIRM_TRIES` wrong codes), so
+  linking needs both the phone and the mailbox, and nothing done in the mailbox alone links it. A claim nobody
+  confirmed changes nothing for anyone else: mail from that address is read as from any address without an account,
+  the phone can't read its mail or write as it, and the claim lapses with its code (`TOKEN_DAYS`). Of an address's
+  few fixed emails a day, at most `CONFIRM_PER_DAY` are codes someone asked for. An address belongs to at most one
+  account, and adding one that another account has sends nothing and says the same as any other, so nobody learns
+  whose it is. An account can ask to link an address at most `ADDRESS_CHANGES_PER_DAY` times a day. Settings also
+  has Belong by email and email updates, on or off.
 - **Talking.** Mail to `hello@` goes to the person's main agent; Belong's reply carries its answer, and each listing
   it starts gets its own email from that listing's reply address (`l-<token>@`). Mail to a listing's address goes to
   that listing's own agent; "start" (alone) starts matching or saves changes through `submit` and the entry check; a
@@ -520,17 +525,25 @@ SPF, DKIM and DMARC results.
   address; each sees only Belong's relay address, never the other's real one, and the messages show in the app's
   Found chat too.
 - **Reply addresses** carry 128-bit random tokens. A token works only for mail from the address of the person it was
-  made for, and only while what it is about is theirs (a deleted listing, or a match they said no to, does nothing);
-  anything else is ignored without a reply.
+  made for; anything else is ignored without a reply. Once what it is about isn't theirs any more (a deleted listing,
+  a match that closed) it takes no action, and its own person gets only a fixed note back.
+- **What they wrote** is their reply alone (`own_text`): quoted mail in its usual forms (">" lines, an "On ... wrote:"
+  header over up to three lines, an "Original Message" line, a From:/Sent:/To: block) and a signature ("-- ", a last
+  "Sent from ...") are cut off, so "yes" with a signature under it is still just "yes". A message to relay that still
+  holds the writer's own address or one of Belong's isn't relayed (they're told why). Automatic mail (Auto-Submitted,
+  RFC 3834) is never read or answered.
+- **Always the confirmed address, as it is then.** Every email about an account goes to its confirmed address read
+  when the email goes (`_to`); if it changed while an agent worked, nothing is sent.
 - **Updates.** Belong emails matches, questions, being connected and messages without being written to first only
   to an account with email updates on (on for someone who signed up by email, off for an app account until they turn
   it on); since it sends only what the phone already shows, close matches and questions follow the listing's own
   choices. The account's address and its two choices (Belong by email on or off; updates on or off) are on their own
   phone only (`phone_state["email"]`).
-- **Audited.** Every email sent is kept and read by the independent audit (`leaks.py`, A13).
+- **Audited.** Every email sent is kept and read by the independent audit (`leaks.py`, A13), against who held the
+  address when that email went (the links' own record, from and until which email).
 - **The demo's mailbox page** (`/mail`, `belong/web/mail.html`): one address's own mail at a time, as threads with
-  Belong (newest first), A and B through their own phone (`?phone=`), and writing to Belong as that address with a
-  simulated sender check (passes or forged). A draft email's hidden details are drawn in the fixed hidden look.
+  Belong (newest first), A and B through their own phone (`?phone=`, only once its address is confirmed), and writing
+  to Belong as that address with a simulated sender check (passes or forged). A draft email's hidden details are drawn in the fixed hidden look.
 - **Not built yet:** comparing hidden details (`reveal`) by email; real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
   emails included (TRUST.md §5).
 

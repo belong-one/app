@@ -108,7 +108,7 @@ const BELONG_ADDRESS = "hello@belong.example";
 const BELONG_DOMAIN = "belong.example";
 const PROFILE_HEAD = "Your profile (only you get this email):";
 const HIDDEN_NOTE = "Hidden, used for matching, never shown";
-const LINK = /https:\/\/belong\.example\/(signup|confirm)\/([0-9a-f]{32})/g;
+const LINK = /https:\/\/belong\.example\/(signup)\/([0-9a-f]{32})/g;
 const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -121,8 +121,8 @@ function threadKey(m) {
 }
 function threadName(key) {
   if (key === BELONG_ADDRESS) return "Belong";
-  const kind = (key.match(/^([lic])-[0-9a-f]{32}@/) || [])[1];
-  return kind === "l" ? "Belong, your listing" : kind === "i" ? "Belong, a match" : kind === "c" ? "Belong, confirm your address"
+  const kind = (key.match(/^([li])-[0-9a-f]{32}@/) || [])[1];
+  return kind === "l" ? "Belong, your listing" : kind === "i" ? "Belong, a match"
     : key.endsWith("@" + BELONG_DOMAIN) ? "Belong" : key;
 }
 // Threads, the newest first; each thread's emails oldest first, as a conversation reads.
@@ -165,7 +165,7 @@ function profileHtml(lines) {
     </div>`;
 }
 
-// A paragraph's text, with Belong's sign-up and confirmation links as buttons that open them here.
+// A paragraph's text, with Belong's sign-up link as a button that opens it here.
 function paragraphHtml(text) {
   let out = "", last = 0, links = [];
   for (const m of text.matchAll(LINK)) {
@@ -175,9 +175,8 @@ function paragraphHtml(text) {
     last = m.index + m[0].length;
   }
   out += esc(text.slice(last));
-  const buttons = links.map(([kind, token]) => kind === "signup"
-    ? `<button class="btn secondary sm" type="button" data-signup="${esc(token)}">Open the ID check link</button>`
-    : `<button class="btn secondary sm" type="button" data-confirm="${esc(token)}">Open the confirmation link</button>`);
+  const buttons = links.map(([, token]) =>
+    `<button class="btn secondary sm" type="button" data-signup="${esc(token)}">Open the ID check link</button>`);
   return `<p>${out}</p>${buttons.length ? `<div class="row">${buttons.join("")}</div>` : ""}`;
 }
 
@@ -252,7 +251,8 @@ async function load() {
     } else {
       const st = await call(`/api/state?phone=${encodeURIComponent(who)}`);
       phone = (st.phones || {})[who] || null;
-      box = phone && phone.email ? await call(`/api/mail?phone=${encodeURIComponent(who)}`) : null;
+      // A phone reads only the mailbox of an address it has confirmed (never one it only added).
+      box = phone && phone.email && phone.email.confirmed ? await call(`/api/mail?phone=${encodeURIComponent(who)}`) : null;
     }
     paneErr = "";
   } catch (e) {
@@ -312,14 +312,27 @@ function renderWho() {
         <div><label class="field-label" for="add-address">Their email address</label>
         <div class="row"><input class="input" id="add-address" type="email" autocomplete="off" placeholder="someone@mail.example">
         <button class="btn secondary sm" type="submit">Add address</button></div></div>
-        <p class="note">Belong sends a confirmation email to it. It counts once they reply to it or open its link.</p>
+        <p class="note">Belong emails a code to it. It counts once the code is typed on this phone, as they would in the app's settings.</p>
       </form>`;
+  } else if (!phone.email.confirmed) {
+    html = `<div class="stack">
+        <div><p class="body-s" style="margin: 0">${esc(phone.name)} (phone ${esc(who)})</p>
+          <div class="row" style="margin-top: var(--space-1)"><span class="addr">${esc(phone.email.address)}</span>
+          ${badge("warning", "Not confirmed yet")}</div></div>
+        <form class="stack" id="code-form">
+          <div><label class="field-label" for="code">The code Belong emailed to it</label>
+          <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits">
+          <button class="btn secondary sm" type="submit">Confirm</button></div></div>
+          <p class="note">Read it in that address's own mailbox (Another address). This phone can't see that mailbox until the address is confirmed.</p>
+        </form>
+        <div><button class="btn ghost sm" type="button" id="remove-address">Take this address off</button></div>
+      </div>`;
   } else {
     const e = phone.email;
     html = `<div class="stack">
         <div><p class="body-s" style="margin: 0">${esc(phone.name)} (phone ${esc(who)})</p>
           <div class="row" style="margin-top: var(--space-1)"><span class="addr">${esc(e.address)}</span>
-          ${e.confirmed ? badge("success", "Confirmed") : badge("warning", "Not confirmed yet")}</div></div>
+          ${badge("success", "Confirmed")}</div></div>
         <div class="switches">
           <label class="switch"><input type="checkbox" data-pref="on" ${e.on ? "checked" : ""}><span class="track"></span>Belong by email</label>
           <label class="switch"><input type="checkbox" data-pref="updates" ${e.updates ? "checked" : ""}><span class="track"></span>Email updates (matches, questions, messages)</label>
@@ -340,7 +353,7 @@ function renderMailbox() {
   }
   if (!box) {
     $("mailbox").innerHTML = `<div class="mailbox-head"><p class="heading-s" style="margin: 0 0 var(--space-4)">Mailbox</p></div>
-      <div class="empty"><p class="body-s secondary" style="margin: 0">${who === "address" ? "Enter an email address to open its mailbox." : "No email address on this phone yet."}</p></div>`;
+      <div class="empty"><p class="body-s secondary" style="margin: 0">${who === "address" ? "Enter an email address to open its mailbox." : "No confirmed email address on this phone yet."}</p></div>`;
     return;
   }
   const threads = threadsOf(box.messages, filter);
@@ -461,12 +474,6 @@ document.addEventListener("click", async ev => {
     const f = $("id-name"); if (f) f.focus();
   } else if ("idcheckCancel" in t.dataset) {
     idcheck = null; renderMailbox();
-  } else if (t.dataset.confirm) {
-    try {
-      box = await call("/api/mail/confirm", { token: t.dataset.confirm });
-      whoErr = ""; whoMsg = "The address is confirmed: it can use Belong by email now.";
-    } catch (e) { whoErr = e.message; whoMsg = ""; }
-    lastSeen = ""; await load();
   } else if (t.id === "remove-address") {
     await phoneAction("email_address", { slot: who, address: "" }, "The address is off this phone.");
   }
@@ -495,7 +502,10 @@ document.addEventListener("submit", async ev => {
     if (box) { remember(box.address); renderWho(); }
   } else if (f.id === "add-form") {
     await phoneAction("email_address", { slot: who, address: $("add-address").value.trim() },
-                      "Added. Belong sent a confirmation email to it.");
+                      "Added. Belong emailed a code to it.");
+  } else if (f.id === "code-form") {
+    await phoneAction("email_confirm", { slot: who, code: $("code").value.trim() },
+                      "The address is confirmed: it can use Belong by email now.");
   } else if (f.id === "idcheck-form") {
     try {
       const d = await call("/api/mail/signup", { token: idcheck, name: $("id-name").value,

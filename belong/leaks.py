@@ -86,13 +86,17 @@ Audits:
   A13 emails                  (Belong by email, SPEC §6.3) every email Belong sent comes from Belong's own domain;
                               one to an address with no account behind it (sign-up, confirmation, a notice) says
                               nothing about anyone and an address gets at most the day's few in any 24 hours; every
-                              other goes only to the person that address was linked to; one about a match goes only to
-                              a person who knows of it, and a relayed message only between two connected people, from
-                              the other one, and is a message they really sent. No email says another person's hidden
-                              text, or another person's first name, except what its recipient may see (their own
-                              listings and words, the shared list, what the other person in a match of theirs shows,
-                              read against the board as it was when the email went); none holds a listing, person or
-                              introduction id, or an email address other than its recipient's own and Belong's
+                              other goes only to the person who held that address when it went (the links' own
+                              record, email by email); one about a match goes only to a person who knows of it, calls
+                              it close only if it is one-way to them, and a relayed message only between two
+                              connected people, from the other one, and is a message they really sent, which, if it
+                              came by email, holds neither its writer's own address nor one of Belong's. No email
+                              says another person's hidden text, another person's first name, or a text of several
+                              words shown by someone its recipient has no match with, except what its recipient may
+                              see (their own listings and words, the shared list, what the other person in a match of
+                              theirs shows, read against the board as it was when the email went); none holds a
+                              listing, person or introduction id, or an email address other than its recipient's own
+                              and Belong's
 """
 from __future__ import annotations
 
@@ -465,9 +469,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     let out, each with "seeking", what a listing behind it looks for that backs "many" (or None), and "info", the
     person's info as it was (audit A11). email: Belong by email's record (audit A13), as plain data: {"mails": every
     email sent ({"to", "from", "subject", "body", "kind", "person", "at", "board_change", and "intro_id" and "author"
-    where they apply}), "accounts" (every address ever linked -> its person id), "domain" (Belong's), "limited_per_day",
-    "own_words" (person id -> what they typed themselves), "threads" (intro id -> [{"from", "text"}]), "yes" ([intro
-    id, listing id] decisions that were yes)}; None without it.
+    where they apply}), "links" (address -> [{"person", "from", "until"}]: who held it from which email's "n" up to,
+    not including, which (None: still)), "domain" (Belong's), "limited_per_day", "own_words" (person id -> what they
+    typed themselves), "threads" (intro id -> [{"from", "text", "by_email"}]), "yes" ([intro id, listing id] decisions
+    that were yes)}; None without it.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -746,7 +751,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
 
     if email is not None:
-        for problem in _email_problems(email, board, introductions, connections, details_lists):
+        for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd):
             find("A13", problem)
 
     checked = {
@@ -1364,15 +1369,17 @@ def _entry_problems(watch, entry, version, change: int) -> list:
 
 # A13: Belong by email. Its own copy of what Belong's addresses look like (nothing imported from mail.py or the Warden).
 _EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-_BELONG_LOCAL = re.compile(r"hello|[lic]-[0-9a-f]{32}")
+_BELONG_LOCAL = re.compile(r"hello|[li]-[0-9a-f]{32}")
 _EMAIL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no account behind it: fixed words only
 _EMAIL_ABOUT_MATCH = {"intro", "connected", "relay"}
 _ID_WORDS = re.compile(r"[\w-]+")
+_EMAIL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
 
 
-def _email_problems(email: dict, board, introductions: list, connections: set, details_lists) -> list:
+def _email_problems(email: dict, board, introductions: list, followups: list, connections: set, details_lists,
+                    k_crowd: int) -> list:
     mails = sorted(email.get("mails") or [], key=lambda m: (m.get("board_change", 0), m.get("n", 0)))
-    accounts, domain = email.get("accounts") or {}, str(email.get("domain") or "")
+    links, domain = email.get("links") or {}, str(email.get("domain") or "")
     limit, own_words = email.get("limited_per_day"), email.get("own_words") or {}
     threads, yes = email.get("threads") or {}, {tuple(x) for x in email.get("yes") or ()}
     intros = {i["intro_id"]: i for i in introductions}
@@ -1392,6 +1399,17 @@ def _email_problems(email: dict, board, introductions: list, connections: set, d
         to = intro.get("one_way_to") or ""
         return not to or to == lid or (intro["intro_id"], to) in yes
 
+    def holder(a, n):
+        """Who held the address when email n went (its links' own record), or None."""
+        for held in links.get(a) or []:
+            until = held.get("until")
+            if isinstance(n, int) and held.get("from", 0) <= n and (until is None or n < until):
+                return held.get("person")
+        return None
+
+    def held_by(person) -> set:
+        return {a.lower() for a, held in links.items() for h in held or [] if h.get("person") == person}
+
     for m in mails:
         while at < len(events) and events[at][0] <= m.get("board_change", 0):
             _, lid, l = events[at]
@@ -1403,7 +1421,7 @@ def _email_problems(email: dict, board, introductions: list, connections: set, d
         where = f"email {n} ({kind})"
         if not ours(m.get("from")):
             problems.append(f"{where} wasn't sent from one of Belong's own addresses")
-        person = accounts.get(to)
+        person = holder(to, n)
         text = f"{m.get('subject') or ''}\n{m.get('body') or ''}"
         if kind in _EMAIL_LIMITED:
             sent = []
@@ -1417,7 +1435,7 @@ def _email_problems(email: dict, board, introductions: list, connections: set, d
             if last is not None and isinstance(limit, int) and \
                     sum(1 for x in sent if timedelta(0) <= last - x < timedelta(days=1)) > limit:
                 problems.append(f"{where}: more than {limit} emails in a day to an address with no account behind it")
-            mine, allowed = set(), set()
+            mine, allowed, met = set(), set(), set()
         else:
             if person is None or m.get("person") != person:
                 problems.append(f"{where} went to an address that isn't its person's")
@@ -1425,26 +1443,41 @@ def _email_problems(email: dict, board, introductions: list, connections: set, d
             mine = {lid for lid, l in latest.items() if l.owner == person}
             allowed = {s for lid in mine for l in every[lid] for f in l.fields for s in _said(f)}
             allowed |= set(own_words.get(person, [])) | shared
+            met = set()
             for intro in intros.values():
                 for side, other in ((intro["person_a"], intro["person_b"]), (intro["person_b"], intro["person_a"])):
                     if side in mine and knows(intro, side) and other in latest:
+                        met.add(other)
                         allowed |= {s for f in latest[other].fields if f.visibility == SHOWN for s in _said(f)}
+            # A question to one of their listings may quote what an opted-in listing shows (R5 checks where from).
+            allowed |= {str(fu.get(k)) for fu in followups if fu.get("person_id") in mine
+                        for k in ("phrase", "offer_add", "seek_add", "pay") if fu.get(k)}
         if kind in _EMAIL_ABOUT_MATCH:
             intro = intros.get(m.get("intro_id"))
             side = next((x for x in (intro["person_a"], intro["person_b"]) if x in mine), None) if intro else None
             if side is None or not knows(intro, side):
                 problems.append(f"{where} is about a match its recipient doesn't know of")
                 continue
+            if re.search(r"close match", text, re.I) and intro.get("one_way_to") != side:
+                problems.append(f"{where} calls a match close that isn't one-way to its recipient")
             if kind == "relay":
                 other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
                 pair = frozenset((intro["person_a"], intro["person_b"]))
-                said = [x["text"] for x in threads.get(intro["intro_id"], []) if x.get("from") == other]
-                quoted = next((x for x in said if x and x in text), None)
+                said = [x for x in threads.get(intro["intro_id"], []) if x.get("from") == other and x.get("text")]
+                quoted = next((x for x in said if x["text"] in text), None)
                 if pair not in connections or m.get("author") != other or quoted is None:
                     problems.append(f"{where}: a relayed message that isn't one the other person in a connected pair "
                                     "sent")
                     continue
-                text = text.replace(quoted, "\n", 1)  # their own words to them; the rest is read as any email
+                if quoted.get("by_email"):
+                    # What came by email may carry what its writer's mail program added (a quoted header, a
+                    # signature): never their own address, nor one of Belong's.
+                    theirs = {a for p in {l.owner for l in every.get(other, [])} for a in held_by(p)}
+                    found = {a.lower() for a in _EMAIL_ADDRESS.findall(quoted["text"])}
+                    if found & theirs or any(a.endswith("@" + domain) for a in found):
+                        problems.append(f"{where}: a relayed message holds its writer's email address or one of "
+                                        "Belong's")
+                text = text.replace(quoted["text"], "\n", 1)  # their own words to them; the rest is read as any email
         for a in _EMAIL_ADDRESS.findall(text):
             if a.lower() != to.lower() and not ours(a.lower()):
                 problems.append(f"{where} holds an email address other than its recipient's and Belong's")
@@ -1456,6 +1489,22 @@ def _email_problems(email: dict, board, introductions: list, connections: set, d
         hits = sorted(v for v in _finder(watched)(text) if v not in allowed and said.says(v))
         if hits:
             problems.append(f"{where} says another person's hidden detail")
+        # A text of several words that someone its recipient has no match with shows, and that fewer than k_crowd
+        # people show (so it points at someone), and that the recipient didn't write themselves.
+        showing = {}
+        for lid, l in latest.items():
+            for f in l.fields:
+                if f.visibility == SHOWN and f.key != "first_name":
+                    for s in _said(f):
+                        if len(_TOKENS.findall(s)) >= _EMAIL_DISTINCT_WORDS:
+                            showing.setdefault(s, set()).add(l.owner)
+        strangers = {s for lid, l in latest.items() if lid not in mine and lid not in met for f in l.fields
+                     if f.visibility == SHOWN and f.key != "first_name" for s in _said(f)
+                     if s in showing and len(showing[s]) < k_crowd}
+        typed = own_words.get(person, []) if person is not None else []
+        if any(v not in allowed and said.says(v) and not any(_contains(w, v) for w in typed)
+               for v in _finder(strangers)(text)):
+            problems.append(f"{where} says what someone its recipient has no match with shows")
         names = {f.value for l in others for f in l.fields if f.key == "first_name" and isinstance(f.value, str)}
         if any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", text) for x in names - allowed if x):
             problems.append(f"{where} names someone its recipient may not know of")

@@ -80,17 +80,33 @@ class MailboxPage(unittest.TestCase):
     def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
         from belong import server
         called = set(re.findall(r"[`\"]/api/([\w/]+)", self.MAIL))
-        self.assertEqual(called, {"mail", "mail/send", "mail/signup", "mail/confirm", "state"})
-        self.assertLessEqual({"send", "signup", "confirm"}, set(server.MAIL_POSTS))
+        self.assertEqual(called, {"mail", "mail/send", "mail/signup", "state"})
+        self.assertEqual({"send", "signup"}, set(server.MAIL_POSTS))  # no link confirms an address: only its code
         # The phone's own address and choices go through that phone's own actions, scoped to it.
         self.assertIn("call(`/api/${name}${scope()}`, body)", self.MAIL)
-        self.assertLessEqual({"email_address", "email_settings"}, set(server.ACTIONS))
-        self.assertEqual(set(re.findall(r'phoneAction\("(\w+)"', self.MAIL)), {"email_address", "email_settings"})
+        self.assertLessEqual({"email_address", "email_confirm", "email_settings"}, set(server.ACTIONS))
+        self.assertEqual(set(re.findall(r'phoneAction\("(\w+)"', self.MAIL)),
+                         {"email_address", "email_confirm", "email_settings"})
         # Never the presenter's whole state: a phone is read with ?phone=, a mailbox by its address or phone.
         self.assertIsNone(re.search(r"/api/state(?!\?phone=)", self.MAIL))
         self.assertIn("`/api/mail?phone=${encodeURIComponent(who)}`", self.MAIL)
         self.assertIn("`/api/mail?address=${encodeURIComponent(other)}`", self.MAIL)
         self.assertIn('const scope = () => who === "address" ? "" : `?phone=${encodeURIComponent(who)}`;', self.MAIL)
+
+    def test_the_phone_has_its_email_address_its_code_and_its_two_choices(self):
+        """The app's own way to Belong by email (SPEC §6.3): an email field at sign-up, and in Settings the address,
+        the code that confirms it and the two choices, each through that phone's own action."""
+        from belong import server
+        self.assertIn('id="email-${slot}" type="email"', PAGE)
+        self.assertIn("email: local[slot].form.email || null", PAGE)  # sent with the ID check
+        self.assertIn("${emailSettings(slot, p, L)}", PAGE)
+        for action in ("email_address", "email_confirm", "email_settings"):
+            self.assertIn(f'api("{action}"', PAGE)
+            self.assertIn(action, server.ACTIONS)
+        for words in ("Belong by email", "Email updates", "The code Belong emailed you"):
+            self.assertIn(words, PAGE)
+        from belong import mail as M
+        self.assertIn("Settings in the Belong app", M.Mailer._unknown.__code__.co_consts.__repr__())
 
     def test_it_is_styled_only_from_the_design_system(self):
         ds = (PAGE_DIR / "ds" / "tokens.css").read_text() + (PAGE_DIR / "ds" / "belong.css").read_text()
@@ -113,8 +129,7 @@ class MailboxPage(unittest.TestCase):
         self.assertIn(f'const BELONG_DOMAIN = "{M.BELONG_DOMAIN}";', self.MAIL)
         self.assertIn(f'const HIDDEN_NOTE = "{M.HIDDEN_NOTE}";', self.MAIL)
         self.assertEqual(M.SIGNUP_LINK, "https://belong.example/signup/")
-        self.assertEqual(M.CONFIRM_LINK, "https://belong.example/confirm/")
-        self.assertIn(r"const LINK = /https:\/\/belong\.example\/(signup|confirm)\/([0-9a-f]{32})/g;", self.MAIL)
+        self.assertIn(r"const LINK = /https:\/\/belong\.example\/(signup)\/([0-9a-f]{32})/g;", self.MAIL)
         choices = re.search(r"const GENDER_CHOICES = (\[.*?\]);\n", self.MAIL).group(1)
         self.assertEqual({g for g, _ in __import__("json").loads(choices)}, set(GENDERS))
 
@@ -165,12 +180,12 @@ class MailboxPage(unittest.TestCase):
         Hidden badge and "Used for matching, never shown"; its shown details sit outside it."""
         from belong import mail as M
         from belong.schema import HIDDEN
-        from tests.test_mail import REN, YUKI_SAYS, inbox, link_in, reply_address, send, session, yuki_in_app
+        from tests.test_mail import REN, YUKI_SAYS, code_in, inbox, reply_address, send, session, yuki_in_app
         s = session()
         yuki_in_app(s)
         s.verify("B", "Tomas", 36, "man", email=REN)
         confirm_body = inbox(s)[-1]["body"]
-        s.confirm_email(link_in(s, REN, "confirm"))
+        s.confirm_email("B", code_in(s, REN))
         send(s, M.BELONG_ADDRESS, "I live in Osaka.")
         send(s, M.BELONG_ADDRESS, YUKI_SAYS)
         lid = s.slots["B"].listings[0].id
@@ -192,8 +207,8 @@ class MailboxPage(unittest.TestCase):
         self.assertIn('<div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div>',
                       well)
         self.assertNotIn(M.HIDDEN_NOTE, html)  # the line becomes the fixed look, not text
-        token = re.search(r"/confirm/([0-9a-f]{32})", confirm_body).group(1)
-        self.assertIn(f'data-confirm="{token}"', confirm)
+        self.assertIn(code_in(s, REN), confirm)  # the code is text to read, with nothing to click
+        self.assertNotIn("data-", confirm)
         self.assertIn('data-signup="' + "ab" * 16 + '"', signup)
         self.assertNotIn("<script>", hostile)
         self.assertIn("&lt;script&gt;x&lt;/script&gt; &amp; &#39;q&#39;", hostile)

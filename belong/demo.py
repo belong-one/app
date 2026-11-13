@@ -810,15 +810,16 @@ class DemoSession:
     # -- Belong by email (mail.py, SPEC §6.3): the account's own address and choices ------------------------
 
     def set_email(self, slot: str, address) -> None:
-        """Their address for Belong by email: confirmed by replying to Belong's email or opening its link."""
+        """Their address for Belong by email: it counts once they type, on this phone, the code Belong emails to it."""
         try:
             self.mail.set_email(slot, address)
         except MailError as e:
             raise DemoError(str(e))
 
-    def confirm_email(self, token) -> str:
+    def confirm_email(self, slot: str, code) -> str:
+        """The code from Belong's email, typed on the phone that added the address (mail.Mailer.confirm)."""
         try:
-            return self.mail.confirm(token)
+            return self.mail.confirm(slot, code)
         except MailError as e:
             raise DemoError(str(e))
 

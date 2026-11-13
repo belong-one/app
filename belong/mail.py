@@ -1,4 +1,4 @@
-"""Belong by email: people use Belong entirely by email, as one more front end (SPEC §6.3; TRUST.md #58 to #63).
+"""Belong by email: people use Belong entirely by email, as one more front end (SPEC §6.3; TRUST.md #58 to #64).
 
 Simulated in the demo: nothing is really sent and there is no mail provider. Each address has an in-memory mailbox, and
 inbound mail is a plain dict {from, to, subject, body, auth}, where auth stands for what the receiving mail server
@@ -16,10 +16,20 @@ phone wouldn't show them. The fixed rules here:
     that check passes there is no account: nothing goes live and nobody is matched; what they wrote is kept (at most
     HELD_MAX messages) and passed to their main agent once they're verified.
   - An address belongs to at most one account. A person registered in the app can add theirs (set_email); it counts
-    once they confirm it, by replying to Belong's email or opening its link.
+    once they type, on that same phone, the code Belong emailed to it (confirm), so linking needs both the phone and
+    the mailbox, and nothing done in the mailbox alone (a reply, an auto-reply, a link opened) links it to anyone. A
+    claim nobody confirmed affects nobody else: mail from that address is read as from any address without an
+    account, and the claim lapses with its code (TOKEN_DAYS).
   - Each listing and each introduction has its own reply address with an unguessable token (l-..., i-...). A token
-    works only for mail from the address of the person it was made for, and only while what it is about is still
-    theirs; anything else is ignored without a reply.
+    works only for mail from the address of the person it was made for; anything else is ignored without a reply.
+    Once what it is about is no longer theirs (a deleted listing, a match that closed), it does nothing and gets
+    only a fixed note back, to that same person.
+  - Automatic mail (Auto-Submitted, RFC 3834: out-of-office and the like) is never read or answered.
+  - What a person wrote is their reply alone: quoted mail (">" lines, an "On ... wrote:" header over up to three
+    lines, an "Original Message" or From:/Sent:/To: header block) and a signature ("-- ", "Sent from ...") are cut
+    off. A message to pass on that still holds their own email address or one of Belong's addresses isn't passed on.
+  - Every email about an account goes to its confirmed address as it is when the email goes, never to an address
+    that changed while its agent worked.
   - A match is answered only by the reply "yes" or "no" alone (or through the main agent's own answer_match tool,
     which needs their clear words). After both said yes, replies to the introduction's address go through
     send_message to the other person, who sees Belong's relay address, never the real one; their messages come back
@@ -44,19 +54,21 @@ from .schema import is_detail_key
 BELONG_DOMAIN = "belong.example"  # a reserved name: the demo sends nothing anywhere
 BELONG_ADDRESS = "hello@" + BELONG_DOMAIN
 UNVERIFIED_PER_DAY = 3  # emails to an address without an account (or with Belong by email off), any 24 hours
+CONFIRM_PER_DAY = 1  # of those, confirmation codes (whoever asked), so others' claims never use up its sign-up emails
+CONFIRM_TRIES = 5  # wrong codes before a claim is dropped
 INBOUND_PER_DAY = 50  # emails read from one address in any 24 hours; past that, none is read or answered
 HELD_MAX = 5  # messages kept from an address before its ID check
 ADDRESS_CHANGES_PER_DAY = 3  # times an account may ask to link an address, any 24 hours
-TOKEN_DAYS = 7  # a sign-up or confirmation link works this long (demo time)
+TOKEN_DAYS = 7  # a sign-up link or a confirmation code works this long, and an unconfirmed claim lasts as long
 SUBJECT_MAX, BODY_MAX, TEXT_MAX = 200, 8000, 2000
 SIGNUP_LINK = "https://" + BELONG_DOMAIN + "/signup/"
-CONFIRM_LINK = "https://" + BELONG_DOMAIN + "/confirm/"
 REPLY_WORDS = {"yes": True, "no": False}
 START_WORDS = {"start", "start matching"}
 HIDDEN_NOTE = "Hidden, used for matching, never shown"
 
 _ADDRESS = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+")
-_TOKEN_ADDRESS = re.compile(r"([lic])-([0-9a-f]{32})@" + re.escape(BELONG_DOMAIN))
+_TOKEN_ADDRESS = re.compile(r"([li])-([0-9a-f]{32})@" + re.escape(BELONG_DOMAIN))
+_ANY_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _AGE_RANGE = re.compile(r"(\d{2})\s*(?:to|-|–)\s*(\d{2})")  # an age range answer, the whole reply
 
 
@@ -89,16 +101,37 @@ def simulated_auth(sender: str, choice: str) -> dict:
     return {"spf": "fail", "dkim": "fail", "dmarc": "fail", "domain": "elsewhere.example"}
 
 
+_HEADER = re.compile(r"\s*\*?(From|Sent|To|Date|Subject|Cc)\*?\s*:", re.I)
+_SEPARATOR = re.compile(r"\s*(_{3,}|-{3,}|={3,})\s*")
+_QUOTE_HEAD = re.compile(r"\s*-{2,}\s*(Original Message|Forwarded message)\b.*", re.I)
+_SIGNATURE = re.compile(r"--\s?")  # the signature line (RFC 3676: "-- "), or "--"
+_SENT_FROM = re.compile(r"\s*Sent from \S.{0,60}", re.I)
+
+
 def own_text(body) -> str:
-    """What the person wrote: the body without the quoted mail below it (lines starting ">", and from a line
-    "On ... wrote:" on), at most TEXT_MAX characters."""
-    lines = []
-    for line in (body if isinstance(body, str) else "").replace("\r\n", "\n").split("\n"):
-        if re.match(r"\s*On .{0,200}wrote:\s*$", line):
+    """What the person wrote: their reply alone, at most TEXT_MAX characters. Quoted mail is cut off (lines starting
+    ">", and from an "On ... wrote:" header spread over up to three lines, an "Original Message" or "Forwarded
+    message" line, or a From:/Sent:/To: header block, after a separator line or not), and so is a signature (from a
+    line "-- " on, and a last line "Sent from ...")."""
+    lines = (body if isinstance(body, str) else "").replace("\r\n", "\n").split("\n")
+    kept = []
+    for n, line in enumerate(lines):
+        if line.lstrip().startswith(">"):
+            continue
+        if _SIGNATURE.fullmatch(line) or _QUOTE_HEAD.fullmatch(line):
             break
-        if not line.lstrip().startswith(">"):
-            lines.append(line)
-    return "\n".join(lines).strip()[:TEXT_MAX]
+        if line.strip().startswith("On ") and any(
+                " ".join(l.strip() for l in lines[n:n + k]).endswith("wrote:") for k in (1, 2, 3)):
+            break
+        after = [l for l in lines[n + 1:n + 4] if l.strip()]
+        if _SEPARATOR.fullmatch(line) and after and _HEADER.match(after[0]):
+            break
+        if re.match(r"\s*\*?From\*?\s*:", line, re.I) and any(_HEADER.match(l) for l in after):
+            break
+        kept.append(line)
+    while kept and (not kept[-1].strip() or _SENT_FROM.fullmatch(kept[-1])):
+        kept.pop()
+    return "\n".join(kept).strip()[:TEXT_MAX]
 
 
 def one_word(text: str) -> str:
@@ -128,11 +161,12 @@ class Mailer:
         self.boxes = {}  # address -> [{"n", "direction": "in"|"out", "from", "to", "subject", "body", "at"}]
         self.sent = []  # every email Belong sent, with what the leak audit (A13) needs
         self.accounts = {}  # linked address -> slot (confirmed)
-        self.ever = {}  # every address ever linked -> person id (the audit reads it)
-        self.of = {}  # slot -> {"address", "confirmed", "on", "updates"}
+        self.links = {}  # address -> [{"person", "from", "until"}]: who held it, between which emails sent (the audit)
+        self.of = {}  # slot -> {"address", "confirmed", "on", "updates"} (what their own phone shows)
+        self.claims = {}  # slot -> {"address", "code", "at", "tries"}: an address added, not confirmed yet
         self.pending = {}  # address without an account -> {"token", "held": [texts], "at"}
-        self.tokens = {}  # token -> ("signup", address, at) | ("confirm", slot, address, at) | ("l", slot, listing)
-        #                   | ("i", slot, listing, intro)
+        self.tokens = {}  # token -> ("signup", address, at) | ("l", slot, listing) | ("i", slot, listing, intro)
+        self.by_email = set()  # (intro id, n): the messages in a thread that came by email (the audit)
         self.listing_token, self.intro_token = {}, {}  # (slot, listing) / (slot, intro) -> token
         self.limited = {}  # address -> times Belong wrote to it without an account behind it (or with email off)
         self.inbound = {}  # address -> times mail from it was read
@@ -170,13 +204,55 @@ class Mailer:
 
     def _send_limited(self, to: str, kind: str, subject: str, body: str, sender: str = BELONG_ADDRESS) -> bool:
         """An email to an address with no account behind it (or with Belong by email off): fixed words only, and at
-        most UNVERIFIED_PER_DAY in any 24 hours. Whether it went."""
-        times = self.limited[to] = self._within_day(self.limited.get(to, []))
-        if len(times) >= UNVERIFIED_PER_DAY:
+        most UNVERIFIED_PER_DAY in any 24 hours, of them at most CONFIRM_PER_DAY confirmation codes. Whether it
+        went."""
+        now = _when(self.s.clock.now())
+        sent = self.limited[to] = [(t, k) for t, k in self.limited.get(to, []) if now - _when(t) < timedelta(days=1)]
+        if len(sent) >= UNVERIFIED_PER_DAY or kind == "confirm" and \
+                sum(k == "confirm" for _, k in sent) >= CONFIRM_PER_DAY:
             return False
-        times.append(self.s.clock.now())
+        sent.append((self.s.clock.now(), kind))
         self._send(to, kind, subject, body, sender)
         return True
+
+    def _to(self, slot: str, via: str | None = None):
+        """The address an email about this account goes to, read when it goes: its confirmed address, still linked
+        to it (and, given via, still the address the request came from), or None: then nothing is sent."""
+        mine = self.of.get(slot)
+        a = mine["address"] if mine else None
+        if not a or not mine["confirmed"] or self.accounts.get(a) != slot or slot not in self.s.slots:
+            return None
+        return a if via is None or a == via else None
+
+    def _send_to(self, slot: str, kind: str, subject: str, body: str, via: str | None = None, **kw) -> bool:
+        """An email to an account's own address (_to), or none when it has none confirmed now. Whether it went."""
+        a = self._to(slot, via)
+        if a is None:
+            self._blocked("Email not sent", "The account's confirmed address changed meanwhile, so Belong sent "
+                                            "nothing.")
+            return False
+        self._send(a, kind, subject, body, person=self.s.slots[slot].person_id, slot=slot, **kw)
+        return True
+
+    def _link(self, a: str, slot: str) -> None:
+        self.accounts[a] = slot
+        self.links.setdefault(a, []).append({"person": self.s.slots[slot].person_id, "from": len(self.sent),
+                                             "until": None})
+
+    def _unlink(self, a: str) -> None:
+        self.accounts.pop(a, None)
+        for held in self.links.get(a, []):
+            if held["until"] is None:
+                held["until"] = len(self.sent)
+
+    def _expire(self) -> None:
+        """A claim nobody confirmed lapses with its code."""
+        for slot, claim in list(self.claims.items()):
+            if not self._fresh(claim["at"]):
+                del self.claims[slot]
+                mine = self.of.get(slot)
+                if mine and not mine["confirmed"] and mine["address"] == claim["address"]:
+                    del self.of[slot]
 
     def _blocked(self, title: str, text: str) -> None:
         self.s._event("blocked", title, text)
@@ -185,14 +261,18 @@ class Mailer:
 
     def state_for(self, slot: str):
         """Their own email settings, for their own phone only."""
+        self._expire()
         a = self.of.get(slot)
         return dict(a) if a else None
 
     def set_email(self, slot: str, value) -> None:
         """An app account asks to use an address for Belong by email (sign-up's email field, or Settings). It counts
-        once confirmed. An address already linked to another account gets nothing, and the person is told the same as
-        for any other, so nobody can learn whether an address has an account. "" takes their address off."""
+        once they type, on this phone, the code Belong emails to that address (confirm). An address already linked to
+        another account gets nothing, and the person is told the same as for any other, so nobody can learn whether
+        an address has an account. A claim not confirmed changes nothing for anyone else, and lapses with its code.
+        "" takes their address off."""
         st = self.s._verified(slot)
+        self._expire()
         a = address(value) if value else ""
         if value and not a:
             raise MailError("That doesn't look like an email address.")
@@ -205,36 +285,46 @@ class Mailer:
                 raise MailError("You've changed your email address too often today. Try again tomorrow.")
             times.append(self.s.clock.now())
         if old and self.accounts.get(old["address"]) == slot:
-            del self.accounts[old["address"]]
+            self._unlink(old["address"])
         self.of.pop(slot, None)
+        self.claims.pop(slot, None)
         if not a:
             self.s._event("in", f"{st.name} took their email address off", "Belong by email is off for them.",
                           slots=[slot])
             return
+        code = f"{secrets.randbelow(10 ** 6):06d}"
         self.of[slot] = {"address": a, "confirmed": False, "on": True, "updates": False}
-        self.s._event("in", f"{st.name} added an email address", "It counts once they confirm it.", slots=[slot])
+        self.claims[slot] = {"address": a, "code": code, "at": self.s.clock.now(), "tries": 0}
+        self.s._event("in", f"{st.name} added an email address", "It counts once they type the code Belong emailed "
+                                                                 "to it.", slots=[slot])
         if a in self.accounts:
             return  # another account's: nothing is sent, and nothing says so
-        token = secrets.token_hex(16)
-        self.tokens[token] = ("confirm", slot, a, self.s.clock.now())
-        self._send_limited(a, "confirm", "Confirm your email address for Belong",
-                           "Someone asked Belong to use this address for their account. If it was you, reply to this "
-                           f"email or open {CONFIRM_LINK}{token} to confirm it.\n\nIf it wasn't you, ignore this email: "
-                           "nothing more is done with it.", sender=f"c-{token}@{BELONG_DOMAIN}")
+        self._send_limited(a, "confirm", "Your code for Belong",
+                           f"Your code is {code}.\n\nSomeone asked Belong to use this address for an account they "
+                           "made in the Belong app. If it was you, type this code in the app, on the phone where you "
+                           "added the address. Replying to this email or forwarding it does nothing.\n\nIf it wasn't "
+                           "you, ignore this email: nothing is linked, and nothing more is sent about it. To use "
+                           f"Belong by email yourself, write to {BELONG_ADDRESS}.")
 
-    def confirm(self, token) -> str:
-        """Their address is theirs: the confirmation email's link was opened (or replied to). Returns the address."""
-        found = self.tokens.get(token) if isinstance(token, str) else None
-        if not found or found[0] != "confirm" or not self._fresh(found[3]):
-            raise MailError("That link doesn't work any more.")
-        _, slot, a, _ = found
-        mine = self.of.get(slot)
-        if slot not in self.s.slots or not mine or mine["address"] != a or a in self.accounts:
-            raise MailError("That link doesn't work any more.")
-        del self.tokens[token]
+    def confirm(self, slot: str, code) -> str:
+        """Their address is theirs: they typed, on the phone that added it, the code Belong emailed to it. Returns the
+        address. A wrong code counts, and after CONFIRM_TRIES the claim is dropped."""
+        self.s._verified(slot)
+        self._expire()
+        claim, mine = self.claims.get(slot), self.of.get(slot)
+        if not claim or not mine or mine["confirmed"] or mine["address"] != claim["address"]:
+            raise MailError("There's no email address waiting for a code. Add your address first.")
+        a = claim["address"]
+        typed = re.sub(r"\s+", "", code) if isinstance(code, str) else ""
+        if a in self.accounts or not secrets.compare_digest(typed.encode(), claim["code"].encode()):
+            claim["tries"] += 1
+            if claim["tries"] >= CONFIRM_TRIES:
+                del self.claims[slot], self.of[slot]
+                raise MailError("That code didn't work too many times. Add your address again for a new code.")
+            raise MailError("That code doesn't match. Use the code in the latest email Belong sent to the address.")
+        del self.claims[slot]
         mine["confirmed"] = True
-        self.accounts[a] = slot
-        self.ever[a] = self.s.slots[slot].person_id
+        self._link(a, slot)
         self.pending.pop(a, None)
         self.s._event("in", f"{self.s.slots[slot].name} confirmed their email address",
                       "They can use Belong by email now.", slots=[slot])
@@ -278,11 +368,19 @@ class Mailer:
             body = str(mail.get("body") or "")[:BODY_MAX]
             if not sender or not to:
                 return "ignored"
+            self._expire()
             if not authenticated(mail):
                 # Its sender may not be who the From line says: nothing is done and nothing is sent back to that
                 # address (it could be someone else's), and nothing of it is kept.
                 self._blocked("Forged email ignored", "Its sender's domain didn't vouch for it, so Belong did nothing "
                                                       "and wrote nothing back.")
+                return "ignored"
+            headers = mail.get("headers") if isinstance(mail.get("headers"), dict) else {}
+            auto = {str(k).lower(): str(v).strip().lower() for k, v in headers.items()}.get("auto-submitted", "no")
+            if auto != "no":
+                # An out-of-office or other automatic mail (RFC 3834): never read, never answered, so no loop and no
+                # step taken that its person didn't write.
+                self._blocked("Automatic email ignored", "Belong never reads or answers automatic mail.")
                 return "ignored"
             times = self.inbound[sender] = self._within_day(self.inbound.get(sender, []))
             if len(times) >= INBOUND_PER_DAY:
@@ -301,18 +399,9 @@ class Mailer:
             else:
                 m = _TOKEN_ADDRESS.fullmatch(to)
                 found = self.tokens.get(m.group(2)) if m else None
-                if not found or found[0] != m.group(1) and not (found[0] == "confirm" and m.group(1) == "c"):
+                if not found or found[0] != m.group(1):
                     self._blocked("Email ignored", "Sent to a reply address Belong never gave out.")
                     return "ignored"
-                if found[0] == "confirm":
-                    if found[2] != sender:
-                        self._blocked("Email ignored", "A confirmation reply from another address.")
-                        return "ignored"
-                    try:
-                        self.confirm(m.group(2))
-                    except MailError:
-                        return "ignored"
-                    return "done"
                 slot = self._usable(sender)
                 if slot is None or slot != found[1]:
                     # A reply address works only for the address it was given to: a guessed, passed-on or stolen one
@@ -321,24 +410,22 @@ class Mailer:
                     return "ignored"
                 route = found
         if route[0] == "main":
-            return self._to_main(route[1], text)
+            return self._to_main(route[1], text, sender)
         if route[0] == "l":
-            return self._to_listing(route[1], route[2], text)
-        return self._to_intro(route[1], route[2], route[3], text)
+            return self._to_listing(route[1], route[2], text, sender)
+        return self._to_intro(route[1], route[2], route[3], text, sender)
 
     def _unknown(self, sender: str, text: str) -> str:
-        """Lock held. Mail to Belong from an address it can't act for: no account yet (sign-up), not confirmed yet,
-        or Belong by email turned off. Fixed words only, at most UNVERIFIED_PER_DAY a day."""
-        slot = next((s for s, a in self.of.items() if a["address"] == sender), None)
-        if slot is not None and self.accounts.get(sender) == slot:  # their account's, with email off
+        """Lock held. Mail to Belong from an address it can't act for: no account has it confirmed (sign-up), or
+        Belong by email turned off. Another account's claim on the address that nobody confirmed changes nothing
+        here: it's mail from an address without an account. Fixed words only, at most UNVERIFIED_PER_DAY a day."""
+        slot = self.accounts.get(sender)
+        if slot is not None:
+            if slot not in self.s.slots or self.of.get(slot, {}).get("on", True):
+                return "ignored"  # an account no longer in use: nothing to say to it
             sent = self._send_limited(sender, "notice", "Belong by email is off",
                                       "Belong by email is off for this address, so nothing in your email was read or "
-                                      "done. You can turn it on again in the app's settings.")
-            return "limited" if sent else "ignored"
-        if slot is not None and not self.of[slot]["confirmed"]:
-            sent = self._send_limited(sender, "notice", "Confirm your email address first",
-                                      "This address is waiting to be confirmed. Reply to the confirmation email Belong "
-                                      "sent you, or open its link, and then write again.")
+                                      "done. You can turn it on again in Settings in the Belong app.")
             return "limited" if sent else "ignored"
         p = self.pending.get(sender)
         if p is None or not self._fresh(p["at"]):
@@ -383,17 +470,16 @@ class Mailer:
             del self.tokens[token]
             held = self.pending.pop(a, {}).get("held", [])
             self.of[slot] = {"address": a, "confirmed": True, "on": True, "updates": True}
-            self.accounts[a] = slot
-            self.ever[a] = self.s.slots[slot].person_id
+            self._link(a, slot)
             st = self.s.slots[slot]
             self._told(slot)["main"] = len(st.main_chat)
             if held:
                 st.greeted = False  # they've already said what they want: that goes to their agent, not Your info
             else:
-                self._send(a, "reply", "Welcome to Belong", st.main_chat[-1]["text"] + self._main_footer(),
-                           person=st.person_id, slot=slot)
+                self._send_to(slot, "reply", "Welcome to Belong", st.main_chat[-1]["text"] + self._main_footer(),
+                              via=a)
         if held:
-            self._to_main(slot, "\n\n".join(held))
+            self._to_main(slot, "\n\n".join(held), a)
         return slot
 
     # -- what a person's email asks for --------------------------------------------------------------
@@ -402,7 +488,7 @@ class Mailer:
         return self.told.setdefault(slot, {"main": 0, "listings": {}, "intros": set(), "connected": set(),
                                            "relayed": {}, "questions": set()})
 
-    def _to_main(self, slot: str, text: str) -> str:
+    def _to_main(self, slot: str, text: str, via: str) -> str:
         """Mail to Belong itself: their main agent, as the chat icon in the app."""
         from .demo import DemoError
         error = None
@@ -421,11 +507,11 @@ class Mailer:
             opened = [lid for m in st.main_chat[told["main"]:] for lid in m.get("listings", [])]
             told["main"] = len(st.main_chat)
             words = "\n\n".join(said) if error is None else error
-            self._send(self.of[slot]["address"], "reply", "Re: your message to Belong", words + self._main_footer(),
-                       person=st.person_id, slot=slot)
+            if not self._send_to(slot, "reply", "Re: your message to Belong", words + self._main_footer(), via=via):
+                return "done"
             for lid in dict.fromkeys(opened):
                 if any(l.id == lid for l in st.listings):
-                    self._listing_mail(slot, lid, [])
+                    self._listing_mail(slot, lid, [], via)
         return "done"
 
     @staticmethod
@@ -433,7 +519,7 @@ class Mailer:
         return ("\n\n--\nReply to this email to talk to your agent: it can start a listing, change one, or answer a "
                 "match for you.")
 
-    def _to_listing(self, slot: str, listing_id: str, text: str) -> str:
+    def _to_listing(self, slot: str, listing_id: str, text: str, via: str) -> str:
         """Mail to one listing's reply address: "start" goes live through the Warden's entry check, a yes or no
         answers its one question waiting, and anything else goes to that listing's own agent."""
         from .demo import DemoError
@@ -441,17 +527,16 @@ class Mailer:
             st = self.s.slots[slot]
             mine = next((l for l in st.listings if l.id == listing_id), None)
             if mine is None:
-                self._send(self.of[slot]["address"], "reply", "That listing was deleted",
-                           "That listing was deleted, so nothing was done.", person=st.person_id, slot=slot,
-                           sender=self._reply_address("l", (slot, listing_id), (slot, listing_id)))
+                self._send_to(slot, "reply", "That listing was deleted", "That listing was deleted, so nothing was "
+                              "done.", via=via, sender=self._reply_address("l", (slot, listing_id), (slot, listing_id)))
                 return "done"
             word = one_word(text)
             if word in START_WORDS:
-                return self._start(slot, mine)
+                return self._start(slot, mine, via)
             asked = self.s._listing_state(mine)["followups"]
             if len(asked) == 1 and (word in REPLY_WORDS if asked[0]["answer"]["type"] == "yes_no"
                                     else _AGE_RANGE.fullmatch(word) is not None):
-                return self._answer(slot, mine, asked[0], word, text)
+                return self._answer(slot, mine, asked[0], word, via)
         try:
             self.s.agent_message(slot, text, listing_id)
             notes = []
@@ -463,13 +548,13 @@ class Mailer:
             if mine is not None:
                 start = self._told(slot)["listings"].get(listing_id, 0)
                 moved = [m["moved_to"] for m in mine.chat[start:] if m.get("moved_to")]
-                self._listing_mail(slot, listing_id, notes)
-                for lid in dict.fromkeys(moved):  # a separate listing its agent started: its own email and address
-                    if any(l.id == lid for l in st.listings):
-                        self._listing_mail(slot, lid, [])
+                if self._listing_mail(slot, listing_id, notes, via):
+                    for lid in dict.fromkeys(moved):  # a separate listing its agent started: its own email and address
+                        if any(l.id == lid for l in st.listings):
+                            self._listing_mail(slot, lid, [], via)
         return "done"
 
-    def _start(self, slot: str, mine) -> str:
+    def _start(self, slot: str, mine, via: str) -> str:
         """Lock held. Start matching (or save changes) from the draft as it stands, as the phone sends it."""
         from .demo import DemoError
         notes = []
@@ -491,10 +576,10 @@ class Mailer:
                 notes.append(str(e))
             if mine.entry and not mine.entry["accepted"]:
                 notes.append("It couldn't go live: " + " ".join(mine.entry["problems"]))
-        self._listing_mail(slot, mine.id, notes)
+        self._listing_mail(slot, mine.id, notes, via)
         return "done"
 
-    def _answer(self, slot: str, mine, question: dict, word: str, text: str) -> str:
+    def _answer(self, slot: str, mine, question: dict, word: str, via: str) -> str:
         """Lock held. Their answer to the one question waiting on this listing, in the fixed form it asks for."""
         from .demo import DemoError
         if question["answer"]["type"] == "age_range":
@@ -508,52 +593,65 @@ class Mailer:
             notes.append("Thanks, that's your answer.")
         except DemoError as e:
             notes.append(str(e))
-        self._listing_mail(slot, mine.id, notes)
+        self._listing_mail(slot, mine.id, notes, via)
         return "done"
 
-    def _to_intro(self, slot: str, listing_id: str, intro_id: str, text: str) -> str:
+    def _to_intro(self, slot: str, listing_id: str, intro_id: str, text: str, via: str) -> str:
         """Mail to an introduction's reply address: yes or no while it waits on them; once both said yes, a message to
-        the other person (send_message)."""
+        the other person (send_message), unless it holds their own email address or one of Belong's."""
         from .demo import DemoError
         with self._lock():
             st = self.s.slots[slot]
-            a, person = self.of[slot]["address"], st.person_id
-            here = {"person": person, "slot": slot,  # answered from the same reply address
+            here = {"via": via,  # answered from the same reply address
                     "sender": self._reply_address("i", (slot, intro_id), (slot, listing_id, intro_id))}
             mine = next((l for l in st.listings if l.id == listing_id), None)
             if mine is None:
-                self._send(a, "reply", "That listing was deleted", "That listing was deleted, so nothing was done.",
-                           **here)
+                self._send_to(slot, "reply", "That listing was deleted", "That listing was deleted, so nothing was "
+                              "done.", **here)
                 return "done"
             item = next((i for i in self.s._listing_state(mine)["intros"] if i["intro_id"] == intro_id), None)
             status = item["status"] if item else "closed"
             if status == "connected":
                 if not text:
                     return "done"
+                if self._gives_away_address(text, st.person_id, via):
+                    self._send_to(slot, "reply", "Your message wasn't sent",
+                                  "Your message wasn't passed on: it holds your own email address or one of Belong's "
+                                  "addresses, often in the earlier email quoted under your reply. Write just your "
+                                  "message and send it again.", **here)
+                    return "done"
+                before = len(self.s.threads.get(intro_id, []))
                 try:
                     self.s.send_message(slot, intro_id, text)
+                    self.by_email.add((intro_id, before))
                 except DemoError as e:
-                    self._send(a, "reply", "Your message wasn't sent", str(e), **here)
+                    self._send_to(slot, "reply", "Your message wasn't sent", str(e), **here)
                 return "done"
             word = one_word(text)
             if status == "pending" and word in REPLY_WORDS:
                 try:
                     self.s.decide(slot, intro_id, REPLY_WORDS[word])
                 except DemoError as e:
-                    self._send(a, "reply", "Your answer wasn't recorded", str(e), **here)
+                    self._send_to(slot, "reply", "Your answer wasn't recorded", str(e), **here)
                     return "done"
                 words = ("Thanks, you said yes. You'll hear from Belong when they answer." if REPLY_WORDS[word]
                          else "Thanks, you said no. Nobody is told who said no.")
                 if REPLY_WORDS[word] and self.s.warden.is_connected(intro_id):
                     return "done"  # connected: the connected email says so (sync, in decide)
-                self._send(a, "reply", "Your answer", words, **here)
+                self._send_to(slot, "reply", "Your answer", words, **here)
                 return "done"
             words = {"pending": "To answer this match, reply with just yes or no. Nothing else is passed on until "
                                 "you've both said yes.",
                      "waiting": "You've said yes. Nothing is passed on until they say yes too."}.get(
                 status, "This match is closed, so nothing was done.")
-            self._send(a, "reply", "About this match", words, **here)
+            self._send_to(slot, "reply", "About this match", words, **here)
         return "done"
+
+    def _gives_away_address(self, text: str, person: str, sender: str) -> bool:
+        """Does a message to pass on hold its writer's own email address (the one it came from, or any they've
+        linked) or one of Belong's addresses?"""
+        theirs = {sender} | {a for a, held in self.links.items() if any(h["person"] == person for h in held)}
+        return any(a.lower() in theirs or a.lower().endswith("@" + BELONG_DOMAIN) for a in _ANY_ADDRESS.findall(text))
 
     # -- what Belong writes about a listing ------------------------------------------------------------
 
@@ -565,11 +663,15 @@ class Mailer:
             self.tokens[token] = (kind, *target)
         return f"{kind}-{token}@{BELONG_DOMAIN}"
 
-    def _listing_mail(self, slot: str, listing_id: str, notes: list) -> None:
+    def _listing_mail(self, slot: str, listing_id: str, notes: list, via: str | None = None) -> bool:
         """Lock held. One listing's email to its own person: what its agent said since the last one, the notes, and
         the profile as their phone shows it, hidden details included (to them alone), from that listing's own reply
-        address."""
-        st = self.s.slots[slot]
+        address. Only to their confirmed address as it is now (and, given via, only if that's still it). Whether it
+        went."""
+        if self._to(slot, via) is None:
+            self._blocked("Email not sent", "The account's confirmed address changed meanwhile, so Belong sent "
+                                            "nothing.")
+            return False
         phone = self.s.phone_state(slot)
         l = next(x for x in phone["listings"] if x["id"] == listing_id)
         told = self._told(slot)["listings"]
@@ -584,8 +686,8 @@ class Mailer:
         else:
             parts.append("It isn't live yet. Tell me more, and I'll fill it in.")
         sender = self._reply_address("l", (slot, listing_id), (slot, listing_id))
-        self._send(self.of[slot]["address"], "draft", f"Your listing: {l['title']}", "\n\n".join(p for p in parts if p),
-                   sender=sender, person=st.person_id, slot=slot)
+        return self._send_to(slot, "draft", f"Your listing: {l['title']}", "\n\n".join(p for p in parts if p),
+                             via=via, sender=sender)
 
     @staticmethod
     def _profile(l: dict) -> str:
@@ -608,15 +710,16 @@ class Mailer:
         """Lock held. For each account with email updates on: what its phone now shows that it hasn't been emailed
         yet (a new match, a question, being connected, a message from someone it's connected with, its agent's own
         messages), written from that phone's own phone_state."""
+        self._expire()
         for slot, mine in list(self.of.items()):
-            if not (mine["confirmed"] and mine["on"] and mine["updates"]) or slot not in self.s.slots:
+            if not (mine["confirmed"] and mine["on"] and mine["updates"]) or self._to(slot) is None:
                 continue
             if self.s.slots[slot].person is None:
                 continue
             self._sync_one(slot)
 
     def _sync_one(self, slot: str) -> None:
-        st, told, a = self.s.slots[slot], self._told(slot), self.of[slot]["address"]
+        st, told, a = self.s.slots[slot], self._told(slot), self._to(slot)
         phone = self.s.phone_state(slot)
         if not phone["main_busy"]:
             # Only what their agent wrote on its own (a question it asks them), never its replies to what they wrote
@@ -701,8 +804,8 @@ class Mailer:
         return [dict(m) for m in self.boxes.get(address(a), [])]
 
     def audit_input(self) -> dict:
-        """Everything the leak audit (leaks.py, A13) reads about email, as plain data: every email sent, every
-        address ever linked and to whom, the threads relayed messages come from, what each person typed themselves
+        """Everything the leak audit (leaks.py, A13) reads about email, as plain data: every email sent, who held
+        each address between which emails, the threads relayed messages come from, what each person typed themselves
         (their own words may come back to them), and which decisions were yes."""
         own = {}
         for st in list(self.s.slots.values()) + list(self.s.handed_back.values()):
@@ -711,7 +814,9 @@ class Mailer:
                 words += [m.get("typed") or m["text"] for m in l.chat if m.get("from") in ("me", "main")]
                 words += list(l.said_before)
             own[st.person_id] = [w for w in words if w]
-        return {"mails": [dict(m) for m in self.sent], "accounts": dict(self.ever), "domain": BELONG_DOMAIN,
+        return {"mails": [dict(m) for m in self.sent], "domain": BELONG_DOMAIN,
+                "links": {a: [dict(h) for h in held] for a, held in self.links.items()},
                 "limited_per_day": UNVERIFIED_PER_DAY, "own_words": own,
-                "threads": {k: [{"from": m["from"], "text": m["text"]} for m in v] for k, v in self.s.threads.items()},
+                "threads": {k: [{"from": m["from"], "text": m["text"], "by_email": (k, n) in self.by_email}
+                                for n, m in enumerate(v)] for k, v in self.s.threads.items()},
                 "yes": sorted(k for k, v in self.s.decisions.items() if v is True)}

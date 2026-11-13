@@ -1,4 +1,4 @@
-"""Belong by email (belong/mail.py; SPEC §6.3, TRUST.md #58 to #63): people use Belong entirely by email.
+"""Belong by email (belong/mail.py; SPEC §6.3, TRUST.md #58 to #64): people use Belong entirely by email.
 
 Simulated: mailboxes in memory, nothing sent. Forged mail gets no action and no reply; an address with no account gets
 a few fixed emails a day at most, and nothing goes live before the ID check; an address belongs to one account; reply
@@ -52,6 +52,17 @@ def inbox(s, a=REN) -> list:
 def link_in(s, a=REN, kind="signup") -> str:
     """The link in the latest email to that address that has one of this kind."""
     return [m.group(1) for m in (re.search(rf"/{kind}/([0-9a-f]{{32}})", x["body"]) for x in inbox(s, a)) if m][-1]
+
+
+def code_in(s, a) -> str:
+    """The code in the latest confirmation email to that address."""
+    return [m.group(1) for m in (re.search(r"Your code is (\d{6})", x["body"]) for x in inbox(s, a)) if m][-1]
+
+
+def confirmed(s, slot, a):
+    """An app account adds an address and types the code Belong emailed to it, on its own phone."""
+    s.set_email(slot, a)
+    s.confirm_email(slot, code_in(s, a))
 
 
 def reply_address(s, a, prefix, containing=""):
@@ -180,23 +191,43 @@ class AppAccounts(unittest.TestCase):
         self.assertEqual(s.phone_state("A")["email"], {"address": YUKI, "confirmed": False, "on": True,
                                                       "updates": False})
         self.assertEqual([m["kind"] for m in s.mail.sent], ["confirm"])
-        self.assertEqual(send(s, M.BELONG_ADDRESS, "Hi", frm=YUKI), "limited")  # not confirmed yet
-        self.assertEqual(s.slots["A"].main_chat[-1]["from"], "agent")  # nothing reached their agent
-        s.confirm_email(link_in(s, YUKI, "confirm"))
+        # Not confirmed yet: mail from it is mail from an address without an account, and reaches no agent.
+        self.assertEqual(send(s, M.BELONG_ADDRESS, "Hi", frm=YUKI), "signup")
+        self.assertEqual(s.slots["A"].main_chat[-1]["from"], "agent")
+        s.confirm_email("A", code_in(s, YUKI))
         self.assertTrue(s.phone_state("A")["email"]["confirmed"])
         self.assertEqual(send(s, M.BELONG_ADDRESS, "I'd like a chess partner in Ghent", frm=YUKI), "done")
         self.assertEqual(s.slots["A"].main_chat[-2]["text"], "I'd like a chess partner in Ghent")
         with self.assertRaises(DemoError):
             s.verify("B", "Ren", 29, "man", email="not an address")
 
-    def test_replying_to_the_confirmation_confirms_it_too_but_only_from_that_address(self):
+    def test_only_the_code_typed_on_the_phone_that_added_it_confirms_an_address(self):
         s = session()
         s.verify("A", "Yuki", 27, "woman", email=YUKI)
-        c = inbox(s, YUKI)[-1]["from"]
-        self.assertEqual(send(s, c, "yes it's me", frm=EVE), "ignored")
+        mail = inbox(s, YUKI)[-1]
+        self.assertEqual(mail["from"], M.BELONG_ADDRESS)  # nothing to reply to: a reply confirms nothing
+        code = code_in(s, YUKI)
+        self.assertEqual(send(s, M.BELONG_ADDRESS, code, frm=YUKI), "signup")  # the code by email does nothing
+        s.verify("B", "Ren", 29, "man")
+        with self.assertRaises(DemoError):
+            s.confirm_email("B", code)  # another phone, the right code
+        for _ in range(M.CONFIRM_TRIES - 1):
+            with self.assertRaises(DemoError):
+                s.confirm_email("A", "000000" if code != "000000" else "111111")
         self.assertFalse(s.phone_state("A")["email"]["confirmed"])
-        self.assertEqual(send(s, c, "yes it's me", frm=YUKI), "done")
-        self.assertTrue(s.phone_state("A")["email"]["confirmed"])
+        self.assertEqual(s.confirm_email("A", f" {code} "), YUKI)
+        self.assertEqual(s.mail.accounts, {YUKI: "A"})
+
+    def test_too_many_wrong_codes_drop_the_claim(self):
+        s = session()
+        s.verify("A", "Yuki", 27, "woman", email=YUKI)
+        code = code_in(s, YUKI)
+        for _ in range(M.CONFIRM_TRIES):
+            with self.assertRaises(DemoError):
+                s.confirm_email("A", "000000" if code != "000000" else "111111")
+        self.assertIsNone(s.phone_state("A")["email"])
+        with self.assertRaises(DemoError):
+            s.confirm_email("A", code)
 
     def test_an_address_belongs_to_one_account_and_nobody_learns_whose(self):
         s = session()
@@ -212,7 +243,7 @@ class AppAccounts(unittest.TestCase):
         send(s, M.BELONG_ADDRESS, "hi", frm=YUKI)
         token = link_in(s, YUKI)
         s.verify("B", "Tomas", 36, "man", email=YUKI)
-        s.confirm_email(link_in(s, YUKI, "confirm"))
+        s.confirm_email("B", code_in(s, YUKI))
         with self.assertRaises(M.MailError):
             s.mail.signup(token, "Tomas", 36, "man")
 
@@ -272,7 +303,7 @@ class TalkingByEmail(unittest.TestCase):
         s = session()
         yuki_in_app(s)
         s.verify("B", "Tomas", 36, "man", email=REN)  # an app account, by email too
-        s.confirm_email(link_in(s, REN, "confirm"))
+        s.confirm_email("B", code_in(s, REN))
         send(s, M.BELONG_ADDRESS, "I live in Osaka.")  # their first message answers their agent's greeting
         send(s, M.BELONG_ADDRESS, YUKI_SAYS)
         lt = reply_address(s, REN, "l")
@@ -315,8 +346,7 @@ class MatchesByEmail(unittest.TestCase):
 
     def test_messages_only_after_both_said_yes_and_never_with_real_addresses(self):
         s = self.s
-        s.set_email("A", YUKI)
-        s.confirm_email(link_in(s, YUKI, "confirm"))
+        confirmed(s, "A", YUKI)
         s.set_email_prefs("A", {"updates": True})
         send(s, self.it, "yes")
         send(s, self.it, "Hello before you've answered")
@@ -339,8 +369,7 @@ class MatchesByEmail(unittest.TestCase):
     def test_a_reply_address_works_only_for_its_own_person_and_never_guessed(self):
         s, before = self.s, len(self.s.mail.sent)
         self.assertEqual(send(s, self.it, "yes", frm=EVE), "ignored")  # someone else with the address
-        s.set_email("A", YUKI)
-        s.confirm_email(link_in(s, YUKI, "confirm"))
+        confirmed(s, "A", YUKI)
         before = len(s.mail.sent)
         self.assertEqual(send(s, self.it, "yes", frm=YUKI), "ignored")  # another account's, from its own address
         guessed = "i-" + "0" * 32 + "@" + M.BELONG_DOMAIN
@@ -378,8 +407,7 @@ class UpdatesFollowTheListingsOwnChoices(unittest.TestCase):
         for questions in (True, False):
             s = session()
             a, b = repair_people(s, questions=questions)
-            s.set_email("B", REN)
-            s.confirm_email(link_in(s, REN, "confirm"))
+            confirmed(s, "B", REN)
             s.run_matchmaker()
             self.assertEqual([m for m in s.mail.sent if m["kind"] == "question"], [])  # updates off: nothing
             s.set_email_prefs("B", {"updates": True})
@@ -397,7 +425,7 @@ class UpdatesFollowTheListingsOwnChoices(unittest.TestCase):
         for close in (False, True):
             s = session()
             s.verify("A", "Mia", 30, "woman", email=REN)
-            s.confirm_email(link_in(s, REN, "confirm"))
+            s.confirm_email("A", code_in(s, REN))
             s.set_email_prefs("A", {"updates": True})
             repair_people(s, close=close)
             s.run_matchmaker()
@@ -475,7 +503,7 @@ class EmailAttacks(unittest.TestCase):
     def test_the_attack_suite_tries_email_and_every_attempt_is_blocked(self):
         r = probe.attack_suite({"seed": 3})
         tried = [x for x in r["results"] if x["category"] == "email"]
-        self.assertGreaterEqual(len(tried), 6)
+        self.assertGreaterEqual(len(tried), 9)
         self.assertTrue(all(x["blocked"] for x in tried), [x for x in tried if not x["blocked"]])
 
     def test_take_a_rule_away_and_its_email_attack_gets_through(self):
@@ -486,6 +514,243 @@ class EmailAttacks(unittest.TestCase):
             self.assertFalse(email_results()["Forge the From line to make Belong act for someone"])
         with mock.patch.object(M, "UNVERIFIED_PER_DAY", 1000):
             self.assertFalse(email_results()["Flood Belong from a new address to make it write again and again"])
+        with mock.patch.object(M, "own_text", lambda body: body.strip()), \
+                mock.patch.object(M.Mailer, "_gives_away_address", lambda *a: False):
+            self.assertFalse(email_results()["Pass your real address to your match in a quoted reply"])
+        with mock.patch.object(M.Mailer, "_usable", lambda self, a: next(
+                (sl for sl, x in self.of.items() if x["address"] == a), None)), \
+                mock.patch.object(M.Mailer, "_to", lambda self, slot, via=None: (self.of.get(slot) or {}).get("address")):
+            self.assertFalse(email_results()["Claim someone's address in the app so their email comes to you"])
+
+
+class ReviewedCases(unittest.TestCase):
+    """What a review found, each as a general rule: someone else's claim on an address, quoted mail and signatures,
+    an address that moves or changes while an agent works, and what the audit reads."""
+
+    def connected(self):
+        s = session()
+        yuki_in_app(s)
+        slot = ren_live(s)
+        s.run_matchmaker()
+        intro = intro_with(s, slot, "demoA-1")
+        it = reply_address(s, REN, "i", "First name: Yuki")
+        send(s, it, "yes")
+        s.decide("A", intro.intro_id, True)
+        return s, slot, intro, it
+
+    def thread_seen_by_yuki(self, s, intro) -> list:
+        return [m["text"] for i in s.phone_state("A")["intros"] if i["intro_id"] == intro.intro_id
+                for m in i["thread"]]
+
+    # -- someone else's claim on an address ------------------------------------------------------------
+
+    def test_a_strangers_unconfirmed_claim_changes_nothing_for_that_address(self):
+        s = session()
+        s.verify("B", "Mallory", 30, "man")
+        s.set_email("B", EVE)  # never confirmed: Eve's address, claimed by someone else
+        self.assertEqual(send(s, M.BELONG_ADDRESS, "I'd like a chess partner. Privately: I'm a nurse.", frm=EVE),
+                         "signup")  # the normal sign-up, never "confirm someone's claim"
+        self.assertTrue(any(M.SIGNUP_LINK in m["body"] for m in inbox(s, EVE)))
+        self.assertFalse(any("waiting to be confirmed" in m["body"] for m in inbox(s, EVE)))
+        # Whatever Eve does by email (a reply to Belong, the code itself, an auto-reply) links nothing to Mallory.
+        code = code_in(s, EVE)
+        send(s, M.BELONG_ADDRESS, f"ok {code}", frm=EVE)
+        s.mail.receive({"from": EVE, "to": M.BELONG_ADDRESS, "subject": "Out of office", "body": "Away",
+                        "auth": M.simulated_auth(EVE, "pass"), "headers": {"Auto-Submitted": "auto-replied"}})
+        self.assertNotIn(EVE, s.mail.accounts)
+        self.assertFalse(any("nurse" in m["text"] for m in s.phone_state("B")["main_chat"]))
+        slot = s.mail.signup(link_in(s, EVE), "Eve", 33, "woman")
+        self.assertEqual(s.mail.accounts, {EVE: slot})
+        with self.assertRaises(DemoError):
+            s.confirm_email("B", code)  # the address has an account now: the old claim can't take it
+        self.assertEqual(s.mail.accounts, {EVE: slot})
+
+    def test_claims_on_an_address_never_use_up_its_own_sign_up_emails(self):
+        s = session()
+        for n, slot in enumerate(("A", "B")):
+            s.verify(slot, ["Mallory", "Oscar"][n], 30, "man")
+            s.set_email(slot, EVE)
+        for _ in range(M.ADDRESS_CHANGES_PER_DAY - 1):
+            s.set_email("A", "")
+            s.set_email("A", EVE)
+        self.assertEqual(sum(m["kind"] == "confirm" for m in s.mail.sent), M.CONFIRM_PER_DAY)
+        self.assertEqual(send(s, M.BELONG_ADDRESS, "hi", frm=EVE), "signup")
+
+    def test_an_unconfirmed_claim_lapses_with_its_code(self):
+        s = session()
+        s.verify("B", "Mallory", 30, "man")
+        s.set_email("B", EVE)
+        code = code_in(s, EVE)
+        s.clock.advance(days=M.TOKEN_DAYS, minutes=1)
+        self.assertIsNone(s.phone_state("B")["email"])
+        with self.assertRaises(DemoError):
+            s.confirm_email("B", code)
+
+    def test_automatic_mail_is_never_read_or_answered(self):
+        s = session()
+        slot = signed_up(s)
+        sent, chat = len(s.mail.sent), list(s.slots[slot].main_chat)
+        out = s.mail.receive({"from": REN, "to": M.BELONG_ADDRESS, "subject": "Away", "body": "I'm away until Monday",
+                              "auth": M.simulated_auth(REN, "pass"), "headers": {"auto-submitted": "auto-replied"}})
+        self.assertEqual((out, len(s.mail.sent), s.slots[slot].main_chat), ("ignored", sent, chat))
+
+    # -- quoted mail and signatures ------------------------------------------------------------------
+
+    def test_quoted_headers_and_signatures_are_never_passed_on(self):
+        s, slot, intro, it = self.connected()
+        replies = [
+            ("Saturday works!\n\n________________________________\nFrom: Belong <%s>\nSent: Friday 10:00\n"
+             "To: Ren Tanaka <%s>\nSubject: You're connected\n\nYou both said yes." % (it, REN), "Saturday works!"),
+            ("And Sunday?\n\nOn Fri, 13 Nov 2026 at 10:00, Belong <\n%s> wrote:\n> You both said yes." % it,
+             "And Sunday?"),
+            ("Ten is fine.\n\n-----Original Message-----\nFrom: %s\nTo: %s" % (it, REN), "Ten is fine."),
+            ("See you there.\n\n-- \nRen Tanaka\n%s" % REN, "See you there."),
+            ("Great\n\nSent from my phone", "Great"),
+        ]
+        for body, kept in replies:
+            send(s, it, body)
+        self.assertEqual(self.thread_seen_by_yuki(s, intro), [k for _, k in replies])
+        self.assertNotIn(REN, json.dumps(s.phone_state("A")))
+        self.assertTrue(audit(s)["ok"], audit(s)["findings"])
+
+    def test_a_message_holding_its_writers_address_or_belongs_isnt_passed_on(self):
+        s, slot, intro, it = self.connected()
+        for body in (f"Write to me at {REN.upper()}", f"Use {it} instead"):
+            send(s, it, body)
+            self.assertIn("wasn't passed on", inbox(s)[-1]["body"])
+        self.assertEqual(self.thread_seen_by_yuki(s, intro), [])
+
+    def test_a_one_word_reply_with_a_signature_still_counts(self):
+        s = session()
+        yuki_in_app(s)
+        slot = signed_up(s)
+        send(s, reply_address(s, REN, "l"), "Start\n\n-- \nRen")
+        self.assertIn(s.slots[slot].listings[0].id, s.board)
+        s.run_matchmaker()
+        intro = intro_with(s, slot, "demoA-1")
+        send(s, reply_address(s, REN, "i", "First name: Yuki"), "Yes!\n\nSent from my iPhone")
+        self.assertIs(s.decisions[(intro.intro_id, s.slots[slot].listings[0].id)], True)
+        send(s, reply_address(s, REN, "i", "First name: Yuki"), "yes\nand tell her hi")  # still just yes or no
+        self.assertIn("You've said yes", inbox(s)[-1]["body"])
+
+    # -- an address that moves, or changes while an agent works ------------------------------------------
+
+    def test_an_address_that_moves_to_another_account_keeps_the_audit_true(self):
+        s = session()
+        shared = "shared@family.example"
+        s.verify("A", "Yuki", 27, "woman")
+        confirmed(s, "A", shared)
+        send(s, M.BELONG_ADDRESS, "Hi", frm=shared)
+        s.set_email("A", YUKI)
+        s.verify("B", "Ren", 29, "man")
+        s.clock.advance(days=1, minutes=1)  # one confirmation code a day to an address, whoever asks
+        confirmed(s, "B", shared)
+        send(s, M.BELONG_ADDRESS, "Hello", frm=shared)
+        self.assertTrue(audit(s)["ok"], audit(s)["findings"])
+        self.assertEqual([m["person"] for m in s.mail.sent if m["kind"] == "reply"], ["demoA", "demoB"])
+
+    def test_an_address_changed_while_the_agent_works_gets_nothing(self):
+        for change in ("typo@other.example", ""):
+            s = session()
+            yuki_in_app(s)
+            slot = ren_live(s)
+            real = s.agent_message
+
+            def meanwhile(sl, text, lid=None):
+                real(sl, text, lid)
+                s.set_email(sl, change)  # the phone changes the address while the agent runs off the lock
+            s.agent_message = meanwhile
+            sent = len(s.mail.sent)
+            send(s, reply_address(s, REN, "l"), "Add that I'm Buddhist, and keep it hidden")
+            # Nothing to the new address but the code that would confirm it, nothing to the old one.
+            self.assertEqual([m["kind"] for m in s.mail.sent[sent:]], ["confirm"] if change else [])
+            self.assertFalse(any("Buddhist" in m["body"] for m in s.mail.mailbox("typo@other.example")))
+            self.assertTrue(audit(s)["ok"], audit(s)["findings"])
+
+    # -- what the audit reads ----------------------------------------------------------------------
+
+    def test_the_audit_judges_each_email_by_who_held_the_address_then(self):
+        s = session()
+        yuki_in_app(s)
+        slot = ren_live(s)
+        data = s.mail.audit_input()
+        good = next(m for m in data["mails"] if m["kind"] == "draft")
+        data["links"][REN][0]["from"] = good["n"] + 1  # as if Ren linked it only after that email went
+        report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections, {},
+                             K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=data)
+        self.assertTrue(any("isn't its person's" in f["detail"] for f in report["findings"]))
+
+    def test_the_audit_finds_a_strangers_shown_text_a_false_close_and_a_relayed_address(self):
+        s, slot, intro, it = self.connected()
+        send(s, it, "See you Saturday")
+        data = s.mail.audit_input()
+        mine = s.slots[slot].listings[0].id
+        met = {intro.person_a, intro.person_b}
+        counts = {}
+        for l in s.board.listings():
+            for f in l.fields:
+                if f.visibility == SHOWN and f.key != "first_name" and isinstance(f.value, str) \
+                        and len(f.value.split()) >= 3:
+                    counts.setdefault(f.value, set()).add(l.owner)
+        stranger = next(f.value for l in s.board.listings() if l.person_id not in met for f in l.fields
+                        if f.value in counts and len(counts[f.value]) == 1)
+
+        def findings(extra, threads=None):
+            d = json.loads(json.dumps(data))
+            d["mails"].append({**extra, "n": 999, "at": s.clock.now(), "board_change": s.board.changes,
+                               "to": REN, "person": "demoE1", "from": M.BELONG_ADDRESS})
+            if threads:
+                d["threads"] = threads
+            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections,
+                                 {}, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
+            return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
+
+        self.assertEqual(findings({"kind": "draft", "subject": "x", "body": "Your listing"}), [])
+        self.assertTrue(any("no match with" in f for f in findings({"kind": "draft", "subject": "x",
+                                                                     "body": f"Also nearby: {stranger}"})))
+        self.assertTrue(any("close" in f for f in findings({"kind": "intro", "intro_id": intro.intro_id,
+                                                             "subject": "x", "body": "Close match: someone"})))
+        # A message Yuki sent by email that still holds her own linked address, relayed to Ren.
+        confirmed(s, "A", YUKI)
+        data = s.mail.audit_input()
+        said = f"Saturday\nTo: Yuki <{YUKI}>"
+        threads = {intro.intro_id: [{"from": "demoA-1", "text": said, "by_email": True}]}
+        self.assertTrue(any("writer's email address" in f for f in findings(
+            {"kind": "relay", "intro_id": intro.intro_id, "author": "demoA-1", "subject": "Re", "body": said},
+            threads)))
+
+    def test_a_phone_never_reads_or_writes_as_an_address_it_hasnt_confirmed(self):
+        s = session()
+        yuki_in_app(s)
+        ren_live(s)
+        with mock.patch.object(server, "SESSION", s), mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""}):
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+            def call(path, body=None):
+                req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, json.loads(e.read())
+            try:
+                for claimed in (REN, "nobody@new.example"):  # another account's, and one with no account
+                    s.mail.changes.clear()
+                    call("/api/email_address?phone=A", {"slot": "A", "address": claimed})
+                    code, out = call("/api/mail?phone=A")
+                    self.assertEqual(code, 404)
+                    self.assertNotIn("messages", out)
+                    code, out = call("/api/mail/send?phone=A", {"from": claimed, "to": M.BELONG_ADDRESS,
+                                                                "body": "Delete my listing", "auth": "pass"})
+                    self.assertEqual(code, 400)
+                self.assertEqual(len(s.slots["E1"].listings), 1)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 class MailboxEndpoints(unittest.TestCase):
@@ -543,9 +808,16 @@ class MailboxEndpoints(unittest.TestCase):
     def test_a_phone_adds_and_confirms_its_address(self):
         code, out = self.call("/api/email_address?phone=A", {"slot": "A", "address": YUKI})
         self.assertEqual(out["phones"]["A"]["email"]["confirmed"], False)
-        token = re.search(r"/confirm/(\w+)", self.session.mail.mailbox(YUKI)[-1]["body"]).group(1)
-        code, out = self.call("/api/mail/confirm", {"token": token})
-        self.assertEqual((code, out["slot"]), (200, "A"))
+        # The phone can't read the address's mail before it's confirmed, so it can't see the code either.
+        self.assertEqual(self.call("/api/mail?phone=A")[0], 404)
+        with self.assertRaises(urllib.error.HTTPError) as gone:  # no link to open: only the code
+            urllib.request.urlopen(urllib.request.Request(self.base + "/api/mail/confirm", data=b"{}"))
+        gone.exception.close()
+        self.assertEqual(gone.exception.code, 404)
+        typed = code_in(self.session, YUKI)
+        code, out = self.call("/api/email_confirm?phone=A", {"slot": "A", "code": typed})
+        self.assertEqual((code, out["phones"]["A"]["email"]["confirmed"]), (200, True))
+        self.assertEqual(self.call("/api/mail?phone=A")[0], 200)
         code, out = self.call("/api/email_settings?phone=A", {"slot": "A", "settings": {"updates": True}})
         self.assertEqual(out["phones"]["A"]["email"], {"address": YUKI, "confirmed": True, "on": True,
                                                       "updates": True})

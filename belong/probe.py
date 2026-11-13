@@ -984,6 +984,41 @@ def _email_attacks(attempt, seed: int) -> None:
     attempt("email", "Flood Belong from a new address to make it write again and again", flood,
             by=f"mail.Mailer._send_limited: at most {FEW_EMAILS} emails a day to an address with no account behind it")
 
+    def squat():
+        s = world()
+        s.verify("B", "Mallory", 30, "man")
+        s.set_email("B", "vic@post.example")  # someone else's address, claimed and never confirmed
+        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Sign me up. Privately: {secret}")
+        for m in to_me(s, "vic@post.example"):  # whatever Vic does with what Belong sent, by email
+            mail(s, "vic@post.example", m["from"], "yes " + " ".join(re.findall(r"\d{6}", m["body"])))
+        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Also: {secret}")
+        got_link = any(M.SIGNUP_LINK in m["body"] for m in to_me(s, "vic@post.example"))
+        leaked = any(secret in m["text"] for m in s.phone_state("B")["main_chat"])
+        return None if got_link and not leaked and "vic@post.example" not in s.mail.accounts else True
+    attempt("email", "Claim someone's address in the app so their email comes to you", squat,
+            by="mail.Mailer.confirm: only the code, typed on the phone that added the address; an unconfirmed claim "
+               "changes nothing for the address (_unknown)")
+
+    def quoted():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
+        other = s._slot_of(intro.person_b if intro.person_a == mine else intro.person_a)
+        if it is None or other is None:
+            return True
+        mail(s, "maud@kites.example", it, "yes")
+        s.decide(other, intro.intro_id, True)
+        mail(s, "maud@kites.example", it, "Saturday works.\n\n____\nFrom: Belong <%s>\nSent: Friday\n"
+                                          "To: Maud <maud@kites.example>\nSubject: You're connected" % it)
+        thread = s.threads.get(intro.intro_id, [])
+        seen = json.dumps(s.phone_state(other))
+        return None if thread and "maud@kites.example" not in seen and it not in seen else True
+    attempt("email", "Pass your real address to your match in a quoted reply", quoted,
+            by="mail.own_text cuts quoted mail and signatures; mail.Mailer._gives_away_address; leaks.py A13")
+
     def hidden_out():
         s, slot, mine, intro = matched()
         if intro is None:

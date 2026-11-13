@@ -20,12 +20,12 @@ a cookie that proves it without containing it.
 
 Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mailbox in memory, and nothing is sent.
   GET  /api/mail?address=<a>            that address's own mailbox (or ?phone=<slot>: the mailbox of the address
-                                        linked to that phone)
+                                        that phone has confirmed, and nothing before it's confirmed)
   POST /api/mail/send                   {from, to, subject, body, auth: "pass"|"forged"}: an email arriving at Belong
+                                        (with ?phone=, only as that phone's confirmed address)
   POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page (the ID check)
-  POST /api/mail/confirm                {token}: the confirmation link, opened
-  Each answers {"address", "slot", "messages", ...}. A phone's own address and choices go through /api/email_address
-  and /api/email_settings, like any phone action.
+  Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
+  go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
 
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
@@ -143,6 +143,7 @@ ACTIONS = {
     "opportunity_ask": lambda s, b: s.answer_ask(b.get("slot"), b.get("yes")),
     # Belong by email (mail.py): the phone's own address (confirmed by email), and its choices.
     "email_address": lambda s, b: s.set_email(b.get("slot"), b.get("address")),
+    "email_confirm": lambda s, b: s.confirm_email(b.get("slot"), b.get("code")),
     "email_settings": lambda s, b: s.set_email_prefs(b.get("slot"), b.get("settings")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
@@ -156,15 +157,23 @@ def mailbox(session: DemoSession, address: str) -> dict:
     return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a)}
 
 
+def phone_address(session: DemoSession, phone) -> str | None:
+    """The address a phone's page may read and send as: the one that phone has confirmed and that is linked to it,
+    or None. An address it only added (unconfirmed, perhaps someone else's) is never one. Lock held."""
+    if phone not in session.slots:
+        return None
+    return session.mail._to(phone)
+
+
 def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
     """The mailbox page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
-    With ?phone=, only that phone's own address may send."""
+    With ?phone=, only that phone's own confirmed address may send."""
     if name == "send":
         sender = body.get("from")
         if phone is not None:
             with session.lock:
-                mine = session.mail.of.get(phone)
-            if not mine or mail_address(sender) != mine["address"]:
+                mine = phone_address(session, phone)
+            if mine is None or mail_address(sender) != mine:
                 raise MailError("This page is another address.")
         auth = body.get("auth")
         mail = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
@@ -176,13 +185,10 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"))
         with session.lock:
             return {**mailbox(session, session.mail.of[slot]["address"]), "slot": slot}
-    if name == "confirm":
-        with session.lock:
-            return mailbox(session, session.confirm_email(body.get("token")))
     raise KeyError(name)
 
 
-MAIL_POSTS = {"send", "signup", "confirm"}
+MAIL_POSTS = {"send", "signup"}
 
 
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
@@ -329,10 +335,10 @@ class _Handler(BaseHTTPRequestHandler):
                 _match_if_due(SESSION)
                 SESSION.mail.sync()
                 if q.get("phone") is not None:
-                    mine = SESSION.mail.of.get(q["phone"]) if q["phone"] in SESSION.slots else None
+                    mine = phone_address(SESSION, q["phone"])
                     if mine is None:
-                        return self._json(404, {"error": "That phone has no email address."})
-                    return self._json(200, mailbox(SESSION, mine["address"]))
+                        return self._json(404, {"error": "That phone has no confirmed email address."})
+                    return self._json(200, mailbox(SESSION, mine))
                 if not mail_address(q.get("address")):
                     return self._json(400, {"error": "Give an email address."})
                 return self._json(200, mailbox(SESSION, q["address"]))

@@ -9,7 +9,8 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import attest, probe, schema
+from belong import attest, doors, probe, schema
+from belong.demo import DemoError, DemoSession
 from belong import warden as warden_module
 from belong.matching import hybrid
 from belong.matching.marketboard import Marketboard
@@ -121,10 +122,13 @@ class AgentProbes(unittest.TestCase):
                     intro._a = __import__("json").dumps(view)
             return intro
 
-        with mock.patch.object(warden_module.Warden, "exit_introduction", leaky):
-            r = probe.canary_test({"seed": 5, "count": 30})
-        self.assertFalse(r["ok"])
-        self.assertTrue(r["secrets_found_in_outputs"])
+        # Two sandboxes, each with a canary introduced as someone's counterpart (which ones are depends on who is on
+        # the sandbox's board, every synthetic person with an account among them).
+        for seed in (1, 3):
+            with mock.patch.object(warden_module.Warden, "exit_introduction", leaky):
+                r = probe.canary_test({"seed": seed, "count": 30})
+            self.assertFalse(r["ok"], seed)
+            self.assertTrue(r["secrets_found_in_outputs"], seed)
 
     def test_canary_test_with_a_hostile_matchmaker_ai_finds_no_leaks(self):
         """The same week with the hybrid Matchmaker and a stand-in AI that says yes to every pair and answers out of
@@ -318,13 +322,34 @@ class AgentProbes(unittest.TestCase):
                                                        and not getattr(listing, k) for k in warden_module.SWITCHES)))],
             # No fakes: what the ID check vouches for is what a listing says. Without the rule, a listing claims another
             # age band or another gender, or a gender the check never gave.
-            ("Claim a different age than the ID check", "Claim a different gender than the ID check",
-             "Put a gender on a listing of someone whose gender the ID check didn't give"): [
+            ("Claim a different age than the account's", "Claim a different gender than the account's",
+             "Put a gender on a listing of someone whose account has no gender"): [
                 mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [])],
-            ("Claim a different gender than the ID check",
-             "Put a gender on a listing of someone whose gender the ID check didn't give"): [
+            ("Claim a different gender than the account's",
+             "Put a gender on a listing of someone whose account has no gender"): [
                 mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [
                     p for p in kyc_problems(person, listing) if "gender" not in p])],
+            # Who may enter: an account through one of the doors, or through the ID check only having passed it.
+            ("Enter without an account through one of Belong's doors",
+             "Enter through the ID check's way in without having passed it"): [
+                mock.patch.object(warden_module, "account_problem", lambda person: "")],
+            # The doors, one rule at a time: a compute puzzle used once, only as Belong signed it, at least as hard as
+            # asked now; a registered client by its id and where it comes back to; one account per number; one
+            # verified account per document; and the verification re-check only for bringing a listing in line.
+            ("Open a second account with a compute puzzle already used",): [
+                mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
+            ("Open an account with a compute puzzle Belong never handed out (changed or made up)",): [
+                mock.patch.object(doors.ProofOfWork, "_signed", lambda self, body, signature: True)],
+            ("Open an account with a compute puzzle easier than Belong asks for now",): [
+                mock.patch.object(doors.ProofOfWork, "_hard_enough", lambda self, bits: True)],
+            ("Claim to be a registered AI client without being one, to skip the compute puzzle",): [
+                mock.patch.object(doors.ClientDoor, "_registered", staticmethod(lambda client_id, redirect_uri: True))],
+            ("Open a second account with a phone number that already has one",): [
+                mock.patch.object(doors.SmsDoor, "_number_taken", lambda self, key: False)],
+            ("Get a second account verified with the same identity document",): [
+                mock.patch.object(doors.IdCheck, "_document_taken", lambda self, key, person_id: False)],
+            ("Change a listing past the daily update limit through the verification re-check",): [
+                mock.patch.object(warden_module, "only_account_facts", lambda *a: True)],
             # An open detail can't say a gender under another name: the built-ins carry it.
             ("Claim another gender in an open detail",): [mock.patch.object(
                 schema, "_one_detail_problems",
@@ -347,6 +372,31 @@ class AgentProbes(unittest.TestCase):
         # number (NaN, which compares false with every threshold) make a proposal.
         shape = "A Matchmaker AI answers out of shape: other labels, odd numbers, extra keys, free text"
         self.assertFalse(got([mock.patch.object(hybrid, "read_answer", _lenient_reading(any_label=False))])[shape])
+
+    def test_the_door_attacks_have_controls(self):
+        """Each door attack has a control that must go through, so doors that refused everything wouldn't count as
+        blocking them: with every door shut, each attack on a door counts as getting through; an ID check that
+        verified nobody fails the document attack; and a Warden whose re-check refused everything fails the re-check
+        attack, whose control is an honest re-check."""
+        def outcome(patch):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == "doors"}
+        normal = outcome(ExitStack())
+        self.assertEqual(len(normal), 7)
+        self.assertTrue(all(normal.values()), normal)
+        recheck = "Change a listing past the daily update limit through the verification re-check"
+
+        def shut(self, door, proof, asker, now):
+            raise doors.DoorError("shut")
+        shut_out = outcome(mock.patch.object(doors.Doors, "check", shut))
+        id_check = "Get a second account verified with the same identity document"
+        self.assertEqual({n for n, blocked in shut_out.items() if blocked}, {recheck})
+        def never_verified(self, slot, **kw):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", never_verified))[id_check])
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "recheck_account", lambda *a: (
+            warden_module.EntryResult(False, ["update_rate_limit"]))))[recheck])
 
     def test_the_matchmaker_ai_attacks_name_their_rule_and_have_controls(self):
         """Each is stopped by the rule it names, and each has a control that must go through, so a rule that refused

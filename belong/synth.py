@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
 
-from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, ANY, FIELD_REGISTRY, GENDERS, HIDDEN, MAX_VALUES, SHOWN,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, ANY, FIELD_REGISTRY, GENDERS, HIDDEN, ID_CHECK, MAX_VALUES, SHOWN,
                      STRICT_EXACTNESS, TRAVEL, Field, Listing, Person, age_band_index, detail_key, is_detail_key,
                      mentions_sensitive, split_key)
 
@@ -704,9 +704,13 @@ def generate(n: int = 300, seed: int = 7, dialects: float = 0.0, invented: float
         for key in [k for k, d in v.items() if isinstance(d, Detail) and any(map(mentions_sensitive, d.values))]:
             del v[key], visibility[key]
 
-        # The ID check's gender: the one their dating listing says, and their name's otherwise (no draw of its own).
-        person = Person(id=pid, verified=rng.random() > 0.03, age_band=AGE_BANDS[age_idx],
-                        created_at="2026-10-01T00:00:00Z", gender=v.get("gender", name_gender))
+        # Their account's gender: the one their dating listing says, and their name's otherwise (no draw of its own).
+        # Most passed the ID check; a few opened their account through a door (a code by text message) and stated
+        # their facts, unchecked: they enter all the same.
+        verified = rng.random() > 0.03
+        person = Person(id=pid, verified=verified, age_band=AGE_BANDS[age_idx],
+                        created_at="2026-10-01T00:00:00Z", gender=v.get("gender", name_gender),
+                        door=ID_CHECK if verified else "sms")
         p = Persona(person=person, truth=t, intent_text=write_intent(t, rng), values=v, sensitive_on=sensitive_on,
                     visibility=visibility, confirmed_shown=confirmed, listed_days=since.randint(*LISTED_DAYS))
         say_musts(p, other_words=bool(other_words) and words.random() < other_words)

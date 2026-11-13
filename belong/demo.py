@@ -12,7 +12,7 @@ like a phone's, and nothing is decided for them any more until they're handed ba
 
 Everything Belong receives or sends is recorded in a data log for the presenter:
 
-  in       Belong received something (KYC facts, a listing, a decision, consents)
+  in       Belong received something (account facts, a listing, a decision, consents)
   out      Belong sent something to a person, through the Warden (exact payload logged)
   blocked  the Warden refused to let something in or out
   inside   private matching activity (presenter view only; never sent to anyone)
@@ -76,17 +76,19 @@ import os
 import json
 import random
 import re
+import secrets
 import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
 from dataclasses import replace
 
-from . import agent, main_agent, persona_chat, preferences, your_info
+from . import agent, main_agent, persona_chat, plans, preferences, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
 from .agent_openai import OpenAIAgent
+from .doors import DoorError, Doors
 from .leaks import leak_report
 from .mail import Mailer, MailError, address as mail_address
 from .matching.marketboard import Marketboard
@@ -95,12 +97,14 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
-                     display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json)
+                     ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
-from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, kept_labels
+from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, account_problem, kept_labels
 
+# Shown with a sign-up code, which the demo puts on screen because there is no SMS provider.
+SMS_NOTE = "Demo only: no text message is sent"
 SLOTS = ("A", "B")  # the two demo phones; a synthetic person taken over gets a phone too (take_over)
 SLOT_ID = re.compile(r"[A-Za-z0-9]{1,16}")  # a taken-over phone's id: their person id, safe in URLs and HTML
 APPROACH_LIMIT = 15  # introductions per listing per day (the Warden's limit)
@@ -338,7 +342,7 @@ def _current(attr):
 
 
 class _Slot:
-    """One phone: one verified person, any number of listings."""
+    """One phone: one person with an account (verified or not, Person.verified), any number of listings."""
 
     def __init__(self, slot: str, person_id: str = None):
         self.slot = slot
@@ -346,6 +350,8 @@ class _Slot:
         self.taken_over = person_id is not None  # a synthetic person the presenter answers as
         self.person = None
         self.name = None
+        # Their plan (plans.PLANS): on the account alone, never on the person on the board; phones see only their own.
+        self.plan = "free"
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
         self.receipts = []
@@ -412,6 +418,8 @@ class DemoSession:
         self._agent_choice = agent
         self._matchmaker_choice = matchmaker
         self._judge = None  # the Matchmaker AI's judge, off the lock; kept across resets (its usage, its answers)
+        # The numbers behind plans and doors (plans.NUMBERS), set in the admin panel; kept across resets.
+        self.plan_numbers = plans.defaults()
         self.generation = 0
         # People who use Belong through their own AI assistant (the connector). Their matches are
         # told, because what they write to that person passes through the assistant's provider.
@@ -605,6 +613,10 @@ class DemoSession:
         # Belong by email (mail.py, SPEC §6.3): its mailboxes, accounts' addresses and reply addresses. It acts only
         # through the methods below, and writes only what each person's own phone_state shows.
         self.mail = Mailer(self)
+        # The doors accounts are opened through and the simulated ID check (doors.py), with a key of their own that
+        # nothing else holds: what they keep (spent compute puzzles, the hashes of numbers and documents) goes with
+        # the accounts on a reset.
+        self.doors = Doors(secrets.token_bytes(32), self.plan_numbers)
 
     def _event(self, kind: str, title: str, text: str = "", payload=None, receipts=None, slots=()):
         self.events.append({"n": len(self.events), "kind": kind, "title": title, "text": text,
@@ -623,10 +635,11 @@ class DemoSession:
             raise DemoError("unknown phone")
         return self.slots[slot]
 
-    def _verified(self, slot: str) -> _Slot:
+    def _signed_up(self, slot: str) -> _Slot:
+        """The phone's account: every action of a person's needs one (verified or not)."""
         st = self._slot(slot)
         if not st.person:
-            raise DemoError("Verify your identity first.")
+            raise DemoError("Sign up first.")
         return st
 
     def _owner_of(self, listing_id: str):
@@ -760,20 +773,13 @@ class DemoSession:
         text = (draft or {}).get("intent_text") or (board_listing.intent_text if board_listing else "")
         return (text[:57] + "…") if len(text) > 60 else (text or "New listing")
 
-    # -- 1. identity check (simulated KYC) ---------------------------------------
+    # -- 1. accounts: the doors in, and the ID check (simulated) ------------------------------------------
 
-    def verify(self, slot: str, name: str, age, gender=None, email=None) -> None:
-        """Sign-up through the simulated ID check (SPEC §2). Belong receives three facts: that they're verified, their
-        age band and their gender (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what
-        they type. The age band and gender are account facts from then on: no agent asks for them, and no listing can
-        say otherwise (Warden.kyc_problems). An email address given at sign-up is theirs for Belong by email once they
-        confirm it (mail.Mailer.set_email; SPEC §6.3)."""
-        st = self._slot(slot)
-        if email and not mail_address(email):
-            raise DemoError("That doesn't look like an email address.")
-        if st.taken_over:
-            raise DemoError("This person is already verified.")  # their age band is on their live listing
-        name = (name or "").strip()[:30]
+    @staticmethod
+    def _stated(name, age, gender) -> tuple:
+        """(first name, age band, gender) from what sign-up asks, or DemoError: a first name, an age from 18 to 99 and
+        one of schema.GENDERS (the form's Male, Female or Other)."""
+        name = (name or "").strip()[:30] if isinstance(name, str) or name is None else ""
         try:
             age = int(age)
         except (TypeError, ValueError):
@@ -784,28 +790,173 @@ class DemoSession:
             raise DemoError("You must be 18 or older.")
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
-        band = AGE_BANDS[age_band_index(age)]
-        if st.person is not None:
-            # Signing in again: the ID check's facts are the account's from the first time on, held to every live
-            # listing, so a check that gives another age band or gender changes nothing and is refused. A first name
-            # typed differently goes through update_profile, which the Warden re-checks on live listings.
-            if (band, gender) != (st.person.age_band, st.person.gender):
-                raise DemoError("Your age band and gender come from your ID check when you signed up, and can't "
-                                "change.")
-            if name != st.name:
-                self.update_profile(slot, name)
-            return
-        st.person = Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now(), gender=gender)
+        return name, AGE_BANDS[age_band_index(age)], gender
+
+    def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
+                      email=None) -> None:
+        """Make the phone's account with these facts, log what Belong received, and greet them."""
+        st.person = person
         st.name = name
-        self._event("in", f"Identity check for phone {slot}",
-                    "The KYC provider saw the ID document. Belong received only these three facts:",
-                    payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
-        # Their first sign-in (a later one returns above): the phone opens their main agent on its greeting, which asks
-        # about them for Your info (main_message reads their answer as that).
+        self._event("in", title, how,
+                    payload={"verified": person.verified, "age_band": person.age_band, "gender": person.gender},
+                    slots=[slot])
+        # Their first sign-in (a later one returns before this): the phone opens their main agent on its greeting,
+        # which asks about them for Your info (main_message reads their answer as that).
         st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
         st.greeted = True
         if email:
             self.set_email(slot, email)
+
+    def verify(self, slot: str, name: str, age, gender=None, email=None) -> None:
+        """The demo's sign-up form (SPEC §2): the account opened straight through the simulated ID check (schema.ID_CHECK),
+        so it is verified at once. Belong receives three facts: that they're verified, their age band and their gender
+        (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what they type. The age band and
+        gender are account facts from then on: no agent asks for them, and no listing can say otherwise
+        (Warden.kyc_problems). An email address given at sign-up is theirs for Belong by email once they confirm it
+        (mail.Mailer.set_email; SPEC §6.3). The doors (sign_up) open an unverified account instead, and get_verified
+        makes one verified later."""
+        st = self._slot(slot)
+        if email and not mail_address(email):
+            raise DemoError("That doesn't look like an email address.")
+        if st.taken_over:
+            raise DemoError("This person already has an account.")  # their age band is on their live listing
+        name, band, gender = self._stated(name, age, gender)
+        if st.person is not None:
+            # Signing in again: the account's facts are its own from the first time on, held to every live listing, so
+            # a sign-in that gives another age band or gender changes nothing and is refused. A first name typed
+            # differently goes through update_profile, which the Warden re-checks on live listings.
+            if (band, gender) != (st.person.age_band, st.person.gender):
+                raise DemoError("Your age band and gender come from your account when you signed up, and can't "
+                                "change.")
+            if name != st.name:
+                self.update_profile(slot, name)
+            return
+        # A document of their own, nobody else's (the form reads none): one verified account per document still holds.
+        key = self.doors.id_check.check(secrets.token_hex(16), st.person_id)
+        self.doors.id_check.bind(key, st.person_id)
+        self.doors.opened[ID_CHECK] = self.doors.opened.get(ID_CHECK, 0) + 1
+        self._open_account(slot, st, Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now(),
+                                            gender=gender, door=ID_CHECK),
+                           name, f"Identity check for phone {slot}",
+                           "The KYC provider saw the ID document. Belong received only these three facts:", email)
+
+    def door_challenge(self, slot: str) -> dict:
+        """A compute puzzle for a client that isn't a registered AI client (doors.ProofOfWork): {challenge, bits}.
+        Nothing is kept until it is used."""
+        self._slot(slot)
+        return self.doors.pow.challenge(self.clock.now())
+
+    def sms_start(self, slot: str, number, asker: str = None) -> dict:
+        """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
+        note saying so). asker: who the code is for (this phone, or Belong by email's sign-up link)."""
+        st = self._slot(slot) if asker is None else None
+        if st is not None and (st.person is not None or st.taken_over):
+            raise DemoError("This phone already has an account.")
+        try:
+            code = self.doors.sms.start(number, asker or slot, self.clock.now())
+        except DoorError as e:
+            raise DemoError(str(e))
+        return {"code": code, "note": SMS_NOTE}
+
+    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None) -> None:
+        """Open an unverified account through one of the doors (SPEC §2, doors.py; schema.DOORS): "known_client" (proof:
+        client_id, redirect_uri, subject), "proof_of_work" (proof: challenge, counter) or "sms" (proof: number, code,
+        from sms_start). They state their first name, age and gender: account facts from then on exactly as the ID
+        check's are (never asked again, held to every listing by Warden.kyc_problems), only stated, not checked; the
+        ID check can replace them later (get_verified). The door is kept on the account and never shown to anyone;
+        what proves it (a number, a client's user) only as a keyed hash. asker: Belong by email's sign-up link, whose
+        code it is (sms_start)."""
+        st = self._slot(slot)
+        if email and not mail_address(email):
+            raise DemoError("That doesn't look like an email address.")
+        if st.taken_over or st.person is not None:
+            raise DemoError("This phone already has an account.")
+        if door not in DOORS:
+            raise DemoError("Choose a way to sign up.")
+        name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
+        try:
+            key = self.doors.check(door, proof, asker or slot, self.clock.now())
+        except DoorError as e:
+            raise DemoError(str(e))
+        self.doors.bind(door, key, st.person_id)
+        self._open_account(slot, st, Person(id=st.person_id, verified=False, age_band=band, created_at=self.clock.now(),
+                                            gender=gender, door=door),
+                           name, f"Account opened on phone {slot}", "Through one of Belong's doors, not verified. Belong keeps the three facts as they "
+                                 "stated them, unchecked:", email)
+
+    def get_verified(self, slot: str, via: str = "payment", document=None, age=None, gender=None) -> None:
+        """The ID check for an unverified account (SPEC §2, simulated: no payment is taken and no document read): paid
+        for (plans "verification_fee_usd") or included with Monthly (via "monthly"). One verified account per identity
+        document (document: what the simulated check reads; a document of their own when None). The check's age band
+        and gender (age, gender: what the document says; theirs as stated when None) replace the stated ones, and
+        every live listing is re-checked by the Warden with them (Warden.recheck_account: receipted, never held back
+        by the daily update limit), its introductions reissued (a reissue that no longer fits is reduced). A listing
+        the Warden refuses with the new facts comes off the board, its draft kept on a new listing. Verification is
+        never taken away."""
+        st = self._signed_up(slot)
+        if st.person.verified:
+            raise DemoError("Your account is already verified.")
+        if via not in ("payment", "monthly") or (via == "monthly" and st.plan != "monthly"):
+            raise DemoError("The ID check is included with Monthly; otherwise it's paid for.")
+        band = st.person.age_band if age is None else self._stated(st.name, age, GENDERS[0])[1]
+        gender = st.person.gender if gender is None else gender
+        if gender not in GENDERS:
+            raise DemoError("Please choose your gender.")
+        try:
+            key = self.doors.id_check.check(secrets.token_hex(16) if document is None else document, st.person_id)
+        except DoorError as e:
+            raise DemoError(str(e))
+        self.doors.id_check.bind(key, st.person_id)
+        before = st.person
+        st.person = replace(before, verified=True, age_band=band, gender=gender)
+        fee = self.plan_numbers["verification_fee_usd"]
+        self._event("in", f"{st.name} verified their account",
+                    ("Included with Monthly." if via == "monthly" else f"Paid ${fee} (simulated).")
+                    + " The KYC provider saw the ID document. Belong received only these three facts:",
+                    payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
+        if (band, gender) != (before.age_band, before.gender):
+            for mine in st.listings:
+                if mine.draft:
+                    mine.draft = {**mine.draft, "fields": [{**f, "value": band} if f["key"] == "age_band" else f
+                                                           for f in mine.draft["fields"]]}
+                    mine.draft = self._account(st, mine, mine.draft)
+        refused = []
+        for mine in list(st.listings):
+            if mine.id not in self.board:
+                continue
+            current = self.board.listing(mine.id)
+            facts = {"age_band": band, "gender": gender}
+            fields = tuple(replace(f, value=facts[f.key]) if f.key in facts else f for f in current.fields)
+            start = len(self.warden.receipts)
+            result = self.warden.recheck_account(st.person, replace(current, fields=fields, updated_at=self.clock.now(),
+                                                                    version=current.version + 1), self.board)
+            if result.accepted:
+                self._refresh_intros(mine.id)
+            else:
+                refused.append(result)
+                self.warden.withdraw(st.person, mine.id, self.board)
+                self._relist(st, mine)
+            self._event("in" if result.accepted else "blocked", f"{st.name}'s listing re-checked with their verified "
+                        "facts", "Re-checked by the Warden; the daily update limit doesn't apply." if result.accepted
+                        else "; ".join(result.problems) + " It's off the board.",
+                        receipts=self._receipts_since(start, slot), slots=[slot])
+        if refused:
+            raise DemoError(f"Your account is verified, but {len(refused)} live listing(s) no longer passed the "
+                            "Warden's checks with your verified facts and came off the board: "
+                            + "; ".join(refused[0].problems) + ".")
+
+    def _relist(self, st: _Slot, mine: _Listing) -> None:
+        """A listing taken off the board (its id is never used again: warden.listing_id_problem): its draft and chat on
+        a new listing of theirs, not live, in its place."""
+        n = max([st.last_n] + [l.n for l in st.listings]) + 1
+        st.last_n = n
+        again = _Listing(st.slot, n, f"{st.person_id}-{n}" if st.taken_over else None)
+        again.draft, again.chat, again.prefs, again.own_prefs = mine.draft, mine.chat, mine.prefs, mine.own_prefs
+        again.has_profile = mine.has_profile
+        again.entry = None
+        st.listings[st.listings.index(mine)] = again
+        if st.current == mine.id:
+            st.current = again.id
 
     # -- Belong by email (mail.py, SPEC §6.3): the account's own address and choices ------------------------
 
@@ -849,7 +1000,7 @@ class DemoSession:
         re-checked by the Warden. The age band comes from the ID check and can't change. A live listing the
         Warden refuses keeps the name it shows, and the person is told why (DemoError, after the others are done):
         the phone never shows a change the Warden doesn't hold."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         name = (name or "").strip()[:30]
         if not name:
             raise DemoError("Please enter your first name.")
@@ -914,7 +1065,7 @@ class DemoSession:
         turns them on by itself and says so: _close_by_setting). They never change a listing's choices once it has
         any of its own (it was written to, or its choices were set on it), and the Warden enforces each listing's own
         choices whatever they say."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
         st.settings = {k: settings.get(k) is True for k in SETTINGS}
         for listing in st.listings:
@@ -930,7 +1081,7 @@ class DemoSession:
         """What the person's Belong tab offers beyond their listings (SPEC §6.1): suggestions (on until they turn them
         off) and opportunities (off until they turn them on). Only a plain true turns one on; a key not sent keeps
         what it was. Their own choice, about their own phone: nothing reaches anyone else."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
         was_on = st.tab["opportunities"]
         st.tab = {k: settings[k] is True if k in settings else st.tab[k] for k in TAB_SETTINGS}
@@ -947,7 +1098,7 @@ class DemoSession:
         """Start another listing, alongside the person's others, of any kind. It gets its own chat.
         Questions start as the person's settings say (off unless they chose always); close matches start off, and
         Belong offers them once if no match turns up (or, if their settings say always, turns them on then)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         if len(st.listings) >= MAX_LISTINGS and not any(self._untouched(l) for l in st.listings):
             raise DemoError(f"You can have up to {MAX_LISTINGS} listings.")
         # An untouched draft is reused rather than piling up empty listings.
@@ -980,7 +1131,7 @@ class DemoSession:
     def set_active(self, slot: str, listing_id: str, active) -> None:
         """Pause or resume a live listing. Paused, it isn't matched: no new introductions or
         questions (the Matchmaker skips it and the Warden refuses them). Existing matches stay."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.id not in self.board:
             raise DemoError("Only a live listing can be paused.")
@@ -999,7 +1150,7 @@ class DemoSession:
 
     def delete_listing(self, slot: str, listing_id: str) -> None:
         """Delete a listing: off the board (the Warden withdraws it) and gone from the person's list."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         start = len(self.warden.receipts)
         if mine.id in self.board and not self.warden.withdraw(st.person, mine.id, self.board):
@@ -1013,7 +1164,7 @@ class DemoSession:
         """Change a listing's notification choices. A live listing is re-checked with them. why: for the presenter's
         log, when the change isn't the person's own tap (their settings did it); start: receipts from there on go
         with it (the Warden's check that let it happen)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         chosen = self._clean_prefs(prefs)
         if mine.id in self.board:
@@ -1116,7 +1267,7 @@ class DemoSession:
         return st.listing(listing_id)
 
     def open_listing(self, slot: str, listing_id: str) -> None:
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         st.current = st.listing(listing_id).id
 
     # -- 2. talking to the agent -------------------------------------------------
@@ -1126,7 +1277,7 @@ class DemoSession:
         stated plainly enough to be sure of go into empty fields (never overwriting). With a model agent it
         does nothing: the model reads their words itself, and its save fills the profile (a keyword reading,
         such as "online preferred" as either way, is never put up first)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         listing = self._listing_for(st, listing_id)
         if self.llm is not None:
             return
@@ -1154,7 +1305,7 @@ class DemoSession:
         with self.lock:
             if generation is not None and generation != self.generation:
                 raise DemoError("The demo was reset.")
-            st = self._verified(slot)
+            st = self._signed_up(slot)
             listing = self._listing_for(st, listing_id)
             text = (text or "").strip()[:2000]
             if not text:
@@ -1459,7 +1610,7 @@ class DemoSession:
         it starts hidden if it does. What someone would like from the other person (a "them" detail) and what the
         request needs them both to share (a "both" detail) are always shown: hidden, a wish could never decide
         anything (a hidden choice remembered for one is dropped)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if not isinstance(visibility, dict):
             raise DemoError("Nothing to change.")
@@ -1510,7 +1661,7 @@ class DemoSession:
         changed after the agent wrote a detail never stops the person changing a value: the agent's next save
         checks it against the list it is shown. A save that fails is refused and changes nothing. Refused while
         the agent is replying, whose draft would otherwise replace it."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Save your draft once it has.")
@@ -1637,7 +1788,7 @@ class DemoSession:
         their agent changed it meanwhile) is made on the draft as it now is (_rebased, agent.rebase), and what it
         replaced is read from that copy, so it never brings back what the agent had just brought in line. What the
         phone already offered stays offered while its part is unchanged; a new change's offers build on it."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         before = copy.deepcopy(mine.draft)
         edited = {}
@@ -1840,7 +1991,7 @@ class DemoSession:
         take the offered wording, checked as Save draft checks it (if that fails, nothing changes), and the others stay
         offered; an empty answer lets them all go. Only their draft changes (nothing reaches anyone else, the
         presenter's log or the Warden), and taking an offer isn't another change to offer more for."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Try again once it has.")
@@ -1912,7 +2063,7 @@ class DemoSession:
         it's accepted, live. Refused while the person's agent is replying or updating their profile, as Save draft is:
         its update would be made from the draft as it was. Changes made on an older copy of the draft (body["base"])
         are made on the draft as it now is first, as keep_change makes them (_rebased)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Save your changes once it has.")
@@ -2267,7 +2418,7 @@ class DemoSession:
                 "reason_fields": list(p.reason_fields), "hidden_fields_that_raised_it": list(p.used_hidden_fields)}
 
     def answer_followup(self, slot: str, question_id: str, answer: dict, listing_id=None) -> None:
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if not any(q["question_id"] == question_id for q in mine.followups):
             raise DemoError("No such question.")
@@ -2387,7 +2538,7 @@ class DemoSession:
         return found
 
     def decide(self, slot: str, intro_id: str, yes: bool) -> None:
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if (intro_id, mine.id) in self.decisions:
             raise DemoError("You've already answered.")
@@ -2415,7 +2566,7 @@ class DemoSession:
     # -- 6. mutual reveal ----------------------------------------------------------
 
     def reveal(self, slot: str, intro_id: str, keys: list) -> None:
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
             raise DemoError("You can only compare details with someone you're connected with.")
@@ -2466,7 +2617,7 @@ class DemoSession:
         """A message to someone you're connected with. Only after both said yes (the Warden's
         record of decisions), delivered only to the two of them, and never seen by matching:
         threads are not on the Marketboard and nothing in matching can read them."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
             raise DemoError("You can message someone once you've both said yes.")
@@ -2539,7 +2690,7 @@ class DemoSession:
     def react(self, slot: str, intro_id: str, index, emoji: str) -> None:
         """React to a message in a conversation with a match: one of a fixed few, one per
         person per message; choosing the same one again takes it back."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
             raise DemoError("You can react once you've both said yes.")
@@ -2577,7 +2728,7 @@ class DemoSession:
     def set_info_visibility(self, slot: str, key, visibility) -> None:
         """The person switches an item of their info shown or hidden (a sensitive one always stays hidden). Their own
         info only: nothing here reaches the Warden, the board or anyone else."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         self._absorb_info(st)
         try:
             your_info.set_visibility(st.info, key, visibility)
@@ -2588,7 +2739,7 @@ class DemoSession:
     def remove_info(self, slot: str, key, value=None, visibility=None) -> None:
         """The person removes an item of their info (or one of its values, or one of its rows: its shown or its hidden
         values): it isn't gathered from their listings again (their listings themselves don't change)."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         self._absorb_info(st)
         try:
             your_info.remove(st.info, key, st.info_removed, value, visibility if visibility in (SHOWN, HIDDEN) else None)
@@ -2600,7 +2751,7 @@ class DemoSession:
         """The person edits one row of their info themselves (its shown or its hidden values): those values become
         these, held to the schema's rules as anything in their info is (your_info.item_problems), on the same side.
         The old ones aren't gathered from their listings again; nothing here reaches anyone else."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         self._absorb_info(st)
         if visibility not in (SHOWN, HIDDEN) or your_info.find(st.info, key) is None:
             raise DemoError("No such item.")
@@ -2625,7 +2776,7 @@ class DemoSession:
         (your_info.items_from_model); the rule-based agent reads it as it reads a request (your_info.items_from_rules).
         Never a wish, nothing about anyone else; their own info only."""
         with self.lock:
-            st = self._verified(slot)
+            st = self._signed_up(slot)
             text = (text or "").strip()[:2000]
             if not text:
                 raise DemoError("Say something about yourself.")
@@ -2700,7 +2851,7 @@ class DemoSession:
         starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
         any listing's agent off. The reply never claims what didn't happen (main_agent.reply)."""
         with self.lock:
-            st = self._verified(slot)
+            st = self._signed_up(slot)
             text = (text or "").strip()[:2000]
             if not text:
                 raise DemoError("Say what you'd like to do.")
@@ -2791,7 +2942,7 @@ class DemoSession:
         """Call with the lock held: the person, unless the demo was reset since the turn began."""
         if generation != self.generation:
             raise DemoError("The demo was reset.")
-        return self._verified(slot)
+        return self._signed_up(slot)
 
     @staticmethod
     def _main_listing(st: _Slot, listing_id) -> _Listing:
@@ -3052,7 +3203,7 @@ class DemoSession:
     def _answer_ask(self, slot: str, yes) -> str:
         """Call with the lock held: their answer to the main agent's question. Yes turns opportunities on (set_tab, as
         Settings does); no keeps that category from being asked about again. What the chat says, in fixed words."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         if st.asking is None:
             raise DemoError("There's no question about opportunities waiting.")
         if not isinstance(yes, bool):
@@ -3068,7 +3219,7 @@ class DemoSession:
     def answer_ask(self, slot: str, yes) -> None:
         """The person answers the main agent's question with a button on their phone (the model's tool does the same:
         _main_answer_opportunity_question): their answer, and its reply, go in their chat."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         if st.main_busy:
             raise DemoError("Your agent is still replying.")
         said = self._answer_ask(slot, yes)
@@ -3076,7 +3227,7 @@ class DemoSession:
 
     def dismiss_suggestion(self, slot: str) -> None:
         """The person dismisses the suggestion on their Belong tab: it isn't suggested again."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         shown = st.suggestion[1]
         if shown is None:
             raise DemoError("There's no suggestion to dismiss.")
@@ -3087,7 +3238,7 @@ class DemoSession:
         """Start a listing from the suggestion: a new listing whose draft offers what is wanted, in that place (as their
         info shows or hides it), opened on its agent chat like any new listing. Nothing goes live until they start
         matching."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         shown = st.suggestion[1]
         if shown is None:
             raise DemoError("There's no suggestion to start from.")
@@ -3252,7 +3403,7 @@ class DemoSession:
 
     def dismiss_opportunity(self, slot: str, card_id) -> None:
         """The person dismisses an opportunity: it isn't offered again."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         st.dismissed_opportunities.add(self._card(st, card_id)[3])
         st.opportunities = (None, [c for c in st.opportunities[1] if c[0]["id"] != card_id])
 
@@ -3264,7 +3415,7 @@ class DemoSession:
         counting as their yes; they are connected only once the other person says yes too. When the other listing
         wishes for something their info lacks, nothing goes out: the listing stays a draft and their agent asks for it
         first. The card is checked again first: one that no longer passes isn't taken."""
-        st = self._verified(slot)
+        st = self._signed_up(slot)
         about = self._card(st, card_id)[3]
         if about not in self.board:
             raise DemoError("That opportunity isn't open any more.")
@@ -3383,7 +3534,7 @@ class DemoSession:
         persona = self.personas.get(pid)
         if persona is None or pid in SLOTS or not SLOT_ID.fullmatch(pid):
             raise DemoError("That person isn't one of the synthetic people in the live demo.")
-        if pid not in self.board or self.board.listing(pid).owner != pid or not persona.person.verified:
+        if pid not in self.board or self.board.listing(pid).owner != pid or account_problem(persona.person):
             raise DemoError("That person didn't pass the Warden's entry check, so they have no live listing.")
         live = self.board.listing(pid)
         first = live.get("first_name")
@@ -3574,9 +3725,13 @@ class DemoSession:
         current = next((l for l in listings if l["id"] == st.current), None) or \
             {"id": None, "listed": False, "draft": None, "chat": [], "agent_busy": False, "entry": None,
              "followups": [], "intros": [], "hidden_keys": []}
-        return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None, "name": st.name,
+        # "verified" is the pages' old name for having an account (verified or not), kept until they read "account";
+        # "id_verified" is whether the ID check passed. Their own plan, and nobody else's.
+        return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None,
+                "account": st.person is not None, "id_verified": bool(st.person and st.person.verified),
+                "plan": st.plan if st.person else None, "name": st.name,
                 "age_band": st.person.age_band if st.person else None,
-                "gender": st.person.gender if st.person else None,  # from the ID check, like the age band
+                "gender": st.person.gender if st.person else None,  # an account fact, like the age band
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
                 # Their own address for Belong by email and its choices (mail.py), or None: theirs alone.
                 "email": self.mail.state_for(slot),
@@ -3669,7 +3824,7 @@ class DemoSession:
             return report
         then = Marketboard()
         for listing in self.board.as_of(self.last_proposals_at):
-            then.put(self.board.person(listing.person_id), listing)
+            then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
         run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}

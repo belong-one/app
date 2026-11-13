@@ -150,7 +150,7 @@ class TheWardenHoldsItToTheIdCheck(unittest.TestCase):
         result = w.admit(person(gender="woman"), l, Marketboard())
         self.assertFalse(result.accepted)
         self.assertIn("listing_schema", result.failed_checks)
-        self.assertIn("gender must match the gender from the ID check", "; ".join(result.problems))
+        self.assertIn("gender must match the account's gender", "; ".join(result.problems))
         self.assertEqual([r.check for r in w.receipts if r.result == "fail"], ["listing_schema"])
 
     def test_a_gender_the_id_check_didnt_give_is_refused_and_the_same_one_goes_in(self):

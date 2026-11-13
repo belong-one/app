@@ -32,6 +32,8 @@ WARDEN_FILES = [
     "matching/__init__.py",   # isolation rules for matching code
     "matching/contract.py",   # the only shapes the Matchmaker may hand the Warden
     "matching/marketboard.py",
+    "doors.py",           # who may open an account: the doors' fixed rules (compute puzzle, text message codes)
+    "clients.py",         # the registered AI clients, a fixed list
 ]
 # The Matchmaker agent: also open source. The Warden agent still treats it as hostile,
 # so the privacy guarantee holds even if someone runs a modified Matchmaker.
@@ -64,6 +66,17 @@ POLICY = {
     "listing_updates_per_day": 5,
     "listings_per_person": MAX_LISTINGS_PER_OWNER,
     "output_types": ["Introduction", "FollowUpOut", "Reveal", "DetailsInUse", "Receipt"],
+    # Who may enter (doors.py, clients.py; Warden.account_problem): an account through a door, verified or not.
+    "accounts": {
+        "doors": ["a registered AI client (clients.py), known by its id and where its sign-in returns, never by its "
+                  "name", "a compute puzzle for any other client (hashcash, difficulty set by Belong)",
+                  "a code by text message for Belong's own app and Belong by email (simulated; a keyed hash of the "
+                  "number kept, one account per number)"],
+        "verified": "after the ID check (simulated), one verified account per identity document; the check's age band "
+                    "and gender replace the stated ones, and every live listing is re-checked with them",
+        "facts": "age band and gender: stated at sign-up, or the ID check's once verified; every listing is held to "
+                 "them",
+    },
     "details_in_use": {
         "built_by": "the Warden alone, from the board (no Matchmaker input), at most once a day",
         "min_people": K_CROWD,

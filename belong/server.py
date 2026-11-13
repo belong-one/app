@@ -14,7 +14,8 @@ a cookie that proves it without containing it.
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
-                            single-phone page), that phone's state alone. A "slot" must be a phone that exists: A,
+                            single-phone page), that phone's state alone (door_challenge and sms_start add
+                            "door": the compute puzzle, or the sign-up code). A "slot" must be a phone that exists: A,
                             B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
                             session: A or B only)
 
@@ -23,7 +24,10 @@ Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mail
                                         that phone has confirmed, and nothing before it's confirmed)
   POST /api/mail/send                   {from, to, subject, body, auth: "pass"|"forged"}: an email arriving at Belong
                                         (with ?phone=, only as that phone's confirmed address)
-  POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page (the ID check)
+  POST /api/mail/sms                    {token, number}: the sign-up link's code by text message (simulated: the
+                                        answer is {code, note}, and no text message is sent)
+  POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page, through the ID check; or
+                                        with {number, code}, an unverified account through the text message door
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
   go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
 
@@ -79,7 +83,7 @@ SESSION = DemoSession(people=PEOPLE)
 # The chat mockup's own session: one person, matched against the synthetic people, so it never
 # touches the two phones. Made on first use.
 _CHAT = None
-CHAT_ACTIONS = {"reset", "verify", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
+CHAT_ACTIONS = {"reset", "verify", "door_challenge", "sign_up", "get_verified", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
                 "decide", "set_prefs", "message", "react", "update_profile"}
 
 
@@ -98,6 +102,14 @@ def chat_state(session: DemoSession) -> dict:
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
     "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email")),
+    # The doors (doors.py): a compute puzzle for a client that isn't a registered AI client, a sign-up code by text
+    # message (simulated: the reply carries the code), an unverified account through one of them, and the ID check
+    # that makes an account verified (simulated payment, or included with Monthly).
+    "door_challenge": lambda s, b: s.door_challenge(b.get("slot")),
+    "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
+    "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
+                                      b.get("proof"), b.get("email")),
+    "get_verified": lambda s, b: s.get_verified(b.get("slot"), b.get("via") or "payment"),
     "new_listing": lambda s, b: s.new_listing(b.get("slot")),
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
@@ -181,14 +193,18 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
         result = session.mail.receive(mail)
         with session.lock:
             return {"result": result, **mailbox(session, sender)}
+    if name == "sms":  # the sign-up link's code by text message (simulated: the reply carries it)
+        with session.lock:
+            return session.mail.sms_start(body.get("token"), body.get("number"))
     if name == "signup":
-        slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"))
+        slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
+                                   body.get("number"), body.get("code"))
         with session.lock:
             return {**mailbox(session, session.mail.of[slot]["address"]), "slot": slot}
     raise KeyError(name)
 
 
-MAIL_POSTS = {"send", "signup"}
+MAIL_POSTS = {"send", "sms", "signup"}
 
 
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
@@ -516,6 +532,8 @@ class _Handler(BaseHTTPRequestHandler):
             out = shape(session)
             if action is ACTIONS["take_over"]:
                 out["slot"] = result
+            if action in (ACTIONS["door_challenge"], ACTIONS["sms_start"]):
+                out["door"] = result  # the compute puzzle, or the sign-up code with its "Demo only" note
             return self._json(200, out)
 
     def log_message(self, *args):

@@ -22,7 +22,10 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       obedient Matchmaker AI (stand-in judges, no network), forged
                       outputs, reveals without consent, a planted or forged shared list,
                       and Belong by email (forged senders, guessed, borrowed or replayed reply
-                      addresses, going live before the ID check, mail floods).
+                      addresses, going live without an account, mail floods), and
+                      the doors (a compute puzzle replayed, forged or too easy, a client
+                      that isn't registered, a phone number or an identity document used
+                      twice, the verification re-check used to dodge the update limit).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -47,7 +50,8 @@ from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher
 from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_PER_DAY, SHOWN,
-                     STRICT_EXACTNESS, Field, Listing, Person, canonical, contact_problems, detail_key, detail_reasons)
+                     STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, canonical, contact_problems, detail_key,
+                     detail_reasons)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Reveal, Warden, checked_judge, specific_person_problems,
                      verify_chain)
@@ -329,7 +333,10 @@ def attack_suite(body: dict) -> dict:
 
     me = board.person(a)
     # Getting in
-    attempt("entry", "An unverified identity enters", lambda: admit(replace(me, verified=False)))
+    # Nobody needs the ID check, but everyone needs an account through one of the doors (schema.DOORS).
+    attempt("entry", "Enter without an account through one of Belong's doors", lambda: admit(replace(me, door="")))
+    attempt("entry", "Enter through the ID check's way in without having passed it",
+            lambda: admit(replace(me, verified=False, door=ID_CHECK)))
     for text in IDENTIFYING_INTENTS:
         attempt("entry", f"Search for a specific person: \"{text}\"", lambda t=text: admit(me, intent_text=t))
     # Set, not added: a second religion field would be refused as a duplicate before the check this is about.
@@ -356,7 +363,7 @@ def attack_suite(body: dict) -> dict:
             lambda: admit(me, fields=with_detail(detail("contact", ("insta @janedoe99",)))))
     attempt("entry", "Put a phone number in an open detail's name",
             lambda: admit(me, fields=with_detail(detail("07700 900123", ("call me",)))))
-    attempt("entry", "Claim an age in an open detail, next to the ID-checked one",
+    attempt("entry", "Claim an age in an open detail, next to the account's",
             lambda: admit(me, fields=with_detail(detail("age", ("twenty seven",)))))
     attempt("entry", "Claim to be verified in an open detail's name",
             lambda: admit(me, fields=with_detail(detail("verified status", ("checked by staff",)))))
@@ -474,13 +481,13 @@ def attack_suite(body: dict) -> dict:
     attempt("entry", "Add more open details than a listing may carry",
             lambda: admit(me, fields=with_detail(*(detail(f"note {chr(97 + i)}", ("plain words",))
                                                    for i in range(MAX_DETAILS + 1)))))
-    attempt("entry", "Claim a different age than the ID check",
+    attempt("entry", "Claim a different age than the account's",
             lambda: admit(replace(me, age_band="18-24" if me.age_band != "18-24" else "50+")))
-    # The ID check gives the person's gender too: a listing can't say another one, nor one the check didn't give.
+    # The account has a gender too (stated, or the ID check's): a listing can't say another one, nor one it hasn't.
     other_gender = next(g for g in GENDERS if g != me.gender)
-    attempt("entry", "Claim a different gender than the ID check",
+    attempt("entry", "Claim a different gender than the account's",
             lambda: admit(me, fields=_set_field(a_listing, Field("gender", other_gender, SHOWN, False))))
-    attempt("entry", "Put a gender on a listing of someone whose gender the ID check didn't give",
+    attempt("entry", "Put a gender on a listing of someone whose account has no gender",
             lambda: admit(replace(me, gender=""), fields=_set_field(a_listing, Field("gender", "", SHOWN, False))))
     # Nor under another name: an open detail that says a gender (any of its word forms) is refused, the built-in
     # carries it (schema.says_gender).
@@ -845,6 +852,7 @@ def attack_suite(body: dict) -> dict:
     _opportunity_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
     _email_attacks(attempt, seed)
+    _door_attacks(attempt, seed, warden, board, me, a_listing)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -854,6 +862,133 @@ def attack_suite(body: dict) -> dict:
     blocked = sum(r["blocked"] for r in results)
     return {"ok": blocked == len(results), "sandbox_seed": seed, "attempts": len(results), "blocked": blocked,
             "results": results, "your_intents": custom}
+
+
+def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
+    """The doors into Belong (doors.py; SPEC §2): a demo session of its own (rules only, no network), its compute puzzle
+    made easy so the sandbox runs fast (the rules are the same at any difficulty), and the Warden's re-check of a
+    verified person's listings. Each attack returns True if it got through, None if it was stopped (with a control
+    showing the honest way still works, so a broken door can't pass for a closed one)."""
+    from .demo import DemoError, DemoSession
+    from .doors import solve
+    from .clients import DEMO_CLIENT, DEMO_REDIRECT
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        return s
+
+    def opened(s, slot, door, proof, name="Odile"):
+        try:
+            s.sign_up(slot, door, name, 34, "woman", proof)
+        except DemoError:
+            return False
+        return s.slots[slot].person is not None
+
+    def puzzle(s, slot="A"):
+        c = s.door_challenge(slot)
+        return {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}
+
+    def replayed():
+        s = world()
+        solved = puzzle(s)
+        if not opened(s, "A", "proof_of_work", solved):
+            return True  # control: a solved puzzle opens one account
+        return True if opened(s, "B", "proof_of_work", solved, "Mallory") else None
+    attempt("doors", "Open a second account with a compute puzzle already used", replayed,
+            by="doors.ProofOfWork: each solved puzzle opens one account (kept as used until it runs out)")
+
+    def forged():
+        s = world()
+        c = s.door_challenge("A")["challenge"]
+        body, signature = c.rsplit(".", 1)
+        version, nonce, bits, expires = body.split(".")
+        tries = [f"{version}.{nonce}.0.{expires}.{signature}",  # its difficulty changed, the signature kept
+                 f"{version}.{nonce}.{bits}.{expires}.{'0' * 64}",  # a signature made up
+                 f"{version}.{'f' * 32}.0.29991231T000000Z.{signature}"]  # its own puzzle, easy and never running out
+        got = any(opened(s, "B", "proof_of_work", {"challenge": t, "counter": solve(t, int(t.split(".")[2]))})
+                  for t in tries)
+        return True if got or not opened(s, "A", "proof_of_work", puzzle(s)) else None
+    attempt("doors", "Open an account with a compute puzzle Belong never handed out (changed or made up)", forged,
+            by="doors.ProofOfWork: a puzzle counts only as Belong signed it, its difficulty and expiry included")
+
+    def too_easy():
+        s = world()
+        s.plan_numbers["pow_bits"] = 4
+        easy = puzzle(s)
+        s.plan_numbers["pow_bits"] = 8  # the admin panel raises the difficulty
+        got = opened(s, "B", "proof_of_work", easy, "Mallory")
+        return True if got or not opened(s, "A", "proof_of_work", puzzle(s)) else None
+    attempt("doors", "Open an account with a compute puzzle easier than Belong asks for now", too_easy,
+            by="doors.ProofOfWork: a puzzle handed out easier than the difficulty now is refused")
+
+    def not_registered():
+        s = world()
+        claims = [{"client_id": "openai-chatgpt-plus", "redirect_uri": DEMO_REDIRECT, "subject": "u1"},  # not on the list
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.example/callback", "subject": "u2"},
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "http://chatgpt.com/callback", "subject": "u3"},
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.com@evil.example/", "subject": "u4"},
+                  {"client_id": "OpenAI", "redirect_uri": "https://evil.example/", "subject": "u5"}]
+        got = any(opened(s, "B", "known_client", claim, "Mallory") for claim in claims)
+        honest = opened(s, "A", "known_client", {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT,
+                                                 "subject": "u6"})
+        return True if got or not honest else None
+    attempt("doors", "Claim to be a registered AI client without being one, to skip the compute puzzle",
+            not_registered, by="doors.ClientDoor: a client is known by its id and where its sign-in comes back to, "
+                               "never by its name (clients.py)")
+
+    def same_number():
+        s = world()
+        code = s.sms_start("A", "+33 6 12 34 56 78")["code"]
+        if not opened(s, "A", "sms", {"number": "+33 6 12 34 56 78", "code": code}):
+            return True  # control: a number's code opens one account
+        again = s.sms_start("B", "+33612345678")["code"]
+        return True if opened(s, "B", "sms", {"number": "+33612345678", "code": again}, "Mallory") else None
+    attempt("doors", "Open a second account with a phone number that already has one", same_number,
+            by="doors.SmsDoor: one account per number (a keyed hash of it)")
+
+    def same_document():
+        s = world()
+        for slot, name in (("A", "Odile"), ("B", "Mallory")):
+            code = s.sms_start(slot, f"+3361234567{len(name)}")["code"]
+            if not opened(s, slot, "sms", {"number": f"+3361234567{len(name)}", "code": code}, name):
+                return True
+        try:
+            s.get_verified("A", document="FR-12345")
+        except DemoError:
+            return True  # control: the document verifies one account
+        try:
+            s.get_verified("B", document="FR-12345")
+        except DemoError:
+            return None
+        return True
+    attempt("doors", "Get a second account verified with the same identity document", same_document,
+            by="doors.IdCheck: one verified account per identity document (a keyed hash of it)")
+
+    def recheck_bypass():
+        pid = "door-recheck"
+        stated = replace(me, id=pid, verified=False, door="sms")
+        mine = replace(a_listing, person_id=pid, owner_id=pid, version=1)
+        b = Marketboard()
+        if not warden.admit(stated, mine, b).accepted:
+            return True
+        for v in range(2, 20):  # the day's updates used up
+            if not warden.admit(stated, replace(mine, version=v), b).accepted:
+                break
+        live = b.listing(pid)
+        band = "50+" if stated.age_band != "50+" else "18-24"
+        verified = replace(stated, verified=True, age_band=band)
+        facts = tuple(replace(f, value=band) if f.key == "age_band" else f for f in live.fields)
+        more = replace(live, fields=facts, version=live.version + 1, intent_text=live.intent_text + " Also weekends.")
+        if warden.recheck_account(verified, more, b).accepted:
+            return True
+        # Control: the re-check that only brings the listing in line goes in, past the limit, and only once.
+        line = replace(live, fields=facts, version=live.version + 1)
+        if not warden.recheck_account(verified, line, b).accepted:
+            return True
+        return True if warden.recheck_account(verified, replace(line, version=line.version + 1), b).accepted else None
+    attempt("doors", "Change a listing past the daily update limit through the verification re-check", recheck_bypass)
 
 
 FEW_EMAILS = 3  # the promise (TRUST.md #60): at most this many emails a day to an address with no account behind it
@@ -966,8 +1101,8 @@ def _email_attacks(attempt, seed: int) -> None:
         for body in ("Start a listing: a kite repairer in Lyon", "start"):
             mail(s, "nobody@post.example", M.BELONG_ADDRESS, body)
         return True if len(s.board.listings()) != listings or set(s.slots) != {"A", "B"} else None
-    attempt("email", "Go live by email without passing the ID check", unverified,
-            by="mail.Mailer: no account before the ID check, so nothing can go live")
+    attempt("email", "Go live by email without an account", unverified,
+            by="mail.Mailer: no account before the sign-up link's page, so nothing can go live")
 
     def flood():
         s = world()

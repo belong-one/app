@@ -46,7 +46,7 @@ from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     TRAVEL, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
+                     TRAVEL, DOORS, ID_CHECK, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, meeting_format, meets, mentions_sensitive,
                      name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
 
@@ -258,7 +258,7 @@ def verify_chain(receipts: list, prev: str = GENESIS) -> tuple[bool, int]:
     return True, -1
 
 
-ENTRY_CHECKS = ("kyc_verified", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
+ENTRY_CHECKS = ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
                 "listing_cap", "update_rate_limit")
 EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
@@ -1284,21 +1284,73 @@ class EntryResult:
 
 
 
+def account_problem(person) -> str:
+    """Who may enter (SPEC §2): someone with an account opened through one of Belong's doors (schema.DOORS: a registered
+    AI client, a solved compute puzzle, a code by text message), verified or not, or straight through the ID check
+    (schema.ID_CHECK), which only a verified person has passed. "" when they may; the problem otherwise. A fixed rule:
+    the entry check's account receipt, and what a question about opportunities and an opportunity card need too."""
+    if not isinstance(person, Person) or not isinstance(person.verified, bool):
+        return "not a person with an account"
+    if person.door == ID_CHECK:
+        return "" if person.verified else "an account through the ID check that never passed it"
+    return "" if person.door in DOORS else "no account through one of Belong's doors"
+
+
 def kyc_problems(person: Person, listing: Listing) -> list:
-    """No fakes (SPEC §2): what the ID check vouches for is what a listing says. Its age band is the person's age band,
-    and its gender, when it carries one, is the gender the ID check gave (Person.gender): a listing can't claim a
-    different one, and a person whose gender isn't known can't put one on a listing. A fixed rule, part of the entry
-    check's listing_schema receipt."""
+    """No fakes (SPEC §2): a listing says what the account says. Its age band is the person's age band, and its gender,
+    when it carries one, is the account's (Person.gender): as they stated it at sign-up, or the ID check's once they're
+    verified. A listing can't claim a different one, and a person whose gender isn't known can't put one on a listing.
+    A fixed rule, part of the entry check's listing_schema receipt."""
     out = []
     age = listing.get("age_band")
     if age is not None and age.value != person.age_band:
-        out.append("age_band must match the KYC age band")
+        out.append("age_band must match the account's age band")
     if age is not None and age.value not in AGE_BANDS:
         out.append("unknown age band")
     gender = listing.get("gender")
     if gender is not None and (gender.value != person.gender or person.gender not in GENDERS):
-        out.append("gender must match the gender from the ID check")
+        out.append("gender must match the account's gender")
     return out
+
+
+# The built-ins that say an account fact (kyc_problems): the only ones the verification re-check changes.
+ACCOUNT_FACT_KEYS = ("age_band", "gender")
+
+
+def only_account_facts(person: Person, listing: Listing, board: Marketboard, before) -> bool:
+    """Does this update to a live listing only bring it in line with its person's account facts after the ID check
+    changed them (Warden.recheck_account)? before: the person the Warden last accepted this listing for. Their own
+    listing, already on the board; the person now verified (only the ID check changes the facts) and their facts
+    (verified, age band, gender) other than before's; and the update the same in everything as the live one but a
+    newer version, a time no earlier than the live one's, and the values of the account-fact built-ins it already
+    carries (ACCOUNT_FACT_KEYS), each now the account's. Such an update is never refused by the daily update limit: it
+    adds and shows nothing, it only stops a listing saying what the account no longer says, and there is one per
+    verification."""
+    if listing.person_id not in board or not isinstance(person, Person) or not isinstance(before, Person):
+        return False
+    live = board.listing(listing.person_id)
+    whole = lambda n: isinstance(n, int) and not isinstance(n, bool)
+    if live.owner != person.id or listing.owner != person.id or before.id != person.id \
+            or not (whole(listing.version) and whole(live.version)) or listing.version <= live.version:
+        return False
+    if person.verified is not True or (person.verified, person.age_band, person.gender) == \
+            (before.verified, before.age_band, before.gender):
+        return False
+    try:
+        if _parse(str(listing.updated_at)) < _parse(str(live.updated_at)):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if replace(listing, updated_at=live.updated_at, version=live.version, fields=live.fields) != live \
+            or len(listing.fields) != len(live.fields):
+        return False  # something besides the fields changed
+    facts = {"age_band": person.age_band, "gender": person.gender}
+    for new, old in zip(listing.fields, live.fields):
+        if new == old:
+            continue
+        if new.key not in ACCOUNT_FACT_KEYS or replace(new, value=old.value) != old or new.value != facts[new.key]:
+            return False
+    return True
 
 class Warden:
     def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
@@ -1315,6 +1367,7 @@ class Warden:
         self._details_in_use = None  # today's shared list, once built
         self._demand = None  # today's Demand, once built (suggestions)
         self._kept_places: dict[str, list] = {}  # live listing id -> the listed places it was last accepted with
+        self._accepted_for: dict[str, Person] = {}  # listing id -> the person it was last accepted for (recheck_account)
         self._approaches: dict[str, list[str]] = {}
         # Each person's opportunity cards: listing id -> when it was first shown to them (exit_opportunity), so one
         # person sees at most OPPORTUNITIES_PER_DAY different listings a day, and each counts once against that
@@ -1351,10 +1404,25 @@ class Warden:
     # -- ENTRY -----------------------------------------------------------------
 
     def admit(self, person: Person, listing: Listing, board: Marketboard, history: bool = False) -> EntryResult:
-        """Entry check (SPEC §7). On success the listing goes onto the Marketboard, timed by the Warden's own clock:
-        the time an agent writes on a listing is never trusted, so a backdated one can't skip the shared list's wait
-        (LIST_MIN_AGE_DAYS). history: the operator's own synthetic history (the demo's and the simulation's seeded
-        people, and test fixtures of an aged board), whose times stand; no person's or agent's entry is ever one."""
+        """Entry check (SPEC §7), only for someone with an account (account_problem), verified or not. On success the
+        listing goes onto the Marketboard, timed by the Warden's own clock: the time an agent writes on a listing is
+        never trusted, so a backdated one can't skip the shared list's wait (LIST_MIN_AGE_DAYS). history: the
+        operator's own synthetic history (the demo's and the simulation's seeded people, and test fixtures of an aged
+        board), whose times stand; no person's or agent's entry is ever one."""
+        return self._admit(person, listing, board, history)
+
+    def recheck_account(self, person: Person, listing: Listing, board: Marketboard) -> EntryResult:
+        """The re-check of a live listing once the ID check changed its person's account facts (SPEC §2: verified, and
+        perhaps another age band or gender than they stated): every entry check, receipted as any update is, but never
+        held back or counted by the daily update limit when the update only brings the listing in line with the new
+        facts (only_account_facts), so verifying never leaves a listing saying what the account no longer says. Any
+        other change is an ordinary update, limited as one."""
+        return self._admit(person, listing, board, recheck=True)
+
+    def _admit(self, person: Person, listing: Listing, board: Marketboard, history: bool = False,
+               recheck: bool = False) -> EntryResult:
+        """admit's checks; recheck: recheck_account's, whose update only bringing a listing in line with new account
+        facts isn't held back by the daily update limit."""
         subject = {"person": person.id, "version": listing.version}
         failed, problems = [], []
 
@@ -1364,7 +1432,8 @@ class Warden:
                 if problem:
                     problems.append(problem)
 
-        check("kyc_verified", person.verified, "person is not KYC-verified")
+        account = account_problem(person)
+        check("account", not account, account)
         schema_problems = self._schema_problems(person, listing)
         check("listing_schema", not schema_problems, "; ".join(schema_problems))
         # A listing id is one listing's for good (listing_id_problem): never another person's, never back once
@@ -1396,6 +1465,7 @@ class Warden:
         # Turning something off is never held back by the limit (consent first: an opt-in can always be withdrawn),
         # and isn't counted against it; it is checked and receipted like any update. Anything else is limited.
         check("update_rate_limit", only_turns_off(listing, board, person.id)
+              or (recheck and only_account_facts(person, listing, board, self._accepted_for.get(listing.person_id)))
               or self._within_update_limit(listing.person_id, person.id), "too many listing updates today")
 
         if failed:
@@ -1406,6 +1476,7 @@ class Warden:
         # came with: matching reads this plain data and so never opens a file.
         board.put(person, placed(listing))
         self._kept_places[listing.person_id] = places
+        self._accepted_for[listing.person_id] = person
         return EntryResult(True)
 
     def _schema_problems(self, person: Person, listing: Listing) -> list[str]:
@@ -1850,7 +1921,7 @@ class Warden:
                   and all(isinstance(ask[k], str) for k in ("category", "city", "country"))
                   and isinstance(ask["many"], bool) and _listable(ask["category"], LIST_PHRASE_WORDS)
                   and _listable(ask["city"], LIST_VALUE_WORDS) and _listable(ask["country"], LIST_VALUE_WORDS))
-        if not self._receipt("ask_shape", shaped and isinstance(person, Person) and person.verified, subject):
+        if not self._receipt("ask_shape", shaped and not account_problem(person), subject):
             return None
         now = self.clock.now()
         recent = [t for t in self._asks.get(person.id, []) if _parse(now) - _parse(t) < timedelta(days=1)]
@@ -1890,7 +1961,7 @@ class Warden:
         None. candidate: the listing they would make from their own info (never on the board); proposal: the pair of it
         and that listing as the Matchmaker's rules decided it. The checks an introduction passes, with the candidate in
         place of a listing on the board: the contract's shape; mutual, never a close match (opportunity_mutual); the
-        candidate is this verified person's and the other listing is on the board (opportunity_pair); the candidate
+        candidate is the person's (someone with an account, verified or not) and the other listing is on the board (opportunity_pair); the candidate
         passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
         confirmed and the specific-person rules, as admit reads them); the other listing is active and open to it (opportunity_open: not dating, it shows what it
         looks for and what it is); two different people; built-in reasons both show and exactly the open-detail
@@ -1916,7 +1987,7 @@ class Warden:
         if not self._receipt("opportunity_mutual", not proposal.close and proposal.a_intent_met
                              and proposal.b_intent_met, subject):
             return None
-        pair = (isinstance(candidate, Listing) and isinstance(person, Person) and person.verified
+        pair = (isinstance(candidate, Listing) and not account_problem(person)
                 and mine in (proposal.person_a, proposal.person_b) and other_id != mine and other_id in board
                 and mine not in board and candidate.owner == person.id)
         if not self._receipt("opportunity_pair", pair, subject):

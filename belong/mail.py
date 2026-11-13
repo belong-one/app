@@ -5,16 +5,17 @@ inbound mail is a plain dict {from, to, subject, body, auth}, where auth stands 
 found (SPF, DKIM and DMARC, and the domain they were aligned to).
 
 It acts only through the methods a phone's own taps call (DemoSession.main_message, agent_message, submit,
-answer_followup, decide, send_message, verify), so every Warden check and hard rule applies unchanged, and every email
-it sends about the person's account is written from that person's own phone_state, so an email can say nothing their
-phone wouldn't show them. The fixed rules here:
+answer_followup, decide, send_message, verify, sign_up), so every Warden check and hard rule applies unchanged, and
+every email it sends about the person's account is written from that person's own phone_state, so an email can say
+nothing their phone wouldn't show them. The fixed rules here:
 
   - Mail is read only when its sender's own domain vouches for it (authenticated): a forged From gets no action and no
     reply, so nobody can make Belong write to someone else.
   - An address with no account, or one with Belong by email turned off, gets at most UNVERIFIED_PER_DAY emails in any
-    24 hours, each in fixed words. The first is the link to the ID check (the same verify as the app's sign-up). Until
-    that check passes there is no account: nothing goes live and nobody is matched; what they wrote is kept (at most
-    HELD_MAX messages) and passed to their main agent once they're verified.
+    24 hours, each in fixed words. The first is the sign-up link: its page opens the account through the text message
+    door (a code to their phone number, the same as the app's: sign_up) or straight through the ID check (verify).
+    Until then there is no account: nothing goes live and nobody is matched; what they wrote is kept (at most HELD_MAX
+    messages) and passed to their main agent once they have one.
   - An address belongs to at most one account. A person registered in the app can add theirs (set_email); it counts
     once they type, on that same phone, the code Belong emailed to it (confirm), so linking needs both the phone and
     the mailbox, and nothing done in the mailbox alone (a reply, an auto-reply, a link opened) links it to anyone. A
@@ -271,7 +272,7 @@ class Mailer:
         another account gets nothing, and the person is told the same as for any other, so nobody can learn whether
         an address has an account. A claim not confirmed changes nothing for anyone else, and lapses with its code.
         "" takes their address off."""
-        st = self.s._verified(slot)
+        st = self.s._signed_up(slot)
         self._expire()
         a = address(value) if value else ""
         if value and not a:
@@ -309,7 +310,7 @@ class Mailer:
     def confirm(self, slot: str, code) -> str:
         """Their address is theirs: they typed, on the phone that added it, the code Belong emailed to it. Returns the
         address. A wrong code counts, and after CONFIRM_TRIES the claim is dropped."""
-        self.s._verified(slot)
+        self.s._signed_up(slot)
         self._expire()
         claim, mine = self.claims.get(slot), self.of.get(slot)
         if not claim or not mine or mine["confirmed"] or mine["address"] != claim["address"]:
@@ -334,7 +335,7 @@ class Mailer:
         """Belong by email on or off (off: mail from their address isn't read), and email updates (matches,
         questions and messages sent without their writing first). Only a plain true turns one on; a key not sent
         keeps what it was."""
-        self.s._verified(slot)
+        self.s._signed_up(slot)
         mine = self.of.get(slot)
         if not mine:
             raise MailError("Add your email address first.")
@@ -444,16 +445,32 @@ class Mailer:
                                   "ignore this email.")
         return "signup" if sent else "ignored"
 
-    def signup(self, token, name, age, gender) -> str:
-        """The sign-up link's page: the same ID check as the app's sign-up (verify). Makes their account (a phone
-        slot of its own), links the address, and passes what they wrote before to their main agent. Call WITHOUT the
-        session lock. Returns the new account's slot."""
+    def _signup_token(self, token) -> str:
+        """Lock held. The address a sign-up link is for, or MailError once it doesn't work."""
+        found = self.tokens.get(token) if isinstance(token, str) else None
+        if not found or found[0] != "signup" or not self._fresh(found[2]):
+            raise MailError("That link doesn't work any more. Write to Belong again for a new one.")
+        return found[1]
+
+    def sms_start(self, token, number) -> dict:
+        """Lock held. The sign-up link's code by text message (Belong's own front end's door, doors.SmsDoor; simulated,
+        so the answer carries the code and its "Demo only" note): for that link alone, under the same limits as a
+        phone's."""
+        from .demo import DemoError
+        self._signup_token(token)
+        try:
+            return self.s.sms_start(None, number, asker=f"mail:{token}")
+        except DemoError as e:
+            raise MailError(str(e))
+
+    def signup(self, token, name, age, gender, number=None, code=None) -> str:
+        """The sign-up link's page: the same sign-up as the app's. With a phone number and the code sms_start sent for
+        this link, an unverified account through the text message door (sign_up); without, the account straight
+        through the ID check (verify). Makes their account (a phone slot of its own), links the address, and passes
+        what they wrote before to their main agent. Call WITHOUT the session lock. Returns the new account's slot."""
         from .demo import DemoError, _Slot
         with self._lock():
-            found = self.tokens.get(token) if isinstance(token, str) else None
-            if not found or found[0] != "signup" or not self._fresh(found[2]):
-                raise MailError("That link doesn't work any more. Write to Belong again for a new one.")
-            a = found[1]
+            a = self._signup_token(token)
             if a in self.accounts:
                 raise MailError("That address already has an account.")
             slot = f"E{self.next_slot}"
@@ -462,7 +479,11 @@ class Mailer:
                 slot = f"E{self.next_slot}"
             self.s.slots[slot] = _Slot(slot)
             try:
-                self.s.verify(slot, name, age, gender)
+                if number is None:
+                    self.s.verify(slot, name, age, gender)
+                else:
+                    self.s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code},
+                                   asker=f"mail:{token}")
             except DemoError:
                 del self.s.slots[slot]
                 raise

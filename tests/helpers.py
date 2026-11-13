@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from belong.matching.marketboard import Marketboard
-from belong.schema import FIELD_REGISTRY, HIDDEN, SHOWN, Field, Listing, Person, detail_key
+from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, Field, Listing, Person, detail_key
 from belong.warden import Clock, Warden
 
 
-def person(pid="p1", verified=True, age_band="25-29", gender=""):
-    return Person(id=pid, verified=verified, age_band=age_band, created_at="2026-10-01T00:00:00Z", gender=gender)
+def person(pid="p1", verified=True, age_band="25-29", gender="", door=ID_CHECK):
+    return Person(id=pid, verified=verified, age_band=age_band, created_at="2026-10-01T00:00:00Z", gender=gender,
+                  door=door)
 
 
 # The gender each test person's ID check gives (DemoSession.verify takes it, as sign-up does), as their story has it.

@@ -337,16 +337,31 @@ FOLLOWUP_MENU: dict[str, str] = {
 }
 
 
+# The doors an account is opened through (SPEC §2), each a weak gate kept on the account and never shown to anyone: a
+# registered client of a known AI front end (clients.py), a solved compute puzzle for any other client (doors.ProofOfWork)
+# and a code by text message for Belong's own app and Belong by email (doors.SmsDoor). An account opened through one of
+# them is unverified until the ID check: its age band and gender are what the person stated, held to every listing all
+# the same (Warden.kyc_problems). ID_CHECK is the way straight in through the ID check itself, which only a verified
+# person has passed (the demo's sign-up form). Warden.account_problem holds every entry to this.
+DOORS = ("known_client", "proof_of_work", "sms")
+ID_CHECK = "id_check"
+
+
 @dataclass(frozen=True)
 class Person:
     id: str
+    # True once the ID check passed (paid for, or included with Monthly): the age band and gender are then the
+    # document's. False for an account opened through a door: they are what the person stated, unchecked.
     verified: bool
     age_band: str
     created_at: str
-    # What the ID check gives Belong besides that they're verified and their age band: their gender, one of GENDERS
-    # (SPEC §2). "" when it isn't known (a fixture that never went through the check): then no listing of theirs can
-    # carry a gender, because the Warden holds a listing's gender to this one (Warden.kyc_problems).
+    # Their gender, one of GENDERS (SPEC §2): stated at sign-up, or the ID check's once verified. "" when it isn't known
+    # (a fixture that never went through sign-up): then no listing of theirs can carry a gender, because the Warden
+    # holds a listing's gender to this one (Warden.kyc_problems).
     gender: str = ""
+    # How the account was opened: one of DOORS, or ID_CHECK. Read only by the Warden's entry check
+    # (Warden.account_problem); never on a listing, never in an output, never in a request to the Matchmaker AI.
+    door: str = ID_CHECK
 
 
 @dataclass(frozen=True)

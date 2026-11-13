@@ -81,7 +81,9 @@ class MailboxPage(unittest.TestCase):
         from belong import server
         called = set(re.findall(r"[`\"]/api/([\w/]+)", self.MAIL))
         self.assertEqual(called, {"mail", "mail/send", "mail/signup", "state"})
-        self.assertEqual({"send", "signup"}, set(server.MAIL_POSTS))  # no link confirms an address: only its code
+        # No link confirms an address: only its code. The sign-up link's text message code (sms) opens an account
+        # through that door; it confirms no address either.
+        self.assertEqual({"send", "sms", "signup"}, set(server.MAIL_POSTS))
         # The phone's own address and choices go through that phone's own actions, scoped to it.
         self.assertIn("call(`/api/${name}${scope()}`, body)", self.MAIL)
         self.assertLessEqual({"email_address", "email_confirm", "email_settings"}, set(server.ACTIONS))

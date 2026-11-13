@@ -528,8 +528,10 @@ SPF, DKIM and DMARC results.
   choices. The account's address and its two choices (Belong by email on or off; updates on or off) are on their own
   phone only (`phone_state["email"]`).
 - **Audited.** Every email sent is kept and read by the independent audit (`leaks.py`, A13).
-- **Not built yet:** comparing hidden details (`reveal`) by email; the mailbox page (the server's `/api/mail` is
-  ready for it); real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
+- **The demo's mailbox page** (`/mail`, `belong/web/mail.html`): one address's own mail at a time, as threads with
+  Belong (newest first), A and B through their own phone (`?phone=`), and writing to Belong as that address with a
+  simulated sender check (passes or forged). A draft email's hidden details are drawn in the fixed hidden look.
+- **Not built yet:** comparing hidden details (`reveal`) by email; real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
   emails included (TRUST.md §5).
 
 ## 7. Warden agent checks (fixed rules, no AI judgment)

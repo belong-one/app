@@ -11,6 +11,8 @@ a cookie that proves it without containing it.
   /trust                    trust page (belong/web/trust.html)
   /inspector                batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
+  /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
+                            presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
                             single-phone page), that phone's state alone. A "slot" must be a phone that exists: A,
                             B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
@@ -61,6 +63,7 @@ FILES = {
     "/trust": (WEB / "trust.html", "text/html; charset=utf-8"),
     "/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
     "/inspector": (WEB / "index.html", "text/html; charset=utf-8"),
+    "/mail": (WEB / "mail.html", "text/html; charset=utf-8"),
     "/nav.js": (WEB / "nav.js", "text/javascript; charset=utf-8"),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
     "/run.json": (ROOT / "out" / "run.json", "application/json"),

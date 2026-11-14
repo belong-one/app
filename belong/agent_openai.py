@@ -35,7 +35,7 @@ import os
 import urllib.error
 import urllib.request
 
-from . import models
+from . import models, usage
 
 from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
@@ -321,6 +321,7 @@ class OpenAIAgent:
             response = self._post(API_URL, payload, headers)
         except (urllib.error.URLError, TimeoutError) as e:
             raise AgentUnavailable("couldn't get a reply from OpenAI") from e
+        usage.charge(usage.openai_tokens(response, payload))  # a person's turn only (usage.metering)
         content = ((response.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}"
         try:
             return json.loads(content)
@@ -359,7 +360,7 @@ class OpenAIAgent:
             payload["reasoning_effort"] = effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         try:
-            return self._post(API_URL, payload, headers)
+            response = self._post(API_URL, payload, headers)
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -375,6 +376,9 @@ class OpenAIAgent:
             raise AgentUnavailable(f"OpenAI returned an error ({e.code}{': ' + detail[:120] if detail else ''})") from e
         except (urllib.error.URLError, TimeoutError) as e:
             raise AgentUnavailable("couldn't reach OpenAI (network)") from e
+        # What it used, onto the person's count for their plan (usage.py): its own usage fields, else an estimate.
+        usage.charge(usage.openai_tokens(response, payload))
+        return response
 
 
 class _NoSuchModel(Exception):

@@ -2450,7 +2450,7 @@ function renderRoom() {
   $("room").innerHTML = `
     <p class="eyebrow">Presenter view</p>
     <h2 class="display-s" style="margin-top: var(--space-2)">Behind the scenes</h2>
-    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>.${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
+    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/admin" target="_blank">the admin panel</a>.${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
       What private matching reads and what Belong sends out. Matching internals like these are shown here only because the data is synthetic; no one using Belong would see them.</p>
     <div class="controls">
       <select class="select" id="scenario" aria-label="Scenario" onchange="scenario=this.value; resetLocal(false); render(['A','B'])">${Object.entries(SCENARIOS).map(([k, s]) => `<option value="${k}" ${k === scenario ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>

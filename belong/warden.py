@@ -1441,6 +1441,12 @@ class Warden:
                                      chain_hash(prev, seq, check, result, ts, commitment)))
         return ok
 
+    def record_setting(self, name: str, old: int, new: int) -> None:
+        """An operator's change to one of the numbers behind plans and doors (the admin panel: belong/plans.py), as a
+        receipt "admin_setting" in the log: anyone can see that a number changed and when; only the audit key ties it
+        to which number and to what. Not a check, and nothing about anyone."""
+        self._receipt("admin_setting", True, {"name": name, "from": old, "to": new})
+
     # -- ENTRY -----------------------------------------------------------------
 
     def admit(self, person: Person, listing: Listing, board: Marketboard, history: bool = False) -> EntryResult:

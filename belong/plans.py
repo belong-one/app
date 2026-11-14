@@ -35,6 +35,33 @@ NUMBERS = {
 }
 
 
+# What an agent says, in fixed words, when its person's agents near today's allowance (once a day) and when they reach
+# it (they pause until the next day by the session's clock). A chat entry carrying them is marked "plan_notice"
+# ("warn" or "paused"), and on Free it offers Monthly ("subscribe": the phone's button for it). Never a number: what
+# the person has used and has left is on their own phone (DemoSession.phone_state "usage").
+NOTICE = {
+    ("free", "warn"): "A heads-up: your agents have used most of today's allowance on Free, so they'll pause for the "
+                      "rest of the day soon. Monthly keeps them going.",
+    ("monthly", "warn"): "A heads-up: your agents have used most of today's limit, so they'll pause for the rest of "
+                         "the day soon.",
+    ("free", "paused"): "Your agents have used today's allowance on Free, so they're paused until tomorrow. Your "
+                        "listings keep matching, and you can still answer matches, send messages and change settings. "
+                        "Monthly keeps them going.",
+    ("monthly", "paused"): "Your agents have used today's limit, so they're paused until tomorrow. Your listings keep "
+                           "matching, and you can still answer matches, send messages and change settings.",
+}
+
+
+def daily_tokens(numbers: dict, plan: str) -> int:
+    """How many tokens a day an account on this plan has for Belong's agents."""
+    return numbers["monthly_tokens_per_day" if plan == "monthly" else "free_tokens_per_day"]
+
+
+def warn_at(numbers: dict, plan: str) -> int:
+    """The count at which the agent says, once that day, that it will stop soon."""
+    return -(-daily_tokens(numbers, plan) * numbers["warn_at_percent"] // 100)
+
+
 class PlanError(ValueError):
     """A number the admin panel can't set (unknown, not a whole number, or out of its range)."""
 

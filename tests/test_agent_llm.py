@@ -21,9 +21,10 @@ def tool(args, id_="t1"):
     return NS(type="tool_use", id=id_, name="update_listing", input=args)
 
 
-def reply(*blocks, stop=None):
+def reply(*blocks, stop=None, used=(1000, 100)):
+    """A Messages answer as the API gives it, with its usage (input and output tokens: what a plan counts)."""
     stop = stop or ("tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn")
-    return NS(stop_reason=stop, content=list(blocks))
+    return NS(stop_reason=stop, content=list(blocks), usage=NS(input_tokens=used[0], output_tokens=used[1]))
 
 
 def det(name, *values, about="me", compare="same", steps=(), visibility=SHOWN, required=True):

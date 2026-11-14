@@ -1,0 +1,423 @@
+"""Plans and the admin panel (SPEC §2; belong/plans.py, belong/usage.py, DemoSession's plan methods, /admin).
+
+Free has a daily allowance of tokens for the person's agents, one pool across every agent and the turns the app starts
+itself: a notice once a day near it, in fixed words with a way to subscribe, and a pause at it until the next day by
+the session's clock, while matching, answering matches, messages and settings carry on. Monthly includes the ID check
+and has a high daily cap with the same notice. Counts come from the model's own usage fields, read strictly, and by
+estimate where there are none (the rule-based agent). A plan is the account's alone: never on the board, and on no
+phone but its own. The admin panel changes the numbers, every one checked, each change a receipt, and shows counts
+only. No test calls the network or touches the server's admin file."""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
+
+from belong import plans, usage
+from belong.agent_llm import ClaudeAgent
+from belong.agent_openai import OpenAIAgent
+from belong.demo import DemoError, DemoSession
+from belong.schema import Listing, Person
+from belong.warden import verify_chain
+from tests.helpers import gender_of
+from tests.test_accounts import by_text
+from tests.test_agent_llm import ScriptedClient, ScriptedPost, oa_text, reply, text
+
+PAUSED_FREE = plans.NOTICE[("free", "paused")]
+
+
+def session(llm=None, people=40) -> DemoSession:
+    s = DemoSession(seed=7, agent=llm, people=people, matchmaker="rules")
+    s.run_inline = True
+    return s
+
+
+def notices(chat) -> list:
+    return [m["plan_notice"] for m in chat if m.get("plan_notice")]
+
+
+class Counting(unittest.TestCase):
+    """What a call used: the model's own usage fields, read strictly, else an estimate; only inside a person's turn."""
+
+    def test_a_count_is_a_plain_whole_number_or_nothing(self):
+        for bad in (True, 1.5, -3, "100", None, 10 ** 13, [5]):
+            self.assertEqual(usage.count(bad), 0, bad)
+        self.assertEqual(usage.count(1234), 1234)
+
+    def test_openai_usage_is_read_and_a_missing_one_is_estimated(self):
+        self.assertEqual(usage.openai_tokens({"usage": {"total_tokens": 900, "prompt_tokens": 1}}, {}), 900)
+        self.assertEqual(usage.openai_tokens({"usage": {"prompt_tokens": 700, "completion_tokens": 50}}, {}), 750)
+        self.assertEqual(usage.openai_tokens({"usage": {"total_tokens": "lots"}}, {}), 0)  # given, but not a count
+        sent = {"messages": [{"role": "user", "content": "x" * 400}]}
+        self.assertEqual(usage.openai_tokens({"choices": []}, sent), usage.estimate(sent, {"choices": []}))
+        self.assertGreaterEqual(usage.openai_tokens({"choices": []}, sent), 100)
+
+    def test_claude_usage_counts_input_output_and_the_cache(self):
+        r = NS(usage=NS(input_tokens=500, output_tokens=40, cache_creation_input_tokens=10, cache_read_input_tokens=7),
+               content=[])
+        self.assertEqual(usage.claude_tokens(r, "sent"), 557)
+        none = NS(content=[NS(type="text", text="y" * 80)])
+        self.assertEqual(usage.claude_tokens(none, "x" * 400), usage.estimate("x" * 400, "y" * 80))
+
+    def test_the_estimate_is_characters_over_four_and_never_nothing(self):
+        self.assertEqual(usage.estimate("abcd" * 10), 10)
+        self.assertEqual(usage.estimate("abcde"), 2)
+        self.assertEqual(usage.estimate(""), 1)
+
+    def test_a_call_outside_a_turn_counts_for_nobody_and_turns_inside_turns_count_once(self):
+        usage.charge(500)  # no meter open: nothing to count it on, and no error
+        with usage.metering() as outer:
+            usage.charge(10)
+            with usage.metering() as inner:
+                usage.charge(7)
+            usage.charge(True)  # not a count
+        self.assertEqual((outer.tokens, inner.tokens), (10, 7))
+
+    def test_each_agent_reports_what_its_calls_used(self):
+        post = ScriptedPost({**oa_text("Hello."), "usage": {"total_tokens": 321}})
+        with usage.metering() as m:
+            OpenAIAgent(api_key="test", post=post).main_respond([], "Hi", "Noor", "", lambda t, a: (True, ""))
+        self.assertEqual(m.tokens, 321)
+        client = ScriptedClient(reply(text("Hello."), used=(400, 30)))
+        with usage.metering() as m:
+            ClaudeAgent(client=client).main_respond([], "Hi", "Noor", "", lambda t, a: (True, ""))
+        self.assertEqual(m.tokens, 430)
+
+
+class FreeAllowance(unittest.TestCase):
+    """Free: one pool a day for every agent of theirs, a notice once near it, a pause at it until the next day."""
+
+    def small(self, s, tokens=1000):
+        s.set_plan_numbers({"free_tokens_per_day": tokens})
+
+    def test_the_rule_based_agent_counts_by_estimate_and_pauses_at_the_allowance(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        self.small(s)
+        st = s.slots["A"]
+        s.new_listing("A")
+        s.agent_message("A", "Looking for a sourdough baking partner in Ghent on Sundays.")
+        self.assertGreater(st.used, 0)
+        message = "I bake on Sundays and would love to share a wood-fired oven with someone nearby. " * 6
+        while not s._paused(st):
+            s.agent_message("A", message)
+        chat = st.listing().chat
+        self.assertEqual(notices(chat), ["warn", "paused"])  # each once, in this order
+        warn, paused = (m for m in chat if m.get("plan_notice"))
+        self.assertEqual(warn["text"], plans.NOTICE[("free", "warn")])
+        self.assertEqual(paused["text"], PAUSED_FREE)
+        self.assertTrue(warn["subscribe"] and paused["subscribe"])  # Free offers Monthly
+        with self.assertRaises(DemoError) as e:
+            s.agent_message("A", "One more thing.")
+        self.assertEqual(str(e.exception), PAUSED_FREE)
+        self.assertEqual(chat[-1], paused)  # nothing was taken in
+        before = st.listing().draft
+        s.prefill("A", "In Antwerp instead.")  # the instant reading waits too
+        self.assertEqual(st.listing().draft, before)
+        # Every agent of theirs shares the pool.
+        with self.assertRaises(DemoError):
+            s.info_message("A", "I'm a baker.")
+        with self.assertRaises(DemoError):
+            s.main_message("A", "Start a listing for a chess partner.")
+        # The next day, by the session's clock, it starts again from nothing.
+        s.clock.advance(days=1)
+        self.assertFalse(s._paused(st))
+        s.agent_message("A", "Back again.")
+        self.assertEqual(s.phone_state("A")["usage"]["paused"], False)
+
+    def test_the_notice_comes_once_a_day_and_a_jump_past_both_says_only_that_they_paused(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        st = s.slots["A"]
+        chat = []
+        allowance, warn = plans.daily_tokens(s.plan_numbers, "free"), plans.warn_at(s.plan_numbers, "free")
+        s._charge(st, warn, chat)
+        s._charge(st, 1, chat)
+        self.assertEqual(notices(chat), ["warn"])
+        s.clock.advance(days=1)
+        s._charge(st, allowance * 2, chat)
+        self.assertEqual(notices(chat), ["warn", "paused"])  # the new day: straight to paused, no warning first
+        s._charge(st, 10, chat)
+        self.assertEqual(notices(chat), ["warn", "paused"])
+
+    def test_a_model_agents_own_usage_is_what_counts(self):
+        client = ScriptedClient(reply(text("Where in Ghent?"), used=(1200, 80)), reply(text("Not yet."), used=(300, 20)))
+        s = session(ClaudeAgent(client=client))
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.new_listing("A")
+        s.agent_message("A", "Looking for a sourdough baking partner.")
+        self.assertEqual(s.slots["A"].used, 1600)
+        self.assertEqual(s.phone_state("A")["usage"]["used"], 1600)
+
+    def test_a_paused_model_agent_is_never_called_and_kept_changes_are_offered_on_the_phone(self):
+        from tests.test_kept_changes import SOFA, kept, values
+        from belong.agent_llm import build_draft
+        client = ScriptedClient()  # any call would fail: nothing scripted
+        s = session(ClaudeAgent(client=client))
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        mine = s.slots["A"].listing(s.new_listing("A"))
+        mine.draft, problems, _ = build_draft(SOFA, "Noor", s.slots["A"].person.age_band)
+        self.assertEqual(problems, [])
+        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        s.keep_change("A", kept(mine.draft, {"me:colour": ["blue"]}))
+        self.assertEqual(client.requests, [])
+        self.assertIsNotNone(s.llm)  # paused is theirs alone: the agent stays on for everyone else
+        offered = {o["key"]: o["after"] for o in s.phone_state("A")["listings"][0]["offers"]}
+        self.assertEqual(offered, {"headline": "Selling a blue velvet sofa",
+                                   "intent_text": "Selling my blue velvet sofa in Utrecht."})
+        self.assertEqual(values(mine.draft)["me:colour"], ["blue"])  # their own change is kept
+        with self.assertRaises(DemoError):
+            s.agent_message("A", "Make it teal.")
+        self.assertEqual(client.requests, [])
+
+    def test_one_persons_pause_is_theirs_alone(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("B", "Ravi", 41, "man")
+        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 10 ** 6
+        s.new_listing("B")
+        s.agent_message("B", "Looking for a chess partner in Leeds.")  # B's agent carries on
+        self.assertEqual(s.phone_state("B")["usage"]["paused"], False)
+        self.assertEqual(s.phone_state("A")["usage"]["paused"], True)
+
+    def test_matching_answers_messages_and_settings_carry_on_while_paused(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        lid = s.new_listing("A")
+        s.agent_message("A", "Looking for a sourdough baking partner in Ghent on Sundays.")
+        st = s.slots["A"]
+        st.usage_day, st.used = s.clock.now()[:10], 10 ** 6
+        s.set_settings("A", {"always_close": True})
+        s.set_prefs("A", lid, {"notify_questions": True})
+        s.set_tab("A", {"suggestions": False, "opportunities": False})
+        s.update_profile("A", "Noora")
+        self.assertTrue(s.slots["A"].settings["always_close"])
+        try:
+            s.run_matchmaker()
+        except DemoError as e:  # nothing live yet is fine; a pause is never the reason
+            self.assertNotEqual(str(e), PAUSED_FREE)
+
+
+class Monthly(unittest.TestCase):
+    def test_subscribing_includes_the_id_check_and_raises_the_cap_at_once(self):
+        s = session()
+        by_text(s, "A")
+        st = s.slots["A"]
+        st.usage_day, st.used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        self.assertTrue(s._paused(st))
+        s.subscribe("A")
+        self.assertEqual(st.plan, "monthly")
+        self.assertTrue(st.person.verified)  # with no fee
+        log = [e for e in s.events if "verified their account" in e["title"]]
+        self.assertTrue(log and log[-1]["text"].startswith("Included with Monthly."))
+        self.assertFalse(s._paused(st))  # today's count kept, against Monthly's cap
+        self.assertEqual(s.phone_state("A")["usage"]["allowance"], s.plan_numbers["monthly_tokens_per_day"])
+        with self.assertRaises(DemoError):
+            s.subscribe("A")
+        # The same notice near Monthly's cap, without an offer.
+        chat = []
+        s._charge(st, plans.warn_at(s.plan_numbers, "monthly"), chat)
+        self.assertEqual([(m["text"], "subscribe" in m) for m in chat], [(plans.NOTICE[("monthly", "warn")], False)])
+        # Back to Free: still verified.
+        s.end_plan("A")
+        self.assertEqual((st.plan, st.person.verified), ("free", True))
+        self.assertTrue(s._paused(st))
+        with self.assertRaises(DemoError):
+            s.end_plan("A")
+
+    def test_a_verified_account_subscribes_without_a_second_check(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        checks = len([e for e in s.events if "verified their account" in e["title"]])
+        s.subscribe("A")
+        self.assertEqual(len([e for e in s.events if "verified their account" in e["title"]]), checks)
+
+    def test_a_simulated_persons_plan_never_changes(self):
+        s = session()
+        slot = s.take_over(next(iter(s.personas)))
+        with self.assertRaises(DemoError):
+            s.subscribe(slot)
+
+
+class OwnPhoneOnly(unittest.TestCase):
+    """A plan and its usage are the account's: on its own phone, never on another's, never on the board."""
+
+    def test_the_phone_gets_its_own_plan_usage_and_verification_and_nobody_elses(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        by_text(s, "B")
+        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 4321
+        s.subscribe("A")
+        a, b = s.phone_state("A"), s.phone_state("B")
+        self.assertEqual((a["plan"], a["id_verified"], a["usage"]["used"]), ("monthly", True, 4321))
+        self.assertEqual((b["plan"], b["id_verified"], b["usage"]["used"]), ("free", False, 0))
+        self.assertNotIn("4321", json.dumps(b))
+        self.assertIsNone(session().phone_state("A")["usage"])  # no account, nothing to count
+
+    def test_no_plan_or_count_reaches_the_person_or_a_listing(self):
+        for cls in (Person, Listing):
+            names = {f.name for f in dataclasses.fields(cls)}
+            self.assertEqual(names & {"plan", "used", "usage", "tokens", "allowance"}, set(), cls)
+
+
+class AdminNumbers(unittest.TestCase):
+    """The admin panel's numbers: every change checked, all or nothing, each a receipt; counts only."""
+
+    def test_a_change_is_checked_whole_and_receipted_one_by_one(self):
+        s = session()
+        start = len(s.warden.receipts)
+        changed = s.set_plan_numbers({"free_tokens_per_day": 20_000, "pow_bits": 18, "warn_at_percent": 90})
+        self.assertEqual(changed, ["free_tokens_per_day", "pow_bits"])  # warn_at_percent was already 90
+        new = s.warden.receipts[start:]
+        self.assertEqual([r.check for r in new], ["admin_setting", "admin_setting"])
+        self.assertTrue(verify_chain([r.to_dict() for r in s.warden.receipts])[0])
+        self.assertNotIn("20000", json.dumps([r.to_dict() for r in new]))  # what it is, only behind the audit key
+        # One bad number refuses the whole change: nothing changes and nothing is receipted.
+        for bad in ({"free_tokens_per_day": 999}, {"free_tokens_per_day": True}, {"free_tokens_per_day": 2.5},
+                    {"pow_bits": 9, "no_such_number": 1}, {"monthly_tokens_per_day": 10_000},
+                    {"pow_bits": 9, "warn_at_percent": 100}, ["pow_bits", 9], None):
+            before, receipts = dict(s.plan_numbers), len(s.warden.receipts)
+            with self.assertRaises(DemoError, msg=bad):
+                s.set_plan_numbers(bad)
+            self.assertEqual((s.plan_numbers, len(s.warden.receipts)), (before, receipts), bad)
+
+    def test_the_doors_read_the_same_numbers(self):
+        s = session()
+        s.set_plan_numbers({"pow_bits": 9})
+        self.assertEqual(s.door_challenge("A")["bits"], 9)
+
+    def test_a_lower_allowance_applies_at_once(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 5_000
+        self.assertFalse(s._paused(s.slots["A"]))
+        s.set_plan_numbers({"free_tokens_per_day": 5_000})
+        self.assertTrue(s._paused(s.slots["A"]))
+
+    def test_counts_only_never_a_person(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        by_text(s, "B", name="Odile")
+        s.subscribe("A")
+        state = s.admin_state()
+        self.assertEqual(set(state), {"numbers", "ranges", "counts"})
+        c = state["counts"]
+        self.assertEqual(set(c), {"accounts", "by_door", "by_plan", "verified", "not_verified"})
+        self.assertEqual(c["accounts"], len(s.personas) + 2)
+        self.assertEqual(sum(c["by_door"].values()), c["accounts"])
+        self.assertEqual(sum(c["by_plan"].values()), c["accounts"])
+        self.assertEqual(c["verified"] + c["not_verified"], c["accounts"])
+        self.assertEqual(c["by_plan"]["monthly"], 1)
+        self.assertGreaterEqual(c["by_door"]["sms"], 1)
+        blob = json.dumps(state)
+        for who in ("Noor", "Odile", "demoA", "demoB", *list(s.personas)[:20]):
+            self.assertNotIn(who, blob)
+        for v in c["by_door"].values():
+            self.assertIsInstance(v, int)
+
+
+class AdminServer(unittest.TestCase):
+    """/admin and /api/admin: behind the demo's password like every page, the presenter's alone (never a single-phone
+    page), and kept in a file only by the running server."""
+
+    def setUp(self):
+        from belong import server
+        self.server = server
+        server._failures.clear()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.saved = dict(server.SESSION.plan_numbers)
+        # No test may write the server's file: fail loudly if anything tries.
+        self.no_file = mock.patch.object(server, "save_admin", side_effect=AssertionError("wrote the admin file"))
+        self.no_file.start()
+
+    def tearDown(self):
+        self.no_file.stop()
+        with self.server.SESSION.lock:
+            self.server.SESSION.plan_numbers.update(self.saved)
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.server._failures.clear()
+
+    def call(self, path, body=None, cookie=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, headers={"Cookie": cookie} if cookie else {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode()
+
+    def test_the_page_is_served_and_uses_the_design_system(self):
+        self.assertTrue(self.server.FILES["/admin"][0].exists())
+        page = self.server.FILES["/admin"][0].read_text()
+        self.assertIn('href="/ds/tokens.css"', page)
+        self.assertIn('href="/ds/belong.css"', page)
+        self.assertIn('<script src="/nav.js"></script>', page)
+        self.assertEqual(page.count('class="btn"'), 1)  # one primary button
+        self.assertEqual(self.call("/admin")[0], 200)
+        for name in plans.NUMBERS:  # every number has its place on the page
+            self.assertIn(f'"{name}"', page)
+
+    def test_it_needs_the_password_like_every_page(self):
+        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
+            self.assertEqual(self.call("/api/admin")[0], 401)
+            self.assertEqual(self.call("/api/admin", {"numbers": {"pow_bits": 9}})[0], 401)
+            cookie = f"{self.server.COOKIE}={self.server._session_token('tide-42')}"
+            self.assertEqual(self.call("/api/admin", cookie=cookie)[0], 200)
+        self.assertEqual(self.server.SESSION.plan_numbers, self.saved)
+
+    def test_never_from_a_single_phone_page(self):
+        self.assertEqual(self.call("/api/admin?phone=A")[0], 403)
+        self.assertEqual(self.call("/api/admin?phone=A", {"numbers": {"pow_bits": 9}})[0], 403)
+        self.assertEqual(self.server.SESSION.plan_numbers, self.saved)
+
+    def test_changes_are_checked_and_kept_in_memory_only_here(self):
+        self.assertIsNone(self.server._admin_path)  # only serve() sets it
+        status, body = self.call("/api/admin", {"numbers": {"pow_bits": 99}})
+        self.assertEqual(status, 400)
+        self.assertIn("pow_bits", json.loads(body)["error"])
+        new = self.saved["pow_bits"] + 1 if self.saved["pow_bits"] < 32 else 31
+        status, body = self.call("/api/admin", {"numbers": {"pow_bits": new}})
+        self.assertEqual(status, 200, body)
+        out = json.loads(body)
+        self.assertEqual((out["changed"], out["numbers"]["pow_bits"]), (["pow_bits"], new))
+        self.assertEqual(self.server.SESSION.plan_numbers["pow_bits"], new)
+        self.assertNotIn(str(self.server.ADMIN_FILE), json.dumps(out))
+
+    def test_the_file_round_trips_whole_and_a_bad_one_is_ignored(self):
+        self.no_file.stop()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "admin.json"
+                numbers = {**plans.defaults(), "free_tokens_per_day": 12_345}
+                self.server.save_admin(numbers, path)
+                s = session()
+                self.server.load_admin(s, path)
+                self.assertEqual(s.plan_numbers["free_tokens_per_day"], 12_345)
+                path.write_text(json.dumps({"numbers": {"free_tokens_per_day": 5}}))  # out of range
+                t = session()
+                with mock.patch("builtins.print"):
+                    self.server.load_admin(t, path)
+                self.assertEqual(t.plan_numbers, plans.defaults())
+                self.server.load_admin(t, Path(d) / "missing.json")
+                self.assertEqual(t.plan_numbers, plans.defaults())
+        finally:
+            self.no_file.start()
+        self.assertNotEqual(self.server.ADMIN_FILE.parent.name, "")  # out/, git-ignored
+        self.assertIn("out/", (Path(__file__).resolve().parent.parent / ".gitignore").read_text().split())
+
+
+if __name__ == "__main__":
+    unittest.main()

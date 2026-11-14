@@ -77,7 +77,7 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, COUNTRY_ANSWERED, COUNTRY_AS
                     fill_gaps,
                     ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
                     wants_text)
-from . import places
+from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
 from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
@@ -1889,6 +1889,7 @@ class ClaudeAgent:
                                                    messages=convo, output_config={"effort": "low"})
         except Exception as e:  # the SDK's own errors (credentials, rate limits, network)
             raise AgentUnavailable(f"couldn't get a reply from Claude ({type(e).__name__})") from e
+        usage.charge(usage.claude_tokens(response, [system, convo]))  # a person's turn only (usage.metering)
         return parse_json("".join(b.text for b in response.content if getattr(b, "type", "") == "text"))
 
     def _call(self, system: str, messages: list, tools=None):
@@ -1905,9 +1906,9 @@ class ClaudeAgent:
         try:
             import anthropic
         except ImportError:  # a test stub client is in use
-            return self.client.beta.messages.create(**request)
+            return self._used(self.client.beta.messages.create(**request), request)
         try:
-            return self.client.beta.messages.create(**request)
+            response = self.client.beta.messages.create(**request)
         except anthropic.AuthenticationError as e:
             raise AgentUnavailable("Claude credentials were rejected (check ANTHROPIC_API_KEY)") from e
         except anthropic.PermissionDeniedError as e:
@@ -1918,3 +1919,11 @@ class ClaudeAgent:
             raise AgentUnavailable("couldn't reach Claude (network)") from e
         except anthropic.APIStatusError as e:
             raise AgentUnavailable(f"Claude returned an error ({e.status_code})") from e
+        return self._used(response, request)
+
+    @staticmethod
+    def _used(response, request: dict):
+        """What a call used, onto the person's count for their plan (usage.py): its own usage fields, else an
+        estimate from what was sent."""
+        usage.charge(usage.claude_tokens(response, [request["system"], request["messages"], request["tools"]]))
+        return response

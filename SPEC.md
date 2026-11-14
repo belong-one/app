@@ -37,6 +37,13 @@ Nothing the Matchmaker agent sees ever leaves the room. Proposals go out only
 through the Warden agent's exit check, which strips anything not marked shown.
 Both people must say yes before they are introduced.
 
+**Plans** (`belong/plans.py`, `belong/usage.py`) are on the account, never on the person on the board. Free
+gives all of a person's agents one daily allowance of tokens (the model's own usage counts; the rule-based
+agent's turns count by estimate): a notice once at 90%, in fixed words with a way to subscribe, and a pause
+until the next day at 100%, while matching, answering matches, messages and settings carry on. Monthly
+(simulated payment) includes the ID check and has a high daily cap. The admin panel (`/admin`, presenter
+only) changes these numbers within fixed ranges, each change a receipt, and shows counts of accounts only.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |

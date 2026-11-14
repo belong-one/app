@@ -11,6 +11,8 @@ a cookie that proves it without containing it.
   /trust                    trust page (belong/web/trust.html)
   /inspector                batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
+  /admin                    the admin panel (belong/web/admin.html), presenter only: the numbers behind plans and
+                            doors (belong/plans.py) and counts of accounts, never a person
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
@@ -30,6 +32,13 @@ Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mail
                                         with {number, code}, an unverified account through the text message door
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
   go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
+
+The admin panel (presenter only: never from a single-phone page, ?phone=):
+  GET  /api/admin                       every number with its range, and counts of accounts by door, by plan and
+                                        verified or not (DemoSession.admin_state)
+  POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
+                                        each change a receipt in the log, and kept in out/admin.json (git-ignored) by
+                                        the running server only
 
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
@@ -68,6 +77,7 @@ FILES = {
     "/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
     "/inspector": (WEB / "index.html", "text/html; charset=utf-8"),
     "/mail": (WEB / "mail.html", "text/html; charset=utf-8"),
+    "/admin": (WEB / "admin.html", "text/html; charset=utf-8"),
     "/nav.js": (WEB / "nav.js", "text/javascript; charset=utf-8"),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
     "/run.json": (ROOT / "out" / "run.json", "application/json"),
@@ -83,7 +93,7 @@ SESSION = DemoSession(people=PEOPLE)
 # The chat mockup's own session: one person, matched against the synthetic people, so it never
 # touches the two phones. Made on first use.
 _CHAT = None
-CHAT_ACTIONS = {"reset", "verify", "door_challenge", "sign_up", "get_verified", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
+CHAT_ACTIONS = {"reset", "verify", "door_challenge", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
                 "decide", "set_prefs", "message", "react", "update_profile"}
 
 
@@ -92,6 +102,7 @@ def chat_session() -> DemoSession:
     if _CHAT is None:
         _CHAT = DemoSession(people=PEOPLE)
         _CHAT.assistant_slots = {"A"}  # the connector user
+        _CHAT.plan_numbers.update(SESSION.plan_numbers)  # the admin panel's numbers hold there too
     return _CHAT
 
 
@@ -110,6 +121,9 @@ ACTIONS = {
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
                                       b.get("proof"), b.get("email")),
     "get_verified": lambda s, b: s.get_verified(b.get("slot"), b.get("via") or "payment"),
+    # Plans (plans.py, simulated payment): Monthly, its ID check included, and back to Free.
+    "subscribe": lambda s, b: s.subscribe(b.get("slot")),
+    "end_plan": lambda s, b: s.end_plan(b.get("slot")),
     "new_listing": lambda s, b: s.new_listing(b.get("slot")),
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
@@ -205,6 +219,51 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
 
 
 MAIL_POSTS = {"send", "sms", "signup"}
+
+
+# -- The admin panel (/admin): the numbers behind plans and doors ----------------------------------
+
+# Where the running server keeps the admin panel's numbers between restarts (out/ is git-ignored). None until serve()
+# sets it: tests and imports never read or write it, and their numbers live in memory alone.
+ADMIN_FILE = ROOT / "out" / "admin.json"
+_admin_path = None
+
+
+def load_admin(session: DemoSession, path: Path) -> None:
+    """The numbers kept in that file, onto the session (at start, so no receipt: nothing changed). A file that is
+    missing changes nothing; one that doesn't pass plans.validated is ignored as a whole, and said so."""
+    from . import plans
+    if not path.exists():
+        return
+    try:
+        numbers = plans.validated(json.loads(path.read_text()).get("numbers"), session.plan_numbers)
+    except (ValueError, AttributeError) as e:
+        print(f"Ignoring {path}: {e}", flush=True)
+        return
+    session.plan_numbers.update(numbers)
+
+
+def save_admin(numbers: dict, path: Path) -> None:
+    """The numbers into that file, whole or not at all (written beside it, then moved into place)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"numbers": numbers}, indent=1, sort_keys=True))
+    os.replace(tmp, path)
+
+
+def admin_post(body: dict) -> dict:
+    """The admin panel's change (DemoSession.set_plan_numbers), for the demo and the connector's session alike, then
+    kept in the file when the server runs with one."""
+    with SESSION.lock:
+        changed = SESSION.set_plan_numbers(body.get("numbers"))
+        numbers = dict(SESSION.plan_numbers)
+        out = {**SESSION.admin_state(), "changed": changed}
+    if _CHAT is not None:
+        with _CHAT.lock:
+            _CHAT.set_plan_numbers(numbers)
+    if changed and _admin_path is not None:
+        save_admin(numbers, _admin_path)
+    return out
 
 
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
@@ -358,6 +417,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if not mail_address(q.get("address")):
                     return self._json(400, {"error": "Give an email address."})
                 return self._json(200, mailbox(SESSION, q["address"]))
+        if path == "/api/admin":
+            if self._query().get("phone") is not None:
+                return self._json(403, {"error": "The admin panel is for the presenter only."})
+            with SESSION.lock:
+                return self._json(200, SESSION.admin_state())
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
@@ -457,6 +521,26 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
+        if path == "/api/admin":
+            length = self._body_length()
+            if length is None:
+                return self._json(400, {"error": "Bad request: Content-Length"})
+            if length > MAX_BODY:
+                return self._json(413, {"error": "Request too large."})
+            if self._query().get("phone") is not None:
+                self.rfile.read(length)
+                return self._json(403, {"error": "The admin panel is for the presenter only."})
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._json(400, {"error": "Bad request."})
+            try:
+                return self._json(200, admin_post(body))
+            except DemoError as e:
+                with SESSION.lock:
+                    return self._json(400, {"error": str(e), **SESSION.admin_state()})
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
             if name not in MAIL_POSTS:
@@ -572,7 +656,11 @@ def _match_if_due(session: DemoSession) -> None:
 
 def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     """Listen on loopback only (IPv4 and IPv6) unless a host is given (the hosted container)."""
+    global _admin_path
     places._data()  # read the world city list now, not inside the first listing's admission
+    _admin_path = ADMIN_FILE  # the admin panel's numbers, kept between restarts
+    with SESSION.lock:
+        load_admin(SESSION, _admin_path)
     attest.measurements()  # and hash the published files once
     httpd = ThreadingHTTPServer((host, port), _Handler)
     if host == "127.0.0.1":

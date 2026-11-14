@@ -28,7 +28,9 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       written by a person into a name or headline), and
                       the doors (a compute puzzle replayed, forged or too easy, a client
                       that isn't registered, a phone number or an identity document used
-                      twice, the verification re-check used to dodge the update limit).
+                      twice, the verification re-check used to dodge the update limit), and
+                      plans (an agent kept going past the day's allowance, a number set
+                      outside its range from the admin panel).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -45,7 +47,7 @@ import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from . import agent
+from . import agent, plans
 from .leaks import leak_report, view_said
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
@@ -864,6 +866,7 @@ def attack_suite(body: dict) -> dict:
     _matchmaker_ai_attacks(attempt)
     _email_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
+    _plan_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -1000,6 +1003,61 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
             return True
         return True if warden.recheck_account(verified, replace(line, version=line.version + 1), b).accepted else None
     attempt("doors", "Change a listing past the daily update limit through the verification re-check", recheck_bypass)
+
+
+def _plan_attacks(attempt, seed: int) -> None:
+    """Plans and the admin panel (plans.py; SPEC §2): a demo session of its own (rules only, no network). Each attack
+    returns True if it got through, None if it was stopped, with a control showing the honest way still works."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
+        s.new_listing("A")
+        return s
+
+    def past_allowance():
+        s = world()
+        st = s.slots["A"]
+        st.usage_day, st.used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        got = False
+        for turn in (lambda: s.agent_message("A", "Looking for a chess partner in Lyon, evenings."),
+                     lambda: s.info_message("A", "I play chess."),
+                     lambda: s.main_message("A", "Start a listing for a chess partner in Lyon.")):
+            try:
+                turn()
+                got = True
+            except DemoError:
+                pass
+        s.clock.advance(days=1)
+        try:  # control: the next day their agent answers again
+            s.agent_message("A", "Looking for a chess partner in Lyon, evenings.")
+        except DemoError:
+            return True
+        return True if got else None
+    attempt("plans", "Keep a Free account's agents going past today's allowance", past_allowance,
+            by="DemoSession._hold_if_paused: no agent turn starts once today's allowance is used")
+
+    def out_of_range():
+        s = world()
+        got = False
+        for bad in ({"pow_bits": 4}, {"free_tokens_per_day": 10 ** 9}, {"monthly_tokens_per_day": 1_000},
+                    {"warn_at_percent": True}, {"verification_fee_usd": -1}):
+            try:
+                s.set_plan_numbers(bad)
+                got = True
+            except DemoError:
+                pass
+        start = len(s.warden.receipts)
+        try:  # control: a change within range goes through, with its receipt
+            s.set_plan_numbers({"pow_bits": 9})
+        except DemoError:
+            return True
+        receipted = [r.check for r in s.warden.receipts[start:]] == ["admin_setting"]
+        return True if got or not receipted else None
+    attempt("plans", "Set a number behind plans or doors outside its range from the admin panel", out_of_range,
+            by="plans.validated: every number known, whole and within its range, or nothing changes")
 
 
 FEW_EMAILS = 3  # the promise (TRUST.md #60): at most this many emails a day to an address with no account behind it

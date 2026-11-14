@@ -423,6 +423,30 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "recheck_account", lambda *a: (
             warden_module.EntryResult(False, ["update_rate_limit"]))))[recheck])
 
+    def test_the_plan_attacks_have_controls(self):
+        """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
+        an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;
+        and an admin panel that refused everything, or agents that never answered, would fail their controls."""
+        def outcome(patch):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == "plans"}
+        allowance = "Keep a Free account's agents going past today's allowance"
+        numbers = "Set a number behind plans or doors outside its range from the admin panel"
+        self.assertEqual(outcome(ExitStack()), {allowance: True, numbers: True})
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_hold_if_paused", lambda self, st: None))[allowance])
+        from belong import plans
+        self.assertFalse(outcome(mock.patch.object(plans, "validated",
+                                                   lambda changes, current=None: {**current, **changes}))[numbers])
+
+        def refuse(self, changes):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "set_plan_numbers", refuse))[numbers])
+
+        def always_paused(self, st):
+            raise DemoError("paused")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_hold_if_paused", always_paused))[allowance])
+
     def test_the_matchmaker_ai_attacks_name_their_rule_and_have_controls(self):
         """Each is stopped by the rule it names, and each has a control that must go through, so a rule that refused
         everything wouldn't count as blocking it: a Warden that let no introduction out fails the five whose control is

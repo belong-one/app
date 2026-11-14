@@ -84,7 +84,7 @@ from collections import deque
 from datetime import datetime, timezone
 from dataclasses import replace
 
-from . import agent, main_agent, persona_chat, plans, preferences, your_info
+from . import agent, main_agent, persona_chat, plans, preferences, usage, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -357,6 +357,9 @@ class _Slot:
         self.name = None
         # Their plan (plans.PLANS): on the account alone, never on the person on the board; phones see only their own.
         self.plan = "free"
+        # What their agents used today for that plan's allowance (usage.py): the session clock's day, its count, and
+        # the notices already given (plans.NOTICE: (day, plan, "warn" or "paused")). Their own; never on the board.
+        self.usage_day, self.used, self.noticed = None, 0, set()
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
         self.receipts = []
@@ -646,6 +649,109 @@ class DemoSession:
         if not st.person:
             raise DemoError("Sign up first.")
         return st
+
+    # -- plans: each account's daily allowance for its agents (plans.py, usage.py) ----------------------------------
+
+    def _used_today(self, st: _Slot) -> int:
+        """Tokens their agents have used today (the session clock's day): a new day starts again from nothing."""
+        day = self.clock.now()[:10]
+        if st.usage_day != day:
+            st.usage_day, st.used = day, 0
+        return st.used
+
+    def _paused(self, st: _Slot) -> bool:
+        """Their agents have used today's allowance for their plan: no agent turn starts until the next day. Matching,
+        answering matches, messages and settings never stop."""
+        return self._used_today(st) >= plans.daily_tokens(self.plan_numbers, st.plan)
+
+    def _hold_if_paused(self, st: _Slot) -> None:
+        """Before an agent turn the person asks for: refused in the plan's fixed words while they're paused."""
+        if self._paused(st):
+            raise DemoError(plans.NOTICE[(st.plan, "paused")])
+
+    def _charge(self, st: _Slot, tokens: int, chat: list) -> None:
+        """A turn's tokens onto their count (call with the lock held), and at most once a day each, in fixed words in
+        the chat the turn ran in: the notice that their agents will stop soon (plans.warn_at), and that they've
+        stopped until tomorrow (plans.daily_tokens). On Free both offer Monthly."""
+        before = self._used_today(st)
+        st.used = before + max(0, int(tokens))
+        day, cap = st.usage_day, plans.daily_tokens(self.plan_numbers, st.plan)
+        for kind, reached in (("paused", st.used >= cap), ("warn", st.used >= plans.warn_at(self.plan_numbers, st.plan))):
+            if not reached or (day, st.plan, kind) in st.noticed:
+                continue
+            st.noticed |= {(day, st.plan, kind), (day, st.plan, "warn")}  # a pause says all the notice would
+            chat.append({"from": "agent", "text": plans.NOTICE[(st.plan, kind)], "plan_notice": kind,
+                         **({"subscribe": True} if st.plan == "free" else {})})
+            break
+
+    def _usage_state(self, st: _Slot) -> dict:
+        """Their own plan's numbers for their phone: what their agents used today, the allowance, and whether they're
+        paused. Never anyone else's."""
+        cap = plans.daily_tokens(self.plan_numbers, st.plan)
+        used = self._used_today(st)
+        return {"used": used, "allowance": cap, "warn_at": plans.warn_at(self.plan_numbers, st.plan),
+                "paused": used >= cap, "day": st.usage_day}
+
+    def subscribe(self, slot: str) -> None:
+        """Monthly (simulated payment: nothing is charged), with the ID check included: an account not verified yet
+        is verified with no fee (get_verified, "monthly"). The higher daily cap applies at once, today's count kept."""
+        st = self._signed_up(slot)
+        if st.taken_over:
+            raise DemoError("A simulated person's plan can't change.")
+        if st.plan == "monthly":
+            raise DemoError("You're already on Monthly.")
+        st.plan = "monthly"
+        self._event("in", f"{st.name} subscribed to Monthly",
+                    f"${self.plan_numbers['monthly_price_usd']} a month (simulated: nothing is charged).", slots=[slot])
+        if not st.person.verified:
+            self.get_verified(slot, via="monthly")
+
+    def end_plan(self, slot: str) -> None:
+        """Back to Free: Free's allowance applies at once, today's count kept. A verified account stays verified."""
+        st = self._signed_up(slot)
+        if st.plan != "monthly":
+            raise DemoError("You're on Free already.")
+        st.plan = "free"
+        self._event("in", f"{st.name} went back to Free", "Their account stays as it is, verified or not.",
+                    slots=[slot])
+
+    def admin_state(self) -> dict:
+        """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
+        door, by plan and verified or not. Counts only, never a name, an id or a person. The simulated people count
+        as accounts on Free; a phone answered for one of them is that same account, counted once."""
+        people = {p.person.id: (p.person, "free") for p in self.personas.values()}
+        for st in self.slots.values():
+            if st.person is not None:
+                people[st.person.id] = (st.person, st.plan)
+        doors, by_plan, verified = {d: 0 for d in (*DOORS, ID_CHECK)}, {p: 0 for p in plans.PLANS}, {True: 0, False: 0}
+        for person, plan in people.values():
+            if person.door in doors:
+                doors[person.door] += 1
+            by_plan[plan] = by_plan.get(plan, 0) + 1
+            verified[bool(person.verified)] += 1
+        return {"numbers": dict(self.plan_numbers),
+                "ranges": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in plans.NUMBERS.items()},
+                "counts": {"accounts": len(people), "by_door": doors, "by_plan": by_plan,
+                           "verified": verified[True], "not_verified": verified[False]}}
+
+    def set_plan_numbers(self, changes) -> list:
+        """The admin panel's change to the numbers (plans.validated: all of them checked, or none changed). Each
+        number that changes is a receipt in the hash-chained log (Warden.record_setting); what each one was and is
+        goes only to the presenter's log. Returns the names changed. The doors read the same numbers."""
+        try:
+            new = plans.validated(changes, self.plan_numbers)
+        except plans.PlanError as e:
+            raise DemoError(str(e))
+        changed = [k for k in plans.NUMBERS if new[k] != self.plan_numbers[k]]
+        start = len(self.warden.receipts)
+        for k in changed:
+            self.warden.record_setting(k, self.plan_numbers[k], new[k])
+        self.plan_numbers.update(new)  # the same dict the doors hold
+        if changed:
+            self._event("in", "Admin changed plan numbers",
+                        "; ".join(f"{k}: {self.plan_numbers[k]:,}" for k in changed),
+                        receipts=self._receipts_since(start))
+        return changed
 
     def _owner_of(self, listing_id: str):
         """(slot, listing) for a demo listing id, or (None, None) for a synthetic person."""
@@ -1292,7 +1398,7 @@ class DemoSession:
         such as "online preferred" as either way, is never put up first)."""
         st = self._signed_up(slot)
         listing = self._listing_for(st, listing_id)
-        if self.llm is not None:
+        if self.llm is not None or self._paused(st):  # paused for today: their message isn't taken in either
             return
         facts = agent.quick_facts((text or "")[:2000], agent.words_in_use(self.details_in_use()))
         if not facts:
@@ -1325,6 +1431,7 @@ class DemoSession:
                 raise DemoError("Say what you're looking for.")
             if listing.agent_busy:
                 raise DemoError("Your agent is still replying.")
+            self._hold_if_paused(st)  # today's allowance used: nothing is taken in until tomorrow
             via_main = isinstance(typed, str)
             entry = ({"from": "main", "text": text, "typed": typed.strip()[:2000]} if via_main
                      else {"from": "me", "text": text})
@@ -1355,17 +1462,18 @@ class DemoSession:
             gender = self._gender_kw(llm, st)
 
         reply = draft = None
-        if llm is not None:
-            try:
-                if knows:  # build_draft holds each save to the rule, and tells the agent
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said,
-                                               **gender)
-                else:  # an agent of its own that doesn't know the rule: held to it below all the same
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
-            except AgentUnavailable as e:
-                with self.lock:
-                    if self.llm is llm:
-                        self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+        with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
+            if llm is not None:
+                try:
+                    if knows:  # build_draft holds each save to the rule, and tells the agent
+                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said,
+                                                   **gender)
+                    else:  # an agent of its own that doesn't know the rule: held to it below all the same
+                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+                except AgentUnavailable as e:
+                    with self.lock:
+                        if self.llm is llm:
+                            self.llm, self.agent_status = None, f"Rule-based agent: {e}"
 
         with self.lock:
             if generation != self.generation:
@@ -1373,9 +1481,13 @@ class DemoSession:
             listing.agent_busy = False
             if reply is None:
                 # The offline agent reads only what the person typed, never a model's words.
+                shown = len(listing.chat)
                 self._rules_reply(st, listing, entry["typed"] if via_main else text)
                 if listing.pending_kind is None:
                     listing.provisional = set()  # the offline agent drafted from the same words
+                # The rule-based agent's turn counts by estimate (usage.estimate), so the allowance works the same.
+                self._charge(st, meter.tokens + usage.estimate(text, *(m.get("text") for m in listing.chat[shown:])),
+                             listing.chat)
                 return
             # Everything the agent saved this turn, in order: usually one draft; two when the person
             # said "both" to "a date, or a partner for that activity?" (one listing for each kind).
@@ -1442,6 +1554,7 @@ class DemoSession:
                                                               "stays as it is." if not updated else
                                      "I've started a separate listing for the other one, with its own details.",
                                      "moved_to": new_id})
+            self._charge(st, meter.tokens, listing.chat)  # after its reply: a notice follows it
 
     @staticmethod
     def _grounded(draft: dict, said: list, before=None) -> dict:
@@ -1813,7 +1926,7 @@ class DemoSession:
             if c["key"] in edited:
                 c["edited"] = edited[c["key"]]
         mine.offers = self._live_offers(mine)
-        if self.llm is None:
+        if self.llm is None or self._paused(st):  # no model agent, or theirs is paused for today: the phone offers it
             if agent.replaced_words(changes):  # offered on top of what's offered already (_offers)
                 mine.offers = self._offers(mine, changes, mine.offers)
             return
@@ -1884,7 +1997,7 @@ class DemoSession:
             if mine is None:
                 return  # the demo was reset, or the listing deleted
             generation, llm = self.generation, self.llm
-            if llm is None:  # became unavailable meanwhile
+            if llm is None or self._paused(st):  # became unavailable meanwhile, or paused for today
                 mine.agent_busy = False
                 mine.offers = self._offers(mine, changes, self._live_offers(mine))
                 return
@@ -1896,25 +2009,28 @@ class DemoSession:
             text, start = edit_message(changes, agent.rereads(saved, changes), agent.reviews(saved, changes)), len(conversation)
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
         reply = draft = None
-        try:
-            if "edit" in inspect.signature(llm.respond).parameters:
-                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes,
-                                           **gender)
-            else:  # an agent of its own that doesn't know the rule: corrected by it below all the same
-                reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
-        except AgentUnavailable as e:
-            with self.lock:
-                if self.llm is llm:
-                    self.llm, self.agent_status = None, f"Rule-based agent: {e}"
-        except Exception:  # off the request: a turn that fails otherwise changes nothing and never leaves them waiting
-            reply = draft = None
-            del conversation[start:]  # nor anything half done in the conversation
+        # A turn the app starts for them, on their own change: it counts on their plan's allowance like any other.
+        with usage.metering() as meter:
+            try:
+                if "edit" in inspect.signature(llm.respond).parameters:
+                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes,
+                                               **gender)
+                else:  # an agent of its own that doesn't know the rule: corrected by it below all the same
+                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+            except AgentUnavailable as e:
+                with self.lock:
+                    if self.llm is llm:
+                        self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+            except Exception:  # off the request: a turn that fails otherwise changes nothing and never leaves them waiting
+                reply = draft = None
+                del conversation[start:]  # nor anything half done in the conversation
         with self.lock:
             if generation != self.generation or mine not in st.listings:
                 return
             mine.agent_busy = False
             if reply is None:
                 mine.offers = self._offers(mine, changes, self._live_offers(mine))
+                self._charge(st, meter.tokens, mine.chat)
                 return
             latest = [d for d in [*(draft or {}).get("earlier", []), draft] if d and not d.get("separate")][-1:]
             updated, now = False, mine.draft
@@ -1947,6 +2063,7 @@ class DemoSession:
                 kept = (agent.updated_line(now, mine.draft) if updated
                         else next((n for n in (EDIT_UNSAVED_NOTE, SINGLED_OUT_NOTE) if reply.endswith(n)), agent.NOTHING_ELSE))
                 conversation[start:] = [{"role": "user", "content": edit_note(changes)}, {"role": "assistant", "content": kept}]
+            self._charge(st, meter.tokens, mine.chat)  # after its reply: a notice follows it
 
     def _offers(self, mine: _Listing, changes: list, offered=()) -> list:
         """What the phone offers after a kept change without a model agent (agent.offers), only where taking it would
@@ -2473,7 +2590,7 @@ class DemoSession:
             new_pay = updated.get("pay").value if updated.get("pay") else None
             note = "You said yes, so I've updated your listing to match" + (
                 f": the price is now {new_pay}." if new_pay and new_pay != old_pay else ".")
-            if self.llm is not None:
+            if self.llm is not None and not self._paused(st):
                 # The wording has to match too ("Selling..." isn't right once it's free). The agent
                 # rewords it first, and the whole update goes live in one step, before matching sees it.
                 mine.agent_busy = True
@@ -2509,14 +2626,18 @@ class DemoSession:
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
         draft = None
-        try:
-            if "said" in inspect.signature(llm.respond).parameters:
-                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
-            else:
-                _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, **gender)
-        except AgentUnavailable:
-            pass
+        # A turn the app starts for them, after their yes: it counts on their plan's allowance like any other.
+        with usage.metering() as meter:
+            try:
+                if "said" in inspect.signature(llm.respond).parameters:
+                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
+                else:
+                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, **gender)
+            except AgentUnavailable:
+                pass
         with self.lock:
+            self._used_today(st)
+            st.used += meter.tokens  # its notice, if any, follows the answer's own line below
             if generation != self.generation or listing_id not in {l.id for l in st.listings}:
                 return
             mine.agent_busy = False
@@ -2530,6 +2651,7 @@ class DemoSession:
                 if updated.get("headline"):
                     note += f" It now reads “{updated.get('headline').value}”."
             mine.chat.append({"from": "agent", "text": note})
+            self._charge(st, 0, mine.chat)
             self._save_answer(st, mine, updated)
 
     def _save_answer(self, st, mine, updated) -> None:
@@ -2675,7 +2797,8 @@ class DemoSession:
             thread = [dict(m) for m in self.threads.get(intro_id, [])]
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
-            text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng)
+            with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
+                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng)
         except Exception:  # the model is unavailable: answer simply rather than not at all
             text, react = persona_chat.fallback(thread, me, REACTIONS, rng)
         if not self.run_inline:
@@ -2796,6 +2919,7 @@ class DemoSession:
                 raise DemoError("Say something about yourself.")
             if st.info_busy:
                 raise DemoError("Your agent is still replying.")
+            self._hold_if_paused(st)
             self._absorb_info(st)
             st.info_chat.append({"from": "me", "text": text})
             st.info_busy = True
@@ -2813,22 +2937,29 @@ class DemoSession:
                 removals.extend(out)
                 saved.append(True)
                 return your_info.save_result(rows, no) + (f" Taken out: {len(out)}." if out else "")
-            try:
-                reply = llm.info_respond(conversation, text, name, so_far, save)
-            except AgentUnavailable as e:
-                with self.lock:
-                    if self.llm is llm:
-                        self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+            with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
+                try:
+                    reply = llm.info_respond(conversation, text, name, so_far, save)
+                except AgentUnavailable as e:
+                    with self.lock:
+                        if self.llm is llm:
+                            self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+            tokens = meter.tokens
+        else:
+            tokens = 0
         with self.lock:
             if generation != self.generation:
                 return
             st.info_busy = False
-            if reply is None:  # the rule-based agent, or the model is unavailable
+            ruled = reply is None
+            if ruled:  # the rule-based agent, or the model is unavailable
                 added_rows = your_info.items_from_rules(text, name, band, agent.words_in_use(self.details_in_use()))
                 refused = []
             added, gone = self._apply_info(st, added_rows, removals)
-            st.info_chat.append({"from": "agent", "text": your_info.info_reply(reply, added, refused, gone, bool(saved)),
-                                 "added": bool(added or gone)})
+            words = your_info.info_reply(reply, added, refused, gone, bool(saved))
+            st.info_chat.append({"from": "agent", "text": words, "added": bool(added or gone)})
+            # The rule-based agent's turn counts by estimate (usage.estimate), so the allowance works the same.
+            self._charge(st, tokens + (usage.estimate(text, words) if ruled else 0), st.info_chat)
 
     def _apply_info(self, st: _Slot, added_rows: list, removals: list) -> tuple:
         """What the person told an agent about themselves, kept on their info (call with the lock held): rows already
@@ -2871,6 +3002,7 @@ class DemoSession:
                 raise DemoError("Say what you'd like to do.")
             if st.main_busy:
                 raise DemoError("Your agent is still replying.")
+            self._hold_if_paused(st)
             ctx = main_agent.context(self.phone_state(slot))  # before their message: the question they answer is in it
             st.main_chat.append({"from": "me", "text": text})
             st.main_busy = True
@@ -2885,15 +3017,18 @@ class DemoSession:
         def run(tool, args):
             return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
 
-        reply = None
+        reply, meter, modelled = None, None, llm is not None and hasattr(llm, "main_respond")
         try:
-            if llm is not None and hasattr(llm, "main_respond"):
-                try:
-                    reply = main_agent.reply(llm.main_respond(conversation, text, name, ctx, run), done, refused)
-                except AgentUnavailable:
-                    # Only this turn failed: nothing is guessed from their words, and the listing agents stay as they
-                    # are (each falls back on its own if it can't be reached).
-                    reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
+            if modelled:
+                # What the model's own calls use, for their plan's allowance; a listing's turn it starts counts on its
+                # own (agent_message opens a meter of its own).
+                with usage.metering() as meter:
+                    try:
+                        reply = main_agent.reply(llm.main_respond(conversation, text, name, ctx, run), done, refused)
+                    except AgentUnavailable:
+                        # Only this turn failed: nothing is guessed from their words, and the listing agents stay as
+                        # they are (each falls back on its own if it can't be reached).
+                        reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
             elif greeted:
                 # The rule-based agent, answering its greeting: what it can read about them goes to Your info, by its
                 # own rules (your_info.items_from_rules), and it says what it added in fixed words.
@@ -2916,6 +3051,9 @@ class DemoSession:
                     if opened:
                         entry["listings"] = list(dict.fromkeys(opened))
                     st.main_chat.append(entry)
+                    # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
+                    self._charge(st, meter.tokens if modelled and meter is not None else usage.estimate(text, reply),
+                                 st.main_chat)
 
     def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:
         with self.lock:
@@ -3745,6 +3883,11 @@ class DemoSession:
         return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None,
                 "account": st.person is not None, "id_verified": bool(st.person and st.person.verified),
                 "plan": st.plan if st.person else None, "name": st.name,
+                # Their own agents' use today against their plan's allowance (_usage_state), and what the plans cost
+                # (the same for everyone; simulated payment).
+                "usage": self._usage_state(st) if st.person else None,
+                "prices": {"monthly_usd": self.plan_numbers["monthly_price_usd"],
+                           "verification_usd": self.plan_numbers["verification_fee_usd"]},
                 "age_band": st.person.age_band if st.person else None,
                 "gender": st.person.gender if st.person else None,  # an account fact, like the age band
                 "settings": dict(st.settings),  # their own account settings, and nobody else's

@@ -133,7 +133,7 @@ class TextMessageDoor(unittest.TestCase):
     def test_one_account_per_number_said_only_to_whoever_has_its_code(self):
         key = self.sms.confirm("+447700900123", self.sms.start("+447700900123", "A", NOW), "A", NOW)
         self.sms.bind(key, "demoA")
-        code = self.sms.start("00447700900123".replace("00", "+", 1), "B", NOW)  # asking says nothing
+        code = self.sms.start("00447700900123", "B", NOW)  # asking says nothing
         with self.assertRaisesRegex(DoorError, "already has an account"):
             self.sms.confirm("+447700900123", code, "B", NOW)
 
@@ -169,7 +169,7 @@ class TextMessageDoor(unittest.TestCase):
                     "2026-10-13T09:01:00Z")
 
     def test_codes_per_number_and_per_phone_are_limited_a_day(self):
-        for n in range(3):  # sms_sends_per_number_per_day
+        for n in range(10):  # sms_sends_per_number_per_day
             self.sms.start("+447700900123", f"phone{n}", NOW)
         with self.assertRaisesRegex(DoorError, "That number has had enough"):
             self.sms.start("+447700900123", "phone9", NOW)
@@ -179,15 +179,55 @@ class TextMessageDoor(unittest.TestCase):
             self.sms.start("+447700900109", "A", NOW)
         self.sms.start("+447700900109", "A", "2026-10-13T09:01:00Z")
 
+    def test_nobody_can_cancel_another_s_code_or_use_up_a_number_s_codes_alone(self):
+        """Asking for a code to someone else's number leaves the code they are waiting on as it was, and one asker
+        can't use up a number's codes for the day: it has more of them than one asker may ask for, always."""
+        number = "+447700900123"
+        theirs = self.sms.start(number, "victim", NOW)
+        for _ in range(3):  # all the codes one asker may ask for in a day
+            self.sms.start(number, "mallory", NOW)
+        with self.assertRaisesRegex(DoorError, "You've asked for enough"):
+            self.sms.start(number, "mallory", NOW)
+        self.sms.confirm(number, theirs, "victim", NOW)  # still the code they were sent
+        other = "+447700900124"
+        for _ in range(3):
+            self.sms.start(other, "eve", NOW)
+        self.sms.confirm(other, self.sms.start(other, "victim", NOW), "victim", NOW)  # a fresh code still comes
+        for bad in ({"sms_sends_per_number_per_day": 3}, {"sms_starts_per_account_per_day": 10},
+                    {"sms_sends_per_number_per_day": 5, "sms_starts_per_account_per_day": 5}):
+            with self.assertRaises(plans.PlanError, msg=bad):
+                plans.validated(bad)
+        plans.validated({"sms_sends_per_number_per_day": 4, "sms_starts_per_account_per_day": 3})
+
     def test_only_a_phone_number_is_one(self):
-        for bad in ("", "12345", "call me", "+44 7700 900123 ext 4", None, 447700900123, "1" * 16, "+" * 9):
+        for bad in ("", "12345", "call me", "+44 7700 900123 ext 4", None, 447700900123, "1" * 16, "+" * 9,
+                    "+0447700900123", "0000447700900123"):
             with self.assertRaises(DoorError, msg=bad):
                 self.sms.start(bad, "A", NOW)
+
+    def test_a_number_is_one_key_however_it_is_written_and_only_with_its_country_code(self):
+        """One handset, one key: "+" and the country code, or 00 in its place, with any spacing. A form that would need
+        a guess (a national number with its leading 0, 011, no country code at all) is refused, never read as some
+        other key."""
+        key = self.sms.number_key("+33 6 12 34 56 78")
+        for same in ("+33612345678", "0033612345678", "00 33 6-12-34-56-78", "(+33) 6.12.34.56.78"):
+            self.assertEqual(self.sms.number_key(same), key, same)
+        for unsure in ("0612345678", "011 33 6 12 34 56 78", "33612345678", "15551234567"):
+            with self.assertRaisesRegex(DoorError, "country code", msg=unsure):
+                self.sms.number_key(unsure)
+        account = self.sms.confirm("+15551234567", self.sms.start("+15551234567", "A", NOW), "A", NOW)
+        self.sms.bind(account, "demoA")
+        code = self.sms.start("0015551234567", "B", NOW)
+        with self.assertRaisesRegex(DoorError, "already has an account"):
+            self.sms.confirm("0015551234567", code, "B", NOW)
 
 
 class RegisteredClients(unittest.TestCase):
     def setUp(self):
-        self.door = doors.ClientDoor(b"c" * 32)
+        self.door = doors.ClientDoor(b"c" * 32, b"i" * 32)
+
+    def token(self, client_id=DEMO_CLIENT, now=NOW) -> str:
+        return self.door.sign_in(client_id, now)
 
     def test_the_list_is_the_four_makers_and_fixed_data(self):
         self.assertEqual({c["maker"] for c in REGISTERED_CLIENTS.values()}, {"Google", "Anthropic", "OpenAI", "xAI"})
@@ -200,20 +240,38 @@ class RegisteredClients(unittest.TestCase):
                                (DEMO_CLIENT, "https://claude.ai/cb"), (DEMO_CLIENT, "https://evil.com/?chatgpt.com"),
                                (DEMO_CLIENT, "https://[::1/"), (DEMO_CLIENT, None), (None, DEMO_REDIRECT)):
             with self.assertRaisesRegex(DoorError, "registered AI client", msg=(client_id, uri)):
-                self.door.check(client_id, uri, "u1")
+                self.door.check(client_id, uri, self.token(), NOW)
         for client_id, client in REGISTERED_CLIENTS.items():
-            self.door.check(client_id, f"https://{client['redirect_hosts'][0]}/oauth/callback", "u1")
+            self.door.check(client_id, f"https://{client['redirect_hosts'][0]}/oauth/callback", self.token(client_id),
+                            NOW)
+        with self.assertRaisesRegex(DoorError, "registered AI client"):
+            self.door.sign_in("OpenAI", NOW)
+
+    def test_its_user_comes_only_from_a_token_its_sign_in_signed(self):
+        """A caller can't name the user: a made-up subject, another client's token, a forged or changed signature and
+        one run out are all refused."""
+        good = self.token()
+        body, signature = good.rsplit(".", 1)
+        version, client, subject, expires = body.split(".")
+        for bad in ("user-7", "", None, {"subject": "user-7"},
+                    self.token("anthropic-claude"),  # signed for another client
+                    f"{body}.{'0' * 64}",  # a signature made up
+                    f"{version}.{client}.{'f' * 32}.{expires}.{signature}",  # another user, the signature kept
+                    f"{version}.{client}.{subject}.29991231T000000Z.{signature}",  # never running out
+                    doors.ClientDoor(b"c" * 32, b"j" * 32).sign_in(DEMO_CLIENT, NOW)):  # signed by another key
+            with self.assertRaisesRegex(DoorError, "token", msg=bad):
+                self.door.check(DEMO_CLIENT, DEMO_REDIRECT, bad, NOW)
+        with self.assertRaisesRegex(DoorError, "token"):
+            self.door.check(DEMO_CLIENT, DEMO_REDIRECT, good, "2026-10-12T09:10:00Z")  # CLIENT_TOKEN_MINUTES: 10
+        self.door.check(DEMO_CLIENT, DEMO_REDIRECT, good, NOW)
 
     def test_one_account_per_client_user(self):
-        key = self.door.check(DEMO_CLIENT, DEMO_REDIRECT, "user-7")
+        mine = self.token()
+        key = self.door.check(DEMO_CLIENT, DEMO_REDIRECT, mine, NOW)
         self.door.bind(key, "demoA")
         with self.assertRaisesRegex(DoorError, "already has an account"):
-            self.door.check(DEMO_CLIENT, DEMO_REDIRECT, "user-7")
-        self.door.check(DEMO_CLIENT, DEMO_REDIRECT, "user-8")
-        self.door.check("anthropic-claude", "https://claude.ai/cb", "user-7")  # another client's user
-        for subject in ("", None, "x" * 256, "a\nb"):
-            with self.assertRaises(DoorError):
-                self.door.check(DEMO_CLIENT, DEMO_REDIRECT, subject)
+            self.door.check(DEMO_CLIENT, DEMO_REDIRECT, mine, NOW)
+        self.door.check(DEMO_CLIENT, DEMO_REDIRECT, self.token(), NOW)  # another user of the same client
 
 
 class Plans(unittest.TestCase):
@@ -240,8 +298,9 @@ class SigningUp(unittest.TestCase):
     def test_each_door_opens_an_unverified_account_with_the_facts_as_stated(self):
         s = session()
         by_text(s, "A", name="Odile", age=34, gender="woman")
+        token = s.client_sign_in("B", DEMO_CLIENT)["token"]
         s.sign_up("B", "known_client", "Mads", 51, "man",
-                  {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT, "subject": "chatgpt-user-1"})
+                  {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT, "token": token})
         for slot, door, facts in (("A", "sms", ("30-34", "woman")), ("B", "known_client", ("50+", "man"))):
             p = s.slots[slot].person
             self.assertEqual((p.verified, p.door, (p.age_band, p.gender)), (False, door, facts))
@@ -292,6 +351,25 @@ class SigningUp(unittest.TestCase):
         self.assertIsNone(s.slots["B"].person)
         with self.assertRaisesRegex(DemoError, "Sign up first"):
             s.new_listing("B")
+
+    def test_matching_runs_between_asking_and_answering_never_run_a_code_or_puzzle_out(self):
+        """Codes and puzzles run out in real time, never on the demo's clock, which every Matchmaker run moves on (the
+        automatic one included, a few seconds after anyone does anything)."""
+        s = session()
+        s.verify("B", "Mads", 51, "man")
+        live_listing(s, "B", name="Mads", band="50+")
+        code = s.sms_start("A", "+447700900123")["code"]
+        solved, later = puzzle(s), puzzle(s)
+        for _ in range(3):
+            s.run_matchmaker(quiet=True)  # ten minutes of demo time each
+        s.run_matchmaker()  # and an hour
+        s.sign_up("A", "sms", "Odile", 34, "woman", {"number": "+447700900123", "code": code})
+        self.assertIsNotNone(s.slots["A"].person)
+        s.doors.pow.check(solved["challenge"], solved["counter"], s._real_now())  # still good to use
+        # ...and they do run out in real time.
+        s.wall.advance(minutes=s.plan_numbers["pow_minutes"])
+        with self.assertRaisesRegex(DoorError, "run out"):
+            s.doors.pow.check(later["challenge"], later["counter"], s._real_now())
 
     def test_the_sign_up_code_says_it_is_simulated(self):
         s = session()
@@ -455,10 +533,10 @@ class ThePersonOnTheBoard(unittest.TestCase):
 
 class Endpoints(unittest.TestCase):
     def test_every_door_has_an_action_and_the_connector_has_its_own(self):
-        for name in ("door_challenge", "sms_start", "sign_up", "get_verified", "verify"):
+        for name in ("door_challenge", "client_sign_in", "sms_start", "sign_up", "get_verified", "verify"):
             self.assertIn(name, server.ACTIONS)
         self.assertTrue(server.CHAT_ACTIONS <= set(server.ACTIONS))
-        self.assertTrue({"door_challenge", "sign_up", "get_verified"} <= server.CHAT_ACTIONS)
+        self.assertTrue({"door_challenge", "client_sign_in", "sign_up", "get_verified"} <= server.CHAT_ACTIONS)
         self.assertIn("sms", server.MAIL_POSTS)
 
     def test_the_actions_open_an_account_through_a_door(self):
@@ -473,6 +551,14 @@ class Endpoints(unittest.TestCase):
                                       "proof": {"number": "+447700900123", "code": sent["code"]}})
         server.ACTIONS["get_verified"](s, {"slot": "B"})
         self.assertTrue(s.slots["B"].person.verified)
+        s = session()
+        signed = server.ACTIONS["client_sign_in"](s, {"slot": "A", "client_id": DEMO_CLIENT})
+        server.ACTIONS["sign_up"](s, {"slot": "A", "door": "known_client", "name": "Mads", "age": 51, "gender": "man",
+                                      "proof": {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT,
+                                                "token": signed["token"]}})
+        self.assertEqual(s.slots["A"].person.door, "known_client")
+        with self.assertRaisesRegex(DemoError, "registered AI client"):
+            server.ACTIONS["client_sign_in"](s, {"slot": "B", "client_id": "OpenAI"})
 
 
 class ByEmail(unittest.TestCase):

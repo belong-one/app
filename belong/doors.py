@@ -5,8 +5,9 @@ or key bounds how many accounts one actor can make; the door is kept on the acco
 anyone:
 
   known_client    a registered AI client (clients.REGISTERED_CLIENTS), known by its id and where its sign-in comes
-                  back to, never by the name it gives itself. One account per client user (a keyed hash of the client
-                  id and its subject for that user).
+                  back to, never by the name it gives itself, and its user known only from a token that client's
+                  sign-in signed (the subject in it), never from what a caller says. One account per client user (a
+                  keyed hash of the client id and its subject for that user).
   proof_of_work   any other client solves a compute puzzle first (hashcash): Belong hands out a challenge it signs
                   (random nonce, difficulty in bits, expiry; nothing kept), the client finds a counter so that
                   sha256(challenge + ":" + counter) starts with that many zero bits, and each solved challenge opens
@@ -17,8 +18,10 @@ anyone:
 
 The ID check (IdCheck) makes an account verified: one verified account per identity document (a keyed hash of it).
 
-Simulated in the demo: no text message is sent (the phone shows the code, labelled as such), no OAuth runs, and no
-document is read; the compute puzzle and every limit here are real. Fixed rules only, standard library only.
+Simulated in the demo: no text message is sent (the phone shows the code, labelled as such), no OAuth runs (the demo
+plays the registered client and signs its tokens itself, ClientDoor.sign_in, so anyone who can open the demo can get
+one: the door is a real gate only once a client's own sign-in signs them), and no document is read; the compute puzzle
+and every limit here are real. Fixed rules only, standard library only.
 """
 from __future__ import annotations
 
@@ -35,8 +38,15 @@ POW_VERSION = "b1"
 COUNTER_MAX = 20  # digits in a compute puzzle's answer
 _STAMP = "%Y%m%dT%H%M%SZ"
 _CHALLENGE = re.compile(rf"{POW_VERSION}\.([0-9a-f]{{32}})\.([0-9]{{1,2}})\.([0-9]{{8}}T[0-9]{{6}}Z)\.([0-9a-f]{{64}})")
-_NUMBER = re.compile(r"\+?[0-9]{7,15}")
+# A number in one form only (E.164): "+", a country code (never starting with 0) and at most 15 digits in all, so that
+# one handset is one key however it is written. "00" in place of the "+" is read as it; any other form (a national
+# number with its leading 0, 011, no country code) is refused, never guessed at.
+_NUMBER = re.compile(r"\+[1-9][0-9]{6,14}")
 _NUMBER_JOINS = re.compile(r"[\s().-]")
+CLIENT_TOKEN_VERSION = "c1"
+CLIENT_TOKEN_MINUTES = 10  # how long a client's sign-in token can be used
+_CLIENT_TOKEN = re.compile(rf"{CLIENT_TOKEN_VERSION}\.([a-z0-9-]{{1,64}})\.([0-9a-f]{{32}})\.([0-9]{{8}}T[0-9]{{6}}Z)"
+                           rf"\.([0-9a-f]{{64}})")
 
 
 class DoorError(ValueError):
@@ -134,17 +144,26 @@ class SmsDoor:
         self._key = key
         self._settings = settings
         self._numbers: dict[str, str] = {}  # number's hash -> the person whose account it opened
-        self._codes: dict[str, dict] = {}  # number's hash -> {code (hashed), asker, ends, wrong}
+        self._codes: dict[tuple, dict] = {}  # (number's hash, asker) -> {code (hashed), ends, wrong}
         self._sends: dict[str, list] = {}  # number's hash -> when codes went to it
         self._starts: dict[str, list] = {}  # asker -> when it asked for codes
         self._wrong: dict[str, list] = {}  # asker -> when it typed a wrong code
 
     def number_key(self, number) -> str:
-        """The keyed hash Belong keeps instead of a number, or DoorError if it isn't a phone number."""
+        """The keyed hash Belong keeps instead of a number, or DoorError if it isn't a phone number in its one form
+        (_NUMBER): the same number written with spaces, dashes, brackets or 00 for the "+" is the same key."""
         plain = _NUMBER_JOINS.sub("", number) if isinstance(number, str) and len(number) <= 32 else ""
+        if plain.startswith("00"):
+            plain = "+" + plain[2:]
         if not _NUMBER.fullmatch(plain):
-            raise DoorError("Please enter a phone number.")
-        return hmac.new(self._key, f"sms|{plain.lstrip('+')}".encode(), hashlib.sha256).hexdigest()
+            raise DoorError("Please enter your phone number with its country code, starting with +.")
+        return hmac.new(self._key, f"sms|{plain[1:]}".encode(), hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def _pending_key(key: str, asker: str) -> tuple:
+        """Where a code waits: one per number and asker, so asking for a code never replaces a code someone else is
+        waiting on (nobody can cancel another's sign-up by asking for a code to their number)."""
+        return (key, asker)
 
     def _code_hash(self, key: str, code: str) -> str:
         return hmac.new(self._key, f"code|{key}|{code}".encode(), hashlib.sha256).hexdigest()
@@ -152,7 +171,9 @@ class SmsDoor:
     def start(self, number, asker: str, now) -> str:
         """Send a code to this number for this asker (a phone, or a sign-up link): returns it, for the demo to show.
         At most sms_starts_per_account_per_day asks from one asker and sms_sends_per_number_per_day codes to one
-        number a day. Whether the number already has an account is said only to whoever types its code (confirm)."""
+        number a day, the second always more than the first (plans.validated), so no one asker can use up a number's
+        codes for the day. A new code replaces only this asker's own code for the number. Whether the number already
+        has an account is said only to whoever types its code (confirm)."""
         key = self.number_key(number)
         t = _when(now)
         starts = self._starts[asker] = _within_a_day(self._starts.get(asker, []), t)
@@ -164,8 +185,9 @@ class SmsDoor:
         starts.append(t)
         sends.append(t)
         code = f"{secrets.randbelow(10 ** 6):06d}"
-        self._codes[key] = {"code": self._code_hash(key, code), "asker": asker, "wrong": 0,
-                            "ends": t + timedelta(minutes=self._settings["sms_code_minutes"])}
+        self._codes[self._pending_key(key, asker)] = {
+            "code": self._code_hash(key, code), "asker": asker, "wrong": 0,
+            "ends": t + timedelta(minutes=self._settings["sms_code_minutes"])}
         return code
 
     def _number_taken(self, key: str) -> bool:
@@ -181,16 +203,17 @@ class SmsDoor:
         wrong = self._wrong[asker] = _within_a_day(self._wrong.get(asker, []), t)
         if len(wrong) >= self._settings["sms_wrong_codes_per_account_per_day"]:
             raise DoorError("Too many wrong codes today. Try again tomorrow.")
-        pending = self._codes.get(key)
+        where = self._pending_key(key, asker)
+        pending = self._codes.get(where)
         if pending is None or pending["asker"] != asker or t >= pending["ends"]:
             raise DoorError("Ask for a code first.")
         if not (isinstance(code, str) and hmac.compare_digest(pending["code"], self._code_hash(key, code.strip()))):
             wrong.append(t)
             pending["wrong"] += 1
             if pending["wrong"] >= self._settings["sms_wrong_codes_per_number"]:
-                del self._codes[key]
+                del self._codes[where]
             raise DoorError("That code isn't right.")
-        del self._codes[key]
+        del self._codes[where]
         if self._number_taken(key):
             raise DoorError("That number already has an account.")
         return key
@@ -200,11 +223,41 @@ class SmsDoor:
 
 
 class ClientDoor:
-    """A registered AI client (clients.py): known by its id and where its sign-in comes back to."""
+    """A registered AI client (clients.py): known by its id and where its sign-in comes back to, its user only from a
+    token its sign-in signed."""
 
-    def __init__(self, key: bytes):
+    def __init__(self, key: bytes, issuer: bytes):
         self._key = key
+        # What signs the registered clients' sign-in tokens. In a real deployment each client signs with its own key and
+        # Belong checks against that client's published keys; in the demo, Belong plays the client (sign_in).
+        self._issuer = issuer
         self._users: dict[str, str] = {}  # hash of (client id, its subject for the user) -> the person
+
+    def sign_in(self, client_id, now) -> str:
+        """The registered client's own sign-in, simulated: a token naming a new user of that client (a random subject),
+        signed, good for CLIENT_TOKEN_MINUTES. Raises DoorError for a client that isn't registered."""
+        if not (isinstance(client_id, str) and client_id in REGISTERED_CLIENTS):
+            raise DoorError("That isn't a registered AI client. Other clients solve a compute puzzle to sign up.")
+        expires = (_when(now) + timedelta(minutes=CLIENT_TOKEN_MINUTES)).strftime(_STAMP)
+        body = f"{CLIENT_TOKEN_VERSION}.{client_id}.{secrets.token_hex(16)}.{expires}"
+        return f"{body}.{hmac.new(self._issuer, body.encode(), hashlib.sha256).hexdigest()}"
+
+    def _signed_in(self, token, client_id, now):
+        """The subject a sign-in token names, if it is one this client's sign-in signed, for this client, and not run
+        out; None otherwise. The subject only ever comes from here."""
+        found = _CLIENT_TOKEN.fullmatch(token) if isinstance(token, str) else None
+        if found is None:
+            return None
+        named, subject, expires, signature = found.groups()
+        body = token[:-len(signature) - 1]
+        if named != client_id or not hmac.compare_digest(
+                hmac.new(self._issuer, body.encode(), hashlib.sha256).hexdigest(), signature):
+            return None
+        try:
+            ends = datetime.strptime(expires, _STAMP)
+        except ValueError:
+            return None
+        return subject if _when(now) < ends else None
 
     @staticmethod
     def _registered(client_id, redirect_uri) -> bool:
@@ -224,11 +277,15 @@ class ClientDoor:
         """Does this client's user already have an account?"""
         return key in self._users
 
-    def check(self, client_id, redirect_uri, subject) -> str:
+    def check(self, client_id, redirect_uri, token, now) -> str:
+        """The key to bind for this client's user, or DoorError: a registered client coming back to its own host, with
+        a sign-in token it signed (the user is the subject in it, never one a caller names), whose user has no account
+        yet."""
         if not self._registered(client_id, redirect_uri):
             raise DoorError("That isn't a registered AI client. Other clients solve a compute puzzle to sign up.")
+        subject = self._signed_in(token, client_id, now)
         if not (isinstance(subject, str) and 0 < len(subject) <= 255 and subject.isprintable()):
-            raise DoorError("The client didn't say who its user is.")
+            raise DoorError("The client's sign-in didn't come with a token Belong can check. Sign in again.")
         key = hmac.new(self._key, f"client|{client_id}|{subject}".encode(), hashlib.sha256).hexdigest()
         if self._user_taken(key):
             raise DoorError("That client's user already has an account.")
@@ -272,7 +329,7 @@ class Doors:
         self.settings = settings
         self.pow = ProofOfWork(sub("pow"), settings)
         self.sms = SmsDoor(sub("sms"), settings)
-        self.clients = ClientDoor(sub("clients"))
+        self.clients = ClientDoor(sub("clients"), sub("client-sign-in"))
         self.id_check = IdCheck(sub("id_check"))
         self.opened: dict[str, int] = {}  # door -> accounts opened through it (counts only, for the admin panel)
 
@@ -284,7 +341,7 @@ class Doors:
             self.pow.check(proof.get("challenge"), proof.get("counter"), now)
             return None
         if door == "known_client":
-            return self.clients.check(proof.get("client_id"), proof.get("redirect_uri"), proof.get("subject"))
+            return self.clients.check(proof.get("client_id"), proof.get("redirect_uri"), proof.get("token"), now)
         if door == "sms":
             return self.sms.confirm(proof.get("number"), proof.get("code"), asker, now)
         raise DoorError("Choose a way to sign up.")

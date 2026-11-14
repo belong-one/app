@@ -22,7 +22,7 @@ from belong import mail as M
 from belong import probe, server
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
-from belong.schema import HIDDEN, K_CROWD, SHOWN
+from belong.schema import BADGE, HIDDEN, K_CROWD, SHOWN
 from tests.helpers import gender_of
 from tests.test_demo import fill, repair_people
 from tests.test_main_agent import MainStub
@@ -335,6 +335,12 @@ class MatchesByEmail(unittest.TestCase):
         self.assertTrue(audit(self.s)["ok"], audit(self.s)["findings"])
         self.assertGreater(audit(self.s)["checked"]["emails"], 3)
 
+    def test_the_intro_email_carries_the_badge_their_phone_shows(self):
+        mail = next(m for m in inbox(self.s) if m["from"] == self.it)
+        view = next(i["view"] for i in self.s.phone_state(self.slot)["intros"] if i["intro_id"] == self.intro.intro_id)
+        self.assertIn(view["verified"], BADGE.values())
+        self.assertIn(f"\n\n{M.BADGE_LINE}{view['verified']}\n\n", mail["body"])
+
     def test_a_match_is_answered_only_by_a_plain_yes_or_no(self):
         for words in ("Yes, if she's free on Sunday", "sure", "yes\nand also tell her hi", "I think so"):
             send(self.s, self.it, words)
@@ -483,6 +489,19 @@ class TheAuditReadsEveryEmail(unittest.TestCase):
         self.assertTrue(any("connected pair" in f for f in self.findings(kind="relay", intro_id=iid, author="demoA-1",
                                                                          body="hi")))
         self.assertTrue(any("doesn't know of" in f for f in self.findings(kind="intro", intro_id="i9999")))
+
+    def test_an_intro_email_s_badge_is_the_warden_s_and_never_missing(self):
+        s, iid = self.s, self.intro.intro_id
+        good = next(m for m in s.mail.audit_input()["mails"] if m["kind"] == "intro" and m.get("intro_id") == iid)
+        body = good["body"]
+        said = next(w for w in BADGE.values() if f"{M.BADGE_LINE}{w}" in body)
+        other = next(w for w in BADGE.values() if w != said)
+        self.assertEqual(self.findings(**{**good, "n": 999}), [])  # the control: the real one, read again
+        for forged in (body.replace(f"{M.BADGE_LINE}{said}", f"{M.BADGE_LINE}{other}"),
+                       body.replace(f"{M.BADGE_LINE}{said}", f"{M.BADGE_LINE}Verified by Belong"),
+                       body.replace(f"{M.BADGE_LINE}{said}\n\n", "")):
+            found = self.findings(**{**good, "n": 999, "body": forged})
+            self.assertTrue(any("badge" in f for f in found), (forged, found))
 
     def test_fixed_emails_say_nothing_and_stay_few(self):
         s = self.s
@@ -785,7 +804,8 @@ class MailboxEndpoints(unittest.TestCase):
         code, out = self.call("/api/mail/send", {"from": REN, "to": M.BELONG_ADDRESS, "subject": "Hi",
                                                  "body": REN_SAYS, "auth": "pass"})
         self.assertEqual((code, out["result"], out["address"], out["slot"]), (200, "signup", REN, None))
-        self.assertEqual(sorted(out), ["address", "messages", "result", "slot"])
+        self.assertEqual(sorted(out), ["address", "messages", "prices", "result", "slot"])
+        self.assertEqual(out["prices"], {"verification_usd": server.SESSION.plan_numbers["verification_fee_usd"]})
         self.assertEqual(sorted(out["messages"][0]), ["at", "body", "direction", "from", "n", "subject", "to"])
         token = re.search(r"/signup/(\w+)", out["messages"][-1]["body"]).group(1)
         code, out = self.call("/api/mail/signup", {"token": token, "name": "Ren", "age": 29, "gender": "man"})

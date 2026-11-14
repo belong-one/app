@@ -176,7 +176,10 @@ class CloseMatches(unittest.TestCase):
         self.assertEqual(intro.one_way_to, "pc")
         with self.assertRaises(PermissionError):
             w.record_decision(intro.intro_id, "pf", True)  # the repairman can't see it yet
-        w.record_decision(intro.intro_id, "pc", True)
+        with self.assertRaises(ValueError):
+            w.record_decision(intro.intro_id, "pc", True)  # a close match's yes is checked against the board
+        self.assertTrue(w.record_decision(intro.intro_id, "pc", True, board))
+        self.assertEqual(w.passed_on(intro.intro_id), board.changes)
         w.record_decision(intro.intro_id, "pf", True)
         self.assertTrue(w.is_connected(intro.intro_id))
 

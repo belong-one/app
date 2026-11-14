@@ -24,10 +24,10 @@ NUMBERS = {
     # about a second or a few in a browser.
     "pow_bits": (20, 8, 32),
     "pow_minutes": (10, 1, 60),  # how long a compute puzzle can be solved and used
-    # Text messages (doors.SmsDoor, simulated): codes sent to one number a day, wrong codes before a number's code is
-    # dropped, codes one phone (or sign-up link) may ask for a day, wrong codes it may type a day, and how long a code
-    # works.
-    "sms_sends_per_number_per_day": (3, 1, 20),
+    # Text messages (doors.SmsDoor, simulated): codes sent to one number a day, whoever asks (always more than one
+    # asker may ask for, so no one asker can use a number's codes up), wrong codes before a number's code is dropped,
+    # codes one phone (or sign-up link) may ask for a day, wrong codes it may type a day, and how long a code works.
+    "sms_sends_per_number_per_day": (10, 2, 50),
     "sms_wrong_codes_per_number": (5, 1, 20),
     "sms_starts_per_account_per_day": (3, 1, 20),
     "sms_wrong_codes_per_account_per_day": (10, 1, 50),
@@ -36,9 +36,10 @@ NUMBERS = {
 
 
 # What an agent says, in fixed words, when its person's agents near today's allowance (once a day) and when they reach
-# it (they pause until the next day by the session's clock). A chat entry carrying them is marked "plan_notice"
-# ("warn" or "paused"), and on Free it offers Monthly ("subscribe": the phone's button for it). Never a number: what
-# the person has used and has left is on their own phone (DemoSession.phone_state "usage").
+# it (they pause until the next real day: DemoSession._real_now, never the demo's clock that matching moves on). A
+# chat entry carrying them is marked "plan_notice" ("warn" or "paused"), and on Free it offers Monthly ("subscribe":
+# the phone's button for it). Never a number: what the person has used and has left is on their own phone
+# (DemoSession.phone_state "usage").
 NOTICE = {
     ("free", "warn"): "A heads-up: your agents have used most of today's allowance on Free, so they'll pause for the "
                       "rest of the day soon. Monthly keeps them going.",
@@ -73,7 +74,8 @@ def defaults() -> dict:
 
 def validated(changes, current: dict = None) -> dict:
     """current (defaults() when None) with these changes, every one checked: a known name, a whole number within its
-    range, and Monthly's daily cap no lower than Free's allowance. Returns the new numbers; raises PlanError and
+    range, Monthly's daily cap no lower than Free's allowance, and more codes a day to one number than one sign-up may
+    ask for. Returns the new numbers; raises PlanError and
     changes nothing otherwise."""
     if not isinstance(changes, dict):
         raise PlanError("Changes must be a set of names and numbers.")
@@ -89,4 +91,7 @@ def validated(changes, current: dict = None) -> dict:
         out[name] = value
     if out["monthly_tokens_per_day"] < out["free_tokens_per_day"]:
         raise PlanError("Monthly's daily cap can't be lower than Free's daily allowance.")
+    if out["sms_sends_per_number_per_day"] <= out["sms_starts_per_account_per_day"]:
+        raise PlanError("Codes to one number a day must be more than one sign-up may ask for, so no one sign-up can "
+                        "use up a number's codes.")
     return out

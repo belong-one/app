@@ -138,8 +138,8 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
         for pid in order:
             yes = rng.random() < (0.85 if good else 0.25)
             decisions[(intro.intro_id, pid)] = yes
-            warden.record_decision(intro.intro_id, pid, yes)
-            if intro.one_way_to and not yes:
+            passed = warden.record_decision(intro.intro_id, pid, yes, board)
+            if intro.one_way_to and not (yes and passed):
                 break
         if warden.is_connected(intro.intro_id):
             connections.add(frozenset((intro.person_a, intro.person_b)))

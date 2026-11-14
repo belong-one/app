@@ -619,9 +619,9 @@ function confirmIt() {
 function openPopup() { L.popup = { step: 0, door: "chatgpt" }; renderLayer(); }
 function popupNext() { if (!L.form.name || !L.form.age || !L.form.gender) return toast("Enter your first name and age, and choose your gender."); L.popup.step = 1; renderLayer(); }
 // The registered client this mockup stands for (clients.DEMO_CLIENT) and where its sign-in comes back to: a real
-// connector's sign-in knows them, and the client's own id for its user (simulated here, one per visit to the page).
+// connector's sign-in knows them. Its token naming its user comes from the client's own sign-in, which the demo plays
+// (client_sign_in; simulated, no OAuth runs).
 const DEMO_CLIENT = "openai-chatgpt", DEMO_REDIRECT = "https://chatgpt.com/connector/oauth/callback";
-const SUBJECT = "demo-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
 // How many zero bits a SHA-256 digest starts with.
 function zeroBits(digest) {
   let n = 0;
@@ -643,7 +643,8 @@ async function solvePuzzle(challenge, bits, progress = () => {}) {
 async function signUp() {
   const facts = { name: L.form.name, age: L.form.age, gender: L.form.gender };
   if (L.popup.door !== "other") {
-    return api("sign_up", { ...facts, door: "known_client", proof: { client_id: DEMO_CLIENT, redirect_uri: DEMO_REDIRECT, subject: SUBJECT } });
+    if (!await api("client_sign_in", { client_id: DEMO_CLIENT }) || !L.reply.door) return false;
+    return api("sign_up", { ...facts, door: "known_client", proof: { client_id: DEMO_CLIENT, redirect_uri: DEMO_REDIRECT, token: L.reply.door.token } });
   }
   if (!await api("door_challenge", {}) || !L.reply.door) return false;
   const { challenge, bits } = L.reply.door;

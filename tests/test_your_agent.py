@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from dataclasses import replace
 
 from belong import main_agent, preferences
 from belong.demo import DemoError, DemoSession
@@ -288,6 +289,34 @@ class TheAuditOfTheQuestion(unittest.TestCase):
         hidden = [{**i, "values": [{**v, "visibility": HIDDEN} for v in i["values"]]} if i["key"] == "me:craft" else i
                   for i in honest["info"]]
         self.assertTrue(found({**honest, "info": hidden}))  # a word their info hides is never said
+
+    def test_a_question_backed_by_a_listing_for_verified_people_only_to_someone_not_verified_is_found(self):
+        """A14 reads each listing behind the question, as it was when it was asked, against whether the person asked
+        was verified then: by its own code, whatever the Warden's check did."""
+        s = asked_session(wanters=3)
+        s.answer_ask("A", False)
+        honest = dict(s.outputs["asks"][0])
+        self.assertTrue(honest["backing"])
+        self.assertTrue(s.slots["A"].person.verified)  # the person asked here is verified
+
+        def a14(ask, board=s.board):
+            return [x for x in leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["findings"]
+                    if x["audit"] == "A14"]
+        self.assertEqual(a14(honest), [])
+        self.assertTrue(a14({**honest, "backing": []}))
+        self.assertTrue(a14({**honest, "backing": [["nobody-1", 1]]}))
+        self.assertTrue(a14({**honest, "asked_at": None}))
+        # The same question to someone not verified, with a listing for verified people only behind it, is found.
+        pid, version = honest["backing"][0]
+        board = s.board
+        listing = board.listing(pid)
+        board.put(board.person(pid), replace(listing, version=listing.version + 1, verified_only=True))
+        stated = replace(s.slots["A"].person, verified=False, door="sms")
+        for lid in [l.id for l in s.slots["A"].listings if l.id in board]:
+            board.put(stated, board.listing(lid))
+        later = {**honest, "backing": [[pid, listing.version + 1]], "asked_at": board.changes}
+        self.assertTrue(any("verified people only" in x["detail"] for x in a14(later)))
+        self.assertEqual(a14({**later, "backing": [[pid, version]]}), [])  # the listing as it was: it took everyone
 
 
 def two_wanted(s) -> tuple:

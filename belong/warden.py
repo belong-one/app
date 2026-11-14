@@ -1418,6 +1418,9 @@ class Warden:
         self._opportunity_checked: dict[tuple, int] = {}
         self._asks: dict[str, list[str]] = {}  # person id -> when the main agent's question was let out to them
         self._decisions: dict[str, dict[str, bool]] = {}
+        # A close match passed on to its other person after its recipient's yes (verified_only_met held then): intro id
+        # -> the board change it was passed on at.
+        self._passed_on: dict[str, int] = {}
         self._intros: dict[str, Introduction] = {}
         self._intro_owners: dict[str, tuple] = {}  # intro id -> the two listings' owners when it was sent
         self._next_intro = 0
@@ -1872,14 +1875,33 @@ class Warden:
 
     # -- Decisions and mutual reveal -------------------------------------------
 
-    def record_decision(self, intro_id: str, person_id: str, yes: bool) -> None:
+    def record_decision(self, intro_id: str, person_id: str, yes: bool, board: Marketboard = None) -> bool:
+        """One person's yes or no to an introduction. A close match reaches its other person only once its recipient
+        says yes, and then only if verified people only still holds both ways on the board as it is now
+        (verified_only_met, receipted: either listing may have turned it on since the match went out, and the yes is
+        when the match first reaches the listing that did), so the recipient's yes needs the board. Returns whether
+        the introduction reaches the other person now (True for any other decision)."""
         intro = self._intros[intro_id]
         if person_id not in (intro.person_a, intro.person_b):
             raise ValueError("only the two people in an introduction can answer it")
-        if intro.one_way_to and person_id != intro.one_way_to and \
-                self._decisions.get(intro_id, {}).get(intro.one_way_to) is not True:
+        if intro.one_way_to and person_id != intro.one_way_to and intro_id not in self._passed_on:
             raise PermissionError("a close match reaches the other person only after its recipient says yes")
+        passing = intro.one_way_to and person_id == intro.one_way_to and yes is True and intro_id not in self._passed_on
+        if passing and not isinstance(board, Marketboard):
+            raise ValueError("a close match's yes is checked against the board")
         self._decisions.setdefault(intro_id, {})[person_id] = yes
+        if not passing:
+            return True
+        a_id, b_id = intro.person_a, intro.person_b
+        ok = a_id in board and b_id in board and verified_only_met(
+            board.listing(a_id), board.person(a_id), board.listing(b_id), board.person(b_id))
+        if self._receipt("verified_only_met", ok, {"intro": intro_id, "passed_on": True}):
+            self._passed_on[intro_id] = board.changes
+        return ok
+
+    def passed_on(self, intro_id: str):
+        """The board change a close match was passed on to its other person at, or None while it hasn't been."""
+        return self._passed_on.get(intro_id)
 
     def is_connected(self, intro_id: str) -> bool:
         d = self._decisions.get(intro_id, {})

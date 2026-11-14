@@ -16,8 +16,9 @@ a cookie that proves it without containing it.
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
-                            single-phone page), that phone's state alone (door_challenge and sms_start add
-                            "door": the compute puzzle, or the sign-up code). A "slot" must be a phone that exists: A,
+                            single-phone page), that phone's state alone (door_challenge, client_sign_in and
+                            sms_start add "door": the compute puzzle, the registered client's sign-in token, or the
+                            sign-up code). A "slot" must be a phone that exists: A,
                             B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
                             session: A or B only)
 
@@ -33,9 +34,12 @@ Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mail
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
   go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
 
-The admin panel (presenter only: never from a single-phone page, ?phone=):
+The admin panel (presenter only: never from a single-phone page, ?phone=). That is all "presenter only" means: the
+demo's password is the one credential, and a single-phone link is a view, not a permission, so whoever has the
+password can open the panel (TRUST.md, limit 34):
   GET  /api/admin                       every number with its range, and counts of accounts by door, by plan and
-                                        verified or not (DemoSession.admin_state)
+                                        verified or not, over the demo's phones and the connector's session
+                                        (admin_state)
   POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
                                         each change a receipt in the log, and kept in out/admin.json (git-ignored) by
                                         the running server only
@@ -93,7 +97,7 @@ SESSION = DemoSession(people=PEOPLE)
 # The chat mockup's own session: one person, matched against the synthetic people, so it never
 # touches the two phones. Made on first use.
 _CHAT = None
-CHAT_ACTIONS = {"reset", "verify", "door_challenge", "sms_start", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
+CHAT_ACTIONS = {"reset", "verify", "door_challenge", "client_sign_in", "sms_start", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
                 "decide", "set_prefs", "message", "react", "update_profile"}
 
 
@@ -117,6 +121,8 @@ ACTIONS = {
     # message (simulated: the reply carries the code), an unverified account through one of them, and the ID check
     # that makes an account verified (simulated payment, or included with Monthly).
     "door_challenge": lambda s, b: s.door_challenge(b.get("slot")),
+    # The registered AI client's own sign-in, which the demo plays (simulated OAuth): a token naming its user.
+    "client_sign_in": lambda s, b: s.client_sign_in(b.get("slot"), b.get("client_id")),
     "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
                                       b.get("proof"), b.get("email")),
@@ -177,10 +183,12 @@ PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 
 def mailbox(session: DemoSession, address: str) -> dict:
-    """One address's own mailbox, for the demo's mailbox page: its mail both ways, and the phone it's linked to (or
-    None: no account yet). Call with the session's lock held."""
+    """One address's own mailbox, for the demo's mailbox page: its mail both ways, the phone it's linked to (or
+    None: no account yet), and the ID check's fee for its sign-up page (the same for everyone; simulated payment).
+    Call with the session's lock held."""
     a = mail_address(address)
-    return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a)}
+    return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
+            "prices": {"verification_usd": session.plan_numbers["verification_fee_usd"]}}
 
 
 def phone_address(session: DemoSession, phone) -> str | None:
@@ -251,19 +259,32 @@ def save_admin(numbers: dict, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def admin_state() -> dict:
+    """The admin panel's numbers and counts, the counts over every session: the demo's phones and the connector's
+    (the only place the registered-client and compute-puzzle doors are used), each account once. Each session's
+    accounts are read under its own lock, one at a time."""
+    with SESSION.lock:
+        rows, state = SESSION.account_rows(), SESSION.admin_state(counts={})
+    chat = _CHAT
+    if chat is not None:
+        with chat.lock:
+            more = chat.account_rows()
+        return {**state, "counts": DemoSession.count_accounts(rows, more)}
+    return {**state, "counts": DemoSession.count_accounts(rows)}
+
+
 def admin_post(body: dict) -> dict:
     """The admin panel's change (DemoSession.set_plan_numbers), for the demo and the connector's session alike, then
     kept in the file when the server runs with one."""
     with SESSION.lock:
         changed = SESSION.set_plan_numbers(body.get("numbers"))
         numbers = dict(SESSION.plan_numbers)
-        out = {**SESSION.admin_state(), "changed": changed}
     if _CHAT is not None:
         with _CHAT.lock:
             _CHAT.set_plan_numbers(numbers)
     if changed and _admin_path is not None:
         save_admin(numbers, _admin_path)
-    return out
+    return {**admin_state(), "changed": changed}
 
 
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
@@ -420,8 +441,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/admin":
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
-            with SESSION.lock:
-                return self._json(200, SESSION.admin_state())
+            return self._json(200, admin_state())
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
@@ -539,8 +559,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 return self._json(200, admin_post(body))
             except DemoError as e:
-                with SESSION.lock:
-                    return self._json(400, {"error": str(e), **SESSION.admin_state()})
+                return self._json(400, {"error": str(e), **admin_state()})
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
             if name not in MAIL_POSTS:
@@ -616,8 +635,8 @@ class _Handler(BaseHTTPRequestHandler):
             out = shape(session)
             if action is ACTIONS["take_over"]:
                 out["slot"] = result
-            if action in (ACTIONS["door_challenge"], ACTIONS["sms_start"]):
-                out["door"] = result  # the compute puzzle, or the sign-up code with its "Demo only" note
+            if action in (ACTIONS["door_challenge"], ACTIONS["client_sign_in"], ACTIONS["sms_start"]):
+                out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
             return self._json(200, out)
 
     def log_message(self, *args):

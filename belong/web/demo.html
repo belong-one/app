@@ -1013,7 +1013,7 @@ const SCREENS = {
           }).join("")}</div></div>
         <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value">
           <p class="caption secondary" style="margin: var(--space-1) 0 0">To use Belong by email too. Belong emails you a code to type in Settings.</p></div>
-        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" oninput="local['${slot}'].form.number=this.value">
+        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="Starting with + and your country code" oninput="local['${slot}'].form.number=this.value">
           <p class="caption secondary" style="margin: var(--space-1) 0 0">Belong texts you a code. One account per number. Belong keeps only a keyed hash of it, never the number, and never shows it to anyone.</p></div>
         ${sent ? `<div class="sms-demo" role="status"><p class="label" style="margin:0">${esc(sent.note)}</p><p class="body-s" style="margin: var(--space-1) 0 0">Your code is <span class="sms-code">${esc(sent.code)}</span></p></div>
           <div class="form-row"><label class="field-label" for="code-${slot}">The code Belong texted you</label>

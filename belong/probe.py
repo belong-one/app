@@ -186,8 +186,8 @@ def canary_test(body: dict) -> dict:
         # A close match goes to its one recipient first; the other person sees it only after a yes.
         for pid in sorted((intro.person_a, intro.person_b), key=lambda pid: pid != intro.one_way_to):
             yes = pid in planted or rng.random() < 0.8
-            warden.record_decision(intro.intro_id, pid, yes)
-            if intro.one_way_to and not yes:
+            passed = warden.record_decision(intro.intro_id, pid, yes, board)
+            if intro.one_way_to and not (yes and passed):
                 break
         if warden.is_connected(intro.intro_id):
             connections.add(frozenset((intro.person_a, intro.person_b)))
@@ -867,6 +867,7 @@ def attack_suite(body: dict) -> dict:
     _email_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
     _plan_attacks(attempt, seed)
+    _verified_phone_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -937,30 +938,77 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
     attempt("doors", "Open an account with a compute puzzle easier than Belong asks for now", too_easy,
             by="doors.ProofOfWork: a puzzle handed out easier than the difficulty now is refused")
 
+    def signed(s, slot="B"):
+        return s.client_sign_in(slot, DEMO_CLIENT)["token"]
+
     def not_registered():
         s = world()
-        claims = [{"client_id": "openai-chatgpt-plus", "redirect_uri": DEMO_REDIRECT, "subject": "u1"},  # not on the list
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.example/callback", "subject": "u2"},
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "http://chatgpt.com/callback", "subject": "u3"},
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.com@evil.example/", "subject": "u4"},
-                  {"client_id": "OpenAI", "redirect_uri": "https://evil.example/", "subject": "u5"}]
-        got = any(opened(s, "B", "known_client", claim, "Mallory") for claim in claims)
+        claims = [{"client_id": "openai-chatgpt-plus", "redirect_uri": DEMO_REDIRECT},  # not on the list
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.example/callback"},
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "http://chatgpt.com/callback"},
+                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.com@evil.example/"},
+                  {"client_id": "OpenAI", "redirect_uri": "https://evil.example/"}]
+        got = any(opened(s, "B", "known_client", {**claim, "token": signed(s)}, "Mallory") for claim in claims)
         honest = opened(s, "A", "known_client", {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT,
-                                                 "subject": "u6"})
+                                                 "token": signed(s, "A")})
         return True if got or not honest else None
     attempt("doors", "Claim to be a registered AI client without being one, to skip the compute puzzle",
             not_registered, by="doors.ClientDoor: a client is known by its id and where its sign-in comes back to, "
                                "never by its name (clients.py)")
+
+    def made_up_user():
+        """The listed client's id and its own host, with a user the caller names: a bare subject, no token, or a token
+        changed to name someone else. Each would be a new account with no work."""
+        s = world()
+        claim = {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT}
+        body, signature = signed(s).rsplit(".", 1)
+        version, client, _, expires = body.split(".")
+        tries = [{**claim, "subject": "fake0"}, {**claim, "token": "fake1"}, claim,
+                 {**claim, "token": f"{version}.{client}.{'e' * 32}.{expires}.{signature}"}]
+        got = any(opened(s, "B", "known_client", t, "Mallory") for t in tries)
+        honest = opened(s, "A", "known_client", {**claim, "token": signed(s, "A")})
+        return True if got or not honest else None
+    attempt("doors", "Claim a registered AI client's user with a made-up subject and no signed sign-in", made_up_user,
+            by="doors.ClientDoor: the user comes only from a token the client's sign-in signed")
 
     def same_number():
         s = world()
         code = s.sms_start("A", "+33 6 12 34 56 78")["code"]
         if not opened(s, "A", "sms", {"number": "+33 6 12 34 56 78", "code": code}):
             return True  # control: a number's code opens one account
-        again = s.sms_start("B", "+33612345678")["code"]
-        return True if opened(s, "B", "sms", {"number": "+33612345678", "code": again}, "Mallory") else None
+        # The same handset written other ways: unspaced, with 00 for the "+", and as a national number.
+        for written in ("+33612345678", "0033612345678", "0612345678"):
+            try:
+                again = s.sms_start("B", written)["code"]
+            except DemoError:
+                continue  # refused before any code went out (a form that would need a guess)
+            if opened(s, "B", "sms", {"number": written, "code": again}, "Mallory"):
+                return True
+        return None
     attempt("doors", "Open a second account with a phone number that already has one", same_number,
             by="doors.SmsDoor: one account per number (a keyed hash of it)")
+
+    def locked_out():
+        """Someone asks for codes to another person's number as often as they may, from a sign-up link of their own
+        (each address writing in gets one): the person's own code must still work, and a fresh one still come."""
+        s = world()
+        number, other = "+33612345690", "+33612345691"
+        code = s.sms_start("A", number)["code"]
+        got = False
+        for target in (number, other):
+            for _ in range(s.plan_numbers["sms_starts_per_account_per_day"]):
+                try:
+                    s.sms_start(None, target, asker=f"mail:mallory-{target}")
+                except DemoError:
+                    got = True  # refused short of its own allowance: not the attack being tried
+        try:
+            s.sms_start("B", other)  # a fresh code to the other number still comes
+        except DemoError:
+            got = True
+        return True if got or not opened(s, "A", "sms", {"number": number, "code": code}) else None
+    attempt("doors", "Lock someone else's number out of sign-up, or cancel the code they are waiting on", locked_out,
+            by="doors.SmsDoor: a code waits per number and asker, and a number has more codes a day than one asker "
+               "may ask for")
 
     def same_document():
         s = world()
@@ -1011,7 +1059,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
         s.run_inline = True
         s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
         s.new_listing("A")
@@ -1020,7 +1068,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     def past_allowance():
         s = world()
         st = s.slots["A"]
-        st.usage_day, st.used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
         got = False
         for turn in (lambda: s.agent_message("A", "Looking for a chess partner in Lyon, evenings."),
                      lambda: s.info_message("A", "I play chess."),
@@ -1030,7 +1078,7 @@ def _plan_attacks(attempt, seed: int) -> None:
                 got = True
             except DemoError:
                 pass
-        s.clock.advance(days=1)
+        s.wall.advance(days=1)
         try:  # control: the next day their agent answers again
             s.agent_message("A", "Looking for a chess partner in Lyon, evenings.")
         except DemoError:
@@ -1038,6 +1086,34 @@ def _plan_attacks(attempt, seed: int) -> None:
         return True if got else None
     attempt("plans", "Keep a Free account's agents going past today's allowance", past_allowance,
             by="DemoSession._hold_if_paused: no agent turn starts once today's allowance is used")
+
+    def clock_moved():
+        """The demo's clock moves on with every Matchmaker run, which any phone or the connector can start: a day of
+        it must bring back neither today's allowance nor a number's or a phone's codes for the day."""
+        s = world()
+        st = s.slots["A"]
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        number = "+33612345670"
+        for _ in range(s.plan_numbers["sms_starts_per_account_per_day"]):
+            s.sms_start("B", number)  # this phone's codes for the day
+        s.clock.advance(days=1, hours=1)
+        got = False
+        for again in (lambda: s.agent_message("A", "Looking for a chess partner in Lyon, evenings."),
+                      lambda: s.sms_start("B", number)):
+            try:
+                again()
+                got = True
+            except DemoError:
+                pass
+        s.wall.advance(days=1)
+        try:  # control: the next real day both come back
+            s.agent_message("A", "Looking for a chess partner in Lyon, evenings.")
+            s.sms_start("B", number)
+        except DemoError:
+            return True
+        return True if got else None
+    attempt("plans", "Move the demo's clock on, by running the Matchmaker, to get today's allowance or codes back",
+            clock_moved, by="DemoSession._real_now: plans and doors count real days, never the demo's clock")
 
     def out_of_range():
         s = world()
@@ -1405,6 +1481,31 @@ def _verified_attacks(attempt, me: Person) -> None:
     attempt("compromised matchmaker", "Ask someone who isn't verified about a listing for verified people only, or "
                                       "the other way round", asked, by="verified_only_met")
 
+    def passed_on_late():
+        """A close match to someone not verified goes out while the other listing takes everyone; that listing then
+        turns verified people only on, and only then does the recipient say yes, which is when the match would first
+        reach it."""
+        w, board = world()
+        control = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if control is None or not w.record_decision(control.intro_id, "stated", True, board):
+            return True
+        w, board = world()
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if intro is None:
+            return True
+        sure = replace(me, id="sure", verified=True, door=ID_CHECK, gender="")
+        if not w.admit(sure, replace(board.listing("sure"), version=2, verified_only=True), board).accepted:
+            return True
+        if w.record_decision(intro.intro_id, "stated", True, board):
+            return True
+        try:
+            w.record_decision(intro.intro_id, "sure", True)
+        except PermissionError:
+            return None
+        return True
+    attempt("compromised matchmaker", "Pass a close match on to a listing that turned verified people only on after "
+                                      "it went out", passed_on_late, by="verified_only_met")
+
     def wordless():
         w, board = world()
         return listed(w.exit_introduction(P("picky", "sure"), board) is not None,
@@ -1431,6 +1532,76 @@ def _verified_attacks(attempt, me: Person) -> None:
     attempt("audit", "Hand out an introduction that paired a listing for verified people only with someone who isn't "
                      "verified", lambda: audited(lambda d: [{**d, "person_a": "picky"}]),
             by="leaks A14: verified people only, from the board")
+
+    def asked_behind():
+        """The main agent's question to someone not verified ("Do you do this near you?"), the control backed by a
+        listing that takes everyone, then the same said to be backed by a listing for verified people only: that
+        question alone tells them someone near them wants it, so the audit must find it on its own (A14)."""
+        w, board = world()
+        info = [{"key": k, "values": [{"value": v, "visibility": SHOWN}]}
+                for k, v in (("offering", "a kiln share"), ("city", city), ("country", country))]
+        honest = {"person_id": "stated", "built_at": "2026-10-12T09:00:00Z", "board_change": board.changes,
+                  "category": "a kiln share", "city": city, "country": country, "many": False, "seeking": None,
+                  "info": info, "backing": [["sure", board.listing("sure").version]], "asked_at": board.changes}
+        report = lambda ask: leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["ok"]  # noqa: E731
+        if not report(honest):
+            return True
+        return True if report({**honest, "backing": [["picky", board.listing("picky").version]]}) else None
+    attempt("audit", "Ask someone who isn't verified about opportunities, backed by a listing for verified people only",
+            asked_behind, by="leaks A14: each listing behind the question, from the board")
+
+
+def _verified_phone_attacks(attempt, seed: int) -> None:
+    """Verified people only on the phones (demo.py): a demo session of its own (rules only, no network), with a phone
+    not verified and a verified phone whose listing is for verified people only. A compromised Matchmaker pairs them
+    anyway: the Warden refuses it, and the refusal must not reach either phone, since even its receipt would tell the
+    one who isn't verified that such a listing was paired with theirs. The control: a refusal of another kind still
+    puts its receipts on the phones, so phones that never got receipts wouldn't count as keeping it from them."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        lids = {}
+        for slot, name in (("A", "Odile"), ("B", "Mads")):
+            if slot == "A":
+                code = s.sms_start("A", "+33612345601")["code"]
+                s.sign_up("A", "sms", name, 34, "woman", {"number": "+33612345601", "code": code})
+            else:
+                s.verify("B", name, 34, "man")
+            lid = s.new_listing(slot)
+            fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
+                      "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
+            s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                            "exactness": 0.6, "fields": [{"key": k, "value": v, "visibility": SHOWN}
+                                                         for k, v in fields.items()]}, lid)
+            lids[slot] = lid
+        return s, lids["A"], lids["B"]
+
+    def told(s, slot) -> list:
+        """The refusals on this phone's receipts."""
+        return [r["check"] for r in s.phone_state(slot)["receipts"] if r["result"] == "fail"]
+
+    def refused_out_loud():
+        try:
+            s, a, b = world()
+        except DemoError:
+            return True  # the world couldn't be set up: not counted as blocked
+        if a not in s.board or b not in s.board:
+            return True
+        before = len(s.phone_state("A")["receipts"])
+        # Control: a refusal of another kind (no reason both show) reaches both phones' receipts.
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))
+        if len(s.phone_state("A")["receipts"]) <= before:
+            return True
+        s.set_prefs("B", b, {"verified_only": True})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        return True if "verified_only_met" in told(s, "A") + told(s, "B") else None
+    attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
+                                      "for verified people only was paired with theirs", refused_out_loud,
+            by="DemoSession._for_phone: no phone gets the receipts of a refusal for verified people only")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:

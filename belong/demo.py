@@ -81,7 +81,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
 from . import agent, main_agent, persona_chat, plans, preferences, usage, your_info
@@ -100,7 +100,8 @@ from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
-                     ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json)
+                     ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
+                     vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
 from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, account_problem, kept_labels
 
@@ -357,8 +358,9 @@ class _Slot:
         self.name = None
         # Their plan (plans.PLANS): on the account alone, never on the person on the board; phones see only their own.
         self.plan = "free"
-        # What their agents used today for that plan's allowance (usage.py): the session clock's day, its count, and
-        # the notices already given (plans.NOTICE: (day, plan, "warn" or "paused")). Their own; never on the board.
+        # What their agents used today for that plan's allowance (usage.py): the real day (DemoSession._real_now), its
+        # count, and the notices already given (plans.NOTICE: (day, plan, "warn" or "paused")). Their own; never on
+        # the board.
         self.usage_day, self.used, self.noticed = None, 0, set()
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
@@ -413,15 +415,33 @@ class _Slot:
     agent_busy = _current("agent_busy")
 
 
+class RealClock:
+    """Real time (UTC), for what no phone may move: each account's day for its plan's allowance (plans.py) and the
+    doors' codes, puzzles and daily limits (doors.py). The demo's own clock (Clock) moves on every time the Matchmaker
+    runs, and any phone can make it run, so nothing that limits or runs out reads that one. advance: tests and the
+    probe only, to stand for a day going by."""
+
+    def __init__(self):
+        self._offset = timedelta()
+
+    def now(self) -> str:
+        return (datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) + self._offset).isoformat() + "Z"
+
+    def advance(self, **kw) -> None:
+        self._offset += timedelta(**kw)
+
+
 class DemoSession:
-    def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto"):
+    def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
         people: how many synthetic people share the board with the two phones.
         matchmaker: "auto" picks the Matchmaker AI or the rules (_make_matchmaker), "ai" or "rules" (or None) forces
-        one, or pass a judge (request -> answer, hybrid.LLMMatcher's; a stub in tests)."""
+        one, or pass a judge (request -> answer, hybrid.LLMMatcher's; a stub in tests).
+        wall: real time for plans and doors (RealClock; a Clock in tests that need a fixed day)."""
         self.lock = threading.Lock()
+        self.wall = wall or RealClock()
         self.people = people
         self._agent_choice = agent
         self._matchmaker_choice = matchmaker
@@ -607,6 +627,7 @@ class DemoSession:
         self.persona_replies = {}  # intro_id -> how many times the simulated person has replied
         self.introduced_pairs = set()
         self.decisions = {}  # (intro_id, listing_id) -> bool
+        self.close_passed = {}  # intro_id -> board change a close match reached its other person at (after the yes)
         self.consents = {}  # (intro_id, listing_id) -> set
         self.connections = set()
         self.last_proposals = []
@@ -635,8 +656,18 @@ class DemoSession:
         new = [r.to_dict() for r in self.warden.receipts[start:]]
         st = (self.slots.get(slot) or self.handed_back.get(slot)) if slot else None
         if st is not None:
-            st.receipts += new
+            st.receipts += self._for_phone(new)
         return new
+
+    @staticmethod
+    def _for_phone(receipts: list) -> list:
+        """The receipts a phone may be given of what the Warden just did: none of them when it refused something for
+        verified people only (verified_only_met), since even its refusal would tell someone who isn't verified that a
+        listing for verified people only was paired with theirs, which they must never learn exists. The public log
+        and the presenter keep them, with no content, as for the other side of a close match."""
+        if any(r.get("check") == "verified_only_met" and r.get("result") == "fail" for r in receipts):
+            return []
+        return receipts
 
     def _slot(self, slot: str) -> _Slot:
         if not isinstance(slot, str) or slot not in self.slots:
@@ -652,9 +683,14 @@ class DemoSession:
 
     # -- plans: each account's daily allowance for its agents (plans.py, usage.py) ----------------------------------
 
+    def _real_now(self) -> str:
+        """Now in real time (self.wall), never the demo's clock that matching moves on: what plans and doors read."""
+        return self.wall.now()
+
     def _used_today(self, st: _Slot) -> int:
-        """Tokens their agents have used today (the session clock's day): a new day starts again from nothing."""
-        day = self.clock.now()[:10]
+        """Tokens their agents have used today (a real day, _real_now: no run of the Matchmaker brings tomorrow
+        sooner): a new day starts again from nothing."""
+        day = self._real_now()[:10]
         if st.usage_day != day:
             st.usage_day, st.used = day, 0
         return st.used
@@ -683,6 +719,19 @@ class DemoSession:
             chat.append({"from": "agent", "text": plans.NOTICE[(st.plan, kind)], "plan_notice": kind,
                          **({"subscribe": True} if st.plan == "free" else {})})
             break
+
+    def _tell_if_paused(self, st: _Slot) -> None:
+        """An account paused with no turn of its agents (back to Free past Free's allowance, or the admin panel lowering
+        an allowance below today's use) is told so once that day, in the plan's fixed words, in its main agent's chat:
+        the same notice, and the same once a day, as a turn reaching the allowance (_charge)."""
+        if st.person is None or not self._paused(st):
+            return
+        day = st.usage_day
+        if (day, st.plan, "paused") in st.noticed:
+            return
+        st.noticed |= {(day, st.plan, "paused"), (day, st.plan, "warn")}
+        st.main_chat.append({"from": "agent", "text": plans.NOTICE[(st.plan, "paused")], "plan_notice": "paused",
+                             **({"subscribe": True} if st.plan == "free" else {})})
 
     def _usage_state(self, st: _Slot) -> dict:
         """Their own plan's numbers for their phone: what their agents used today, the allowance, and whether they're
@@ -714,25 +763,44 @@ class DemoSession:
         st.plan = "free"
         self._event("in", f"{st.name} went back to Free", "Their account stays as it is, verified or not.",
                     slots=[slot])
+        self._tell_if_paused(st)
 
-    def admin_state(self) -> dict:
-        """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
-        door, by plan and verified or not. Counts only, never a name, an id or a person. The simulated people count
-        as accounts on Free; a phone answered for one of them is that same account, counted once."""
-        people = {p.person.id: (p.person, "free") for p in self.personas.values()}
+    def account_rows(self) -> dict:
+        """Every account this session holds, for the admin panel's counts (call with the lock held): {key: (door, plan,
+        verified)}. The simulated people are accounts on Free, keyed by who they are, so the same simulated person in
+        another session (the connector's shares them) or answered from a phone here is one account; the phones' own
+        accounts are keyed by this session too, since another session's phone A is someone else."""
+        rows = {("simulated", p.person.id): (p.person.door, "free", bool(p.person.verified))
+                for p in self.personas.values()}
         for st in self.slots.values():
             if st.person is not None:
-                people[st.person.id] = (st.person, st.plan)
+                key = ("simulated", st.person.id) if ("simulated", st.person.id) in rows else (id(self), st.person.id)
+                rows[key] = (st.person.door, st.plan, bool(st.person.verified))
+        return rows
+
+    @staticmethod
+    def count_accounts(*row_sets) -> dict:
+        """Counts of accounts by door, by plan and verified or not, over the account_rows of one session or several
+        (the demo's and the connector's), each account once. Counts only, never a name, an id or a person."""
+        rows = {}
+        for r in row_sets:
+            rows.update(r)
         doors, by_plan, verified = {d: 0 for d in (*DOORS, ID_CHECK)}, {p: 0 for p in plans.PLANS}, {True: 0, False: 0}
-        for person, plan in people.values():
-            if person.door in doors:
-                doors[person.door] += 1
+        for door, plan, is_verified in rows.values():
+            if door in doors:
+                doors[door] += 1
             by_plan[plan] = by_plan.get(plan, 0) + 1
-            verified[bool(person.verified)] += 1
+            verified[is_verified] += 1
+        return {"accounts": len(rows), "by_door": doors, "by_plan": by_plan, "verified": verified[True],
+                "not_verified": verified[False]}
+
+    def admin_state(self, counts: dict = None) -> dict:
+        """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
+        door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes
+        over the connector's session too). Counts only, never a name, an id or a person."""
         return {"numbers": dict(self.plan_numbers),
                 "ranges": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in plans.NUMBERS.items()},
-                "counts": {"accounts": len(people), "by_door": doors, "by_plan": by_plan,
-                           "verified": verified[True], "not_verified": verified[False]}}
+                "counts": counts if counts is not None else self.count_accounts(self.account_rows())}
 
     def set_plan_numbers(self, changes) -> list:
         """The admin panel's change to the numbers (plans.validated: all of them checked, or none changed). Each
@@ -747,6 +815,8 @@ class DemoSession:
         for k in changed:
             self.warden.record_setting(k, self.plan_numbers[k], new[k])
         self.plan_numbers.update(new)  # the same dict the doors hold
+        for st in self.slots.values():
+            self._tell_if_paused(st)  # a lower allowance applies at once, and says so
         if changed:
             self._event("in", "Admin changed plan numbers",
                         "; ".join(f"{k}: {self.plan_numbers[k]:,}" for k in changed),
@@ -887,6 +957,15 @@ class DemoSession:
     # -- 1. accounts: the doors in, and the ID check (simulated) ------------------------------------------
 
     @staticmethod
+    def _name_holds(name: str) -> None:
+        """A first name is shown beside the badge on every listing, so the Warden refuses one that would pass for it
+        (schema.vouching_problems, "Verified", say): refused here first, in the Warden's words, so nobody opens an
+        account or changes their name to one that no listing of theirs could carry."""
+        problems = vouching_problems(name)
+        if problems:
+            raise DemoError(f"Please use another first name: {problems[0]}.")
+
+    @staticmethod
     def _stated(name, age, gender) -> tuple:
         """(first name, age band, gender) from what sign-up asks, or DemoError: a first name, an age from 18 to 99 and
         one of schema.GENDERS (the form's Male, Female or Other)."""
@@ -897,6 +976,7 @@ class DemoSession:
             raise DemoError("Please enter your age as a number.")
         if not name:
             raise DemoError("Please enter your first name.")
+        DemoSession._name_holds(name)
         if not 18 <= age <= 99:
             raise DemoError("You must be 18 or older.")
         if gender not in GENDERS:
@@ -949,13 +1029,25 @@ class DemoSession:
         self._open_account(slot, st, Person(id=st.person_id, verified=True, age_band=band, created_at=self.clock.now(),
                                             gender=gender, door=ID_CHECK),
                            name, f"Identity check for phone {slot}",
-                           "The KYC provider saw the ID document. Belong received only these three facts:", email)
+                           f"Paid ${self.plan_numbers['verification_fee_usd']} (simulated). The KYC provider saw the ID "
+                           "document. Belong received only these three facts:", email)
 
     def door_challenge(self, slot: str) -> dict:
         """A compute puzzle for a client that isn't a registered AI client (doors.ProofOfWork): {challenge, bits}.
         Nothing is kept until it is used."""
         self._slot(slot)
-        return self.doors.pow.challenge(self.clock.now())
+        return self.doors.pow.challenge(self._real_now())
+
+    def client_sign_in(self, slot: str, client_id) -> dict:
+        """The registered AI client's own sign-in, which the demo plays (doors.ClientDoor.sign_in; simulated: no OAuth
+        runs): {token}, naming a new user of that client, for sign_up's "known_client" door."""
+        st = self._slot(slot)
+        if st.person is not None or st.taken_over:
+            raise DemoError("This phone already has an account.")
+        try:
+            return {"token": self.doors.clients.sign_in(client_id, self._real_now())}
+        except DoorError as e:
+            raise DemoError(str(e))
 
     def sms_start(self, slot: str, number, asker: str = None) -> dict:
         """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
@@ -964,15 +1056,15 @@ class DemoSession:
         if st is not None and (st.person is not None or st.taken_over):
             raise DemoError("This phone already has an account.")
         try:
-            code = self.doors.sms.start(number, asker or slot, self.clock.now())
+            code = self.doors.sms.start(number, asker or slot, self._real_now())
         except DoorError as e:
             raise DemoError(str(e))
         return {"code": code, "note": SMS_NOTE}
 
     def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None) -> None:
         """Open an unverified account through one of the doors (SPEC §2, doors.py; schema.DOORS): "known_client" (proof:
-        client_id, redirect_uri, subject), "proof_of_work" (proof: challenge, counter) or "sms" (proof: number, code,
-        from sms_start). They state their first name, age and gender: account facts from then on exactly as the ID
+        client_id, redirect_uri, token: from the client's sign-in, client_sign_in), "proof_of_work" (proof: challenge,
+        counter) or "sms" (proof: number, code, from sms_start). They state their first name, age and gender: account facts from then on exactly as the ID
         check's are (never asked again, held to every listing by Warden.kyc_problems), only stated, not checked; the
         ID check can replace them later (get_verified). The door is kept on the account and never shown to anyone;
         what proves it (a number, a client's user) only as a keyed hash. asker: Belong by email's sign-up link, whose
@@ -986,7 +1078,7 @@ class DemoSession:
             raise DemoError("Choose a way to sign up.")
         name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
         try:
-            key = self.doors.check(door, proof, asker or slot, self.clock.now())
+            key = self.doors.check(door, proof, asker or slot, self._real_now())
         except DoorError as e:
             raise DemoError(str(e))
         self.doors.bind(door, key, st.person_id)
@@ -1115,6 +1207,7 @@ class DemoSession:
         name = (name or "").strip()[:30]
         if not name:
             raise DemoError("Please enter your first name.")
+        self._name_holds(name)
         st.name = name
         refused = []
         for mine in st.listings:
@@ -1140,10 +1233,10 @@ class DemoSession:
 
     def _knows(self, intro, listing_id: str) -> bool:
         """Does this listing's person know of this introduction: yes, unless it's a close match for the other person
-        that they haven't said yes to (one-way: until then nothing on this person's phone changes, not even the
-        receipts of the Warden's checks on it). _listing_state shows it by the same rule."""
-        return (not intro.one_way_to or intro.one_way_to == listing_id
-                or self.decisions.get((intro.intro_id, intro.one_way_to)) is True)
+        that hasn't been passed on to them (one-way: until its recipient says yes and the Warden lets it on, _record,
+        nothing on this person's phone changes, not even the receipts of the Warden's checks on it). _listing_state
+        shows it by the same rule."""
+        return not intro.one_way_to or intro.one_way_to == listing_id or intro.intro_id in self.close_passed
 
     def _refresh_intros(self, listing_id: str) -> None:
         """After a listing changes, the Warden reissues its introductions so the other person
@@ -1159,7 +1252,7 @@ class DemoSession:
             for side in (intro.person_a, intro.person_b):
                 s = self._slot_of(side)
                 if s and self._knows(intro, side):
-                    self.slots[s].receipts += receipts
+                    self.slots[s].receipts += self._for_phone(receipts)
             if new is not None:
                 self.intros[intro_id] = new
 
@@ -2298,7 +2391,7 @@ class DemoSession:
         # back, not even the receipts of the Warden's checks (the public log still has them, with no content).
         for s, listing in owners:
             if not p.close or listing.id == p.close:
-                self.slots[s].receipts += receipts
+                self.slots[s].receipts += self._for_phone(receipts)
         if intro is None:
             failed = [r["check"] for r in receipts if r["result"] == "fail"]
             self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
@@ -2676,12 +2769,15 @@ class DemoSession:
     def decide(self, slot: str, intro_id: str, yes: bool) -> None:
         st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
+        intro = self.intros[intro_id]
+        if not self._knows(intro, mine.id):
+            raise DemoError("No such introduction.")  # a close match for the other person, not passed on to them
         if (intro_id, mine.id) in self.decisions:
             raise DemoError("You've already answered.")
         self._record(intro_id, mine.id, bool(yes))
-        intro = self.intros[intro_id]
         other = intro.person_b if intro.person_a == mine.id else intro.person_a
-        if yes and self._slot_of(other) is None and (intro_id, other) not in self.decisions:
+        if yes and self._slot_of(other) is None and (intro_id, other) not in self.decisions \
+                and self._knows(intro, other):
             # A synthetic counterpart answers for themselves (simulated).
             self._record(intro_id, other, self.rng.random() < 0.8)
         if self.warden.is_connected(intro_id):
@@ -2694,10 +2790,27 @@ class DemoSession:
         self.mail.sync()
 
     def _record(self, intro_id: str, listing_id: str, yes: bool) -> None:
+        """One person's answer, through the Warden. A close match's recipient saying yes passes it on to the other
+        person only if the Warden's check passes on the board as it is now (verified people only, both ways:
+        Warden.record_decision); held back, the other person never learns of it, and the recipient's phone gets no
+        receipt of the refusal (_for_phone)."""
         self.decisions[(intro_id, listing_id)] = yes
-        self.warden.record_decision(intro_id, listing_id, yes)
+        start = len(self.warden.receipts)
+        passed = self.warden.record_decision(intro_id, listing_id, yes, self.board)
+        slots = [s for s in [self._slot_of(listing_id)] if s]
         self._event("in", f"{self._name(listing_id)} said {'yes' if yes else 'no'}",
-                    f"to introduction {intro_id}.", slots=[s for s in [self._slot_of(listing_id)] if s])
+                    f"to introduction {intro_id}.", slots=slots)
+        intro = self.intros[intro_id]
+        if not (intro.one_way_to == listing_id and yes) or intro_id in self.close_passed:
+            return
+        receipts = self._receipts_since(start, slots[0] if slots else None)
+        if passed:
+            self.close_passed[intro_id] = self.board.changes
+            return
+        other = intro.person_b if intro.person_a == listing_id else intro.person_a
+        self._event("blocked", f"Close match not passed on to {self._name(other)}",
+                    "Failed: verified_only_met. The other listing is for verified people only now, so it is never "
+                    "told.", receipts=receipts, slots=slots)
 
     # -- 6. mutual reveal ----------------------------------------------------------
 
@@ -2731,7 +2844,7 @@ class DemoSession:
         owners = [o for o in (self._owner_of(intro.person_a), self._owner_of(intro.person_b)) if o[0]]
         receipts = self._receipts_since(start)
         for s, _ in owners:
-            self.slots[s].receipts += receipts
+            self.slots[s].receipts += self._for_phone(receipts)
         results = [r.to_dict() for r in reveals]
         self.outputs["reveals"] += results
         for _, listing in owners:
@@ -3737,7 +3850,7 @@ class DemoSession:
             for intro_id in list(mine.intro_ids):
                 intro = self.intros[intro_id]
                 other = intro.person_b if intro.person_a == mine.id else intro.person_a
-                if (intro_id, mine.id) not in self.decisions and (
+                if (intro_id, mine.id) not in self.decisions and self._knows(intro, mine.id) and (
                         self.decisions.get((intro_id, other)) is True or intro.one_way_to == mine.id):
                     self._record(intro_id, mine.id, self.rng.random() < 0.8)
                     if self.warden.is_connected(intro_id):
@@ -3779,8 +3892,8 @@ class DemoSession:
             other = intro.person_b if me_a else intro.person_a
             my_answer = self.decisions.get((intro_id, mine.id))
             theirs = self.decisions.get((intro_id, other))
-            if intro.one_way_to and intro.one_way_to != mine.id and theirs is not True:
-                continue  # a close match for the other person: you see nothing unless they say yes
+            if not self._knows(intro, mine.id):
+                continue  # a close match for the other person: you see nothing unless they say yes and it's let on
             if my_answer is False:
                 continue  # you said no: the match disappears from your list
             if my_answer is None:
@@ -3982,7 +4095,8 @@ class DemoSession:
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
-                             asks=self.outputs["asks"], email=self.mail.audit_input())
+                             asks=self.outputs["asks"], email=self.mail.audit_input(),
+                             close_passed=dict(self.close_passed))
         if current or not self.last_proposals:
             return report
         then = Marketboard()

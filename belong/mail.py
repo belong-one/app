@@ -50,7 +50,7 @@ import secrets
 from datetime import datetime, timedelta
 
 from . import agent
-from .schema import is_detail_key
+from .schema import BADGE, is_detail_key
 
 BELONG_DOMAIN = "belong.example"  # a reserved name: the demo sends nothing anywhere
 BELONG_ADDRESS = "hello@" + BELONG_DOMAIN
@@ -66,6 +66,7 @@ SIGNUP_LINK = "https://" + BELONG_DOMAIN + "/signup/"
 REPLY_WORDS = {"yes": True, "no": False}
 START_WORDS = {"start", "start matching"}
 HIDDEN_NOTE = "Hidden, used for matching, never shown"
+BADGE_LINE = "Their account: "  # then the Warden's badge, in its exact words (schema.BADGE)
 
 _ADDRESS = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+")
 _TOKEN_ADDRESS = re.compile(r"([li])-([0-9a-f]{32})@" + re.escape(BELONG_DOMAIN))
@@ -773,6 +774,8 @@ class Mailer:
                 self._sync_intro(slot, st, a, told, l, i)
 
     def _sync_intro(self, slot, st, a, told, l, i) -> None:
+        """A match's emails: the introduction (what they show, the Warden's badge, why, and how to answer), being
+        connected, and the other person's messages."""
         iid = i["intro_id"]
         sender = self._reply_address("i", (slot, iid), (slot, l["id"], iid))
         if iid not in told["intros"]:
@@ -789,8 +792,11 @@ class Mailer:
                        if i["close"] else f"Belong found someone for your listing: {l['title']}.")
                 ask = ("Reply with just yes if you'd like to be put in touch, or no if not. Nobody is told who said no."
                        if i["status"] == "pending" else "You've said yes. You'll hear when they answer.")
+                # The Warden's badge from the view, in its exact words (schema.BADGE), as the phone shows it.
+                badge = view.get("verified") if view.get("verified") in BADGE.values() else None
                 self._send(a, "intro", f"Belong found someone for: {l['title']}",
                            "\n\n".join([top, "What they show:\n" + "\n".join(fields),
+                                        *([f"{BADGE_LINE}{badge}"] if badge else []),
                                         *(["What they'd like:\n" + "\n".join(wishes)] if wishes else []),
                                         f"Why: {view.get('reason', '')}", ask]),
                            sender=sender, person=st.person_id, intro_id=iid, slot=slot)

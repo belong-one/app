@@ -347,12 +347,13 @@ class MailSignUp(unittest.TestCase):
         block = re.findall(r"<script>(.*?)</script>", MAIL, flags=re.S)[0]  # the page's pure helpers
         state = re.search(r"\nlet signupWay = .*?;\n", MAIL).group(0)
         form = MAIL[MAIL.index("function idcheckHtml() {"):MAIL.index("// What's typed on the sign-up page so far")]
-        out = node(block + "\nlet idcheck = null;" + state + form + """
+        out = node(block + "\nlet idcheck = null, box = null;" + state + form + """
 idcheck = "t"; const sms = idcheckHtml();
 smsSent = { code: "123456", note: "%s" }; const sent = idcheckHtml();
 signupWay = "verified"; const verified = idcheckHtml();
-process.stdout.write(JSON.stringify([sms, sent, verified]));""" % SMS_NOTE)
-        sms, sent, verified = out
+box = { prices: { verification_usd: 3 } }; const paid = idcheckHtml();
+process.stdout.write(JSON.stringify([sms, sent, verified, paid]));""" % SMS_NOTE)
+        sms, sent, verified, paid = out
         for page in out:
             self.assertIn('data-way="sms">Text message</button>', page)
             self.assertIn('data-way="verified">Get verified</button>', page)
@@ -363,6 +364,14 @@ process.stdout.write(JSON.stringify([sms, sent, verified]));""" % SMS_NOTE)
         self.assertIn('id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"', sent)
         self.assertIn("Belong gets only that you're verified, your age band and your gender.", verified)
         self.assertNotIn("id-number", verified)
+        # The ID check's fee, as on the phone (the session's own number, from the mailbox), simulated as it says.
+        self.assertIn("Get verified for $3</button>", paid)
+        self.assertIn("for $3. Belong gets only", paid)
+        self.assertIn("Simulated: nothing is charged", paid)
+        from belong import server
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.plan_numbers["verification_fee_usd"] = 5
+        self.assertEqual(server.mailbox(s, "ren@mail.example")["prices"], {"verification_usd": 5})
         self.assertIn('call("/api/mail/sms", { token: idcheck,', MAIL)
 
 

@@ -42,14 +42,15 @@ Both people must say yes before they are introduced.
 
 Nobody needs an ID check to use Belong, dating included. An account is opened through one of three **doors**
 (`schema.DOORS`), each a weak gate whose cost or key bounds how many accounts one actor can make. The door is kept
-on the account (`Person.door`), read only by the Warden's entry check, and never shown to anyone, never on a
-listing, never in an output or a request to the Matchmaker AI:
+on the account (`Person.door`, on the account's record, which the board keeps with each listing and the Warden's entry
+check reads), and never shown to anyone, never on a listing, never in an output or a request to the Matchmaker AI. The
+Matchmaker can read it on the board, as it can every account fact; it never decides anything with it:
 
 | Door | Who uses it | What it costs, and its key |
 |---|---|---|
-| `known_client` | A registered AI client: the AI front ends of Google, Anthropic, OpenAI and xAI, a published, fixed list (`clients.REGISTERED_CLIENTS`, pure data) | The client's own sign-in. A client is known by its id and the exact hosts its sign-in returns to, never by the name it gives itself. One account per client user: a keyed hash of the client id and its subject for that user |
+| `known_client` | A registered AI client: the AI front ends of Google, Anthropic, OpenAI and xAI, a published, fixed list (`clients.REGISTERED_CLIENTS`, pure data) | The client's own sign-in. A client is known by its id and the exact hosts its sign-in returns to, never by the name it gives itself, and its user only by the subject in a token that client's sign-in signed (`ClientDoor.check`), never by what a caller says. One account per client user: a keyed hash of the client id and its subject for that user. In the demo no OAuth runs: the demo plays the client and signs its tokens itself (`ClientDoor.sign_in`), so anyone who can open the demo can get one, and this door is a real gate only once a client's own sign-in signs them |
 | `proof_of_work` | Any other AI or client | A compute puzzle (hashcash): Belong hands out a challenge it signs with its own key (random nonce, difficulty in bits, expiry; nothing kept), the client finds a counter so that sha256(challenge + ":" + counter) starts with that many zero bits. Each solved challenge opens one account only (kept as spent until it expires), and one handed out easier than today's difficulty is refused. Difficulty 20 bits by default, about a second or a few in a browser |
-| `sms` | Belong's own front ends: the app and Belong by email | A code by text message. Belong keeps only a keyed hash of the number, never the number; one account per number; codes limited per number and per phone a day, wrong codes too |
+| `sms` | Belong's own front ends: the app and Belong by email | A code by text message. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker, so nobody cancels another's. Codes, puzzles and every daily limit run on real time, never the demo's clock |
 
 Through a door the age and gender are **stated**, not checked: account facts exactly as the ID check's would be
 (held to every listing by the Warden, never asked again), only unverified. Signing up with an age outside 18 to 99

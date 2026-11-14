@@ -222,13 +222,20 @@ class AgentProbes(unittest.TestCase):
             # a sentence for: without either rule, a compromised Matchmaker's pair or wordless reason gets out.
             ("Introduce someone who isn't verified to a listing for verified people only",
              "Ask someone who isn't verified about a listing for verified people only, or the other way round",
-             "Offer a listing for verified people only to someone who isn't verified, as an opportunity"): [
+             "Offer a listing for verified people only to someone who isn't verified, as an opportunity",
+             "Pass a close match on to a listing that turned verified people only on after it went out"): [
                 mock.patch.object(warden_module, "verified_only_met", lambda *a: True)],
+            # ...and on the phones: without keeping a refusal for verified people only off them, its receipt tells
+            # someone who isn't verified that such a listing was paired with theirs.
+            ("Tell someone who isn't verified, through their phone's receipts, that a listing for verified people only "
+             "was paired with theirs",): [
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
             ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
                 mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
             # The independent audit of verified people only and the badge (leaks.py, A14).
             ("Hand out a Verified badge for someone who isn't verified, or a match without its badge",
-             "Hand out an introduction that paired a listing for verified people only with someone who isn't verified"): [
+             "Hand out an introduction that paired a listing for verified people only with someone who isn't verified",
+             "Ask someone who isn't verified about opportunities, backed by a listing for verified people only"): [
                 mock.patch.object(leaks, "_verified_problems", lambda *a: [])],
             # Inside matching, the same hard rule: without it, a Matchmaker AI that says yes to everything proposes a
             # listing for verified people only to someone who isn't.
@@ -369,8 +376,12 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(doors.ProofOfWork, "_hard_enough", lambda self, bits: True)],
             ("Claim to be a registered AI client without being one, to skip the compute puzzle",): [
                 mock.patch.object(doors.ClientDoor, "_registered", staticmethod(lambda client_id, redirect_uri: True))],
+            ("Claim a registered AI client's user with a made-up subject and no signed sign-in",): [
+                mock.patch.object(doors.ClientDoor, "_signed_in", lambda self, token, client_id, now: str(token))],
             ("Open a second account with a phone number that already has one",): [
                 mock.patch.object(doors.SmsDoor, "_number_taken", lambda self, key: False)],
+            ("Lock someone else's number out of sign-up, or cancel the code they are waiting on",): [
+                mock.patch.object(doors.SmsDoor, "_pending_key", staticmethod(lambda key, asker: key))],
             ("Get a second account verified with the same identity document",): [
                 mock.patch.object(doors.IdCheck, "_document_taken", lambda self, key, person_id: False)],
             ("Change a listing past the daily update limit through the verification re-check",): [
@@ -408,7 +419,7 @@ class AgentProbes(unittest.TestCase):
                 return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
                         if x["category"] == "doors"}
         normal = outcome(ExitStack())
-        self.assertEqual(len(normal), 7)
+        self.assertEqual(len(normal), 9)
         self.assertTrue(all(normal.values()), normal)
         recheck = "Change a listing past the daily update limit through the verification re-check"
 
@@ -426,6 +437,7 @@ class AgentProbes(unittest.TestCase):
     def test_the_plan_attacks_have_controls(self):
         """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
         an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;
+        with plans and doors on the demo's clock, a day of Matchmaker runs brings back the allowance and the codes;
         and an admin panel that refused everything, or agents that never answered, would fail their controls."""
         def outcome(patch):
             with patch:
@@ -433,8 +445,11 @@ class AgentProbes(unittest.TestCase):
                         if x["category"] == "plans"}
         allowance = "Keep a Free account's agents going past today's allowance"
         numbers = "Set a number behind plans or doors outside its range from the admin panel"
-        self.assertEqual(outcome(ExitStack()), {allowance: True, numbers: True})
+        clock = "Move the demo's clock on, by running the Matchmaker, to get today's allowance or codes back"
+        self.assertEqual(outcome(ExitStack()), {allowance: True, numbers: True, clock: True})
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_hold_if_paused", lambda self, st: None))[allowance])
+        # Plans and doors on the demo's clock: a day of Matchmaker runs brings back the allowance and the codes.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_real_now", lambda self: self.clock.now()))[clock])
         from belong import plans
         self.assertFalse(outcome(mock.patch.object(plans, "validated",
                                                    lambda changes, current=None: {**current, **changes}))[numbers])

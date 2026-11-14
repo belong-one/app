@@ -219,7 +219,7 @@ let who = store.get("belong-mail-who") || "A";   // "A", "B", or "address"
 let other = store.get("belong-mail-address") || "";
 let known = store.get("belong-mail-known") || [];
 let phone = null;        // the picked phone's own state (A or B), or null
-let box = null;          // {address, slot, messages}
+let box = null;          // {address, slot, messages, prices}
 let openKey = null;      // the thread on screen, or null for the list
 let filter = "all";
 let auth = "pass";
@@ -389,15 +389,18 @@ function renderMailbox() {
 }
 
 // The sign-up link's page: the same sign-up as the app's. A code by text message opens an account that isn't verified
-// (their age and gender as they give them), or the ID check opens a verified one (simulated: nothing is charged and no
-// document is read). Every button here is secondary: the page's one coral button is Send.
+// (their age and gender as they give them), or the ID check opens a verified one, for its fee as on the phone
+// (simulated: nothing is charged and no document is read). Every button here is secondary: the page's one coral button
+// is Send.
 function idcheckHtml() {
   const t = signupTyped, sms = signupWay === "sms";
+  const usd = ((box && box.prices) || {}).verification_usd;
+  const fee = Number.isInteger(usd) && usd > 0 ? `$${usd}` : "";
   return `<form class="link-card" id="idcheck-form" style="margin: var(--space-4) var(--space-5) 0">
       <div><p class="heading-s" style="margin: 0">Sign up for Belong</p>
         <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${sms
           ? "You give your age and gender yourself, and matches see that you're not verified. You can get verified later."
-          : "An independent ID provider checks your document. Belong gets only that you're verified, your age band and your gender. Nothing is charged and no document is read."}</p></div>
+          : `An independent ID provider checks your document${fee ? `, for ${fee}` : ""}. Belong gets only that you're verified, your age band and your gender. Simulated: nothing is charged and no document is read.`}</p></div>
       <div class="segmented" role="radiogroup" aria-label="How to sign up">
         <button type="button" role="radio" aria-checked="${sms}" class="${sms ? "on" : ""}" data-way="sms">Text message</button>
         <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>
@@ -408,12 +411,12 @@ function idcheckHtml() {
           <option value="">Choose</option>${GENDER_CHOICES.map(([v, label]) => `<option value="${v}"${t.gender === v ? " selected" : ""}>${label}</option>`).join("")}</select></div>
       </div>
       ${sms ? `<div><label class="field-label" for="id-number">Phone number</label>
-          <div class="row"><input class="input" id="id-number" type="tel" inputmode="tel" autocomplete="tel" value="${esc(t.number || "")}" style="flex: 1 1 160px">
+          <div class="row"><input class="input" id="id-number" type="tel" inputmode="tel" autocomplete="tel" value="${esc(t.number || "")}" placeholder="Starting with + and your country code" style="flex: 1 1 160px">
           <button class="btn secondary sm" type="button" data-sms>${smsSent ? "Send a new code" : "Send code"}</button></div>
           <p class="note" style="margin-top: var(--space-1)">One account per number. Belong keeps only a keyed hash of it, never the number.</p></div>
         ${smsSent ? `<div class="sms-demo" role="status"><p class="label" style="margin: 0">${esc(smsSent.note)}</p><p class="note" style="margin: var(--space-1) 0 0">The code: <span class="addr">${esc(smsSent.code)}</span></p></div>
           <div><label class="field-label" for="id-code">The code Belong texted you</label><input class="input" id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>` : ""}` : ""}
-      <div class="row"><button class="btn secondary sm" type="submit" ${sms && !smsSent ? "disabled" : ""}>${sms ? "Create account" : "Get verified"}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
+      <div class="row"><button class="btn secondary sm" type="submit" ${sms && !smsSent ? "disabled" : ""}>${sms ? "Create account" : `Get verified${fee ? ` for ${fee}` : ""}`}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
     </form>`;
 }
 // What's typed on the sign-up page so far, kept across its redraws.
@@ -563,7 +566,7 @@ document.addEventListener("submit", async ev => {
       sendErr = ""; sendMsg = RESULT[d.result] || "Sent.";
       if (who === "address") remember(from);
       draft = { to: draft.to, subject: draft.subject, body: "" };
-      box = { address: d.address, slot: d.slot, messages: d.messages };
+      box = { address: d.address, slot: d.slot, messages: d.messages, prices: d.prices };
       // The conversation the email went to (once it's in the mailbox: forged or flooding mail isn't).
       const key = draft.to.trim().toLowerCase();
       if (threadsOf(d.messages, "all").some(x => x.key === key)) openKey = key;

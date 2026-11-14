@@ -1,8 +1,8 @@
 """Plans and the admin panel (SPEC §2; belong/plans.py, belong/usage.py, DemoSession's plan methods, /admin).
 
 Free has a daily allowance of tokens for the person's agents, one pool across every agent and the turns the app starts
-itself: a notice once a day near it, in fixed words with a way to subscribe, and a pause at it until the next day by
-the session's clock, while matching, answering matches, messages and settings carry on. Monthly includes the ID check
+itself: a notice once a day near it, in fixed words with a way to subscribe, and a pause at it until the next real
+day (never one that matching runs bring sooner), while matching, answering matches, messages and settings carry on. Monthly includes the ID check
 and has a high daily cap with the same notice. Counts come from the model's own usage fields, read strictly, and by
 estimate where there are none (the rule-based agent). A plan is the account's alone: never on the board, and on no
 phone but its own. The admin panel changes the numbers, every one checked, each change a receipt, and shows counts
@@ -27,6 +27,7 @@ from belong.agent_llm import ClaudeAgent
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.schema import Listing, Person
+from belong.warden import Clock
 from belong.warden import verify_chain
 from tests.helpers import gender_of
 from tests.test_accounts import by_text
@@ -36,7 +37,7 @@ PAUSED_FREE = plans.NOTICE[("free", "paused")]
 
 
 def session(llm=None, people=40) -> DemoSession:
-    s = DemoSession(seed=7, agent=llm, people=people, matchmaker="rules")
+    s = DemoSession(seed=7, agent=llm, people=people, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
     s.run_inline = True
     return s
 
@@ -128,11 +129,26 @@ class FreeAllowance(unittest.TestCase):
             s.info_message("A", "I'm a baker.")
         with self.assertRaises(DemoError):
             s.main_message("A", "Start a listing for a chess partner.")
-        # The next day, by the session's clock, it starts again from nothing.
-        s.clock.advance(days=1)
+        # The next real day it starts again from nothing.
+        s.wall.advance(days=1)
         self.assertFalse(s._paused(st))
         s.agent_message("A", "Back again.")
         self.assertEqual(s.phone_state("A")["usage"]["paused"], False)
+
+    def test_matching_runs_never_bring_the_next_day_sooner(self):
+        """The demo's clock moves on with every Matchmaker run, which any phone (or the connector) can start; the day
+        an allowance counts in is a real one, so a day of runs leaves a paused account paused."""
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        st = s.slots["A"]
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        s.new_listing("A")
+        for _ in range(30):
+            s.clock.advance(hours=1)  # what thirty runs of "match" do
+        self.assertTrue(s._paused(st))
+        with self.assertRaises(DemoError) as e:
+            s.agent_message("A", "Looking for a sourdough baking partner in Ghent on Sundays.")
+        self.assertEqual(str(e.exception), PAUSED_FREE)
 
     def test_the_notice_comes_once_a_day_and_a_jump_past_both_says_only_that_they_paused(self):
         s = session()
@@ -143,7 +159,7 @@ class FreeAllowance(unittest.TestCase):
         s._charge(st, warn, chat)
         s._charge(st, 1, chat)
         self.assertEqual(notices(chat), ["warn"])
-        s.clock.advance(days=1)
+        s.wall.advance(days=1)
         s._charge(st, allowance * 2, chat)
         self.assertEqual(notices(chat), ["warn", "paused"])  # the new day: straight to paused, no warning first
         s._charge(st, 10, chat)
@@ -167,7 +183,7 @@ class FreeAllowance(unittest.TestCase):
         mine = s.slots["A"].listing(s.new_listing("A"))
         mine.draft, problems, _ = build_draft(SOFA, "Noor", s.slots["A"].person.age_band)
         self.assertEqual(problems, [])
-        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
         s.keep_change("A", kept(mine.draft, {"me:colour": ["blue"]}))
         self.assertEqual(client.requests, [])
         self.assertIsNotNone(s.llm)  # paused is theirs alone: the agent stays on for everyone else
@@ -183,7 +199,7 @@ class FreeAllowance(unittest.TestCase):
         s = session()
         s.verify("A", "Noor", 36, gender_of("Noor"))
         s.verify("B", "Ravi", 41, "man")
-        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 10 ** 6
+        s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 10 ** 6
         s.new_listing("B")
         s.agent_message("B", "Looking for a chess partner in Leeds.")  # B's agent carries on
         self.assertEqual(s.phone_state("B")["usage"]["paused"], False)
@@ -195,7 +211,7 @@ class FreeAllowance(unittest.TestCase):
         lid = s.new_listing("A")
         s.agent_message("A", "Looking for a sourdough baking partner in Ghent on Sundays.")
         st = s.slots["A"]
-        st.usage_day, st.used = s.clock.now()[:10], 10 ** 6
+        st.usage_day, st.used = s.wall.now()[:10], 10 ** 6
         s.set_settings("A", {"always_close": True})
         s.set_prefs("A", lid, {"notify_questions": True})
         s.set_tab("A", {"suggestions": False, "opportunities": False})
@@ -212,7 +228,7 @@ class Monthly(unittest.TestCase):
         s = session()
         by_text(s, "A")
         st = s.slots["A"]
-        st.usage_day, st.used = s.clock.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
         self.assertTrue(s._paused(st))
         s.subscribe("A")
         self.assertEqual(st.plan, "monthly")
@@ -255,7 +271,7 @@ class OwnPhoneOnly(unittest.TestCase):
         s = session()
         s.verify("A", "Noor", 36, gender_of("Noor"))
         by_text(s, "B")
-        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 4321
+        s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 4321
         s.subscribe("A")
         a, b = s.phone_state("A"), s.phone_state("B")
         self.assertEqual((a["plan"], a["id_verified"], a["usage"]["used"]), ("monthly", True, 4321))
@@ -298,10 +314,27 @@ class AdminNumbers(unittest.TestCase):
     def test_a_lower_allowance_applies_at_once(self):
         s = session()
         s.verify("A", "Noor", 36, gender_of("Noor"))
-        s.slots["A"].usage_day, s.slots["A"].used = s.clock.now()[:10], 5_000
+        s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 5_000
         self.assertFalse(s._paused(s.slots["A"]))
         s.set_plan_numbers({"free_tokens_per_day": 5_000})
         self.assertTrue(s._paused(s.slots["A"]))
+        # ...and says so in their main agent's chat, once, in the plan's fixed words, though no turn of theirs ran.
+        chat = s.slots["A"].main_chat
+        self.assertEqual([m["text"] for m in chat if m.get("plan_notice")], [PAUSED_FREE])
+        s.set_plan_numbers({"free_tokens_per_day": 4_000})
+        self.assertEqual(notices(chat), ["paused"])
+
+    def test_back_to_free_past_its_allowance_says_they_paused(self):
+        s = session()
+        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.subscribe("A")
+        st = s.slots["A"]
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free") + 10_000
+        self.assertFalse(s._paused(st))
+        s.end_plan("A")
+        self.assertTrue(s._paused(st))
+        self.assertEqual(st.main_chat[-1]["text"], PAUSED_FREE)
+        self.assertTrue(st.main_chat[-1]["subscribe"])
 
     def test_counts_only_never_a_person(self):
         s = session()
@@ -323,6 +356,24 @@ class AdminNumbers(unittest.TestCase):
             self.assertNotIn(who, blob)
         for v in c["by_door"].values():
             self.assertIsInstance(v, int)
+
+    def test_the_server_counts_the_connector_s_accounts_too_each_once(self):
+        """The connector's session is the only place the registered-client and compute-puzzle doors are used: its
+        accounts count, its simulated people (the same as the demo's) only once."""
+        from belong import server
+        from belong.clients import DEMO_CLIENT, DEMO_REDIRECT
+        demo, chat = session(), session()
+        demo.verify("A", "Noor", 36, gender_of("Noor"))
+        token = chat.client_sign_in("A", DEMO_CLIENT)["token"]
+        chat.sign_up("A", "known_client", "Mads", 51, "man",
+                     {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT, "token": token})
+        with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", chat):
+            c = server.admin_state()["counts"]
+        self.assertEqual(c["accounts"], len(demo.personas) + 2)  # the simulated people once, and both phones' A
+        self.assertEqual(c["by_door"]["known_client"], 1)
+        self.assertEqual(c["not_verified"] - demo.count_accounts(demo.account_rows())["not_verified"], 1)
+        with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", None):
+            self.assertEqual(server.admin_state()["counts"]["by_door"]["known_client"], 0)
 
 
 class AdminServer(unittest.TestCase):

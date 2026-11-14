@@ -89,7 +89,9 @@ Audits:
                               nothing about anyone and an address gets at most the day's few in any 24 hours; every
                               other goes only to the person who held that address when it went (the links' own
                               record, email by email); one about a match goes only to a person who knows of it, calls
-                              it close only if it is one-way to them, and a relayed message only between two
+                              it close only if it is one-way to them, an introduction carries the other person's
+                              badge in its exact words as their record said (A14's rule), and a relayed message only
+                              between two
                               connected people, from the other one, and is a message they really sent, which, if it
                               came by email, holds neither its writer's own address nor one of Belong's. No email
                               says another person's hidden text, another person's first name, or a text of several
@@ -98,10 +100,13 @@ Audits:
                               theirs shows, read against the board as it was when the email went); none holds a
                               listing, person or introduction id, or an email address other than its recipient's own
                               and Belong's
-  A14 verified people only    no introduction, close match, "also offer" question or opportunity card paired a listing
-      and the badge           for verified people only with someone whose account hadn't passed the ID check, read from
+  A14 verified people only    no introduction, close match, "also offer" question, opportunity card or main agent's
+      and the badge           question about opportunities (each listing behind it, kept with it) paired a listing
+                              for verified people only with someone whose account hadn't passed the ID check, read from
                               the listings and the people as they were on the board at the change it went out (both
-                              ways for an introduction and a question; for a card, the listing it is about); and every
+                              ways for an introduction and a question; for a card, the listing it is about), and for a
+                              close match again at the change it reached its other person, after its recipient's yes
+                              (none reaching them with no record of when); and every
                               view of a match carries the badge (schema.BADGE) for the person it shows, in its exact
                               words, saying only what that person's record on the board said from then until now ("Verified"
                               only for someone verified), with no badge only on a view emptied of everything
@@ -461,7 +466,7 @@ def _where_untrue(reason, mine, theirs) -> list:
 def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None) -> dict:
+                wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -482,7 +487,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     where they apply}), "links" (address -> [{"person", "from", "until"}]: who held it from which email's "n" up to,
     not including, which (None: still)), "domain" (Belong's), "limited_per_day", "own_words" (person id -> what they
     typed themselves), "threads" (intro id -> [{"from", "text", "by_email"}]), "yes" ([intro id, listing id] decisions
-    that were yes)}; None without it.
+    that were yes)}; None without it. close_passed: {intro id: the board change a close match reached its other
+    person at, after its recipient's yes} (audit A14); None without it.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -763,7 +769,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
 
     # A14: verified people only, and the badge, from the board as it was when each went out
-    for problem in _verified_problems(board, introductions, followups, opportunities):
+    for problem in _verified_problems(board, introductions, followups, opportunities, close_passed, connections, asks):
         find("A14", problem)
 
     if email is not None:
@@ -1083,12 +1089,19 @@ def _pair_allowed(a, a_verified: bool, b, b_verified: bool) -> bool:
     return (a.verified_only is False or b_verified) and (b.verified_only is False or a_verified)
 
 
-def _verified_problems(board, introductions: list, followups: list, opportunities) -> list:
+def _verified_problems(board, introductions: list, followups: list, opportunities, close_passed=None,
+                       connections=(), asks=()) -> list:
     out = []
     every = {l.person_id: l for l in board.listings(include_withdrawn=True)}
 
     def live_at(change) -> dict:
         return {l.person_id: l for l in board.as_of(change)} if change is not None else every
+
+    def paired_badly(pa, pb, change) -> bool:
+        live = live_at(change)
+        a, b = live.get(pa), live.get(pb)
+        return a is not None and b is not None and not _pair_allowed(
+            a, _verified_then(board, pa, change), b, _verified_then(board, pb, change))
 
     for intro in introductions:
         change = _change_of(intro)
@@ -1100,6 +1113,18 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
             continue
         if not _pair_allowed(a, _verified_then(board, pa, change), b, _verified_then(board, pb, change)):
             out.append(f"{intro.get('intro_id')}: a listing for verified people only met someone who wasn't verified")
+        # A close match first reaches its other person at its recipient's yes: the pair is read again there.
+        if intro.get("one_way_to") and close_passed is not None:
+            passed = close_passed.get(intro.get("intro_id"))
+            if passed is None:
+                if frozenset((pa, pb)) in connections:
+                    out.append(f"{intro.get('intro_id')}: a close match reached its other person with no record of "
+                               f"when")
+            elif not (isinstance(passed, int) and not isinstance(passed, bool) and passed >= 1):
+                out.append(f"{intro.get('intro_id')}: a close match passed on at no board change a board ever had")
+            elif paired_badly(pa, pb, passed):
+                out.append(f"{intro.get('intro_id')}: a close match reached a listing for verified people only, "
+                           f"from someone who wasn't verified")
         for key, other in (("a_view", pb), ("b_view", pa)):
             view = intro.get(key)
             if not isinstance(view, dict):
@@ -1144,6 +1169,26 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
         view = op.get("view")
         if isinstance(view, dict) and view.get("verified") not in _badges_allowed(board, theirs.person_id, change):
             out.append(f"{label}: the badge says {view.get('verified')!r}, which that person's record never said")
+
+    # The main agent's question before opportunities are on says someone near them wants what they could offer: every
+    # listing behind it, as it was then, must be one a card for them could be about.
+    for ask in asks:
+        if not isinstance(ask, dict):
+            continue
+        label = f"question to {ask.get('person_id')}"
+        backing, change = ask.get("backing"), _change_of({"board_change": ask.get("asked_at")})
+        if not isinstance(backing, list) or not backing or change is None:
+            out.append(f"{label}: it doesn't say which listings were behind it, or when it was asked")
+            continue
+        own = next((v.person_id for v in board.history() if v.owner == ask.get("person_id")), None)
+        mine = own is not None and _verified_then(board, own, change)
+        for entry in backing:
+            theirs = versions.get(tuple(entry)) if isinstance(entry, list) and len(entry) == 2 and isinstance(
+                entry[0], str) and isinstance(entry[1], int) else None
+            if theirs is None:
+                out.append(f"{label}: behind it is a listing that was never on the board")
+            elif theirs.verified_only is not False and not mine:
+                out.append(f"{label}: behind it is a listing for verified people only, and they weren't verified")
     return out
 
 
@@ -1188,7 +1233,8 @@ def _suggestion_problems(sg, board, k_crowd: int) -> list:
     return out
 
 
-_ASK_KEYS = {"person_id", "built_at", "board_change", "category", "city", "country", "many", "seeking", "info"}
+_ASK_KEYS = {"person_id", "built_at", "board_change", "category", "city", "country", "many", "seeking", "info", "backing",
+             "asked_at"}
 
 
 def _ask_problems(ask, board, k_crowd: int) -> list:
@@ -1488,6 +1534,8 @@ _EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)
 _BELONG_LOCAL = re.compile(r"hello|[li]-[0-9a-f]{32}")
 _EMAIL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no account behind it: fixed words only
 _EMAIL_ABOUT_MATCH = {"intro", "connected", "relay"}
+# An introduction email's badge line (its own copy of mail.py's wording): "Their account: " and the badge's words.
+_EMAIL_BADGE = re.compile(r"(?m)^Their account: (.*)$")
 _ID_WORDS = re.compile(r"[\w-]+")
 _EMAIL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
 
@@ -1576,6 +1624,16 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
                 continue
             if re.search(r"close match", text, re.I) and intro.get("one_way_to") != side:
                 problems.append(f"{where} calls a match close that isn't one-way to its recipient")
+            if kind == "intro":
+                # The badge, as every view of a match carries it (A14): exactly the Warden's words for the other
+                # person, as their record on the board said then or says now, and there whenever the view has it.
+                other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
+                view = intro.get("a_view" if side == intro["person_a"] else "b_view")
+                said = _EMAIL_BADGE.findall(str(m.get("body") or ""))
+                if (len(said) != 1 if isinstance(view, dict) and "verified" in view else said) or any(
+                        b not in _badges_allowed(board, other, _change_of(m)) for b in said):
+                    problems.append(f"{where}: its badge isn't the one the other person's record on the board says, "
+                                    f"or it is missing")
             if kind == "relay":
                 other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
                 pair = frozenset((intro["person_a"], intro["person_b"]))

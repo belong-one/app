@@ -231,7 +231,8 @@ INFO_SYSTEM = ("You are the person's own agent in Belong. They are telling you a
                "item has a name (one to three plain lower-case words naming what it is about them), one to three "
                "short values, and hidden (true if they asked to keep it hidden). Use these names for where they are "
                "and who they are: city, country, neighborhood, employer, children, travel. Their first name, age band "
-               "and gender come from their ID check: never ask for them or save them. Religion, "
+               "and gender are account facts (from sign-up, or their ID check once verified): never ask for them or "
+               "save them. Religion, "
                "politics, health and income go under those names and are always hidden. Never save what they want "
                "in someone else, anything about another person, or contact details. If they said nothing about "
                "themselves, don't call the tool. To take something out, put it in remove (its name as their info shows it, and the "
@@ -640,7 +641,8 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     already asked about) that a listing worth testing (looks, kept by keep(shown fields), the person's own scope) fits,
     with every such listing a card about would pass now (opportunity_possible: nothing shown, nothing counted); one of
     their own places; "many" when the Warden's Demand has what one of them looks for there. Let out only by
-    Warden.exit_opportunity_ask. (the sealed OpportunityAsk, the leak audit's record of it: A11)."""
+    Warden.exit_opportunity_ask. (the sealed OpportunityAsk, the leak audit's record of it: A11, with the listings behind
+    it and the board change it was asked at, for A14; presenter side only, never on a phone)."""
     places_ = places(info)
     if not places_:
         return None
@@ -675,7 +677,8 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
                                                 "many": backed_by is not None}, places_, words, backing, board)
     if made is None:
         return None
-    return made, {**made.to_dict(), "seeking": backed_by if made.many else None, "info": snapshot(info)}
+    return made, {**made.to_dict(), "seeking": backed_by if made.many else None, "info": snapshot(info),
+                  "backing": [[b, board.listing(b).version] for b in backing], "asked_at": board.changes}
 
 
 def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int,

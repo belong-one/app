@@ -8,6 +8,7 @@ import unittest
 from dataclasses import replace
 
 from belong import schema
+from belong.demo import DemoError
 from belong.leaks import leak_report
 from belong.matching.contract import FollowUp, Proposal
 from belong.matching.hybrid import LLMMatcher
@@ -188,6 +189,25 @@ class Vouching(unittest.TestCase):
         result = w.admit(person("p1"), roommate("p1", "Verified Ann"), board)
         self.assertIn("listing_schema", result.failed_checks)
 
+    def test_nor_at_sign_up_or_in_the_profile(self):
+        """Refused where it is typed, in the Warden's words, rather than only once a listing tries to go live: every
+        door, the ID check's form and a later change of name."""
+        from belong.demo import DemoSession
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        for name in ("Verified", "Kyc", "Sam ID checked"):
+            with self.assertRaisesRegex(DemoError, "vouches for", msg=name):
+                s.verify("A", name, 34, "woman")
+            code = s.sms_start("B", f"+4477009001{len(name):02d}")["code"]
+            with self.assertRaisesRegex(DemoError, "vouches for", msg=name):
+                s.sign_up("B", "sms", name, 34, "woman", {"number": f"+4477009001{len(name):02d}", "code": code})
+        self.assertIsNone(s.slots["A"].person)
+        self.assertIsNone(s.slots["B"].person)
+        s.verify("A", "Sam", 34, "woman")
+        with self.assertRaisesRegex(DemoError, "vouches for"):
+            s.update_profile("A", "Verified")
+        self.assertEqual(s.slots["A"].name, "Sam")
+
 
 class Audit(unittest.TestCase):
     """leaks.py A14, its own code: the board as it was at the change each output went out."""
@@ -304,6 +324,62 @@ class Demo(unittest.TestCase):
         s.run_matchmaker()  # the same two meet when the setting is off (the test above)
         self.assertEqual(self.intros("A"), [])
         self.assertEqual(self.intros("B"), [])
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
+
+    def test_a_refusal_for_verified_people_only_reaches_no_phone(self):
+        """A compromised Matchmaker pairs the two anyway: the Warden refuses it, and neither phone gets its receipts,
+        since they would tell the one who isn't verified that a listing for verified people only was paired with
+        theirs. The presenter's log keeps them."""
+        s = self.s
+        a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
+        s.set_prefs("B", b, {"verified_only": True})
+        before = {slot: len(s.phone_state(slot)["receipts"]) for slot in ("A", "B")}
+        self.assertIsNone(s._deliver(P(a, b, reason_fields=("city",))))
+        for slot in ("A", "B"):
+            got = s.phone_state(slot)["receipts"][before[slot]:]
+            self.assertNotIn("verified_only_met", [r["check"] for r in got], slot)
+        blocked = [e for e in s.room_state()["events"] if e["kind"] == "blocked"][-1]
+        self.assertIn(("verified_only_met", "fail"), [(r["check"], r["result"]) for r in blocked["receipts"]])
+        # A question quoting it, refused the same way, isn't on the asked person's phone either.
+        s.set_prefs("A", a, {"notify_questions": True})
+        s.set_prefs("B", b, {"notify_close": True})
+        before = len(s.phone_state("A")["receipts"])
+        s._exit_followup(FollowUp(a, "also_offer", about=b), "A", s.slots["A"].listing(a))
+        self.assertNotIn("verified_only_met", [r["check"] for r in s.phone_state("A")["receipts"][before:]])
+
+    def test_a_close_match_reaches_its_other_person_only_if_verified_people_only_still_holds(self):
+        """A close match to someone not verified goes out while the other listing takes everyone, which then turns
+        verified people only on. The recipient's yes, when the match would first reach that listing, is checked by
+        the Warden on the board as it is now: held back, the other person never learns of it, the recipient gets no
+        receipt of the refusal, and the independent audit passes what was done."""
+        s = self.s
+        a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
+        s.set_prefs("A", a, {"notify_close": True})
+        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+        self.assertIsNotNone(intro)
+        self.assertEqual(self.intros("B"), [])
+        s.set_prefs("B", b, {"verified_only": True})
+        before = len(s.phone_state("A")["receipts"])
+        s.decide("A", intro.intro_id, True)
+        self.assertEqual(self.intros("B"), [])  # never told
+        self.assertNotIn(intro.intro_id, s.close_passed)
+        self.assertNotIn("verified_only_met", [r["check"] for r in s.phone_state("A")["receipts"][before:]])
+        with self.assertRaises(DemoError):
+            s.decide("B", intro.intro_id, True)  # nor can it be answered from there
+        report = s.room_state()["leak_report"]
+        self.assertTrue(report["ok"], report["findings"])
+        # The audit finds one passed on regardless (A14, read again at the yes).
+        s.close_passed[intro.intro_id] = s.board.changes
+        self.assertIn("A14", {f["audit"] for f in s._leak_report()["findings"]})
+
+    def test_a_close_match_still_reaches_its_other_person_when_nothing_rules_it_out(self):
+        s = self.s
+        a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
+        s.set_prefs("A", a, {"notify_close": True})
+        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+        s.decide("A", intro.intro_id, True)
+        self.assertEqual([i["intro_id"] for i in self.intros("B")], [intro.intro_id])
+        self.assertIn(intro.intro_id, s.close_passed)
         self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
 
 

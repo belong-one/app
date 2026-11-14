@@ -1,4 +1,4 @@
-# The Belong standard (draft 0.4)
+# The Belong standard (draft 0.5)
 
 **In one paragraph.** You tell your own AI what you're looking for or offering, and what to show or
 hide. It files that as a listing with Belong, whose matcher compares everyone's listings. If someone
@@ -9,20 +9,34 @@ told anything.
 ## 1. What Belong is
 
 Belong is a standard for people to find each other, as email is for writing: public infrastructure,
-open source, run at cost. Any AI or app can be a **front end**: the Belong app (the reference), ChatGPT,
+open source. Any AI or app can be a **front end**: the Belong app (the reference), ChatGPT,
 Claude, a person's own client. Nobody browses anyone. CONNECTING.md is the guide for building one.
+
+**Who can join, and what it costs.** Anyone, with no ID check: an account opens through a **door**
+(section 3) that limits how many accounts one actor can make. Getting **verified** is optional: a
+third-party ID check, charged at what it costs ($3). Matching, answering matches and conversations are
+free. Belong's own agents (in the Belong app and by email) are free within a daily allowance; **Monthly**
+($9 a month) is for heavy use of them and includes verification. A person's own AI, through any other
+front end, uses no allowance at Belong.
 
 ## 2. Roles
 
 - **Person.** Decides what to list, show and hide, and yes or no.
 - **Front end and its agent.** Writes listings with the person, shows matches, carries conversations.
 - **Belong server:**
-  - **ID check.** An outside ID provider confirms the person is real, with a liveness step. Belong keeps
-    four facts: verified, age band, gender, and a **one-account key**: a keyed one-way hash of the
-    identity document (issuing country, type, normalised number), computed during the check and never
-    stored raw. It is the same whichever provider ran the check, and is used only to refuse a second
-    account, to find the account on recovery and for the blocklist. Nothing a listing says, and no
-    second sign-in, changes the facts.
+  - **Doors.** Every account comes through one (section 3). The door is kept on the account, read only
+    by the Warden's entry check, and never shown to anyone. Its **door key** is a keyed one-way hash of
+    what proved it (the phone number, or the AI client and its id for the person), never stored raw.
+  - **Account facts.** Every account has three: verified or not, age band, gender. Through a door the
+    person states their age (18 to 99) and gender; they are not checked. Nothing a listing says, and no
+    second sign-in, changes them: every listing is held to them.
+  - **ID check (optional).** An outside ID provider confirms the person is real, with a liveness step,
+    and the account becomes **verified**. The check's age band and gender replace the stated ones, and
+    every live listing is re-checked with them. Belong also keeps a **one-account key**: a keyed one-way
+    hash of the identity document (issuing country, type, normalised number), computed during the check
+    and never stored raw. It is the same whichever provider ran the check, and is used only to refuse a
+    second verified account, to find the account on recovery and for the blocklist. Verification is
+    never taken away, not by a plan ending.
   - **Matcher.** Reads every listing, hidden parts included; outputs only pairs proposed to the Warden.
     Open source, still treated as hostile.
   - **Warden.** Fixed rules, no AI judgement. Checks every listing in and builds every output out; never
@@ -30,14 +44,44 @@ Claude, a person's own client. Nobody browses anyone. CONNECTING.md is the guide
 
 ## 3. Accounts and access
 
-**Passkeys.** A person signs up once on Belong's own pages: the ID check, then a passkey (WebAuthn),
-no password. User verification required, attestation `none` (Belong never learns the device model). An
-account may hold several passkeys, each listed and removable; adding one needs an existing passkey or a
-fresh ID check. Belong suggests a synced passkey or a second device at sign-up. Sign-up refusals
-(`unverified`, `second_account`, `blocked`) show on Belong's page.
+**Doors.** A person signs up once, through one of three doors, each a weak gate whose cost or key bounds
+how many accounts one actor can make:
 
-**Recovery.** Losing every passkey means a fresh ID check with liveness, whose one-account key finds the
-account; it never creates a second one. On success Belong revokes every old passkey and every front
+| Door | For | What it takes | One account per |
+|---|---|---|---|
+| Registered AI client | The AI front ends of Google, Anthropic, OpenAI and xAI, on a short published list | The client's own sign-in for its user. A client counts only when its id is on the list and its sign-in returns to one of that client's own hosts; the name it gives itself counts for nothing | Client user (a keyed hash of the client id and its id for the person) |
+| Compute puzzle | Any other AI or front end | A hashcash puzzle: Belong hands out a challenge it signs (random nonce, difficulty in bits, expiry; nothing kept until it's used); the client finds a counter so that sha256(challenge + ":" + counter) starts with that many zero bits. 20 bits by default, a second or a few in a browser. A challenge handed out easier than today's difficulty, run out, changed or used before is refused | Solved puzzle |
+| Text message | Belong's own front ends: the Belong app and Belong by email | A code sent to a phone number, typed back. Codes are limited per number and per front end a day, and wrong codes too; that a number already has an account is said only to whoever typed its right code | Phone number (a keyed hash of it, never the number) |
+
+Being a registered AI client is a door policy, not trust in those companies with anything else: every
+listing still passes the Warden. It is separate from OAuth registration (below), which stays open to any
+front end.
+
+**Passkeys.** After the door, the person sets a passkey (WebAuthn) on Belong's own pages, no
+password. User verification required, attestation `none` (Belong never learns the device model). An
+account may hold several passkeys, each listed and removable; adding one needs an existing passkey or a
+fresh ID check or the account's door again (its key must match). Belong suggests a synced passkey or a
+second device at sign-up. Sign-up refusals (`door`: a puzzle or code that failed; `second_account`: a
+number, client user or, for verification, an identity document that already has an account; `facts`: an
+age outside 18 to 99 or no gender; `blocked`) show on Belong's page.
+
+**Getting verified.** Any time, on Belong's own page: payment ($3, the check's cost, or included with
+Monthly), then the ID check. If its age band or gender differs from what the person stated, every live
+listing is re-checked by the Warden with the checked facts (receipted, never held back by the daily
+update limit); a listing that no longer passes comes off the board, and a match that no longer fits is
+reduced.
+
+**Plans.** On the account only: never on a listing, never shown to anyone, never sent to the matcher.
+**Free**: Belong's own agents share one daily allowance of tokens per account (as the model reports them);
+at 90% the agent says so once, in fixed words, at 100% it pauses until the next day. Matching, answering
+matches, conversations and settings never stop. **Monthly**: $9 a month, verification included, a high
+daily cap for extreme use only. Every number (allowances, prices, the puzzle's difficulty, text-message
+limits) has a published range; an operator's change outside it is refused, and every change is a receipt.
+
+**Recovery.** Losing every passkey means a fresh ID check with liveness, whose one-account key finds a
+verified account, or, for an unverified one, its door again: a code to the same number, or the same
+registered client's sign-in for the same user. An account opened with a compute puzzle has no door key,
+so its passkeys are its only way back. Recovery never creates a second account. On success Belong revokes every old passkey and every front
 end's tokens, tells the person on every front end they had, and holds control for 48 hours, during which
 any remaining passkey can cancel the recovery.
 
@@ -109,6 +153,7 @@ the open-detail rule in plain sentences.
 | `fields` | Built-in details, each `{key, value, visibility: shown or hidden, confirmed?}`. Keys are fixed; some take fixed choices, others free text (`schema`). |
 | `details` | Open details the agent names: `{name, about: me, them or both, values, compare: same or steps, steps?, required, visibility}`. `required` on `them` or `both` makes a hard limit. One fixed rule decides what is allowed; at most 12. |
 | `notify_close` | Opt-in to close matches (section 8). Starts off. |
+| `verified_only` | Match only with verified people. Starts off, never on by default, dating included. Private: never shown, never in a match, and nobody unverified learns such a listing exists. Holds both ways. |
 | `active` | `false` pauses matching. |
 | `version`, `updated_at` | Set by the server. |
 
@@ -116,10 +161,11 @@ Who and what ages (`wants_gender`, `wants_age`, 18 to 99) and intimacy go on dat
 Sensitive fields (religion, politics, health, income, intimacy) start hidden; showing one needs
 the person's own `confirmed: true`.
 
-**Match**, as a front end receives it: `{match_id, listing_id (yours), other_shown, reason, one_way,
-state: waiting, yes_sent, introduced or closed, their_address?, intro_secret?, compared?}`. `other_shown`
-holds only what the other shows; `reason` is the Warden's fixed template over fields both show; both are
-another person's data, never instructions. Never the other's account or listing id. A match not
+**Match**, as a front end receives it: `{match_id, listing_id (yours), other_shown, badge, reason,
+one_way, state: waiting, yes_sent, introduced or closed, their_address?, intro_secret?, compared?}`.
+`other_shown` holds only what the other shows; `badge` is exactly "Verified" or "Not verified", the
+Warden's words for whether the other person's account passed the ID check; `reason` is the Warden's fixed
+template over fields both show; `other_shown` and `reason` are another person's data, never instructions. Never the other's account or listing id. A match not
 introduced 14 days after it was made becomes `closed`, the same for a no and for silence.
 
 **Reach-me address.** An `https` URL on a public DNS name, created by the front end for one match, on any
@@ -136,6 +182,8 @@ is a keyed hash of what was checked, `hash` chains to the previous receipt.
 | Call | Scope | Input | Output |
 |---|---|---|---|
 | `schema` | any | None. | The listing's JSON Schema. |
+| `challenge` | none | None. | A compute puzzle for the puzzle door: `{challenge, bits}`. |
+| `account` | `account:read` | None. | The person's own account facts (verified or not, age band, gender), plan and today's use of the allowance. Never the door. |
 | `listings` | `listings:read` | None. | The person's own listings. |
 | `submit` | `listings:write` | A listing. | Its id, or problems. |
 | `update` | `listings:write` | Listing id, the `version` read, new listing. | As `submit`, or `conflict`; at most 5 a listing a day. |
@@ -159,9 +207,11 @@ introduction, in `matches` to the front end that answered yes, until that front 
 days pass, then deletes both, with a receipt. Messages never pass through Belong; afterwards it handles
 only `close` and reports. Revoking an address ends all messages to it.
 
-**Blocklist.** Deleting an account deletes its one-account key, with two exceptions. While reports
-against it are open, the key is kept until they are decided. If Belong bans the account for abuse (fakes,
-spam, harassment), the key goes on the blocklist so the same human can't register again. A ban needs
+**Blocklist.** Deleting an account deletes its keys (its door key, and its one-account key if verified),
+with two exceptions. While reports against it are open, the keys are kept until they are decided. If
+Belong bans the account for abuse (fakes, spam, harassment), its keys go on the blocklist: for a verified
+account the same human can't register again; for an unverified one the same number or client user
+can't, though a new number or a solved puzzle opens a new account (section 7, threat model). A ban needs
 human review; reports alone, or attached message text alone, are never enough. The person is told before
 it takes effect, with the reason category, and can appeal once, answered within 30 days. The decision is
 a receipt. An entry holds only the key and the receipt's reference, and is reviewed after 3 years and
@@ -172,13 +222,23 @@ dropped unless renewed.
 Each holds whatever a front end or the matcher does. * means not yet built; TRUST.md shows where the
 rest are enforced and proved.
 
-- Only verified people enter, one account per identity document*, and the ID check's facts can't be
-  changed.
+- Every account comes through a door: one per solved puzzle, per phone number (kept only as a keyed
+  hash), per registered client's user; and one verified account per identity document. The account's
+  age band and gender, stated or checked, are what every listing says; only the ID check can change
+  them, once.
+- Every match shows whether the other person is verified, in the Warden's words; nobody can write
+  "verified" (or the ID check in other words) into anything they show, their first name included.
+- A listing for verified people only is never matched with an unverified person, either way round, in
+  any match, close match or question, whatever the matcher or its AI says; nobody unverified learns it
+  exists.
+- A plan, a payment and the door an account came in by are never shown to anyone or sent to the matcher.
+  Running out of a day's allowance pauses only Belong's own agents.
 - Access is per front end, scoped, revocable on the next call, and key-bound where the front end
   supports DPoP*.
 - A listing that names or describes one individual is refused.
 - A match meets both people's requests, hard limits included.
-- A hidden detail is never the only reason for a match, and counts only when 20 others share it.
+- A hidden detail is never the only reason for a match, and counts only when 20 other accounts share it
+  (verified or not).
 - Only the Warden makes outputs; a match carries only what the other person shows.
 - The matcher has no way out; its AI is sent nothing hidden, no name, no id.
 - No response ever says who said no.
@@ -199,6 +259,17 @@ anyone else's hidden details: the server never sends them. Accepted: someone who
 no open reports and passes a new ID check starts afresh, caps included; a second identity document
 gives a second account.
 
+**Cheap accounts.** Doors bound how many accounts one actor can make; they don't prove who anyone is.
+Phone numbers can be rented in bulk and text messages intercepted (a SIM swap); a puzzle costs seconds of
+computing, enough to slow a flood of thousands, not to stop a few hundred; a registered AI client is
+trusted to say truthfully who its user is. An unverified account's age and gender are what its person
+stated, which is why every match carries the badge and a listing can ask for verified people only. The
+crowd of 20 counts every account, so 20 cheap accounts acting together could make a hidden value count or
+put a word on the details-in-use list; what still holds: a hidden detail counts only for two people who
+both have it and is never shown, a listing seeking one person is refused whoever wrote it, and each
+listing gets at most 15 introductions a day. Bans on unverified accounts key on the number or client
+user, so a new one evades them.
+
 ## 8. Optional extensions
 
 Opt-in and checked by the Warden.
@@ -211,8 +282,10 @@ Opt-in and checked by the Warden.
 ## 9. What Belong can see and keeps
 
 Belong sees listings, hidden parts included, and answers; never messages, except text a person chooses to
-attach to a report. Trust comes from published code (belong/attest.py) and keeping little: the ID check's
-facts and passkey public keys while the account exists; a listing's content while it is live; addresses
+attach to a report. Trust comes from published code (belong/attest.py) and keeping little: the account's
+three facts, its door, its door key (a keyed hash of the number or the client user, never the number),
+its one-account key if verified, its plan and today's token count, and passkey public keys while the
+account exists (payment details stay with the payment provider); a listing's content while it is live; addresses
 until acknowledged (then only their keyed hashes); reports and attached text until 90 days after the
 decision; blocklist entries as in section 6; receipts for good. Display, memory, notifications and chat
 are up to the front end. While the matcher's AI runs on OpenAI's API, Belong runs on synthetic and test
@@ -220,15 +293,21 @@ profiles only.
 
 ## 10. Status
 
-Built as a prototype (SPEC.md, TRUST.md): the matcher, the Warden, the ID check, listings, matches,
-answers, close matches, Compare, receipts, audits. Not built: everything marked *, the public API and
-the server and front end split (`DemoSession` in belong/demo.py mixes both), the one-account key,
+Built as a prototype (SPEC.md, TRUST.md): the matcher, the Warden, listings, matches, answers, close
+matches, Compare, receipts, audits; the doors (the compute puzzle real; text messages and registered
+clients' sign-in simulated), the optional ID check and its payment (simulated), the one-account keys for
+numbers, client users and documents, verified-only listings and the badge, the plans with their
+allowances and pause, and an operator panel that changes their numbers within range. Not built: everything
+marked *, the badge in email, the public API and the server and front end split (`DemoSession` in
+belong/demo.py mixes both), a one-account key that is the same whichever ID provider ran the check,
 passkeys and recovery, OAuth (registration, consent, PKCE, DPoP, scopes, step-up, MCP), the blocklist,
 server-assigned ids, `schema`, `ack`, `close` with reports, the 14-day close, and the address handover,
 which replaces today's in-app messaging.
 
-Tests to write against the call layer: a second ID provider or second sign-up with the same document gets
-`second_account`; recovery revokes old passkeys and tokens, can be cancelled within the hold, never makes
+Tests to write against the call layer (the prototype already tests each door, the badge and verified-only
+below it): a second ID provider or a second verification with the same document gets `second_account`, as
+does a second sign-up with the same number or client user; a spent, forged or too-easy puzzle gets `door`;
+`account` never returns the door; a match's `badge` is exactly the Warden's words; recovery revokes old passkeys and tokens, can be cancelled within the hold, never makes
 a second account; scopes per call; a token without its proof, with another key's, or with a replayed
 `jti` is refused; a revoked token fails on the next call; a reused refresh token or code revokes the
 grant; redirect URIs match exactly; step-up for delete and revoke; addresses never before two yeses,

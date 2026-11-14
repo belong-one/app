@@ -292,7 +292,9 @@ nothing is charged), text messages (no message is sent: the phone shows the code
 no text message is sent"), the registered AI clients' sign-in (no OAuth runs; the connector mockup
 stands for one), and email (nothing is sent). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
-forgets them. The admin panel's numbers are the one thing the server keeps (`out/admin.json`).
+forgets them, except what the accounts' database holds (one account per number and document). The server keeps
+the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
+messages start again on a restart.
 
 ## Run it online
 
@@ -316,9 +318,28 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
 **Passkeys** check their signatures with one package, installed once on the VM:
-`sudo apt install python3-cryptography`. Without it the demo still runs and says passkeys aren't available.
-Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own computer), never at
-an IP address, and a passkey made at one address can't sign in at another.
+`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the demo still runs and says passkeys
+aren't available. Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own
+computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
+address loses every passkey.
+
+**Accounts.** The online server is the only real account system. Accounts (not listings, which still start again on
+every restart) live in `/var/lib/belong/belong.db`, a folder only the service's user can open, outside anything a
+deploy replaces. Their key, where the database is and the site's name are in `/etc/belong/env` (root only:
+`BELONG_ACCOUNT_KEY`, `BELONG_DB`, `BELONG_HOSTS`), which setup.sh makes once and never overwrites. The server says at
+start which database it opened (`sudo journalctl -u belong`). If it stops with exit code 78, the key is missing or
+doesn't match the database: put the old key back, or delete both the database and `/etc/belong/env` and run setup.sh
+again to start with no accounts. Backups or disk snapshots of the VM hold copies of the database.
+
+**Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
+the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs
+`python3-cryptography`, makes `/var/lib/belong` and `/etc/belong/env`, and installs the new service file. If the merge
+goes first, the server refuses to start rather than lose anything.
+
+A local server (`python3 -m belong serve`) keeps its own throwaway database, `out/belong.db` with its key in
+`out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
+a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
+open them from the presenter's own browser, or sign in on another device with a passkey.
 
 **Updates deploy themselves.** Once set up, every merge to `main` that passes the tests is sent to
 the VM by GitHub ([ci.yml](.github/workflows/ci.yml)), and the demo restarts fresh. One-time setup:
@@ -352,6 +373,10 @@ gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated
 `--max-instances 1` keeps everyone on the same demo; `--min-instances 1` keeps it from being reset
 when idle, at the cost of one instance kept warm. To take it down:
 `gcloud run services delete belong --region us-central1`.
+
+Cloud Run isn't a setup for accounts: an instance has no disk of its own, so accounts go with it, and the image has
+no `cryptography`, so there are no passkeys (TRUST.md §5, limit 35). The server still needs `BELONG_ACCOUNT_KEY`
+(64 hex characters, from Secret Manager like the password) and `BELONG_HOSTS` (the service's own name) to start.
 
 ## Layout
 

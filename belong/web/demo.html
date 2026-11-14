@@ -308,6 +308,13 @@
   /* The menu's Settings page: account-wide choices as the listing menu's rows, in a card with the menu's inset. */
   .card.pop-rows { padding: var(--space-1); }
   .settings-foot { margin: var(--space-2) var(--space-4) 0; }
+  /* Settings, with kept accounts: each passkey a row (its name and dates), set apart by a hairline. */
+  .pk-row { border-top: 1px solid var(--border-subtle); padding-top: var(--space-3); }
+  .pk-row .row { align-items: center; }
+  .btn.ghost.danger-text { color: var(--text-error); }
+  .btn.ghost.danger-text:hover { background: var(--accent-error-muted); color: var(--text-error); }
+  /* The sign-in screen's way back into an account made before. */
+  .signin-body .returning { margin-bottom: var(--space-6); }
   .toggle-row.disabled { opacity: .5; cursor: default; }
   /* A paused listing is greyed out; its settings stay usable. */
   .listing-card.paused > :not(.gear):not(.gear-pop) { opacity: .45; filter: grayscale(1); }
@@ -863,7 +870,7 @@ function renderPhone(slot) {
       `<button role="menuitem" onclick="menuGo('${slot}','${v}')">${label}</button>`).join("")}
       <button role="menuitem" class="sep" onclick="signOut('${slot}')">Log out</button></div>` : ""}` : "";
   // Where there's no tab bar (a listing's profile, and the menu's pages) a home icon beside the menu goes back to Belong.
-  const home = ["profile", "me", "settings", "plan", "receipts", "info", "agent"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
+  const home = ["profile", "me", "settings", "plan", "receipts", "info", "agent", "ask"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
   // The top bar carries no status pill; each listing shows its own.
   const status = "";
   // The agent chat's height before this redraw, so it can slide to its new one (slideSheet).
@@ -981,8 +988,99 @@ function menuGo(slot, view) { Object.assign(local[slot], { view, menu: false });
 async function saveProfile(slot) {
   if (await api("update_profile", { slot, name: local[slot].pname })) { local[slot].pname = undefined; renderPhone(slot); toast("Profile saved"); }
 }
-// The demo has no accounts: logging out just leaves this phone; nothing is deleted.
-function signOut(slot) { Object.assign(local[slot], { signedOut: true, menu: false, view: null }); renderPhone(slot); }
+// Without kept accounts (and on the connector's test phone), logging out just leaves this phone; nothing is deleted.
+// With them (the phone's state carries "signin": accounts.py, SPEC §2 "Signing in"), Log out ends this browser's
+// session on the server. An account with no passkey and no confirmed email can't be signed back into, so logging out
+// deletes it: Belong asks first.
+function signOut(slot) {
+  const p = S.phones[slot];
+  if (!keptAccount(p)) { Object.assign(local[slot], { signedOut: true, menu: false, view: null }); renderPhone(slot); return; }
+  if (unreachable(p)) return openView(slot, "ask", { ask: "logout" });
+  accountStep(slot, "logout");
+}
+// Kept accounts: the server keeps this account, and this browser holds its session in a cookie no page script reads.
+const keptAccount = p => !!(p && p.signin);
+const passkeysOf = p => (p.signin && p.signin.passkeys) || [];
+// No passkey and no confirmed address: once its last session ends, nobody can sign back into it.
+const unreachable = p => !passkeysOf(p).length && !(p.email && p.email.confirmed);
+// Why passkeys can't be used here, or "" when they can: the server has no cryptography package, or this isn't a secure
+// connection to the site's own name (https, or localhost on this computer).
+function passkeysOff(p) {
+  if (!p.signin.available) return "Passkeys aren't available on this server.";
+  if (!p.signin.rp_ok || !window.isSecureContext || !window.PublicKeyCredential) return "Passkeys need a secure connection to this site's own name: https, or localhost on this computer.";
+  return "";
+}
+// A passkey's dates, as the server keeps them (to the day).
+const dayText = d => { const t = d ? new Date(d + "T00:00:00Z") : null; return t && !isNaN(t) ? t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : ""; };
+// WebAuthn's bytes travel as base64url without padding, as the server reads them (passkeys.b64url_decode).
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+// One request whose answer is needed (a passkey's options): the reply, or null after its error was shown.
+async function call(action, body) { return await api(action, body) ? lastReply : null; }
+const PASSKEY_STOPPED = "The passkey step was cancelled or timed out.";
+// Signing in with a passkey (on A or B) or confirming it's you with one of this account's: the server's challenge, the
+// device checks it's the person, and the server checks the answer (server.passkey_action).
+async function passkeyGet(slot, kind) {
+  const o = await call(`passkey/${kind}/options`, { slot });
+  if (!o || !o.passkey) return false;
+  const pk = o.passkey;
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(pk.challenge), rpId: pk.rpId, timeout: pk.timeout,
+      userVerification: "required", allowCredentials: pk.allowCredentials.map(c => ({ type: "public-key", id: unb64u(c.id) })) } });
+  } catch (_) { toast(PASSKEY_STOPPED); return false; }
+  if (!cred) return false;
+  const r = cred.response;
+  return !!await call(`passkey/${kind}/finish`, { slot, rawId: b64u(cred.rawId), response: { clientDataJSON: b64u(r.clientDataJSON),
+    authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : "" } });
+}
+// Once an account has a passkey, adding another, removing one or deleting the account needs it again (5 minutes).
+async function confirmed(slot) {
+  const p = S.phones[slot];
+  return !passkeysOf(p).length || p.signin.confirmed || await passkeyGet(slot, "confirm");
+}
+async function passkeySignIn(slot) {
+  if (await passkeyGet(slot, "signin")) { local[slot] = fresh(); go(slot, "belong"); toast("Signed in."); }
+}
+async function addPasskey(slot) {
+  if (!await confirmed(slot)) return;
+  const o = await call("passkey/register/options", { slot });
+  if (!o || !o.passkey) return;
+  const pk = o.passkey;
+  let cred;
+  try {
+    cred = await navigator.credentials.create({ publicKey: { challenge: unb64u(pk.challenge), rp: pk.rp,
+      user: { ...pk.user, id: unb64u(pk.user.id) }, pubKeyCredParams: pk.pubKeyCredParams, timeout: pk.timeout,
+      authenticatorSelection: pk.authenticatorSelection, attestation: "none",
+      excludeCredentials: pk.excludeCredentials.map(c => ({ type: "public-key", id: unb64u(c.id) })) } });
+  } catch (_) { toast(PASSKEY_STOPPED); return; }
+  if (!cred) return;
+  const n = passkeysOf(S.phones[slot]).length;
+  if (await call("passkey/register/finish", { slot, rawId: b64u(cred.rawId), label: n ? `Passkey ${n + 1}` : "Passkey",
+      response: { clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject) } })) {
+    toast("Passkey added. Give it a name you'll recognise.");
+    if (local[slot].view === "ask") openView(slot, "settings");
+  }
+}
+async function renamePasskey(slot, id) {
+  const label = ($("pk-name-" + slot)?.value || "").trim();
+  if (await call("passkey/rename", { slot, id, label })) local[slot].pkEdit = null;
+  renderPhone(slot);
+}
+async function removePasskey(slot, id) {
+  if (!await confirmed(slot)) return;
+  if (await call("passkey/remove", { slot, id })) { local[slot].pkAsk = null; toast("Passkey removed."); }
+  renderPhone(slot);
+}
+// Log out, log out of every device, or delete the account (server._account_post). The phone then shows the title screen.
+async function accountStep(slot, step) {
+  if (step === "delete" && !await confirmed(slot)) return;
+  const r = await call(`account/${step}`, step === "delete" ? { slot, confirm: true } : { slot });
+  if (!r) return;
+  local[slot] = fresh();
+  renderPhone(slot);
+  toast(step === "delete" ? "Your account is deleted." : r.account_deleted ? "You're logged out, and the account is deleted." : "You're logged out.");
+}
 function openView(slot, view, extra = {}) { Object.assign(local[slot], { view, menu: false }, extra); renderPhone(slot); }
 const backBar = (slot, to, label, title = "") => `<div class="back-bar"><button class="btn ghost sm" onclick="go('${slot}','${to}')"><span class="back-chev" aria-hidden="true"></span>${label}</button>${title ? `<span class="heading-s grow">${title}</span>` : ""}</div>`;
 
@@ -1003,9 +1101,15 @@ const SCREENS = {
       : `<button class="btn block lg" onclick="sendCode('${slot}')">Send code</button>`;
     const other = way === "verified" ? `<button class="btn ghost sm" onclick="signupWay('${slot}','sms')">Use a text message instead</button>`
       : `<button class="btn ghost sm" onclick="signupWay('${slot}','verified')">Get verified instead${fee ? ` (${fee})` : ""}</button>`;
+    // With kept accounts: an account made before (here or on another device) signs in with its passkey.
+    const off = keptAccount(p) ? passkeysOff(p) : "";
+    const returning = !keptAccount(p) ? "" : `<div class="card md returning"><p class="body-s" style="margin:0">Already have an account?</p>
+        ${off ? `<p class="caption secondary" style="margin: var(--space-1) 0 0">${esc(off)}</p>`
+          : `<button class="btn secondary sm" style="margin-top: var(--space-2)" onclick="passkeySignIn('${slot}')">Sign in with a passkey</button>`}</div>`;
     return `<div class="signin">
       <div class="back-bar"><button class="btn ghost sm" onclick="local['${slot}'].signin=false; renderPhone('${slot}')"><span class="back-chev" aria-hidden="true"></span>Back</button></div>
       <div class="signin-body">
+        ${returning}
         <h2 class="heading-l">Create your account</h2>
         <p class="body-s secondary">${way === "verified"
           ? "An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. Simulated in this demo: nothing is charged and no document is read."
@@ -1199,7 +1303,33 @@ const SCREENS = {
       ${emailSettings(slot, p, L)}
       <p class="eyebrow group-title">Your agent</p>
       <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>
-        <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>`;
+        <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>
+      ${keptAccount(p) ? accountSettings(slot, p, L) : ""}`;
+  },
+
+  // Log out (when it would delete the account), log out of every device, or delete the account: what happens, said
+  // first, true of this account as it is now.
+  ask(slot, p, L) {
+    const off = passkeysOff(p), lost = unreachable(p), n = passkeysOf(p).length;
+    const add = lost && !off ? `<button class="btn secondary sm" onclick="addPasskey('${slot}')">Add a passkey</button>` : "";
+    const cancel = `<button class="btn secondary sm" onclick="menuGo('${slot}','settings')">Cancel</button>`;
+    const kinds = {
+      logout: ["Log out and delete this account?",
+        "This account has no passkey or email address, so logging out deletes it. Add a passkey first to keep it.",
+        "Log out and delete", "logout"],
+      logout_all: ["Log out of every device?",
+        `Every browser signed in to this account is logged out, this one too.${n ? ` Your ${n === 1 ? "passkey still signs" : "passkeys still sign"} in: if a device that has one is lost, remove it in Settings first.`
+          : lost ? " This account has no passkey or email address, so it is deleted too. Add a passkey first to keep it." : ""}`,
+        lost ? "Log out and delete" : "Log out everywhere", "logout_all"],
+      delete: ["Delete your account?",
+        `Your account, its sessions and passkeys are deleted now, and every listing comes off the board. The people you were introduced to see that you left.${n ? " Belong asks for your passkey first." : ""} The public log of the Warden's checks stays: its listing ids lead nowhere. This can't be undone.`,
+        "Delete account", "delete"],
+    };
+    const [title, note, act, step] = kinds[L.ask] || kinds.delete;
+    return `<h2 class="heading-s page-title" id="ask-${slot}">${title}</h2>
+      <div class="card md" role="alertdialog" aria-labelledby="ask-${slot}" aria-describedby="ask-note-${slot}">
+        <p class="body-s secondary" id="ask-note-${slot}" style="margin:0">${note}</p>
+        <div class="pop-actions">${add}${cancel}<button class="btn destructive sm" onclick="accountStep('${slot}','${step}')">${act}</button></div></div>`;
   },
 
   // Their plan and their account (plans.py; SPEC §2): Free or Monthly, what their agents used today, and verified or
@@ -1246,6 +1376,37 @@ const SCREENS = {
 // ---------------------------------------------------------------------------------
 // Listings: every listing, each with its matches in a collapsible section
 // ---------------------------------------------------------------------------------
+// The account in Settings, with kept accounts: its passkeys (each only its name and dates; add, rename, remove),
+// log out of every device, and delete the account. Without passkeys here, why not.
+function accountSettings(slot, p, L) {
+  const off = passkeysOff(p), list = passkeysOf(p);
+  const row = k => L.pkEdit === k.id
+    ? `<div class="pk-row"><label class="field-label" for="pk-name-${slot}">Name</label>
+        <div class="row"><input class="input" id="pk-name-${slot}" maxlength="40" value="${esc(k.label)}" onkeydown="if(event.key==='Enter'&&!composing(event))renamePasskey('${slot}','${esc(k.id)}')">
+        <button class="btn secondary sm" onclick="renamePasskey('${slot}','${esc(k.id)}')">Save</button>
+        <button class="btn ghost sm" onclick="local['${slot}'].pkEdit=null; renderPhone('${slot}')">Cancel</button></div></div>`
+    : L.pkAsk === k.id
+    ? `<div class="pk-row" role="alertdialog" aria-labelledby="pk-ask-${slot}"><span class="pop-label" id="pk-ask-${slot}">Remove ${esc(k.label)}?</span>
+        <p class="pop-note">It stops signing in to this account.${list.length === 1 && !(p.email && p.email.confirmed) ? " With no passkey or email address, logging out will delete the account." : ""}</p>
+        <div class="pop-actions"><button class="btn secondary sm" onclick="local['${slot}'].pkAsk=null; renderPhone('${slot}')">Cancel</button>
+          <button class="btn destructive sm" onclick="removePasskey('${slot}','${esc(k.id)}')">Remove</button></div></div>`
+    : `<div class="pk-row"><div class="row"><span class="pop-text"><span class="pop-label">${esc(k.label)}</span>
+        <span class="pop-note">Added ${dayText(k.added)}${k.last_used ? `, last used ${dayText(k.last_used)}` : ""}</span></span>
+        <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{pkEdit:'${esc(k.id)}',pkAsk:null}); renderPhone('${slot}')">Rename</button>
+        <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{pkAsk:'${esc(k.id)}',pkEdit:null}); renderPhone('${slot}')">Remove</button></div></div>`;
+  return `<p class="eyebrow group-title">Passkeys</p>
+      <div class="card md stack">
+        <p class="caption secondary" style="margin:0">Sign in on another device, or here after logging out. Your device checks it's you. Belong keeps only the passkey's public key, its name and dates, never anything about your device.</p>
+        ${list.map(row).join("")}
+        ${off ? `<p class="caption secondary" style="margin:0">${esc(off)}</p>`
+          : `<div><button class="btn secondary sm" onclick="addPasskey('${slot}')">Add a passkey</button></div>`}
+        ${unreachable(p) ? `<p class="caption secondary" style="margin:0">Without a passkey or a confirmed email address, this account is deleted when you log out.</p>` : ""}</div>
+      <p class="eyebrow group-title">Account</p>
+      <div class="card md stack">
+        <div><button class="btn ghost sm" onclick="openView('${slot}','ask',{ask:'logout_all'})">Log out of every device</button></div>
+        <div><button class="btn ghost sm danger-text" onclick="openView('${slot}','ask',{ask:'delete'})">Delete account</button></div></div>`;
+}
+
 // Belong by email in Settings (mail.py, SPEC §6.3): their own address, shown to them alone. It counts once they type
 // here the code Belong emailed to it; then Belong by email and email updates can be turned on or off.
 function emailSettings(slot, p, L) {

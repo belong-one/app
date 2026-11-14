@@ -10,13 +10,21 @@ WorkingDirectory=/opt/belong
 ExecStart=/usr/bin/python3 -u -m belong serve --port 8000
 # Refuses to start without BELONG_PASSWORD (in /opt/belong/.env), so it's never open by mistake.
 Environment=BELONG_REQUIRE_PASSWORD=1
+# Caddy on this machine is the only way in, so its forwarded https header is believed (from loopback only).
+Environment=BELONG_BEHIND_PROXY=1
+# The accounts: BELONG_ACCOUNT_KEY, BELONG_DB=/var/lib/belong/belong.db and BELONG_HOSTS (this site's name), in a
+# root-only file made once by deploy/setup.sh, apart from the code and from anything a deploy replaces. Without it the
+# service doesn't start.
+EnvironmentFile=/etc/belong/env
 Restart=on-failure
 RestartSec=5
+# Exit code 78: no account key, or a key that doesn't match the database. Restarting can't fix that, so it stops.
+RestartPreventExitStatus=78
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/belong
+ReadWritePaths=/opt/belong /var/lib/belong
 
 [Install]
 WantedBy=multi-user.target

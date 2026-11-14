@@ -135,6 +135,17 @@ one (five minutes, that session only), and each change is written in the main ch
 decoder in plain Python; signatures are verified with the `cryptography` package, imported only when needed, and
 without it the passkey endpoints answer 503. TRUST.md #79.
 
+**On the phone** (`belong/web/demo.html`). With kept accounts a phone's state carries `signin` (whether passkeys work
+on this server and address, and on an account's phone its own passkeys and whether it just confirmed). A browser that
+signed up stays signed in after a reload or a restart. The sign-in screen offers "Sign in with a passkey" above
+"Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
+of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
+(no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
+Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests,
+the connector's test phone) none of this shows and Log out only leaves the phone. On the VM the database is
+`/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
+server keeps its own throwaway `out/belong.db`.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |

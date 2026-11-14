@@ -812,10 +812,10 @@ def draft_listing(p: Persona, now: str) -> Listing:
             continue
         fields.append(Field(key=key, value=value, visibility=p.visibility[key], sensitive=spec.sensitive))
     # Synthetic people's notification choices, fixed per person: most take questions, about
-    # half want close matches.
+    # half want close matches, and about one in ten asks for verified people only (SPEC §5).
     pick = int(hashlib.sha256(p.person.id.encode()).hexdigest()[:4], 16)
     changed = datetime.fromisoformat(now.rstrip("Z")) - timedelta(days=p.listed_days)
     return Listing(person_id=p.person.id, intent_text=p.intent_text, exactness=p.truth.exactness,
                    fields=tuple(fields), updated_at=changed.isoformat() + "Z",
                    confirmed_shown=tuple(sorted(p.confirmed_shown)),
-                   notify_questions=pick % 10 < 8, notify_close=pick % 2 == 0)
+                   notify_questions=pick % 10 < 8, notify_close=pick % 2 == 0, verified_only=(pick >> 8) % 10 == 0)

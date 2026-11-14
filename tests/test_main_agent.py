@@ -138,10 +138,10 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         s.main_message("A", "Always include close matches and turn on opportunities")
         st = s.slots["A"]
         self.assertEqual((st.settings, st.tab["opportunities"]),
-                         ({"always_close": True, "always_questions": False}, True))
+                         ({"always_close": True, "always_questions": False, "always_verified": False}, True))
         stub.calls = [("set_settings", {"always_close": None, "always_questions": "yes", "opportunities": None})]
         s.main_message("A", "And questions")
-        self.assertEqual(st.settings, {"always_close": True, "always_questions": False})  # an odd value is refused
+        self.assertEqual(st.settings, {"always_close": True, "always_questions": False, "always_verified": False})  # an odd value is refused
 
     def test_answer_match_decides_through_decide(self):
         s = DemoSession(seed=7, agent=None)
@@ -329,7 +329,7 @@ class NeverClaimsWhatDidntHappen(unittest.TestCase):
         s = two_people(MainStub([("set_settings", {"always_close": None, "always_questions": None,
                                                    "opportunities": None})], words="Questions are on now."))
         s.main_message("A", "Allow questions")
-        self.assertEqual(s.slots["A"].settings, {"always_close": False, "always_questions": False})
+        self.assertEqual(s.slots["A"].settings, {"always_close": False, "always_questions": False, "always_verified": False})
         self.assertNotIn("Questions are on", last(s)["text"])
         self.assertIn("I couldn't change your settings.", last(s)["text"])
 

@@ -230,7 +230,7 @@ class IncludeCloseMatches(unittest.TestCase):
 
 class AuditR5(unittest.TestCase):
     BROADEN = {"person_id": "pf", "question_id": "broaden", "phrase": "", "offer_add": "", "seek_add": "", "pay": "",
-               "question_text": "No matches yet. Want to include close matches?"}
+               "question_text": "No matches yet. Want to include close matches?", "board_change": 1}
 
     def test_the_audit_allows_one_include_close_matches_question(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)

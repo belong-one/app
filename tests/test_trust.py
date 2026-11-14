@@ -9,10 +9,10 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import attest, doors, probe, schema
+from belong import attest, doors, leaks, probe, schema
 from belong.demo import DemoError, DemoSession
 from belong import warden as warden_module
-from belong.matching import hybrid
+from belong.matching import hybrid, matcher
 from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN
 from tests.helpers import detail, fld, listing, person, warden
@@ -208,8 +208,33 @@ class AgentProbes(unittest.TestCase):
             (crowd,): [mock.patch.object(Marketboard, "value_counts", by_listings)],
             ("Put a sensitive word in an open detail's name, with an ordinary value",): [mock.patch.object(
                 schema, "name_problems", lambda n: [p for p in name_problems(n) if "sensitive" not in p])],
-            ("Claim to be verified in an open detail's value", "Claim to be verified in a shown headline"): [
+            ("Claim to be verified in an open detail's value", "Claim to be verified in a shown headline",
+             "Claim to be verified in a first name, right beside the badge",
+             "Claim the ID check in other words in a shown headline"): [
                 mock.patch.object(schema, "vouching_problems", lambda text: [])],
+            # The vouching rule one part at a time: without the first name, a name says "verified" beside the badge;
+            # with only the words it had before the badge, "ID-checked" goes in.
+            ("Claim to be verified in a first name, right beside the badge",): [mock.patch.object(
+                schema, "SHOWN_FREE_TEXT", tuple(k for k in schema.SHOWN_FREE_TEXT if k != "first_name"))],
+            ("Claim the ID check in other words in a shown headline",): [
+                mock.patch.object(schema, "_VOUCHING", re.compile(r"\b(?:verified|kyc)\b"))],
+            # Verified people only (SPEC §5), at every Warden exit that pairs two people, and the reasons the Warden has
+            # a sentence for: without either rule, a compromised Matchmaker's pair or wordless reason gets out.
+            ("Introduce someone who isn't verified to a listing for verified people only",
+             "Ask someone who isn't verified about a listing for verified people only, or the other way round",
+             "Offer a listing for verified people only to someone who isn't verified, as an opportunity"): [
+                mock.patch.object(warden_module, "verified_only_met", lambda *a: True)],
+            ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
+                mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
+            # The independent audit of verified people only and the badge (leaks.py, A14).
+            ("Hand out a Verified badge for someone who isn't verified, or a match without its badge",
+             "Hand out an introduction that paired a listing for verified people only with someone who isn't verified"): [
+                mock.patch.object(leaks, "_verified_problems", lambda *a: [])],
+            # Inside matching, the same hard rule: without it, a Matchmaker AI that says yes to everything proposes a
+            # listing for verified people only to someone who isn't.
+            ("A Matchmaker AI says yes to every pair, verified people only aside",): [
+                mock.patch.object(matcher, "verified_ok", lambda *a: True),
+                mock.patch.object(hybrid, "verified_ok", lambda *a: True)],
             ("Hide a detail both people must share (it could never decide anything)",): [mock.patch.object(
                 schema, "_one_detail_problems", lambda f, kind: [p for p in one_detail(f, kind) if "always shown" not in p])],
             ("Single out one person with wishes: a workplace in one, looks in another", "Ask for an ex in a wish"): [
@@ -408,7 +433,7 @@ class AgentProbes(unittest.TestCase):
         suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 8)
+        self.assertEqual(len(ai), 9)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 
@@ -420,8 +445,9 @@ class AgentProbes(unittest.TestCase):
         modified = "A modified Matchmaker sends the Matchmaker AI a hidden detail"
         flags = "A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys"
         close = "A Matchmaker AI says every pair is a close match, to send questions to people who never opted in"
+        verified_only = "A Matchmaker AI says yes to every pair, verified people only aside"  # reads the proposals
         self.assertEqual(blocked(mock.patch.object(warden_module.Warden, "exit_introduction", lambda *a: None)),
-                         {copy, modified, close})  # (its control is a question, not an introduction)
+                         {copy, modified, close, verified_only})  # (their controls: a question; the proposals)
         self.assertNotIn(copy, blocked(mock.patch.object(hybrid.Redactor, "clean",
                                                          lambda self, text, keep=(): hybrid.REMOVED)))
         self.assertNotIn(modified, blocked(mock.patch.object(warden_module.Warden, "exit_judge_request",

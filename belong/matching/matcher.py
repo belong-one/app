@@ -29,6 +29,9 @@ How OfflineMatcher decides, in order:
      here: a phrase's last word is its main noun by one rule in every domain, a word too common on
      the board says nothing (common_words), and each detail brings its own name, values and scale,
      written by the person's agent. What two different words mean is the judge's (hybrid.py).
+     And verified people only (Listing.verified_only, SPEC §5), a fixed hard rule both ways: a listing that asks for it
+     is paired only with listings whose person's account passed the ID check (board.person: plain Person data), so no
+     pair it rules out is decided, judged, asked about or proposed (verified_ok, read once per run).
   4. Never the only reason: the pair needs at least one reason shown by both (where they can
      meet, the open details they have in common as schema.detail_reasons works them out, their
      phrases), and a shown-only score above the threshold.
@@ -40,7 +43,7 @@ How OfflineMatcher decides, in order:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, HIDDEN, K_CROWD, STRICT_EXACTNESS, Listing, canonical,
                       comparable, detail_reasons, satisfies, says_nothing, split_key)
@@ -534,6 +537,15 @@ class Reading:
     pairs: list
     crowd: object
     common: frozenset = frozenset()  # words too common on the board to say what two listings share (common_words)
+    # Listing id -> whether its person's account passed the ID check (Person.verified), for verified_ok.
+    verified: dict = field(default_factory=dict)
+
+
+def verified_ok(listings: dict, verified: dict, a: str, b: str) -> bool:
+    """Verified people only (SPEC §5), both ways: a listing that asks for it pairs only with a listing whose person is
+    verified (verified: listing id -> Person.verified, plain data from the board). Either side's choice unmet, and the
+    pair is never decided, judged, asked about or proposed. A fixed rule; the Warden checks it again at every exit."""
+    return all(not listings[x].verified_only or verified.get(y) is True for x, y in ((a, b), (b, a)))
 
 
 class OfflineMatcher:
@@ -623,11 +635,13 @@ class OfflineMatcher:
 
         lists, index = shortlists(parsed, views, self.shortlist_size, focus,
                                   words=index_words if self.word_index else None, widen=widen)
-        # A person's own listings are never paired with each other.
+        # A person's own listings are never paired with each other, and a listing for verified people only is paired
+        # only with verified people (verified_ok, both ways).
+        verified = {pid: board.person(pid).verified is True for pid in listings}
         pairs = {tuple(sorted((a, b))) for a, cands in lists.items() for b in cands
-                 if listings[a].owner != listings[b].owner}
+                 if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)}
         return Reading(listings, views, parsed, followups, lists, index, sorted(pairs), board.value_counts(),
-                       common_words(views.values()))
+                       common_words(views.values()), verified)
 
     def decide(self, run: "Reading", a: str, b: str) -> tuple:
         """Steps 3 to 5 for one shortlisted pair (a < b): (its Proposal or None, the "also offer" questions it

@@ -86,6 +86,12 @@ Warden would let out "No matches yet. Want to include close matches?" (no match 
 after the run's introductions); the person is told in that listing's chat. They never change a listing's
 choices once it has its own. A yes to that question turns on close matches only (TRUST.md #24, #25).
 
+**Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
+by default, dating included); the account setting "always verified people only", off until they turn it on, is where
+a new listing's choice starts. A listing with it on is matched only with people whose account passed the ID check
+(§5), and it is private like the notification choices: never shown, never in a view or a request to the Matchmaker AI.
+Every view of a match carries the Warden's badge, "Verified" or "Not verified" (TRUST.md #71, #72).
+
 ## 4. Data model (v0.1)
 
 ```text
@@ -99,6 +105,7 @@ Listing                      # several per person (at most 5 live), versioned
   fields: [Field]            # built-in fields and open details
   confirmed_shown: [key]     # sensitive built-ins the person chose to show
   notify_close, notify_questions: bool   # close matches, questions: off by default (§3)
+  verified_only: bool        # matched only with verified people: off by default, private (§3, §5)
   updated_at
 
 Field
@@ -200,6 +207,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 ## 5. Matching rules
 
 - **One kind of match.** No tiers. The person's intent text + exactness define it.
+- **Verified people only.** A fixed hard rule, both ways: a listing with `verified_only` is paired only with a
+  listing whose person is verified (`Person.verified`, read from the board), for introductions, close matches,
+  "also offer" questions and opportunities alike. Matching never decides, judges, asks about or proposes a pair it
+  rules out (`matcher.verified_ok`), and the Warden checks it again at every exit (§7).
 - **Where.** In person, two cities are in reach when the distance between their centres (`Listing.centre`,
   from the world city list, each read in the country its listing shows) is within both people's `travel`;
   a distance needs both to show the same country, and a city with no centre only meets a city of the same
@@ -550,14 +561,15 @@ SPF, DKIM and DMARC results.
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:
-- Person is KYC-verified.
+- The person has an account: through one of Belong's doors (verified or not), or through the ID check.
 - What the ID check vouches for is what the listing says: its age band is the person's, and a gender it
   carries is the one the ID check gave (none for someone whose gender it didn't give).
 - Listing matches the schema: built-ins take their fixed forms (kind, format, travel, who and what
   ages for dating) or short plain text; open details pass the one entry rule (§4); intimacy only on
   dating listings; sensitive fields default to hidden.
-- Intent, shown free text and open details pass the specific-person check; nothing shown claims
-  what the ID check or Belong vouches for ("verified", "KYC").
+- Intent, shown free text and open details pass the specific-person check; nothing shown, a first name
+  included, claims what the ID check or Belong vouches for ("verified", "KYC", "ID checked"), so nothing
+  passes for the badge.
 - At most 5 live listings per person.
 - Rate limits on listing updates (per listing, and per person across their listings). An update to a live
   listing that only turns something off (questions, close matches, or matching itself, by pausing it) and
@@ -566,8 +578,11 @@ Entry:
 Exit:
 - Output matches the Introduction schema exactly.
 - Every field in each view is marked shown by its owner.
-- Reason fields are shown by both; open-detail reasons are exactly the ones both people's shown
-  details give.
+- Reason fields are shown by both, each built-in one of those a reason has a sentence for; open-detail
+  reasons are exactly the ones both people's shown details give.
+- Verified people only holds both ways (each person read from the board), at every exit that pairs two
+  people: introductions, close matches, "also offer" questions, opportunity cards.
+- Each view carries the badge for the person it shows, "Verified" or "Not verified", as the board says.
 - A hidden field the Matchmaker says it used is hidden by one of the two, shared, and had by *k*
   other people (§6).
 - Reason text references only reason_fields; no hidden values appear (string check), nor a hidden

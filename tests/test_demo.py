@@ -485,7 +485,7 @@ class Notifications(unittest.TestCase):
         self.assertEqual([x["question_text"] for x in q], ["No matches yet. Want to include close matches?"])
         s.answer_followup("A", "broaden", {"yes": True}, lid)
         # A yes is the opt-in to close matches only: questions keep their own switch (off, as the listing started).
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": False, "verified_only": False})
         self.assertTrue(s.board.listing(lid).notify_close)
         self.assertFalse(s.board.listing(lid).notify_questions)
         s.set_prefs("A", lid, {"notify_close": False, "notify_questions": False})  # turned off again later
@@ -498,7 +498,7 @@ class Notifications(unittest.TestCase):
         lid = lonely(s)
         s.run_matchmaker()
         s.answer_followup("A", "broaden", {"yes": False}, lid)
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         s.run_matchmaker()
         self.assertEqual(s.phone_state("A")["listings"][0]["followups"], [])
         self.assertTrue(s.room_state()["leak_report"]["ok"])
@@ -567,7 +567,7 @@ class Notifications(unittest.TestCase):
             s.set_prefs("A", lid, {"notify_close": True, "notify_questions": True})  # back on: refused
         live = s.board.listing(lid)
         self.assertEqual(s.phone_state("A")["listings"][0]["prefs"],
-                         {"notify_close": live.notify_close, "notify_questions": live.notify_questions})
+                         {"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only})
         self.assertEqual((live.notify_close, live.notify_questions), (False, True))
         s.set_active("A", lid, False)
         with self.assertRaises(DemoError):
@@ -582,11 +582,12 @@ class Notifications(unittest.TestCase):
         the listing, each checked by the Warden with its receipts, on the phone and on the live listing at once.
         Turning one back on waits for the limit, and the phone keeps showing it off."""
         s, lid = self._past_the_days_updates()
-        for prefs in ({"notify_close": True, "notify_questions": False}, {"notify_close": False, "notify_questions": False}):
+        for prefs in ({"notify_close": True, "notify_questions": False, "verified_only": False},
+                      {"notify_close": False, "notify_questions": False, "verified_only": False}):
             before = len(s.warden.receipts)
             s.set_prefs("A", lid, prefs)
             live = s.board.listing(lid)
-            self.assertEqual({"notify_close": live.notify_close, "notify_questions": live.notify_questions}, prefs)
+            self.assertEqual({"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only}, prefs)
             self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], prefs)
             self.assertIn("update_rate_limit", [r.check for r in s.warden.receipts[before:]])
             self.assertTrue(all(r.result == "pass" for r in s.warden.receipts[before:]))
@@ -596,7 +597,7 @@ class Notifications(unittest.TestCase):
                         lambda: s.set_active("A", lid, True)):
             with self.assertRaisesRegex(DemoError, "too many listing updates today"):
                 turn_on()
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         self.assertFalse(s.phone_state("A")["listings"][0]["active"])
 
     def test_a_shared_list_that_drops_a_place_never_locks_a_live_listing(self):
@@ -637,7 +638,7 @@ class Notifications(unittest.TestCase):
         s = DemoSession(seed=7, agent=None)
         s.verify("A", "Mia", 30, "woman")
         lid = s.new_listing("A")
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         s.set_prefs("A", lid, {"notify_close": True})
         self.assertTrue(s.phone_state("A")["listings"][0]["prefs"]["notify_close"])
 

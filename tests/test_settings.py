@@ -62,7 +62,7 @@ def prefs_of(s: DemoSession, slot: str, lid: str) -> dict:
 
 def live_prefs(s: DemoSession, lid: str) -> dict:
     live = s.board.listing(lid)
-    return {"notify_close": live.notify_close, "notify_questions": live.notify_questions}
+    return {"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only}
 
 
 def proposing(s: DemoSession, *followups):
@@ -76,7 +76,7 @@ def proposing(s: DemoSession, *followups):
     s.matcher.match = match
 
 
-OFF = {"notify_close": False, "notify_questions": False}
+OFF = {"notify_close": False, "notify_questions": False, "verified_only": False}
 
 
 class Settings(unittest.TestCase):
@@ -85,8 +85,8 @@ class Settings(unittest.TestCase):
     def test_both_start_off(self):
         s = session()
         s.verify("A", "Ines", 44, "woman")
-        self.assertEqual(s.phone_state("A")["settings"], {"always_close": False, "always_questions": False})
-        self.assertEqual(set(SETTINGS), {"always_close", "always_questions"})
+        self.assertEqual(s.phone_state("A")["settings"], {"always_close": False, "always_questions": False, "always_verified": False})
+        self.assertEqual(set(SETTINGS), {"always_close", "always_questions", "always_verified"})
         lid = s.new_listing("A")
         self.assertEqual(prefs_of(s, "A", lid), OFF)
 
@@ -97,12 +97,12 @@ class Settings(unittest.TestCase):
         s.verify("A", "Ines", 44, "woman")
         s.set_settings("A", {"always_questions": True})
         first = go_live(s, "A", "Ines", *ALONE["a lesson"])
-        self.assertEqual(prefs_of(s, "A", first), {"notify_close": False, "notify_questions": True})
-        self.assertEqual(live_prefs(s, first), {"notify_close": False, "notify_questions": True})
+        self.assertEqual(prefs_of(s, "A", first), {"notify_close": False, "notify_questions": True, "verified_only": False})
+        self.assertEqual(live_prefs(s, first), {"notify_close": False, "notify_questions": True, "verified_only": False})
         s.set_settings("A", {"always_close": True})
         second = go_live(s, "A", "Ines", *ALONE["something to give away"])
         self.assertEqual(prefs_of(s, "A", second), OFF)
-        self.assertEqual(prefs_of(s, "A", first), {"notify_close": False, "notify_questions": True})  # its own choice
+        self.assertEqual(prefs_of(s, "A", first), {"notify_close": False, "notify_questions": True, "verified_only": False})  # its own choice
 
     def test_a_listing_just_started_takes_them_as_they_are_now(self):
         """A listing started but not yet written to has no choices of its own yet: it follows the settings as they
@@ -111,10 +111,10 @@ class Settings(unittest.TestCase):
         s.verify("A", "Ines", 44, "woman")
         empty = s.new_listing("A")
         s.set_settings("A", {"always_questions": True})
-        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True})
+        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True, "verified_only": False})
         s.agent_message("A", "Looking for someone to share a rowing boat with in Hobart.")
         s.set_settings("A", {})
-        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True})
+        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True, "verified_only": False})
         self.assertEqual(prefs_of(s, "A", s.new_listing("A")), OFF)
 
     def test_they_never_change_a_listing_already_made(self):
@@ -133,7 +133,7 @@ class Settings(unittest.TestCase):
         empty = s.new_listing("A")
         s.set_prefs("A", empty, {"notify_close": False, "notify_questions": True})
         s.set_settings("A", {"always_close": True})
-        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True})
+        self.assertEqual(prefs_of(s, "A", empty), {"notify_close": False, "notify_questions": True, "verified_only": False})
         s.set_settings("A", {"always_questions": True})
         s.set_prefs("A", empty, OFF)
         s.set_settings("A", {"always_questions": True, "always_close": True})
@@ -147,7 +147,7 @@ class Settings(unittest.TestCase):
         for sent in ({"always_close": "yes", "always_questions": 1, "notify_close": True}, "on", None, ["always_close"]):
             with self.subTest(sent=sent):
                 s.set_settings("A", sent)
-                self.assertEqual(s.phone_state("A")["settings"], {"always_close": False, "always_questions": False})
+                self.assertEqual(s.phone_state("A")["settings"], {"always_close": False, "always_questions": False, "always_verified": False})
         with self.assertRaises(DemoError):
             s.set_settings("B", {"always_close": True})  # nobody verified on that phone
 
@@ -156,8 +156,8 @@ class Settings(unittest.TestCase):
         s.verify("A", "Ines", 44, "woman")
         s.verify("B", "Tariq", 37, "man")
         server.ACTIONS["settings"](s, {"slot": "A", "settings": {"always_close": True, "always_questions": True}})
-        self.assertEqual(s.phone_state("A")["settings"], {"always_close": True, "always_questions": True})
-        self.assertEqual(s.phone_state("B")["settings"], {"always_close": False, "always_questions": False})
+        self.assertEqual(s.phone_state("A")["settings"], {"always_close": True, "always_questions": True, "always_verified": False})
+        self.assertEqual(s.phone_state("B")["settings"], {"always_close": False, "always_questions": False, "always_verified": False})
         self.assertNotIn("settings", s.room_state())
 
 
@@ -176,7 +176,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
                     self.assertEqual([q["question_id"] for q in l["followups"]], ["broaden"])
                     self.assertNotIn(CLOSE_NOTICE, [m["text"] for m in l["chat"]])
                     s.answer_followup("A", "broaden", {"yes": True}, lid)
-                    want = {"notify_close": True, "notify_questions": questions}  # questions follow their own switch
+                    want = {"notify_close": True, "notify_questions": questions, "verified_only": False}  # questions follow their own switch
                     self.assertEqual((prefs_of(s, "A", lid), live_prefs(s, lid)), (want, want))
                     said = s.phone_state("A")["listings"][0]["chat"][-1]["text"]
                     self.assertIn("close matches", said)
@@ -191,7 +191,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
                 self.assertEqual(live_prefs(s, lid), OFF)  # exact matches first
                 s.run_matchmaker()
                 l = s.phone_state("A")["listings"][0]
-                want = {"notify_close": True, "notify_questions": False}
+                want = {"notify_close": True, "notify_questions": False, "verified_only": False}
                 self.assertEqual((l["prefs"], live_prefs(s, lid)), (want, want))
                 self.assertEqual(l["followups"], [])  # not asked: turned on instead
                 self.assertEqual(l["intros"], [])
@@ -267,10 +267,10 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
             s.answer_followup("A", "broaden", {"yes": True}, lid)
         l = s.phone_state("A")["listings"][0]
         self.assertEqual([q["question_id"] for q in l["followups"]], ["broaden"])
-        self.assertEqual(live_prefs(s, lid), {"notify_close": False, "notify_questions": True})
+        self.assertEqual(live_prefs(s, lid), {"notify_close": False, "notify_questions": True, "verified_only": False})
         s.clock.advance(days=1)
         s.answer_followup("A", "broaden", {"yes": True}, lid)
-        self.assertEqual(live_prefs(s, lid), {"notify_close": True, "notify_questions": True})
+        self.assertEqual(live_prefs(s, lid), {"notify_close": True, "notify_questions": True, "verified_only": False})
         self.assertEqual(s.phone_state("A")["listings"][0]["followups"], [])
         self.assertTrue(s.room_state()["leak_report"]["ok"])
 
@@ -301,7 +301,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         s = session()
         lid = alone(s, "a date", {"always_close": True})
         s.run_matchmaker()
-        self.assertEqual(live_prefs(s, lid), {"notify_close": True, "notify_questions": False})
+        self.assertEqual(live_prefs(s, lid), {"notify_close": True, "notify_questions": False, "verified_only": False})
         self.assertIsNone(s.warden.exit_followup(FollowUp(lid, "age_range"), s.board))
         self.assertEqual((s.warden.receipts[-1].check, s.warden.receipts[-1].result), ("followup_opted_in", "fail"))
         s.set_prefs("A", lid, {"notify_close": True, "notify_questions": True})  # their own switch
@@ -320,7 +320,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
                     {"country": "Japan", "city": "Tokyo", "seeking": "an air conditioner repair technician",
                      "offering": "an air conditioner repair customer"})
         s.run_matchmaker()
-        self.assertEqual(live_prefs(s, a), {"notify_close": True, "notify_questions": False})
+        self.assertEqual(live_prefs(s, a), {"notify_close": True, "notify_questions": False, "verified_only": False})
         self.assertFalse(s.intros)  # no exact match came first
         s.clock.advance(hours=1)
         before = json.dumps(s.phone_state("B"))
@@ -361,7 +361,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
             self.fail("the day's update limit never came")
         s.run_matchmaker()
         l = s.phone_state("A")["listings"][0]
-        self.assertEqual((l["prefs"], live_prefs(s, lid)), ({"notify_close": False, "notify_questions": True},) * 2)
+        self.assertEqual((l["prefs"], live_prefs(s, lid)), ({"notify_close": False, "notify_questions": True, "verified_only": False},) * 2)
         self.assertEqual([q["question_id"] for q in l["followups"]], ["broaden"])
         self.assertEqual(l["chat"][-1]["notice"], "question")
         self.assertNotIn(CLOSE_NOTICE, [m["text"] for m in l["chat"]])
@@ -451,9 +451,9 @@ setPref("A", "{self.live_id}", "notify_questions", true); setPref("A", "{self.li
 toggleGear("A", "{self.live_id}"); var out = phone("A");""")
         self.assertEqual(out["calls"], [
             ["/api/set_prefs", {"slot": "A", "listing_id": self.live_id,
-                                "prefs": {"notify_close": True, "notify_questions": True}}],
+                                "prefs": {"notify_close": True, "notify_questions": True, "verified_only": False}}],
             ["/api/set_prefs", {"slot": "A", "listing_id": self.live_id,
-                                "prefs": {"notify_close": False, "notify_questions": True}}]])
+                                "prefs": {"notify_close": False, "notify_questions": True, "verified_only": False}}]])
         menu = self.menu(out["out"])  # while they're on their way, the switches show what was tapped
         self.assertRegex(menu, r'data-switch="[^"]*:notify_questions" class="switch" checked')
         self.assertNotRegex(menu, r'data-switch="[^"]*:notify_close" class="switch" checked')
@@ -541,8 +541,8 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
     def test_two_settings_tapped_quickly_both_keep_their_tap(self):
         out = self.phone(self.on, 'menuGo("A", "settings"); setSetting("A", "always_close", true); '
                                   'setSetting("A", "always_questions", false); renderPhone("A"); var out = phone("A");')
-        self.assertEqual([c[1]["settings"] for c in out["calls"]], [{"always_close": True, "always_questions": True},
-                                                                   {"always_close": True, "always_questions": False}])
+        self.assertEqual([c[1]["settings"] for c in out["calls"]], [{"always_close": True, "always_questions": True, "always_verified": False},
+                                                                   {"always_close": True, "always_questions": False, "always_verified": False}])
         self.assertRegex(out["out"], r'data-switch="always_close" class="switch" checked')
         self.assertNotRegex(out["out"], r'data-switch="always_questions" class="switch" checked')
 
@@ -578,7 +578,8 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
     def test_a_settings_switch_sends_both_settings(self):
         out = self.phone(self.on, 'menuGo("A", "settings"); setSetting("A", "always_close", true);')
         self.assertEqual(out["calls"], [["/api/settings", {"slot": "A", "settings": {"always_close": True,
-                                                                                   "always_questions": True}}]])
+                                                                                   "always_questions": True,
+                                                                                   "always_verified": False}}]])
 
     def test_the_question_no_longer_promises_questions(self):
         state = json.loads(json.dumps(self.two))

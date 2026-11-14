@@ -17,6 +17,11 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
          exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: with the
                                  Matchmaker AI        Matchmaker AI on; checked just before it goes)
 
+Every exit that pairs two people (an introduction or close match, an "also offer" question, an opportunity card) holds
+verified people only both ways (verified_only_met: a listing that asks for it, only with someone whose account passed
+the ID check, read from the board), and every view of a match carries the badge for the person it shows (schema.BADGE,
+the Warden's own words, verified_badge).
+
 Every check writes a Receipt {check, result, timestamp, hash}. The hash commits to
 what was checked (keyed HMAC) without containing it, so receipts can be published
 and audited without revealing content.
@@ -41,7 +46,7 @@ from datetime import datetime, timedelta
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import km_between, placed
-from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
@@ -64,16 +69,20 @@ class _Sealed:
 class Introduction(_Sealed):
     """The only thing about a match that is ever sent to anyone (SPEC §4).
 
-    a_view is what person A sees: B's shown fields and a reason built from fields
-    both of them show. b_view is the mirror image.
+    a_view is what person A sees: B's shown fields, a reason built from fields
+    both of them show, and the badge (schema.BADGE: whether B's account passed the ID check, stamped by the Warden from
+    the board). b_view is the mirror image.
     """
 
     def __init__(self, seal, intro_id: str, person_a: str, person_b: str, a_view: dict, b_view: dict,
-                 one_way_to: str = "", sent_at: str = ""):
+                 one_way_to: str = "", sent_at: str = "", board_change: int = 0):
         super().__init__(seal)
         self.intro_id, self.person_a, self.person_b = intro_id, person_a, person_b
         # When it was first sent: the independent audit counts each listing's introductions per day.
         self.sent_at = sent_at
+        # The board change it was first sent at: the independent audit reads both listings and both people as they were
+        # then (verified people only, A14).
+        self.board_change = board_change
         # A close match goes to this listing only; the other person sees nothing unless it says yes.
         self.one_way_to = one_way_to
         self._a, self._b = json.dumps(a_view, ensure_ascii=False), json.dumps(b_view, ensure_ascii=False)
@@ -89,14 +98,16 @@ class Introduction(_Sealed):
     def to_dict(self) -> dict:
         return {"intro_id": self.intro_id, "person_a": self.person_a, "person_b": self.person_b,
                 "a_view": self.a_view, "b_view": self.b_view, "one_way_to": self.one_way_to,
-                "sent_at": self.sent_at}
+                "sent_at": self.sent_at, "board_change": self.board_change}
 
 
 class FollowUpOut(_Sealed):
     def __init__(self, seal, person_id: str, question_id: str, phrase: str = "", offer_add: str = "",
-                 seek_add: str = "", pay: str = ""):
+                 seek_add: str = "", pay: str = "", board_change: int = 0):
         super().__init__(seal)
         self.person_id, self.question_id, self.phrase = person_id, question_id, phrase
+        # The board change it was let out at: the audit reads the listings and people as they were then (A14).
+        self.board_change = board_change
         # Their shown terms (pay): saying yes means taking them on, so a match isn't confused by
         # the old price ("$1 each" becomes "Free").
         self.pay = pay
@@ -108,7 +119,8 @@ class FollowUpOut(_Sealed):
 
     def to_dict(self) -> dict:
         return {"person_id": self.person_id, "question_id": self.question_id, "question_text": self.question_text,
-                "phrase": self.phrase, "offer_add": self.offer_add, "seek_add": self.seek_add, "pay": self.pay}
+                "phrase": self.phrase, "offer_add": self.offer_add, "seek_add": self.seek_add, "pay": self.pay,
+                "board_change": self.board_change}
 
 
 class Reveal(_Sealed):
@@ -187,9 +199,10 @@ class Opportunity(_Sealed):
     introduction passes. It introduces nobody: the person's yes makes that listing, which goes through the entry check,
     and only a real introduction, which the other person still has to say yes to, connects them."""
 
-    def __init__(self, seal, person_id: str, about: str, version: int, view: dict):
+    def __init__(self, seal, person_id: str, about: str, version: int, view: dict, board_change: int = 0):
         super().__init__(seal)
         self.person_id, self.about, self.version = person_id, about, version
+        self.board_change = board_change  # the board change it was let out at (the audit's A14)
         self._view = json.dumps(view, ensure_ascii=False)
 
     @property
@@ -197,7 +210,8 @@ class Opportunity(_Sealed):
         return json.loads(self._view)
 
     def to_dict(self) -> dict:
-        return {"person_id": self.person_id, "about": self.about, "version": self.version, "view": self.view}
+        return {"person_id": self.person_id, "about": self.about, "version": self.version, "view": self.view,
+                "board_change": self.board_change}
 
 
 class OpportunityAsk(_Sealed):
@@ -265,7 +279,7 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_pe
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
                "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
-               "opportunity_open", "opportunity_hidden_unused")
+               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge")
 
 
 class Clock:
@@ -1093,6 +1107,10 @@ _TEMPLATES = frozenset({
     "You'd like their {} to be {}; theirs is {}.", "You'd like their {} to be {}.",
     "They'd like your {} to be {}; yours is {}.", "They'd like your {} to be {}.",
 })
+# The built-ins a reason has a sentence for (reason_parts): the only ones that may be cited as a reason. Any other, an age
+# band or a gender both show, say, would be "the reason" with no words at all, so the Warden accepts no other
+# (reason_fields_shown), and the audit keeps its own copy (leaks.py, R1).
+REASON_BUILT_INS = ("city", "country", "format", "seeking", "offering", "headline")
 
 
 def _where_text(key: str, mine, theirs, countries=None) -> str:
@@ -1246,15 +1264,20 @@ def listing_id_problem(listing: Listing, board: Marketboard) -> str:
 # The switches on a listing that a person turns on to opt in and off to withdraw (SPEC §7): follow-up questions, close
 # matches, and matching itself (a paused listing isn't matched).
 SWITCHES = ("notify_questions", "notify_close", "active")
+# The switches a person turns on to narrow who a listing meets, and off to widen it again: verified people only. Turning
+# one on is like turning an opt-in off (it can only keep the listing from people, never show anything), so it is never
+# held back by the daily update limit either; turning it off is an ordinary update.
+NARROWING = ("verified_only",)
 
 
 def only_turns_off(listing: Listing, board: Marketboard, owner: str) -> bool:
     """Does this update to a live listing only turn something off? Its owner's own listing, already on the board,
     and the update the same in everything (description, exactness, every field and its shown or hidden, confirmed
     sensitive details, owner) but a newer version, a time no earlier than the live one's, and its switches
-    (SWITCHES): each one as it was or turned from on to off, at least one turned off, each a plain true or false.
-    Such an update is never refused by the daily update limit (Warden.admit): it can only withdraw an opt-in or
-    pause matching, never add or show anything, and each one needs something on to turn off, which was limited."""
+    (SWITCHES): each one as it was or turned from on to off, and the narrowing ones (NARROWING) each as it was or
+    turned from off to on, at least one turned, each a plain true or false. Such an update is never refused by the
+    daily update limit (Warden.admit): it can only withdraw an opt-in, pause matching or narrow who a listing meets,
+    never add or show anything, and each one needs something to turn back, which was limited."""
     if listing.person_id not in board:
         return False
     live = board.listing(listing.person_id)
@@ -1267,13 +1290,14 @@ def only_turns_off(listing: Listing, board: Marketboard, owner: str) -> bool:
             return False
     except (TypeError, ValueError):
         return False
-    if not all(isinstance(getattr(listing, k), bool) for k in SWITCHES):
+    if not all(isinstance(getattr(listing, k), bool) for k in SWITCHES + NARROWING):
         return False
-    same = {k: getattr(live, k) for k in SWITCHES}
+    same = {k: getattr(live, k) for k in SWITCHES + NARROWING}
     if replace(listing, updated_at=live.updated_at, version=live.version, **same) != live:
         return False  # something else changed
-    turned_off = [k for k in SWITCHES if getattr(live, k) is True and getattr(listing, k) is False]
-    return bool(turned_off) and all(k in turned_off or getattr(listing, k) == getattr(live, k) for k in SWITCHES)
+    turned = [k for k in SWITCHES if getattr(live, k) is True and getattr(listing, k) is False]
+    turned += [k for k in NARROWING if getattr(live, k) is False and getattr(listing, k) is True]
+    return bool(turned) and all(k in turned or getattr(listing, k) == getattr(live, k) for k in SWITCHES + NARROWING)
 
 
 @dataclass
@@ -1311,6 +1335,22 @@ def kyc_problems(person: Person, listing: Listing) -> list:
     if gender is not None and (gender.value != person.gender or person.gender not in GENDERS):
         out.append("gender must match the account's gender")
     return out
+
+
+def verified_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
+    """Verified people only (SPEC §5), both ways: a listing that asks for it (Listing.verified_only) is paired only with
+    someone whose account passed the ID check (Person.verified, from the board, never from the Matchmaker), and the
+    other way round. A fixed rule, the same at every exit that pairs two people: introductions and close matches, "also
+    offer" questions, opportunity cards (verified_only_met receipts)."""
+    def verified(person) -> bool:
+        return isinstance(person, Person) and person.verified is True
+    return all(listing.verified_only is False or (listing.verified_only is True and verified(other))
+               for listing, other in ((a, b_person), (b, a_person)))
+
+
+def _badge(person) -> str:
+    """The badge's words for this person (schema.BADGE): "Verified" only for an account that passed the ID check."""
+    return BADGE[isinstance(person, Person) and person.verified is True]
 
 
 # The built-ins that say an account fact (kyc_problems): the only ones the verification re-check changes.
@@ -1487,6 +1527,8 @@ class Warden:
             out.append("intent text missing or too long")
         if not (isinstance(listing.exactness, (int, float)) and 0.0 <= listing.exactness <= 1.0):
             out.append("exactness must be between 0 and 1")
+        if not isinstance(listing.verified_only, bool):
+            out.append("verified people only must be a plain true or false")
         kind = getattr(listing.get("kind"), "value", None)
         seen = set()
         for f in listing.fields:
@@ -1581,6 +1623,10 @@ class Warden:
         a, b = board.listing(a_id), board.listing(b_id)
         if not self._receipt("listings_active", a.active and b.active, subject):
             return None  # a paused listing gets no new introductions
+        # Verified people only, both ways, from the board's own record of each person (never the Matchmaker's word).
+        a_person, b_person = board.person(a_id), board.person(b_id)
+        if not self._receipt("verified_only_met", verified_only_met(a, a_person, b, b_person), subject):
+            return None
         # A person can have several listings; they are never introduced to themselves.
         if not self._receipt("proposal_distinct_people", a.owner != b.owner, subject):
             return None
@@ -1589,7 +1635,7 @@ class Warden:
         # Built-in reasons: shown by both. Open-detail refs: exactly the ones both people's shown
         # details give (a subset, or a ref to a hidden detail, could carry a hidden value out).
         reasons = list(proposal.reason_fields)
-        both_show = bool(reasons) and all(k in FIELD_REGISTRY and k in a_shown and k in b_shown
+        both_show = bool(reasons) and all(k in REASON_BUILT_INS and k in a_shown and k in b_shown
                                           for k in reasons if not is_reason_ref(k))
         if not self._receipt("reason_fields_shown", both_show, subject):
             return None
@@ -1606,13 +1652,13 @@ class Warden:
         if not self._receipt("approach_limit", under_limit, subject):
             return None
 
-        views = self._checked_views(a, b, reasons, subject)
+        views = self._checked_views(a, b, reasons, subject, (b_person, a_person))
         if views is None:
             return None
         a_view, b_view = views
 
         intro = Introduction(_SEAL, f"i{self._next_intro:04d}", a_id, b_id, a_view, b_view, one_way_to=close,
-                             sent_at=self.clock.now())
+                             sent_at=self.clock.now(), board_change=board.changes)
         self._next_intro += 1
         self._intros[intro.intro_id] = intro
         self._intro_owners[intro.intro_id] = (a.owner, b.owner)
@@ -1620,12 +1666,15 @@ class Warden:
             self._approaches.setdefault(p, []).append(self.clock.now())
         return intro
 
-    def _checked_views(self, a: Listing, b: Listing, reasons: list, subject: dict):
+    def _checked_views(self, a: Listing, b: Listing, reasons: list, subject: dict, people: tuple):
         """Build both people's views from shown fields only, and check them. None if any check fails.
 
         The reason's string checks read what fills its sentences (reason_slots: names, values, steps, cities,
         phrases, as their owners show them), one per line, against the same allowed and forbidden strings as
-        always: the Warden's own fixed wording says nothing about anyone. The fields are read in full."""
+        always: the Warden's own fixed wording says nothing about anyone. The fields are read in full.
+
+        people: (b's person, a's person), from the board: each view carries the badge for the person it shows
+        (schema.BADGE, the Warden's own fixed words, never anyone's), checked against that person (verified_badge)."""
         a_shown, b_shown = a.shown(), b.shown()
         a_fields, b_fields = a.shown_fields(), b.shown_fields()
         # Both shown countries, or none: a hidden country never shapes how two cities are worded.
@@ -1637,39 +1686,49 @@ class Warden:
             return [(k, my_fields, their_fields) if is_reason_ref(k) else (k, mine[k], theirs[k]) for k in reasons]
         a_parts = reason_parts(said(a_shown, b_shown, a_fields, b_fields), a_countries)
         b_parts = reason_parts(said(b_shown, a_shown, b_fields, a_fields), b_countries)
-        a_view = {"fields": {k: field_to_json(f) for k, f in b_fields.items()}, "reason": " ".join(a_parts)}
-        b_view = {"fields": {k: field_to_json(f) for k, f in a_fields.items()}, "reason": " ".join(b_parts)}
+        a_view = {"fields": {k: field_to_json(f) for k, f in b_fields.items()}, "reason": " ".join(a_parts),
+                  "verified": _badge(people[0])}
+        b_view = {"fields": {k: field_to_json(f) for k, f in a_fields.items()}, "reason": " ".join(b_parts),
+                  "verified": _badge(people[1])}
         ok = True
-        for viewer, other, view, parts in ((a, b, a_view, a_parts), (b, a, b_view, b_parts)):
+        for viewer, other, view, parts, person in ((a, b, a_view, a_parts, people[0]), (b, a, b_view, b_parts, people[1])):
             slots = reason_slots(parts)
             ok &= self._receipt("introduction_schema", _view_schema_ok(view), subject)
+            ok &= self._receipt("verified_badge", _badge_true(view, person), subject)
             ok &= self._receipt("fields_shown", _fields_all_shown(view, other), subject)
             ok &= self._receipt("reason_refs_only_reason_fields",
                                 _reason_uses_only("\n".join(slots), reasons, viewer, other), subject)
             ok &= self._receipt("no_hidden_values", not _hidden_in_view(view, viewer, other, reasons, slots), subject)
         return (a_view, b_view) if ok else None
 
-    def _reduced_views(self, a: Listing, b: Listing, subject: dict, keep=(None, None)) -> tuple:
+    def _reduced_views(self, a: Listing, b: Listing, subject: dict, people: tuple, keep=(None, None)) -> tuple:
         """When a reissue fails its checks, what each person may still see: no reason, and only the other's
         shown fields that each pass every exit check on their own, checked again together. The old views never
-        stand, so nothing since hidden stays on anyone's screen (at worst the views are empty).
+        stand, so nothing since hidden stays on anyone's screen (at worst the views are empty, without a badge).
 
-        keep: for each view (a's, b's), None, or the fields it already had: then it keeps only those the other
-        still shows exactly as they were, so nothing new reaches someone whose listing is gone."""
+        people: (b's person, a's person), from the board, for each view's badge (as _checked_views). keep: for each
+        view (a's, b's), None, or the view it already had: then it keeps only the fields the other still shows
+        exactly as they were, and the badge it had, so nothing new reaches someone whose listing is gone."""
         views = []
-        for (viewer, other), kept in zip(((a, b), (b, a)), keep):
+        for (viewer, other), kept, person in zip(((a, b), (b, a)), keep, people):
+            had = kept.get("verified") if kept is not None else None
+            badge = had if had in BADGE.values() else _badge(person)
             fields = {}
             for k, f in other.shown_fields().items():
-                one = {"fields": {k: field_to_json(f)}, "reason": ""}
-                if kept is not None and kept.get(k) != one["fields"][k]:
+                one = {"fields": {k: field_to_json(f)}, "reason": "", "verified": badge}
+                if kept is not None and kept.get("fields", {}).get(k) != one["fields"][k]:
                     continue  # new, or changed, since they left
                 if _view_schema_ok(one) and _fields_all_shown(one, other) \
                         and not _hidden_in_view(one, viewer, other, []):
                     fields[k] = one["fields"][k]
-            views.append({"fields": fields, "reason": ""})
+            views.append({"fields": fields, "reason": "", "verified": badge})
         ok = True
-        for viewer, other, view in ((a, b, views[0]), (b, a, views[1])):
+        for viewer, other, view, kept, person in ((a, b, views[0], keep[0], people[0]),
+                                                  (b, a, views[1], keep[1], people[1])):
             ok &= self._receipt("introduction_schema", _view_schema_ok(view), subject)
+            # The badge for the person it shows, as they are now; a view whose own listing is gone keeps the one it had.
+            ok &= self._receipt("verified_badge", _badge_true(view, person) if kept is None
+                                else view["verified"] in BADGE.values(), subject)
             ok &= self._receipt("fields_shown", _fields_all_shown(view, other), subject)
             ok &= self._receipt("no_hidden_values", not _hidden_in_view(view, viewer, other, []), subject)
         if not ok:
@@ -1704,17 +1763,19 @@ class Warden:
             self._receipt("reissue_reduced", True, {**subject, "fields": [[], []]})
             return self._reissued(old, empty)
         a_shown, b_shown = a.shown(), b.shown()
-        reasons = [k for k in reasons if not is_reason_ref(k) and k in FIELD_REGISTRY and k in a_shown
+        reasons = [k for k in reasons if not is_reason_ref(k) and k in REASON_BUILT_INS and k in a_shown
                    and k in b_shown] + list(_detail_refs(a, b))
-        keep = tuple(view["fields"] if p in gone else None
+        keep = tuple(view if p in gone else None
                      for p, view in ((old.person_a, old.a_view), (old.person_b, old.b_view)))
-        views = (None if gone else self._checked_views(a, b, reasons, subject)) \
-            or self._reduced_views(a, b, subject, keep)
+        people = (board.person(old.person_b), board.person(old.person_a))  # as they are now: verified since, say
+        views = (None if gone else self._checked_views(a, b, reasons, subject, people)) \
+            or self._reduced_views(a, b, subject, people, keep)
         return self._reissued(old, views)
 
     def _reissued(self, old: Introduction, views) -> Introduction:
         intro = Introduction(_SEAL, old.intro_id, old.person_a, old.person_b, views[0], views[1],
-                             one_way_to=old.one_way_to, sent_at=old.sent_at)  # a refresh, not a new approach
+                             one_way_to=old.one_way_to, sent_at=old.sent_at,
+                             board_change=old.board_change)  # a refresh, not a new approach
         self._intros[old.intro_id] = intro
         return intro
 
@@ -1756,8 +1817,8 @@ class Warden:
             return None
         if followup.question_id != "also_offer":
             ok = not followup.about
-            return FollowUpOut(_SEAL, followup.person_id, followup.question_id) if self._receipt(
-                "followup_no_subject", ok, {"p": followup.person_id}) else None
+            return FollowUpOut(_SEAL, followup.person_id, followup.question_id, board_change=board.changes) \
+                if self._receipt("followup_no_subject", ok, {"p": followup.person_id}) else None
         # "Could you also help with X?": X is the shown "looking for" phrase of another person's
         # listing, which opted in to close matches. The Warden writes it; the Matchmaker only names
         # the listing, and the recipient is never told whose it is.
@@ -1766,6 +1827,10 @@ class Warden:
         them = board.listing(followup.about) if followup.about in board else None
         ok = them is not None and them.owner != me.owner and them.notify_close
         if not self._receipt("also_offer_requester_opted_in", ok, subject):
+            return None
+        # A yes would match them, and the question quotes the other listing: verified people only holds both ways.
+        met = verified_only_met(me, board.person(me.person_id), them, board.person(them.person_id))
+        if not self._receipt("verified_only_met", met, subject):
             return None
         shown_them = them.shown()
         seeking, offering = shown_them.get("seeking"), shown_them.get("offering")
@@ -1779,7 +1844,7 @@ class Warden:
         clean = not find_forbidden(said, forbidden, _strings_of(them, SHOWN))
         if not self._receipt("no_hidden_values", clean, subject):
             return None
-        return FollowUpOut(_SEAL, followup.person_id, "also_offer", phrase, seeking, offering, pay)
+        return FollowUpOut(_SEAL, followup.person_id, "also_offer", phrase, seeking, offering, pay, board.changes)
 
     def _exit_broaden(self, followup: FollowUp, board: Marketboard):
         """"Want to include close matches?" is how a person opts in, so it is the one question that
@@ -1797,7 +1862,7 @@ class Warden:
         if not self._receipt("broaden_once", pid not in self._broadened, subject):
             return None
         self._broadened.add(pid)
-        return FollowUpOut(_SEAL, pid, "broaden")
+        return FollowUpOut(_SEAL, pid, "broaden", board_change=board.changes)
 
     # -- Decisions and mutual reveal -------------------------------------------
 
@@ -1964,10 +2029,11 @@ class Warden:
         candidate is the person's (someone with an account, verified or not) and the other listing is on the board (opportunity_pair); the candidate
         passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
         confirmed and the specific-person rules, as admit reads them); the other listing is active and open to it (opportunity_open: not dating, it shows what it
-        looks for and what it is); two different people; built-in reasons both show and exactly the open-detail
-        reasons their shown details give; no hidden value used at all (opportunity_hidden_unused); and the view checks
-        of an introduction (_checked_views): only the other listing's shown fields, a reason that uses only fields both
-        show, no hidden value. A card is a look at someone's profile, so it is capped as introductions are: only for a
+        looks for and what it is); verified people only, both ways (verified_only_met: a listing that asks for it is
+        never a card for someone who isn't verified); two different people; built-in reasons both show and exactly the
+        open-detail reasons their shown details give; no hidden value used at all (opportunity_hidden_unused); and the
+        view checks of an introduction (_checked_views): only the other listing's shown fields, a reason that uses only
+        fields both show, no hidden value, the badge for the other person. A card is a look at someone's profile, so it is capped as introductions are: only for a
         person with a live, active listing of their own that passed entry (opportunity_own_listing); at most
         OPPORTUNITIES_PER_DAY different listings shown to one person in 24 hours, dismissed ones included
         (opportunity_daily_cap); and each listing shown counts against that listing's daily introduction limit, once
@@ -2004,13 +2070,18 @@ class Warden:
         other = board.listing(other_id)
         if not self._receipt("listings_active", other.active and candidate.active, subject):
             return None
+        # Verified people only, both ways: a listing for verified people only is never a card for anyone else, and the
+        # listing the person would make keeps its own choice too.
+        other_person = board.person(other_id)
+        if not self._receipt("verified_only_met", verified_only_met(candidate, person, other, other_person), subject):
+            return None
         if not self._receipt("opportunity_open", _opens_opportunities(other) and _opens_opportunities(candidate),
                              subject):
             return None
         if not self._receipt("proposal_distinct_people", other.owner != candidate.owner, subject):
             return None
         reasons = list(proposal.reason_fields)
-        both_show = bool(reasons) and all(k in FIELD_REGISTRY and k in candidate.shown() and k in other.shown()
+        both_show = bool(reasons) and all(k in REASON_BUILT_INS and k in candidate.shown() and k in other.shown()
                                           for k in reasons if not is_reason_ref(k))
         if not self._receipt("reason_fields_shown", both_show, subject):
             return None
@@ -2026,14 +2097,14 @@ class Warden:
         if not self._receipt("approach_limit", again or self._approaches_today(other_id) < self.approach_limit,
                              subject):
             return None
-        views = self._checked_views(candidate, other, reasons, subject)
+        views = self._checked_views(candidate, other, reasons, subject, (other_person, person))
         if views is None:
             return None
         if not again and count:
             now = self.clock.now()
             seen[other_id] = now
             self._approaches.setdefault(other_id, []).append(now)
-        return Opportunity(_SEAL, person.id, other_id, other.version, views[0])
+        return Opportunity(_SEAL, person.id, other_id, other.version, views[0], board.changes)
 
     def exit_judge_request(self, request, labels, board: Marketboard) -> bool:
         """EXIT (SPEC §8.3): one request to the Matchmaker AI, just before it is handed to the model's client, read
@@ -2084,10 +2155,15 @@ def _places(entries) -> list:
 
 def _view_schema_ok(view) -> bool:
     """Output matches the Introduction schema exactly: built-in fields as values, open details as
-    {values, compare, steps, required}, under well-formed keys."""
-    if not isinstance(view, dict) or set(view) != {"fields", "reason"}:
+    {values, compare, steps, required}, under well-formed keys, and the badge (schema.BADGE) in its exact words. Only a
+    view emptied of everything (no field, no reason) has no badge."""
+    if not isinstance(view, dict) or set(view) not in ({"fields", "reason", "verified"}, {"fields", "reason"}):
         return False
     if not isinstance(view["reason"], str) or not isinstance(view["fields"], dict):
+        return False
+    if "verified" in view and view["verified"] not in BADGE.values():
+        return False
+    if "verified" not in view and (view["fields"] or view["reason"]):
         return False
     strings = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
     for k, v in view["fields"].items():
@@ -2102,6 +2178,13 @@ def _view_schema_ok(view) -> bool:
         else:
             return False
     return True
+
+
+def _badge_true(view: dict, person) -> bool:
+    """The view carries the badge for this person, in the badge's exact words: "Verified" only if their account passed
+    the ID check (Person.verified, from the board)."""
+    return isinstance(view, dict) and isinstance(person, Person) and isinstance(person.verified, bool) \
+        and view.get("verified") == BADGE[person.verified]
 
 
 def _fields_all_shown(view: dict, owner: Listing) -> bool:

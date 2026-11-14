@@ -87,7 +87,7 @@ class TakeOver(unittest.TestCase):
         [mine] = phone["listings"]
         self.assertEqual((mine["id"], mine["listed"], mine["unsaved"], phone["current"]), (pid, True, False, pid))
         self.assertEqual(mine["title"], self.s._live_title(live))
-        self.assertEqual(mine["prefs"], {"notify_close": live.notify_close, "notify_questions": live.notify_questions})
+        self.assertEqual(mine["prefs"], {"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only})
         self.assertEqual({h["key"] for h in mine["hidden_keys"]}, set(live.hidden()))
         # Their own profile shows them every detail they have, hidden ones marked hidden.
         draft = {f["key"]: f for f in mine["draft"]["fields"] if f["enabled"] and f["value"] not in (None, "", [])}

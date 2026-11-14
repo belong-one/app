@@ -5,8 +5,9 @@ objects in contract.py, and the Warden checks every one exactly as it checks the
 
   1. The rules keep everything hard and exact (OfflineMatcher.read, hard_met): narrowing (how they meet, where, the
      same kind of match), dating's genders and ages wanted, every wish on a same-named detail both can be compared
-     on, a strict listing's every wish, never one person's two listings, and the opt-in to close matches. The judge
-     never adds a pair these rules refuse.
+     on, a strict listing's every wish, never one person's two listings, verified people only (both ways: a listing
+     that asks for it meets only people whose account passed the ID check, matcher.verified_ok), and the opt-in to
+     close matches. The judge never adds a pair these rules refuse.
   2. The judge, a callable injected from outside this package (plain data in, plain data out), judges the fuzzy part
      of each pair that passes them: does each offer what the other wants, from their shown phrases, topics, open
      details (also ones two agents named or scaled differently) and descriptions. Per direction "match", "close" or
@@ -62,7 +63,7 @@ from .intent import ParsedIntent
 from .marketboard import Marketboard
 from .matcher import (CLOSE_EXACTNESS, WIDE_NET_STEPS, OfflineMatcher, Reading, _dating_met, asks_first,
                       detail_refs,
-                      reason_fields, shown_threshold, understood)
+                      reason_fields, shown_threshold, understood, verified_ok)
 from .narrow import ONLINE, ShownView, how_they_meet
 
 # A direction's verdict: what one listing wants, the other gives ("match"), nearly gives ("close"), or not ("no").
@@ -484,7 +485,9 @@ class LLMMatcher:
     def _hard(self, run: Reading, a: str, b: str) -> tuple:
         """(a's hard rules met exactly, b's, a's with a wide net when a opted in to close matches, b's)."""
         l, v, p = run.listings, run.views, run.parsed
-        if how_they_meet(p[a], v[a], p[b], v[b]) is None:
+        # Verified people only is kept out of the pairs already (OfflineMatcher.read); asked again here, so a pair it
+        # rules out could never reach the judge however it got here.
+        if how_they_meet(p[a], v[a], p[b], v[b]) is None or not verified_ok(l, run.verified, a, b):
             return False, False, False, False
         ea, eb = hard_met(p[a], v[a], p[b], v[b]), hard_met(p[b], v[b], p[a], v[a])
         wa = ea or (l[a].notify_close and eb and hard_met(p[a], _wide(l[a]), p[b], v[b]))

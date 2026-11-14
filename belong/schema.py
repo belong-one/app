@@ -13,7 +13,8 @@ import this one. It defines:
     (own, says_nothing, comparable, satisfies, agrees, meets, detail_reasons), so matching and the Warden
     can't disagree;
   - the fixed sensitive-word check (SENSITIVE_WORDS), the contact rules (CONTACT_RULES), and the rule
-    against claiming what the ID check or Belong vouches for (vouching_problems, shown_claim_problems);
+    against claiming what the ID check or Belong vouches for (vouching_problems, shown_claim_problems), in a shown
+    first name too, and the badge's own words (BADGE: what the Warden stamps on every match, never a person);
   - the crowd size k (K_CROWD) and the per-person listing cap, shared by the Warden, matching and the audit.
 
 Some read helpers read a value the same way everywhere it matters: a place name, how someone will meet
@@ -420,6 +421,12 @@ class Listing:
     notify_questions: bool = False
     # A paused listing stays on the board but isn't matched: no new introductions or questions.
     active: bool = True
+    # Verified people only (SPEC §5): matched only with people whose account passed the ID check, whoever owns it. Off
+    # unless its person turns it on (never on by default, dating included). Private, like the notification choices:
+    # never a field, never shown, never in a view or a request to the Matchmaker AI, so nobody learns a listing has it.
+    # A fixed hard rule both ways (each side's choice met by the other person), in matching and at every Warden exit
+    # that pairs two people (introductions, close matches, "also offer" questions, opportunity cards).
+    verified_only: bool = False
     # The approximate centre (latitude, longitude) of the city it shows, read in the country it shows, or () when
     # either is hidden or the world city list doesn't know that city there. Never what an agent writes: the Warden
     # puts it on every listing it admits (places.placed), and matching reads it as plain data (narrow.within_reach).
@@ -601,13 +608,20 @@ def _value_problems(text, limit: int) -> list[str]:
     return out
 
 
-# A claim that the ID check or Belong vouches for something ("ID verified", "KYC passed"), wherever someone
-# writes it into what is shown: open details' values and steps (their names have TRUST_WORDS) and the shown
-# built-in free text. Only the vouching words themselves, as whole words in any case or width: everyday words
-# ("age", "name", "official", "identity") stay usable.
-_VOUCHING = re.compile(r"\b(?:verified|kyc)\b")
-# The built-in fields written as free text that are shown to other people (the vouching rule applies to them).
-SHOWN_FREE_TEXT = ("headline", "seeking", "offering", "topics", "pay", "format")
+# The badge the Warden stamps on every view of a match (an introduction, a close match, a Found entry, an opportunity
+# card): whether the other person's account passed the ID check (Person.verified), in these exact words, read from the
+# board, never written by anyone (Warden._checked_views; audited on its own by leaks.py, A14).
+BADGE = {True: "Verified", False: "Not verified"}
+
+# A claim that the ID check or Belong vouches for something ("ID verified", "KYC passed", "ID-checked"), wherever
+# someone writes it into what is shown: open details' values and steps (their names have TRUST_WORDS), the shown
+# built-in free text and the shown first name, so nobody's own words can stand in for the badge. Only the vouching
+# words themselves, and every word of the badge's own wording, as whole words in any case or width: everyday words
+# ("age", "name", "official", "identity", "checked") stay usable.
+_VOUCHING = re.compile(r"\b(?:verified|kyc|id checked|checked by id)\b")  # each badge's words: tests/test_verified.py
+# The built-in fields written as free text that are shown to other people (the vouching rule applies to them), the
+# first name with them: a name sits right beside the badge on every card.
+SHOWN_FREE_TEXT = ("first_name", "headline", "seeking", "offering", "topics", "pay", "format")
 
 
 def vouching_problems(text) -> list[str]:

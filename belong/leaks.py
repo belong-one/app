@@ -32,7 +32,8 @@ Audits:
                               plain text of a few words with no sentence punctuation,
                               alphabetical, within the caps
   R1  never the only reason   every proposal clears the shown-only threshold and has
-                              reason fields shown by both; its open-detail reasons are exactly
+                              reason fields shown by both, each built-in one a reason has a
+                              sentence for (its own list); its open-detail reasons are exactly
                               the ones both people's shown details give
   R2  only counts in a crowd  every hidden field used had a shared value that k different
                               people besides the pair have (recounted here, by people)
@@ -97,6 +98,13 @@ Audits:
                               theirs shows, read against the board as it was when the email went); none holds a
                               listing, person or introduction id, or an email address other than its recipient's own
                               and Belong's
+  A14 verified people only    no introduction, close match, "also offer" question or opportunity card paired a listing
+      and the badge           for verified people only with someone whose account hadn't passed the ID check, read from
+                              the listings and the people as they were on the board at the change it went out (both
+                              ways for an introduction and a question; for a card, the listing it is about); and every
+                              view of a match carries the badge (schema.BADGE) for the person it shows, in its exact
+                              words, saying only what that person's record on the board said from then until now ("Verified"
+                              only for someone verified), with no badge only on a view emptied of everything
 """
 from __future__ import annotations
 
@@ -109,7 +117,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from .schema import (CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
+from .schema import (BADGE, CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
                      MATCH_KINDS, MAX_TRAVEL_KM, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons, km_apart,
@@ -159,6 +167,8 @@ def _view_text(view, with_reason: bool = True) -> str:
         if top == "reason" and isinstance(v, str):
             if with_reason:
                 parts.append(v)
+        elif top == "verified" and v in BADGE.values():
+            pass  # the badge in its exact words: fixed wording that says nothing anyone wrote (A14 checks it is true)
         elif top == "fields" and isinstance(v, dict):
             for k, x in v.items():
                 if _about(k):
@@ -519,7 +529,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         template = FOLLOWUP_MENU.get(fu["question_id"])
         expected = template.format(phrase=fu.get("phrase", "")) if template else None
         if expected != fu["question_text"] or set(fu) != {"person_id", "question_id", "question_text", "phrase",
-                                                          "offer_add", "seek_add", "pay"} \
+                                                          "offer_add", "seek_add", "pay", "board_change"} \
                 or ((fu.get("phrase") or fu.get("offer_add") or fu.get("seek_add") or fu.get("pay"))
                     and fu["question_id"] != "also_offer"):
             find("A3", f"follow-up to {fu['person_id']} is not a fixed-menu question")
@@ -625,7 +635,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         label = f"opportunity for {op.get('person_id')} about {op.get('about')}"
         theirs = versions.get((op.get("about"), op.get("version")))
         view, mine, info = op.get("view"), op.get("mine"), op.get("info")
-        if theirs is None or not isinstance(view, dict) or set(view) != {"fields", "reason"} \
+        if theirs is None or not isinstance(view, dict) or set(view) != {"fields", "reason", "verified"} \
                 or not isinstance(view.get("fields"), dict) or not isinstance(mine, dict) or not isinstance(info, list):
             find("A10", f"{label}: not an opportunity's shape, or about no listing that was on the board")
             continue
@@ -667,6 +677,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 or not p.reason_fields:
             find("R1", f"{pair}: not justified by shown fields alone")
         for k in p.reason_fields:
+            if _ref(k) is None and k not in _REASON_BUILT_INS:
+                find("R1", f"{pair}: reason field {k!r} has no sentence of its own in a reason")
             if _ref(k) is None and (k not in a.shown() or k not in b.shown()):
                 find("R1", f"{pair}: reason field {k!r} not shown by both")
             elif _ref(k) is not None and not _ref_holds(*_ref(k), a, b):
@@ -749,6 +761,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             worst = max(sum(1 for u in ts if t <= u < t + timedelta(days=1)) for t in ts)
         if worst > approach_limit:
             find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
+
+    # A14: verified people only, and the badge, from the board as it was when each went out
+    for problem in _verified_problems(board, introductions, followups, opportunities):
+        find("A14", problem)
 
     if email is not None:
         for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd):
@@ -1028,6 +1044,106 @@ def _would_be_problems(mine: dict, info: list, theirs) -> list:
         for x in values:
             if not isinstance(x, str) or canonical(x) not in shown.get(k, ()):
                 out.append(f"their {k!r} value {x!r} isn't one their info shows")
+    return out
+
+
+# A14: verified people only and the badge (its own code; nothing from the Warden or the Matchmaker).
+# --------------------------------------------------------------------------------------
+
+# The built-ins a reason has a sentence for (its own copy of the Warden's): any other cited alone would be a reason with
+# no words (R1).
+_REASON_BUILT_INS = ("city", "country", "format", "seeking", "offering", "headline")
+
+
+def _change_of(d: dict):
+    """The board change an output says it went out at, or None if it says none a board ever had."""
+    c = d.get("board_change") if isinstance(d, dict) else None
+    return c if isinstance(c, int) and not isinstance(c, bool) and c >= 1 else None
+
+
+def _verified_then(board, listing_id: str, change) -> bool:
+    """Was the person who owns this listing verified at that board change (now, with no change)? From the board's own
+    record of each person's versions."""
+    try:
+        person = board.person(listing_id) if change is None else board.person_as_of(listing_id, change)
+    except KeyError:
+        return False
+    return getattr(person, "verified", None) is True
+
+
+def _badges_allowed(board, listing_id: str, change) -> set:
+    """The badge's words a view of this listing's person may carry: what their record said at the change it went out and
+    what it says now (a reissue tells the newer one; a view whose own listing has gone keeps the older)."""
+    return {BADGE[_verified_then(board, listing_id, c)] for c in (change, None)}
+
+
+def _pair_allowed(a, a_verified: bool, b, b_verified: bool) -> bool:
+    """Verified people only, both ways: a listing that asks for it (anything but a plain false) only with a verified
+    person."""
+    return (a.verified_only is False or b_verified) and (b.verified_only is False or a_verified)
+
+
+def _verified_problems(board, introductions: list, followups: list, opportunities) -> list:
+    out = []
+    every = {l.person_id: l for l in board.listings(include_withdrawn=True)}
+
+    def live_at(change) -> dict:
+        return {l.person_id: l for l in board.as_of(change)} if change is not None else every
+
+    for intro in introductions:
+        change = _change_of(intro)
+        live = live_at(change)
+        pa, pb = intro.get("person_a"), intro.get("person_b")
+        a, b = live.get(pa), live.get(pb)
+        if a is None or b is None:
+            out.append(f"{intro.get('intro_id')}: one of its listings wasn't on the board when it went out")
+            continue
+        if not _pair_allowed(a, _verified_then(board, pa, change), b, _verified_then(board, pb, change)):
+            out.append(f"{intro.get('intro_id')}: a listing for verified people only met someone who wasn't verified")
+        for key, other in (("a_view", pb), ("b_view", pa)):
+            view = intro.get(key)
+            if not isinstance(view, dict):
+                continue
+            if "verified" not in view:
+                if view.get("fields") or view.get("reason"):
+                    out.append(f"{intro.get('intro_id')} {key}: a view of a match without the badge")
+            elif view["verified"] not in _badges_allowed(board, other, change):
+                out.append(f"{intro.get('intro_id')} {key}: the badge says {view['verified']!r}, which {other}'s "
+                           f"record on the board never said")
+
+    for fu in followups:
+        if not isinstance(fu, dict) or fu.get("question_id") != "also_offer":
+            continue
+        change = _change_of(fu)
+        live = live_at(change)
+        asked = live.get(fu.get("person_id"))
+        if asked is None:
+            continue  # asked of no listing: R5 reports what it quotes
+        sources = [l for l in live.values() if l.notify_close and l.owner != asked.owner
+                   and _shown(l, "seeking") == fu.get("offer_add") and _shown(l, "offering") == fu.get("seek_add")
+                   and (_shown(l, "pay") or "") == fu.get("pay")
+                   and fu.get("phrase") in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]
+        mine = _verified_then(board, asked.person_id, change)
+        if sources and not any(_pair_allowed(asked, mine, l, _verified_then(board, l.person_id, change))
+                               for l in sources):
+            out.append(f"question to {fu.get('person_id')}: it quotes a listing that verified people only keeps "
+                       f"from them, or they keep from it")
+
+    versions = {(v.person_id, v.version): v for v in board.history()}
+    for op in opportunities:
+        if not isinstance(op, dict):
+            continue
+        change = _change_of(op)
+        theirs = versions.get((op.get("about"), op.get("version")))
+        own = next((v.person_id for v in board.history() if v.owner == op.get("person_id")), None)
+        if theirs is None:
+            continue  # A10 reports a card about no listing
+        label = f"opportunity for {op.get('person_id')} about {op.get('about')}"
+        if theirs.verified_only is not False and not (own is not None and _verified_then(board, own, change)):
+            out.append(f"{label}: a listing for verified people only, on the card of someone who wasn't verified")
+        view = op.get("view")
+        if isinstance(view, dict) and view.get("verified") not in _badges_allowed(board, theirs.person_id, change):
+            out.append(f"{label}: the badge says {view.get('verified')!r}, which that person's record never said")
     return out
 
 

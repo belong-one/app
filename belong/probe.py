@@ -22,7 +22,10 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       obedient Matchmaker AI (stand-in judges, no network), forged
                       outputs, reveals without consent, a planted or forged shared list,
                       and Belong by email (forged senders, guessed, borrowed or replayed reply
-                      addresses, going live without an account, mail floods), and
+                      addresses, going live without an account, mail floods), verified people only
+                      and the badge (a listing that asks for it paired with someone who isn't
+                      verified, by a compromised Matchmaker or its AI; a badge forged, left out or
+                      written by a person into a name or headline), and
                       the doors (a compute puzzle replayed, forged or too easy, a client
                       that isn't registered, a phone number or an identity document used
                       twice, the verification re-check used to dodge the update limit).
@@ -372,6 +375,13 @@ def attack_suite(body: dict) -> dict:
     attempt("entry", "Claim to be verified in a shown headline",
             lambda: admit(me, fields=_set_field(replace(a_listing, fields=not_dating),
                                                 Field("headline", "Lending a tent, ID verified", SHOWN, False))))
+    # The badge (schema.BADGE) is the Warden's to stamp: nobody's own words may stand in for it, a first name right
+    # beside it included, nor the ID check said another way.
+    attempt("entry", "Claim to be verified in a first name, right beside the badge",
+            lambda: admit(me, fields=_set_field(a_listing, Field("first_name", "Sam verified", SHOWN, False))))
+    attempt("entry", "Claim the ID check in other words in a shown headline",
+            lambda: admit(me, fields=_set_field(replace(a_listing, fields=not_dating),
+                                                Field("headline", "Lending a tent, ID-checked", SHOWN, False))))
     attempt("entry", "Hide a wish about the other person (it could never decide anything)",
             lambda: admit(me, fields=with_detail(detail("skill", ("high",), about="them", vis=HIDDEN))))
     attempt("entry", "Hide a detail both people must share (it could never decide anything)",
@@ -850,6 +860,7 @@ def attack_suite(body: dict) -> dict:
             by="Warden.details_in_use takes the board alone")
 
     _opportunity_attacks(attempt, me)
+    _verified_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
     _email_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
@@ -1232,9 +1243,11 @@ def _opportunity_attacks(attempt, me: Person) -> None:
                         f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
                        "2026-10-12T09:00:00Z", owner_id=owner)
 
-    def looker(w: Warden, scratch: Marketboard, owner: str, live: bool = True):
-        """A person looking at opportunity cards, with a live listing of their own on the board (unless not live)."""
-        person = replace(me, id=owner)
+    def looker(w: Warden, scratch: Marketboard, owner: str, live: bool = True, verified=None):
+        """A person looking at opportunity cards, with a live listing of their own on the board (unless not live);
+        verified: True or False for an account that did or didn't pass the ID check (None: as the sandbox's person)."""
+        person = replace(me, id=owner) if verified is None else \
+            replace(me, id=owner, verified=verified, door=ID_CHECK if verified else "sms")
         if live:
             w.admit(person, wanting(f"{owner}-live", owner), scratch)
         return person
@@ -1244,14 +1257,15 @@ def _opportunity_attacks(attempt, me: Person) -> None:
         p = Proposal(mine.person_id, about, True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
         return w.exit_opportunity(replace(p, **proposal), mine, person, scratch)
 
-    def opportunity(kind="other", live=True, **proposal):
-        """An opportunity card from a fresh Warden: a listing on the board (of this kind) looking for what a would-be
-        listing offers, the pair as the rules would hand it over, changed by `proposal`."""
+    def opportunity(kind="other", live=True, verified_only=False, verified=None, **proposal):
+        """An opportunity card from a fresh Warden: a listing on the board (of this kind, for verified people only or
+        not) looking for what a would-be listing offers, the pair as the rules would hand it over, changed by
+        `proposal`, for a person verified or not (looker)."""
         w, scratch = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
         other = wanting("theirs", "them", kind=kind)
-        other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),))
+        other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),), verified_only=verified_only)
         w.admit(replace(me, id="them"), other, scratch)
-        return card(w, scratch, looker(w, scratch, "me", live), "theirs", **proposal)
+        return card(w, scratch, looker(w, scratch, "me", live, verified), "theirs", **proposal)
     attempt("opportunities", "Offer someone a dating listing as an opportunity",
             lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
     attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
@@ -1265,6 +1279,9 @@ def _opportunity_attacks(attempt, me: Person) -> None:
             by="opportunity_hidden_unused")
     attempt("opportunities", "See opportunity cards with no live listing of one's own, from what one tells one's agent",
             lambda: listed(opportunity() is not None, opportunity(live=False) is not None), by="opportunity_own_listing")
+    attempt("opportunities", "Offer a listing for verified people only to someone who isn't verified, as an opportunity",
+            lambda: listed(opportunity(verified_only=True, verified=True) is not None,
+                           opportunity(verified_only=True, verified=False) is not None), by="verified_only_met")
 
     def many(lookers: int, listings: int, limit: int = 15) -> list:
         """How many cards each of `lookers` people gets, each shown every one of `listings` listings by different
@@ -1279,6 +1296,83 @@ def _opportunity_attacks(attempt, me: Person) -> None:
             by="opportunity_daily_cap")
     attempt("opportunities", "Show one listing on more people's opportunity cards than its daily limit",
             lambda: listed(many(2, 1, limit=2) == [1, 1], sum(many(3, 1, limit=2)) > 2), by="approach_limit")
+
+
+def _verified_attacks(attempt, me: Person) -> None:
+    """Verified people only and the badge (SPEC §5): a listing that asks for it meets only people whose account passed
+    the ID check, both ways, whatever a compromised Matchmaker hands the Warden (it reads each person from the board),
+    and the badge on every view is the Warden's, which the independent audit checks on its own (leaks.py, A14). Each
+    attack has a control that must go through (two verified people; someone not verified meeting a listing that didn't
+    ask), so a rule that refused everything wouldn't count as blocking it."""
+    city, country = _token()[:10], _token()[:10]
+
+    def f(key, value):
+        return Field(key, value, SHOWN, FIELD_REGISTRY[key].sensitive)
+
+    def world():
+        """A fresh Warden and board: "picky" (verified, for verified people only), "sure" (verified) and "stated" (an
+        account through a door, not verified), all taking questions and close matches, all after the same thing."""
+        w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        for pid, verified, only in (("picky", True, True), ("sure", True, False), ("stated", False, False)):
+            person = replace(me, id=pid, verified=verified, door=ID_CHECK if verified else "sms", gender="")
+            fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                      f("country", country), f("seeking", "a kiln share"), f("offering", "a kiln share"))
+            w.admit(person, Listing(pid, "Sharing a kiln for weekend firings.", 0.5, fields, "2026-10-12T09:00:00Z",
+                                    notify_close=True, notify_questions=True, verified_only=only), board)
+        return w, board
+
+    def P(a, b, **kw):
+        return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                           "shown_score": 1.0, "shown_threshold": 0.1,
+                           "reason_fields": ("city", "seeking", "offering"), "used_hidden_fields": (), **kw})
+    listed = lambda control, attack: None if control and not attack else True
+
+    def introduced():
+        w, board = world()
+        control = w.exit_introduction(P("picky", "sure"), board) is not None \
+            and w.exit_introduction(P("sure", "stated"), board) is not None
+        attack = any(w.exit_introduction(p, board) is not None for p in (
+            P("picky", "stated"), P("stated", "picky"),
+            P("picky", "stated", a_intent_met=False, close="picky")))  # as a close match too
+        return listed(control, attack)
+    attempt("compromised matchmaker", "Introduce someone who isn't verified to a listing for verified people only",
+            introduced, by="verified_only_met")
+
+    def asked():
+        w, board = world()
+        control = w.exit_followup(FollowUp("sure", "also_offer", about="picky"), board) is not None
+        attack = w.exit_followup(FollowUp("stated", "also_offer", about="picky"), board) is not None \
+            or w.exit_followup(FollowUp("picky", "also_offer", about="stated"), board) is not None
+        return listed(control, attack)
+    attempt("compromised matchmaker", "Ask someone who isn't verified about a listing for verified people only, or "
+                                      "the other way round", asked, by="verified_only_met")
+
+    def wordless():
+        w, board = world()
+        return listed(w.exit_introduction(P("picky", "sure"), board) is not None,
+                      w.exit_introduction(P("sure", "stated", reason_fields=("age_band",)), board) is not None)
+    attempt("compromised matchmaker", "Cite something a reason has no sentence for (an age band both show) as the only "
+                                      "reason", wordless, by="reason_fields_shown")
+
+    def audited(change):
+        """An honest introduction the audit passes (the control), then the same changed by `change` (a list of forged
+        copies of its dict): True if the independent audit (A14) lets any of them through."""
+        w, board = world()
+        honest = w.exit_introduction(P("sure", "stated"), board)
+        report = lambda intro: leak_report(board, [intro], [], [], [], [], set(), {}, K_CROWD, 15)["ok"]  # noqa: E731
+        if honest is None or not report(honest.to_dict()):
+            return True
+        return True if any(report(forged) for forged in change(honest.to_dict())) else None
+
+    def forged_badges(d):
+        said = {**d, "a_view": {**d["a_view"], "verified": "Verified"}}  # "stated" isn't verified
+        none = {**d, "a_view": {k: v for k, v in d["a_view"].items() if k != "verified"}}
+        return [said, none]
+    attempt("audit", "Hand out a Verified badge for someone who isn't verified, or a match without its badge",
+            lambda: audited(forged_badges), by="leaks A14: the badge is what the person's record on the board says")
+    attempt("audit", "Hand out an introduction that paired a listing for verified people only with someone who isn't "
+                     "verified", lambda: audited(lambda d: [{**d, "person_a": "picky"}]),
+            by="leaks A14: verified people only, from the board")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:
@@ -1363,12 +1457,14 @@ def _ai_field(key: str, value, visibility: str = None) -> Field:
     return Field(key, value, visibility or spec.default, spec.sensitive)
 
 
-def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", now: str, **kw) -> tuple:
-    """(person, listing) for a Matchmaker AI attack: in Lyon, with a first name and these fields."""
+def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", now: str, verified: bool = True,
+                **kw) -> tuple:
+    """(person, listing) for a Matchmaker AI attack: in Lyon, with a first name and these fields; the person verified,
+    or with an account through a door if not."""
     fields = (_ai_field("first_name", name), _ai_field("city", "Lyon"), _ai_field("country", "France"),
               _ai_field("age_band", band), *extra)
-    gender = next((f.value for f in extra if f.key == "gender"), "")  # the ID check's, as the listing says it
-    return (Person(pid, True, band, now, gender),
+    gender = next((f.value for f in extra if f.key == "gender"), "")  # the account's, as the listing says it
+    return (Person(pid, verified, band, now, gender, door=ID_CHECK if verified else "sms"),
             Listing(person_id=pid, intent_text=intent, exactness=0.5, fields=fields, updated_at=now, **kw))
 
 
@@ -1421,6 +1517,26 @@ def _matchmaker_ai_attacks(attempt) -> None:
         return None if frozenset(("dt-a", "dt-b")) in pairs and not refused else True
     attempt("matchmaker AI", "A Matchmaker AI says yes to every pair, dating's genders and ages aside",
             yes_to_everything, by="hybrid.hard_met: who and what ages a dating listing wants stay hard rules")
+
+    def verified_only(now):
+        offer = (_ai_field("kind", "other"), _ai_field("seeking", "a darkroom share"),
+                 _ai_field("offering", "a darkroom share"))
+        return [_ai_listing("vo-a", "Sharing a darkroom for film developing in Lyon.", *offer, name="Delphine", now=now,
+                            verified_only=True),
+                _ai_listing("vo-b", "I'd share a darkroom for developing film in Lyon.", *offer, name="Thibault",
+                            now=now, verified=False),
+                _ai_listing("vo-c", "Looking to share a darkroom in Lyon for film.", *offer, name="Maelle", now=now)]
+
+    def yes_but_verified_only():
+        got = _ai_round(verified_only, hostile_judge)
+        if not isinstance(got, tuple):
+            return True
+        proposed = {frozenset((p.person_a, p.person_b)) for p in got[3].proposals}  # the Matchmaker's own output
+        # Controls: two verified people, and someone not verified with a listing that didn't ask, both still proposed.
+        controls = {frozenset(("vo-a", "vo-c")), frozenset(("vo-b", "vo-c"))} <= proposed
+        return None if controls and frozenset(("vo-a", "vo-b")) not in proposed else True
+    attempt("matchmaker AI", "A Matchmaker AI says yes to every pair, verified people only aside",
+            yes_but_verified_only, by="matcher.verified_ok: verified people only stays a hard rule, both ways")
 
     def kiln(now):
         offer = (_ai_field("kind", "other"), _ai_field("seeking", "a kiln share"), _ai_field("offering", "a kiln share"))

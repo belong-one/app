@@ -40,9 +40,10 @@ go to the check, not into the model's prompt: it has their messages only as its 
 told (agent_llm.build_draft, typed_for); the draft of an agent that doesn't take them is held to the rule by its values
 before it is kept, without being told (agent_message, _grounded). TRUST.md #45.
 
-A person's account settings (set_settings; SPEC §3) only set each listing's own close matches and questions, which the
-Warden enforces: where a new listing's questions start, and whether a listing with no match yet has its close matches
-turned on by itself (_close_by_setting, by the Warden's own checks for asking) instead of being asked. Both start off.
+A person's account settings (set_settings; SPEC §3) only set each listing's own close matches, questions and verified
+people only, which the Warden enforces: where a new listing's questions and verified people only start, and whether a
+listing with no match yet has its close matches turned on by itself (_close_by_setting, by the Warden's own checks for
+asking) instead of being asked. All start off.
 
 Open details (SPEC §4) travel as draft rows like any other detail, keyed about:name: only a person's agent
 writes what one is (its name, whose it is, how it compares, its steps); the phone changes its values and
@@ -127,10 +128,14 @@ NOTICES = {
     "close": ("No match yet, so I've included close matches for this listing, as your settings ask. They're one-way: "
               "they aren't told about you. You can turn them off with the gear on this listing.",) * 2,
 }
-# The person's account settings (the menu's Settings), both off until they turn one on. They only set a listing's own
+# The person's account settings (the menu's Settings), all off until they turn one on. They only set a listing's own
 # choices, which the Warden enforces: "questions" is where a new listing's questions start; "close" turns a listing's
-# close matches on by itself, where Belong would otherwise ask whether to include them (DemoSession._close_by_setting).
-SETTINGS = ("always_close", "always_questions")
+# close matches on by itself, where Belong would otherwise ask whether to include them (DemoSession._close_by_setting);
+# "verified" is where a new listing's verified people only starts (SPEC §5: never on unless they turn it on).
+SETTINGS = ("always_close", "always_questions", "always_verified")
+# A listing's own choices (DemoSession.set_prefs): close matches, questions, and verified people only (private, like
+# the other two: matched only with people whose account passed the ID check). All off unless the person turns one on.
+PREFS = ("notify_close", "notify_questions", "verified_only")
 # And what the Belong tab offers beyond their own listings (SPEC §6.1): suggestions, on until they turn them off (they
 # involve nobody else: one line from what many people near them look for), and opportunities, off until they turn them
 # on (real listings by other people looking for what they could offer, from their own info).
@@ -296,9 +301,9 @@ class _Listing:
         self.intro_ids = []
         self.my_consents = {}  # intro_id -> set(keys)
         self.reveal_results = {}  # intro_id -> [{"key", "values"}]
-        # Both off unless the person turns them on: with the gear, a yes to "Want to include close matches?" (close
+        # All off unless the person turns them on: with the gear, a yes to "Want to include close matches?" (close
         # matches only), or their account settings (DemoSession.new_listing, _close_by_setting).
-        self.prefs = {"notify_close": False, "notify_questions": False}
+        self.prefs = {k: False for k in PREFS}
         # The listing's choices were set on it (set_prefs): its own from then on, never reset by the account settings.
         self.own_prefs = False
         self.asked = set()  # (question_id, about) already answered: never asked again
@@ -356,7 +361,7 @@ class _Slot:
         self.current = None  # id of the listing being edited
         self.receipts = []
         self.last_n = 0  # the highest listing number this person has used, deleted listings included
-        self.settings = {k: False for k in SETTINGS}  # account-wide, both off until they turn one on (set_settings)
+        self.settings = {k: False for k in SETTINGS}  # account-wide, all off until they turn one on (set_settings)
         self.tab = dict(TAB_SETTINGS)  # suggestions on, opportunities off, until they change them (set_tab)
         # Their own info (your_info.py): only their phone ever shows it. Items, the values they removed (never gathered
         # again from their listings), how many times it changed, and their chat with their agent about it.
@@ -1055,16 +1060,20 @@ class DemoSession:
     # -- listings --------------------------------------------------------------------
 
     @staticmethod
-    def _clean_prefs(prefs) -> dict:
+    def _clean_prefs(prefs, current=None) -> dict:
+        """A listing's choices (PREFS): only a plain true turns one on; one not sent keeps what it was (current), so a
+        caller that changes one choice never turns another off by leaving it out."""
         prefs = prefs if isinstance(prefs, dict) else {}
-        return {k: prefs.get(k) is True for k in ("notify_close", "notify_questions")}
+        current = current or {}
+        return {k: prefs[k] is True if k in prefs else current.get(k) is True for k in PREFS}
 
     def set_settings(self, slot: str, settings) -> None:
-        """The person's account settings, both off until they turn one on: "always allow questions" (a new listing's
-        questions start on) and "always include close matches" (where Belong would ask whether to include them, it
-        turns them on by itself and says so: _close_by_setting). They never change a listing's choices once it has
-        any of its own (it was written to, or its choices were set on it), and the Warden enforces each listing's own
-        choices whatever they say."""
+        """The person's account settings, all off until they turn one on: "always allow questions" (a new listing's
+        questions start on), "always verified people only" (a new listing's verified people only starts on) and "always
+        include close matches" (where Belong would ask whether to include them, it turns them on by itself and says so:
+        _close_by_setting). They never change a listing's choices once it has any of its own (it was written to, or its
+        choices were set on it), and the Warden enforces each listing's own choices whatever they say. Only a plain true
+        turns one on."""
         st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
         st.settings = {k: settings.get(k) is True for k in SETTINGS}
@@ -1074,7 +1083,8 @@ class DemoSession:
                 listing.prefs = self._starting_prefs(st)
         self._event("in", f"{st.name} changed their settings",
                     f"Always include close matches {'on' if st.settings['always_close'] else 'off'}, always allow "
-                    f"questions {'on' if st.settings['always_questions'] else 'off'}. They set a listing's own choices, "
+                    f"questions {'on' if st.settings['always_questions'] else 'off'}, always verified people only "
+                    f"{'on' if st.settings['always_verified'] else 'off'}. They set a listing's own choices, "
                     "which the Warden enforces.", slots=[slot])
 
     def set_tab(self, slot: str, settings) -> None:
@@ -1124,9 +1134,11 @@ class DemoSession:
 
     @staticmethod
     def _starting_prefs(st: _Slot) -> dict:
-        """A new listing's choices, from the person's settings: questions as they chose (off unless always); close
-        matches always start off, so a listing looks for exact matches first (_close_by_setting turns them on later)."""
-        return {"notify_close": False, "notify_questions": st.settings["always_questions"]}
+        """A new listing's choices, from the person's settings: questions and verified people only as they chose (off
+        unless always); close matches always start off, so a listing looks for exact matches first (_close_by_setting
+        turns them on later)."""
+        return {"notify_close": False, "notify_questions": st.settings["always_questions"],
+                "verified_only": st.settings["always_verified"]}
 
     def set_active(self, slot: str, listing_id: str, active) -> None:
         """Pause or resume a live listing. Paused, it isn't matched: no new introductions or
@@ -1161,22 +1173,23 @@ class DemoSession:
                     receipts=self._receipts_since(start, slot), slots=[slot])
 
     def set_prefs(self, slot: str, listing_id: str, prefs, why: str = "", start: int = None) -> None:
-        """Change a listing's notification choices. A live listing is re-checked with them. why: for the presenter's
-        log, when the change isn't the person's own tap (their settings did it); start: receipts from there on go
-        with it (the Warden's check that let it happen)."""
+        """Change a listing's choices: its notification choices and verified people only (PREFS; one not sent keeps
+        what it was). A live listing is re-checked with them. why: for the presenter's log, when the change isn't the
+        person's own tap (their settings did it); start: receipts from there on go with it (the Warden's check that let
+        it happen)."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
-        chosen = self._clean_prefs(prefs)
+        chosen = self._clean_prefs(prefs, mine.prefs)
         if mine.id in self.board:
             current = self.board.listing(mine.id)
-            updated = replace(current, notify_close=chosen["notify_close"], notify_questions=chosen["notify_questions"],
-                              updated_at=self.clock.now(), version=current.version + 1)
+            updated = replace(current, updated_at=self.clock.now(), version=current.version + 1, **chosen)
             start = len(self.warden.receipts) if start is None else start
             result = self.warden.admit(st.person, updated, self.board)
             if result.accepted:
                 self._refresh_intros(mine.id)
             said = (f"Close matches {'on' if chosen['notify_close'] else 'off'}, questions "
-                    f"{'on' if chosen['notify_questions'] else 'off'}.")
+                    f"{'on' if chosen['notify_questions'] else 'off'}, verified people only "
+                    f"{'on' if chosen['verified_only'] else 'off'}.")
             self._event("in" if result.accepted else "blocked",
                         f"Close matches for {st.name}, by their settings" if why
                         else f"{st.name} changed their notification choices",
@@ -2145,6 +2158,7 @@ class DemoSession:
                        exactness=exactness, fields=tuple(fields), updated_at=self.clock.now(),
                        version=version, confirmed_shown=tuple(confirmed), owner_id=st.person_id,
                        notify_close=mine.prefs["notify_close"], notify_questions=mine.prefs["notify_questions"],
+                       verified_only=mine.prefs["verified_only"],
                        active=self.board.listing(mine.id).active if mine.id in self.board else True)
 
     # -- 4. the Matchmaker runs ---------------------------------------------------
@@ -3181,7 +3195,8 @@ class DemoSession:
         skip = taken | {l.id for l in st.listings}
         start = len(self.warden.receipts)
         found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
-                                          st.asked, lambda shown: preferences.keeps(st.scope, shown, places))
+                                          st.asked, lambda shown: preferences.keeps(st.scope, shown, places),
+                                          st.settings["always_verified"])
         self._receipts_since(start, st.slot)
         if found is None:
             return  # tried again once anything it reads changes, or the next day
@@ -3316,7 +3331,7 @@ class DemoSession:
         the other listing's id)."""
         start = len(self.warden.receipts)
         found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
-                                      f"{st.person_id}-opportunity", K_CROWD)
+                                      f"{st.person_id}-opportunity", K_CROWD, st.settings["always_verified"])
         self._receipts_since(start, st.slot)
         if found is None:
             return None
@@ -3542,7 +3557,7 @@ class DemoSession:
         st.person, st.name = persona.person, (first.value if first else persona.values.get("first_name") or pid)
         mine = _Listing(pid, 1, listing_id=pid)
         st.last_n = 1
-        mine.prefs = {"notify_close": live.notify_close, "notify_questions": live.notify_questions}
+        mine.prefs = {k: getattr(live, k) for k in PREFS}
         mine.entry = {"accepted": True, "problems": []}
         # Their profile, from what's live: every detail they have, hidden ones in their hidden well
         # (on their own phone only), and the sensitive ones they never turned on, still off.

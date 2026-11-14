@@ -1,0 +1,311 @@
+"""Verified people only and the badge (SPEC §5): a listing that asks for it meets only people whose account passed the
+ID check, both ways, in matching and at every Warden exit that pairs two people; every view of a match carries the
+Warden's badge, "Verified" or "Not verified", and nobody can write those words themselves; the independent audit
+(leaks.py, A14) rebuilds both from the board as it was. And a reason cites only built-ins it has a sentence for."""
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+
+from belong import schema
+from belong.leaks import leak_report
+from belong.matching.contract import FollowUp, Proposal
+from belong.matching.hybrid import LLMMatcher
+from belong.matching.marketboard import Marketboard
+from belong.matching.matcher import OfflineMatcher
+from belong.schema import BADGE, K_CROWD, SHOWN, Field, shown_claim_problems, vouching_problems
+from belong.warden import only_turns_off
+from tests.helpers import ROOMMATE_REFS, detail, fld, listing, person, warden
+
+REASONS = ("city", "seeking", "offering") + ROOMMATE_REFS
+
+
+def roommate(pid: str, name: str, only=False, **kw):
+    """A roommate in Osaka from November: every one of them matches every other."""
+    return replace(listing(pid, "Looking for a roommate in Osaka, moving in November.", [
+        fld("first_name", name), fld("city", "Osaka"), fld("age_band", "25-29"), fld("kind", "other"),
+        fld("seeking", "a flatmate"), fld("offering", "a flatmate"),
+        detail("interests", ("jazz", "ramen")), detail("free time", "weekends"),
+        detail("move in month", "November", about="both")]), verified_only=only, notify_close=True, **kw)
+
+
+def board_of(*people):
+    """(warden, board) holding a roommate listing for each (listing id, verified, verified people only)."""
+    w, board = warden(), Marketboard()
+    for i, (pid, verified, only) in enumerate(people):
+        door = schema.ID_CHECK if verified else "sms"
+        assert w.admit(person(pid, verified=verified, door=door), roommate(pid, f"N{chr(97 + i)}", only), board).accepted
+    return w, board
+
+
+def pairs(result) -> set:
+    return {frozenset((p.person_a, p.person_b)) for p in result.proposals}
+
+
+def P(a, b, **kw):
+    return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                       "shown_score": 1.0, "shown_threshold": 0.1, "reason_fields": REASONS, "used_hidden_fields": (),
+                       **kw})
+
+
+class Matching(unittest.TestCase):
+    def test_a_listing_for_verified_people_only_meets_only_verified_people_both_ways(self):
+        w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
+        for matcher in (OfflineMatcher(), LLMMatcher(judge=None)):
+            got = pairs(matcher.match(board))
+            self.assertIn(frozenset(("picky", "sure")), got)
+            self.assertIn(frozenset(("sure", "stated")), got)  # not verified: everyone else still meets them
+            self.assertNotIn(frozenset(("picky", "stated")), got)
+
+    def test_its_own_person_need_not_be_verified(self):
+        """The choice is the listing's; it asks about the other person only."""
+        w, board = board_of(("picky", False, True), ("sure", True, False), ("stated", False, False))
+        got = pairs(OfflineMatcher().match(board))
+        self.assertEqual(got, {frozenset(("picky", "sure")), frozenset(("sure", "stated"))})
+
+    def test_off_by_default(self):
+        self.assertFalse(schema.Listing("x", "y", 0.5, (), "2026-10-12T09:00:00Z").verified_only)
+
+    def test_no_question_quotes_a_listing_for_verified_people_only_to_someone_not_verified(self):
+        w, board = warden(), Marketboard()
+        customer = replace(listing("pc", "Need my air conditioner fixed in Tokyo this weekend.", [
+            fld("first_name", "Mia"), fld("country", "Japan"), fld("city", "Tokyo"),
+            fld("seeking", "an air conditioner repair technician"),
+            fld("offering", "an air conditioner repair customer")]), notify_close=True, notify_questions=True,
+            verified_only=True)
+        fixer = replace(listing("pf", "I'm a repairman in Tokyo looking for repair jobs.", [
+            fld("first_name", "Ken"), fld("country", "Japan"), fld("city", "Tokyo"),
+            fld("seeking", "a repair customer"), fld("offering", "a repairman")]), notify_questions=True)
+        for verified in (True, False):
+            w, board = warden(), Marketboard()
+            assert w.admit(person("pc"), customer, board).accepted
+            assert w.admit(person("pf", verified=verified, door=schema.ID_CHECK if verified else "sms"), fixer,
+                           board).accepted
+            asked = [f for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"]
+            self.assertEqual(bool(asked), verified, verified)
+            out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board)
+            self.assertEqual(out is not None, verified, verified)
+            if not verified:
+                self.assertEqual(w.receipts[-1].check, "verified_only_met")
+
+
+class WardenExit(unittest.TestCase):
+    def test_the_warden_refuses_the_pair_whatever_the_matchmaker_says(self):
+        w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
+        self.assertIsNotNone(w.exit_introduction(P("picky", "sure"), board))
+        for p in (P("picky", "stated"), P("stated", "picky"), P("picky", "stated", a_intent_met=False, close="picky")):
+            self.assertIsNone(w.exit_introduction(p, board))
+            self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("verified_only_met", "fail"))
+
+    def test_every_view_carries_the_badge_for_the_person_it_shows(self):
+        w, board = board_of(("sure", True, False), ("stated", False, False))
+        intro = w.exit_introduction(P("sure", "stated"), board)
+        self.assertEqual(intro.a_view["verified"], BADGE[False])  # sure sees stated: not verified
+        self.assertEqual(intro.b_view["verified"], BADGE[True])
+        self.assertEqual(set(intro.a_view), {"fields", "reason", "verified"})
+        self.assertNotIn("verified", intro.a_view["fields"])  # the Warden's, never a field of anyone's
+        self.assertIn("verified_badge", {r.check for r in w.receipts})
+
+    def test_a_reissue_tells_the_newer_badge(self):
+        w, board = board_of(("sure", True, False), ("stated", False, False))
+        intro = w.exit_introduction(P("sure", "stated"), board)
+        live = board.listing("stated")
+        now_verified = person("stated", verified=True, door="sms")
+        self.assertTrue(w.recheck_account(now_verified, replace(live, version=2), board).accepted)
+        again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
+        self.assertEqual(again.a_view["verified"], BADGE[True])
+        self.assertEqual(again.board_change, intro.board_change)  # still audited as it was first sent
+        report = leak_report(board, [again.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15)
+        self.assertTrue(report["ok"], report["findings"])
+
+    def test_a_reduced_view_keeps_the_badge_and_an_emptied_one_has_none(self):
+        w, board = board_of(("sure", True, False), ("stated", False, False))
+        intro = w.exit_introduction(P("sure", "stated"), board)
+        assert w.withdraw(person("stated"), "stated", board)
+        again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
+        self.assertEqual(again.a_view["verified"], BADGE[False])
+        self.assertEqual(again.b_view["verified"], BADGE[True])  # the one who left keeps what it had
+        from belong.warden import _view_schema_ok
+        self.assertTrue(_view_schema_ok({"fields": {}, "reason": ""}))
+        self.assertFalse(_view_schema_ok({"fields": {"city": "Osaka"}, "reason": ""}))  # a view needs its badge
+        self.assertFalse(_view_schema_ok({"fields": {}, "reason": "", "verified": "verified"}))  # in its exact words
+        self.assertFalse(_view_schema_ok({"fields": {}, "reason": "", "verified": True}))
+
+    def test_verified_people_only_must_be_a_plain_true_or_false(self):
+        w, board = warden(), Marketboard()
+        result = w.admit(person("p1"), replace(roommate("p1", "Ann"), verified_only="yes"), board)
+        self.assertFalse(result.accepted)
+        self.assertIn("listing_schema", result.failed_checks)
+
+    def test_turning_it_on_is_never_held_back_by_the_update_limit_turning_it_off_is(self):
+        w, board = board_of(("p1", True, False))
+        live = board.listing("p1")
+        on = replace(live, version=live.version + 1, verified_only=True)
+        self.assertTrue(only_turns_off(on, board, "p1"))
+        self.assertFalse(only_turns_off(replace(on, intent_text=on.intent_text + " Quiet."), board, "p1"))
+        v = live.version
+        while w.admit(person("p1"), replace(board.listing("p1"), version=v + 1,
+                                            intent_text=f"{live.intent_text} ({v})"), board).accepted:
+            v += 1  # the day's updates used up
+        live = board.listing("p1")
+        on = replace(live, version=live.version + 1, verified_only=True)
+        self.assertTrue(w.admit(person("p1"), on, board).accepted)  # past the limit, turning it on still goes in
+        off = replace(on, version=on.version + 1, verified_only=False)
+        self.assertFalse(only_turns_off(off, board, "p1"))
+        self.assertFalse(w.admit(person("p1"), off, board).accepted)  # turning it off is an ordinary update
+
+
+class Reasons(unittest.TestCase):
+    def test_a_reason_cites_only_built_ins_it_has_a_sentence_for(self):
+        w, board = board_of(("a", True, False), ("b", True, False))
+        for wordless in (("age_band",), ("first_name",), ("age_band",) + ROOMMATE_REFS):
+            self.assertIsNone(w.exit_introduction(P("a", "b", reason_fields=wordless), board), wordless)
+            self.assertEqual(w.receipts[-1].check, "reason_fields_shown")
+        intro = w.exit_introduction(P("a", "b"), board)
+        self.assertTrue(intro.a_view["reason"])
+
+    def test_the_audit_finds_a_wordless_reason_on_its_own(self):
+        w, board = board_of(("a", True, False), ("b", True, False))
+        report = leak_report(board, [], [], [], [], [P("a", "b", reason_fields=("age_band",))], set(), {}, K_CROWD, 15)
+        self.assertIn("R1", {f["audit"] for f in report["findings"]})
+        self.assertTrue(leak_report(board, [], [], [], [], [P("a", "b")], set(), {}, K_CROWD, 15)["ok"])
+
+
+class Vouching(unittest.TestCase):
+    def test_nobody_can_write_the_badge(self):
+        for words in BADGE.values():
+            self.assertTrue(vouching_problems(words), words)
+            self.assertTrue(vouching_problems(words.upper()), words)
+        for said in ("ID-checked", "id checked tutor", "Checked by ID"):
+            self.assertTrue(vouching_problems(said), said)
+        for fine in ("checked in", "my ID card", "not sure", "checked baggage"):
+            self.assertEqual(vouching_problems(fine), [], fine)
+
+    def test_nor_in_a_first_name(self):
+        self.assertTrue(shown_claim_problems([Field("first_name", "Sam Verified", SHOWN, False)]))
+        self.assertEqual(shown_claim_problems([Field("first_name", "Sam", SHOWN, False)]), [])
+        w, board = warden(), Marketboard()
+        result = w.admit(person("p1"), roommate("p1", "Verified Ann"), board)
+        self.assertIn("listing_schema", result.failed_checks)
+
+
+class Audit(unittest.TestCase):
+    """leaks.py A14, its own code: the board as it was at the change each output went out."""
+
+    def report(self, board, intros=(), followups=(), opportunities=()):
+        return leak_report(board, list(intros), list(followups), [], [], [], set(), {}, K_CROWD, 15,
+                           opportunities=list(opportunities))
+
+    def test_it_passes_the_warden_s_own_and_finds_a_forged_badge_or_pair(self):
+        w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
+        honest = w.exit_introduction(P("sure", "stated"), board).to_dict()
+        self.assertTrue(self.report(board, [honest])["ok"])
+        forged = [{**honest, "a_view": {**honest["a_view"], "verified": BADGE[True]}},
+                  {**honest, "a_view": {k: v for k, v in honest["a_view"].items() if k != "verified"}},
+                  {**honest, "a_view": {**honest["a_view"], "verified": "Verified by Belong"}},
+                  {**honest, "person_a": "picky"}]
+        for d in forged:
+            self.assertIn("A14", {f["audit"] for f in self.report(board, [d])["findings"]}, d)
+
+    def test_it_reads_the_board_as_it_was(self):
+        """Turning verified people only on after an introduction went out leaves that introduction standing."""
+        w, board = board_of(("sure", True, False), ("stated", False, False))
+        intro = w.exit_introduction(P("sure", "stated"), board)
+        live = board.listing("sure")
+        assert w.admit(person("sure"), replace(live, version=2, verified_only=True), board).accepted
+        again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
+        self.assertTrue(self.report(board, [again.to_dict()])["ok"])
+        # ...but an introduction said to have gone out after that change is found.
+        self.assertIn("A14", {f["audit"] for f in self.report(
+            board, [{**again.to_dict(), "board_change": board.changes}])["findings"]})
+
+    def test_a_question_quoting_a_listing_for_verified_people_only_is_found(self):
+        w, board = warden(), Marketboard()
+        customer = replace(listing("pc", "Need my air conditioner fixed in Tokyo this weekend.", [
+            fld("first_name", "Mia"), fld("country", "Japan"), fld("city", "Tokyo"),
+            fld("seeking", "an air conditioner repair technician"),
+            fld("offering", "an air conditioner repair customer")]), notify_close=True)
+        fixer = replace(listing("pf", "I'm a repairman in Tokyo looking for repair jobs.", [
+            fld("first_name", "Ken"), fld("country", "Japan"), fld("city", "Tokyo"),
+            fld("seeking", "a repair customer"), fld("offering", "a repairman")]), notify_questions=True)
+        assert w.admit(person("pc"), customer, board).accepted
+        assert w.admit(person("pf", verified=False, door="sms"), fixer, board).accepted
+        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board).to_dict()
+        self.assertTrue(self.report(board, followups=[out])["ok"])
+        assert w.admit(person("pc"), replace(board.listing("pc"), version=2, verified_only=True), board).accepted
+        self.assertTrue(self.report(board, followups=[out])["ok"])  # it went out before
+        self.assertIn("A14", {f["audit"] for f in self.report(
+            board, followups=[{**out, "board_change": board.changes}])["findings"]})
+
+
+class Demo(unittest.TestCase):
+    """The demo: the listing's own choice and the account setting, through the Warden like any update, and the badge
+    on what each phone is sent."""
+
+    def setUp(self):
+        from belong.demo import DemoSession
+        self.s = DemoSession(seed=7, agent=None)
+        self.s.run_inline = True
+
+    def go_live(self, slot, name, verified=True):
+        s = self.s
+        if verified:
+            s.verify(slot, name, 34, "woman")
+        else:
+            number = "+44 7700 900123" if slot == "A" else "+44 7700 900456"
+            code = s.sms_start(slot, number)["code"]
+            s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code})
+        lid = s.new_listing(slot)
+        fields = {"first_name": name, "country": "Iceland", "city": "Akureyri", "age_band": "30-34", "kind": "other",
+                  "seeking": "a sea kayak partner", "offering": "a sea kayak partner"}
+        s.submit(slot, {"intent_text": "Looking for someone to paddle the fjord with at weekends.", "exactness": 0.6,
+                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
+        assert s.slots[slot].listing(lid).entry["accepted"], s.slots[slot].listing(lid).entry
+        return lid
+
+    def intros(self, slot):
+        return [i for l in self.s.phone_state(slot)["listings"] for i in l["intros"]]
+
+    def test_off_until_turned_on_and_the_setting_starts_new_listings_with_it(self):
+        s = self.s
+        s.verify("A", "Ines", 44, "woman")
+        self.assertFalse(s.phone_state("A")["settings"]["always_verified"])
+        self.assertFalse(s.slots["A"].listing(s.new_listing("A")).prefs["verified_only"])
+        s.set_settings("A", {"always_verified": True})
+        self.assertTrue(s.slots["A"].listing(s.new_listing("A")).prefs["verified_only"])
+
+    def test_the_badge_reaches_each_phone_and_the_choice_keeps_the_unverified_away(self):
+        s = self.s
+        mine = self.go_live("A", "Ines")
+        self.go_live("B", "Noor", verified=False)
+        s.run_matchmaker()
+        a, b = self.intros("A"), self.intros("B")
+        self.assertTrue(a and b)
+        self.assertEqual(a[0]["view"]["verified"], BADGE[False])  # Noor came in through a door
+        self.assertEqual(b[0]["view"]["verified"], BADGE[True])
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
+        # Turned on, it changes the listing's own choice through the Warden (and the existing match stands).
+        s.set_prefs("A", mine, {"verified_only": True})
+        self.assertTrue(s.board.listing(mine).verified_only)
+        self.assertTrue(s.board.listing(mine).notify_close is False)  # a choice not sent keeps what it was
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
+
+    def test_a_listing_for_verified_people_only_never_meets_an_unverified_one(self):
+        s = self.s
+        s.verify("A", "Ines", 44, "woman")
+        s.set_settings("A", {"always_verified": True})
+        lid = s.new_listing("A")
+        fields = {"first_name": "Ines", "country": "Iceland", "city": "Akureyri", "age_band": "40-49", "kind": "other",
+                  "seeking": "a sea kayak partner", "offering": "a sea kayak partner"}
+        s.submit("A", {"intent_text": "Looking for someone to paddle the fjord with at weekends.", "exactness": 0.6,
+                       "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
+        self.assertTrue(s.board.listing(lid).verified_only)
+        self.go_live("B", "Noor", verified=False)
+        s.run_matchmaker()  # the same two meet when the setting is off (the test above)
+        self.assertEqual(self.intros("A"), [])
+        self.assertEqual(self.intros("B"), [])
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
+
+
+if __name__ == "__main__":
+    unittest.main()

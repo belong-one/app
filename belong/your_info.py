@@ -443,13 +443,15 @@ def _shares(f, info: list) -> bool:
 
 
 def candidate(other: Listing, info: list, owner: str, first_name: str, age_band: str, listing_id: str, now: str,
-              assume=()) -> tuple:
+              assume=(), verified_only: bool = False) -> tuple:
     """The listing the person would make from their info for an opportunity: (Listing, its draft rows). What it offers
     is what the other listing looks for, and what it looks for is what that one offers (both shown, its kind "other");
     where they are (a city, preferring the other listing's, its country, how far they'll go) and each detail the other
     listing wishes for that their info has, each with the person's own shown or hidden, so hidden stays hidden. Nothing
     sensitive, nothing else. assume: wished details (Fields) their info lacks, added as the other listing wishes them,
-    only to test whether the pair would match once the person says them (never made, never shown)."""
+    only to test whether the pair would match once the person says them (never made, never shown). verified_only: what
+    a new listing of theirs would start with (their "Always verified people only" setting), so a card is only ever one
+    their listing could match."""
     seeking, offering = _shown(other, "offering"), _shown(other, "seeking")
     rows = [{"key": "first_name", "value": first_name, "visibility": SHOWN},
             {"key": "age_band", "value": age_band, "visibility": SHOWN},
@@ -492,7 +494,7 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
     rows = [r for r in rows if not is_detail_key(r["key"]) or any(f.key == r["key"] for f in fields)]
     intent = f"Offering {offering}, for {seeking}."[:500] if offering and seeking else ""
     listing = Listing(person_id=listing_id, intent_text=intent, exactness=0.5, fields=tuple(fields), updated_at=now,
-                      owner_id=owner)
+                      owner_id=owner, verified_only=verified_only is True)
     return listing, rows
 
 
@@ -577,13 +579,15 @@ def rules_reasons(proposal, cand: Listing, other: Listing):
     return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
 
 
-def _tested(board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int, now: str):
+def _tested(board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int, now: str,
+            verified_only: bool = False):
     """The would-be listing for that listing and the pair the rules decide for it: (candidate, rows, missing, proposal
     or None), as opportunity reads it."""
     missing = missing_wishes(other, info)
-    cand, rows = candidate(other, info, person.id, first_name, person.age_band, listing_id, now)
+    cand, rows = candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
+                           verified_only=verified_only)
     tested = cand if not missing else candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
-                                                assume=missing)[0]
+                                                assume=missing, verified_only=verified_only)[0]
     proposal = rules_pair(tested, other, person, board, k_crowd)
     if proposal is not None and missing:  # the reasons as the listing they have stands (the Warden accepts no other)
         proposal = rules_reasons(proposal, cand, other)
@@ -591,11 +595,12 @@ def _tested(board, person, first_name: str, info: list, other: Listing, listing_
 
 
 def opportunity_possible(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str,
-                         k_crowd: int) -> bool:
+                         k_crowd: int, verified_only: bool = False) -> bool:
     """Would a card about that listing pass now (the same rules and the Warden's same checks as opportunity), without
     showing it or counting it (Warden.check_opportunity): what the main agent's one question before opportunities are
     on asks behind (DemoSession._opportunity_ask)."""
-    cand, _, _, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd, warden.clock.now())
+    cand, _, _, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd, warden.clock.now(),
+                                   verified_only)
     return proposal is not None and warden.check_opportunity(proposal, cand, person, board)
 
 
@@ -629,7 +634,7 @@ def _fitting(wanted: str, info: list):
 
 
 def opportunity_ask(warden, board, person, first_name: str, info: list, offering, skip, k_crowd: int, asked=frozenset(),
-                    keep=None):
+                    keep=None, verified_only: bool = False):
     """The main agent's one question before opportunities are on, shared by the demo (DemoSession._opportunity_ask) and
     the simulation (sim.belong_tab), or None: the first value of the person's own shown info (fitting_value, not one
     already asked about) that a listing worth testing (looks, kept by keep(shown fields), the person's own scope) fits,
@@ -652,7 +657,8 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
         near = [p for p in places_ if near_place(p, other.shown())]
         if not near or (place is not None and place not in near):
             continue
-        if opportunity_possible(warden, board, person, first_name, info, other, f"{person.id}-opportunity", k_crowd):
+        if opportunity_possible(warden, board, person, first_name, info, other, f"{person.id}-opportunity", k_crowd,
+                                verified_only):
             category, place = category or word, place or near[0]
             backing.append(pid)
     if category is None:
@@ -672,14 +678,15 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     return made, {**made.to_dict(), "seeking": backed_by if made.many else None, "info": snapshot(info)}
 
 
-def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int):
+def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int,
+                verified_only: bool = False):
     """One opportunity, or None: the listing this person would make from their info for that listing (candidate),
     tested by the Matchmaker's own rules (rules_pair) and let out only by the Warden's checks (exit_opportunity). When
     the other listing wishes for something their info lacks (missing_wishes), the rules are run as if they'd said it;
     the Warden checks the listing as their info has it, with the reasons it gives. (the sealed Opportunity, the
     candidate, its draft rows, the wishes missing, the leak audit's record of it)."""
     cand, rows, missing, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd,
-                                            warden.clock.now())
+                                            warden.clock.now(), verified_only)
     if proposal is None:
         return None
     made = warden.exit_opportunity(proposal, cand, person, board)

@@ -82,7 +82,7 @@ MAIN_SYSTEM = (
     "yourself. A tool's result gives what to say next about that listing (often a question for them): say it as "
     "your own words, in a sentence or two. A listing is live only when a tool's result or the data below says so; "
     "until then call it a draft.\n"
-    "Their first name, age band and gender come from their ID check (in the data below): never ask for them, and "
+    "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
     "never put them in their info. "
     "Facts they tell you about themselves go to their info with update_info: each item has a name (one to three plain "
     "lower-case words), one to three short values, and hidden (true if they asked to keep it hidden). Never save what "
@@ -233,8 +233,8 @@ def context(phone: dict) -> str:
     their settings, their opportunity cards and the matches waiting on them), each item one line of data. Nothing
     about anyone else beyond what their own phone already shows them."""
     lines = [f"First name: {_line(phone.get('name'))}."]
-    if phone.get("age_band") or phone.get("gender"):  # from their ID check: known, never asked
-        lines.append(f"From their ID check: age band {_line(phone.get('age_band'), 10)}, gender "
+    if phone.get("age_band") or phone.get("gender"):  # account facts: known, never asked
+        lines.append(f"Account facts: age band {_line(phone.get('age_band'), 10)}, gender "
                      f"{_line(phone.get('gender'), 10)}.")
     listings = [l for l in phone.get("listings", []) if l.get("listed") or l.get("draft")
                 or any(m.get("from") in ("me", "main") for m in l.get("chat", []))]

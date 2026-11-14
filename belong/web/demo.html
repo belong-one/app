@@ -1564,8 +1564,8 @@ function checklist(c, l) {
     ? { done: false, label: "What you are to them", ask: "To them, I'm ", need: true }
     : { done: !!(shown.seeking && shown.offering), label: "Who you're looking for", ask: "I'm looking for ", need: true };
   const hiddenItem = { done: hidden.length > 0, label: "A hidden detail", optional: true, ask: "Something private that could improve my matches: " };
-  // Dating needs who you'd like to meet and their ages: it's how the right people find you. Your own gender comes
-  // from your ID check, so it is never asked for; it may stay hidden, but a hidden detail never decides a match, so
+  // Dating needs who you'd like to meet and their ages: it's how the right people find you. Your own gender is an
+  // account fact, so it is never asked for; it may stay hidden, but a hidden detail never decides a match, so
   // the person is told what that means.
   const gender = (d ? d.fields : []).find(f => f.key === "gender" && f.enabled && hasValue(f.value));
   const lf = lookingFor(c, l);
@@ -1637,7 +1637,7 @@ function detailSentence(f, word) {
 function profileWords(c, l) {
   const d = c.draft, { shown } = draftValues(c), layout = layoutFor(c), items = checklist(c, l);
   const fields = d ? d.fields : [];
-  const labelOf = k => ((fields.find(f => f.key === k) || {}).label || k).replace(" (from ID check)", "");
+  const labelOf = k => ((fields.find(f => f.key === k) || {}).label || k);
   const ask = label => items.findIndex(i => i.label === label);
   const word = (key, text) => ({ key, text, label: labelOf(key) });
   // A detail that's needed and missing is a blank to fill in, unless a model agent drafted this: then it says
@@ -2055,7 +2055,7 @@ function detailSheet(slot, l, c) {
   const d = c.draft;
   const rows = c.detail && d ? (DETAIL_KEYS[c.detail] || [c.detail]).map(k => d.fields.find(f => f.key === k)).filter(Boolean) : [];
   if (!rows.length) { c.detail = null; return ""; }  // the detail has gone (another kind of match, a new draft): nothing to reopen later
-  const title = DETAIL_KEYS[c.detail] ? "Where" : rows[0].label.replace(" (from ID check)", "");
+  const title = DETAIL_KEYS[c.detail] ? "Where" : rows[0].label;
   const rise = c.detailRise ? " rise" : "";
   return `<div class="scrim${rise}" onclick="closeDetail('${slot}')"></div>
     <div class="detail-sheet${rise}" role="dialog" aria-label="${esc(title)}" tabindex="-1" onkeydown="detailKey(event,'${slot}')">
@@ -2074,7 +2074,7 @@ function suggest(slot, n) {
 function fieldRow(slot, f) {
   const i = cur(slot).draft.fields.indexOf(f);
   const at = `'${slot}',${i}`;
-  const label = esc(f.label.replace(" (from ID check)", ""));
+  const label = esc(f.label);
   if (f.sensitive && !f.enabled) {
     return `<div class="field" data-key="${esc(f.key)}"><div class="head"><span class="label">${label}</span><span class="caption tertiary push">Off</span>
       <button class="btn secondary sm" onclick="enable(${at},true)">Turn on</button></div></div>`;
@@ -2600,7 +2600,7 @@ function insideCard(l) {
   return `<div class="inside"><p class="label" style="margin:0">What the Matchmaker agent reads about ${esc(l.name)} (${l.slot}): ${esc(l.title)}</p>
     <p class="intent">${esc(l.intent_text)}</p>
     ${accountRow(l.account)}
-    ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label.replace(" (from ID check)", ""))}</span>
+    ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label)}</span>
       <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}
         <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>` : esc(f.value)}</span></div>`).join("")}</div>`;
 }

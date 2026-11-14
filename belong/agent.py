@@ -95,7 +95,7 @@ from .matching.intent import (_MEETING, _ROMANTIC, _TASK_AFTER, HOBBY_END, _is_d
                               request_kind as _dating_request, without_hobbies)
 
 LABELS = {
-    "first_name": "First name", "city": "City", "country": "Country", "age_band": "Age band (from ID check)",
+    "first_name": "First name", "city": "City", "country": "Country", "age_band": "Age band",
     "gender": "Gender", "seeking": "Looking for", "offering": "You are (to them)", "topics": "Related topics",
     "headline": "Headline", "pay": "Pay", "format": "Format", "travel": "How far you'll travel",
     "children": "Children", "neighborhood": "Neighborhood", "employer": "Employer",
@@ -117,10 +117,10 @@ assert tuple(_KIND_NAMES) == MATCH_KINDS and set(_BY_KIND) == set(MATCH_KINDS)
 
 
 def fill_account_gender(draft, gender, visibility=None):
-    """The person's gender is an account fact from the ID check (Person.gender), like their age band: never asked,
-    never written by an agent, never edited on the profile. On a draft it is filled in wherever the draft carries the
+    """The person's gender is an account fact (Person.gender: stated at sign-up, or the ID check's), like their age
+    band: never asked, never written by an agent, never edited on the profile. On a draft it is filled in wherever the draft carries the
     gender detail (every row of it), and added to a dating draft that lacks it, marked "fixed" (the phone shows it
-    with "from your ID check"; only its shown or hidden is the person's: visibility, their choice for this listing,
+    with "from your ID check", or "from your account" when stated; only its shown or hidden is the person's: visibility, their choice for this listing,
     else the default). Nothing changes when the gender isn't known (not one of GENDERS). Returns the draft (changed
     in place)."""
     if gender not in GENDERS or not isinstance(draft, dict) or not isinstance(draft.get("fields"), list):
@@ -1096,7 +1096,7 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
             v["country"] = country
     ages = note = None
     if kind == "dating":
-        # Their gender is known from the ID check (gender), never asked; without one (a fixture with no account), what
+        # Their gender is an account fact (gender), never asked; without one (a fixture with no account), what
         # they say about themselves.
         if gender in GENDERS or own_gender(low):
             v["gender"] = gender if gender in GENDERS else own_gender(low)
@@ -1463,7 +1463,7 @@ def quick_facts(text: str, words=None) -> dict:
     a known city and its country, a country, an amount of pay, how they'll meet and how far they'll travel
     (fixed choices), and a listed activity they teach or want to learn. Nothing else from the message is copied:
     "I live in Kinvara" (not on the world city list) or "I'm in therapy" sets no city, "I'm offering bible study lessons" no
-    teaching phrase. Never their gender: that comes from the ID check (fill_account_gender)."""
+    teaching phrase. Never their gender: that is an account fact (fill_account_gender)."""
     low = " ".join(text.lower().split())
     out = {}
 
@@ -1814,7 +1814,7 @@ import difflib as _difflib
 import unicodedata as _unicodedata
 
 DESCRIPTION = "intent_text"  # the description is a part too: never shown, and matching reads it
-_NOT_PARTS = ("first_name", "age_band")  # from the ID check: nobody changes them on the profile
+_NOT_PARTS = ("first_name", "age_band")  # account facts: nobody changes them on the profile
 # A word of this many letters or fewer is grammar (an article that changed with the word after it), and so is one a
 # letter longer among several replaced together (the conjunction between two of them).
 SHORT_WORD = 2
@@ -1909,7 +1909,7 @@ def part_value(draft, key):
 
 
 def parts(draft) -> list:
-    """A profile's parts by key, in its order: every detail but those from the ID check, then the description."""
+    """A profile's parts by key, in its order: every detail but the account facts, then the description."""
     return [*dict.fromkeys(f["key"] for f in (draft or {}).get("fields", []) if f.get("key") not in _NOT_PARTS),
             DESCRIPTION]
 

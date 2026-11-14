@@ -256,7 +256,7 @@ _BUILT_IN_NAMES = {**{canonical(k): k for k in INFO_BUILT_INS}, "income": "incom
 # What the person's account already holds from sign-up and the ID check (schema.Person): never an item an agent saves.
 # Their phone shows the age band and gender beside their info as account facts.
 FROM_ID_CHECK = {"first name": "first name", "age band": "age band", "gender": "gender"}
-ACCOUNT_FACT = "comes from your ID check, so Belong already knows it and it can't be changed here"
+ACCOUNT_FACT = "is an account fact, so Belong already knows it and it can't be changed here"
 
 
 def info_so_far(info: list) -> str:

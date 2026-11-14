@@ -91,6 +91,11 @@
       <p><b>The Matchmaker AI runs on OpenAI's API.</b> When it's on, a model reached over OpenAI's API judges whether two listings suit each other; in this demo every profile is synthetic. It's given only what people show and their descriptions, never a hidden detail, a first name or an id: the Warden agent checks every request before it goes, and an independent audit checks it again. It's treated as hostile: the rules still decide everything hard and exact, its answer can only be a verdict and a number, and the Warden agent checks every match the same way.</p>
     </div>
 
+    <div class="card md status">
+      <span class="badge warning">Accounts</span>
+      <p><b>Anyone can join, and getting verified is optional.</b> An account opens through a door that limits how many accounts one person can make: a code by text message, a registered AI client, or a compute puzzle. A door doesn't prove who anyone is, so an unverified person's age and gender are what they stated, and every match says "Verified" or "Not verified". The crowd of 20 that a hidden detail needs counts every account, verified or not, so it is cheaper to fake than if it counted only verified people. In this demo the ID check, payment, text messages and AI clients' sign-in are simulated; the compute puzzle and every limit are real.</p>
+    </div>
+
     <section id="promises-section">
       <p class="eyebrow">What we promise</p>
       <h2 class="display-m">Each promise, and how you can check it</h2>
@@ -127,7 +132,7 @@
         </div>
         <div class="card md">
           <h3 class="heading-m">What Belong can see</h3>
-          <p class="body-s secondary">These promises are about other people. Belong runs the service, so it can access the data you give it, to run and improve the service. With the Matchmaker AI on, matching goes through OpenAI's API, which is never sent your hidden details, your first name or an id. The details: <a href="/trust/TRUST.md">What Belong can see</a>.</p>
+          <p class="body-s secondary">These promises are about other people. Belong runs the service, so it can access the data you give it, to run and improve the service. With the Matchmaker AI on, matching goes through OpenAI's API, which is never sent your hidden details, your first name or an id. For your account it keeps your three facts, the door you came in by, a keyed hash of what proved it (never your phone number or document), your plan and today's use, none of it shown to anyone. The details: <a href="/trust/TRUST.md">What Belong can see</a>.</p>
         </div>
       </div>
     </section>
@@ -238,6 +243,7 @@ const PROMISES = [
   ["A listing can ask for verified people only: off until you turn it on, never shown to anyone, and kept both ways at every step, whatever the Matchmaker or its AI says", "Attack suite: introducing, asking or offering a card to someone who isn't verified about such a listing, and an AI saying yes to every pair, must be blocked", NOW],
   ["Every match shows whether the other person is verified, in the Warden's words only: nobody can write \"verified\" into a name or a detail", "Attack suite: \"claim to be verified in a first name\" and a forged or missing badge must be blocked", NOW],
   ["On Free your agents have a daily allowance: near it they say so once, at it they pause until tomorrow, and matching, answering matches, messages and settings never stop", "Attack suite: \"keep a Free account's agents going past today's allowance\" must be blocked. Paying for Monthly is simulated", NOW],
+  ["Your plan, your payment and the door you came in by stay on your account: never on a listing, never shown to anyone, never sent to the Matchmaker or its AI", "Your phone is sent only its own plan and never a door: tests in tests/test_plans.py and tests/test_tiers_on_pages.py (run them yourself). Payment is simulated", SIM],
   ["The admin panel changes numbers only within their ranges, writes each change to the receipt log, and shows counts of accounts, never a person", "Attack suite: \"set a number behind plans or doors outside its range\" must be blocked", NOW],
   ["A hidden detail is shared only if both of you have it and both choose to compare it", "Canary test: canaries never agree, so their secrets must never appear", NOW],
   ["Both agents' code is open and is what was measured", "Check 1 (hashes computed in your browser)", NOW],

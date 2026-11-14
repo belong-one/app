@@ -9,6 +9,16 @@ This repository is the Step 2 prototype from [SPEC.md](SPEC.md). It uses synthet
 (5,000 in the demo, set with `BELONG_PEOPLE`; 300 in tests and the batch run), with names from
 their region, and plain Python.
 
+- **Anyone can join; verifying is optional.** An account opens through a door: a code by text
+  message (the app and Belong by email), a registered AI client (the AI front ends of Google,
+  Anthropic, OpenAI and xAI), or, for any other AI, a compute puzzle it solves first. Each is a weak
+  gate that limits how many accounts one actor can make, and the door is never shown to anyone. You
+  state your age and gender at sign-up. Getting verified (a third-party ID check, $3, included with
+  Monthly) replaces them with the checked ones. Every match shows "Verified" or "Not verified", in
+  the Warden's words only, and each listing can ask for **verified people only** (off unless you turn
+  it on, private: nobody learns a listing asks for it). Free gives your agents a daily allowance:
+  near it they say so once, at it they pause until tomorrow, and matching, answers and messages carry
+  on. Monthly ($9) has a high cap. SPEC §2, TRUST.md #1 and #65 to #74.
 - **Any kind of match.** A listing is for dating, which has fixed rules of its own (who each
   person would like to meet, and their ages), or for anything else: a short "looking for" phrase
   and a "you are" phrase, written by the agent ("a fishing teacher" / "a fishing student", "a ska
@@ -40,7 +50,7 @@ their region, and plain Python.
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
 - **Belong by email (simulated).** People can use Belong entirely by email (`belong/mail.py`, SPEC §6.3):
-  sign up by writing to Belong (a link to the same ID check), talk to their agent, start matching by replying
+  sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to their agent, start matching by replying
   "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
   address. Nothing is really sent: each address has a mailbox in memory. The demo's mailbox page, `/mail`
   (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
@@ -201,8 +211,8 @@ above):
 - **What you didn't say isn't a strict preference.** A wish you didn't make is no wish: any value
   will do. No ages: people within one age band of your own (25 to 39 if you're 30 to 34). If you've
   turned on questions, Belong may ask what ages you'd like, to narrow it.
-- **Your gender** is how people looking for a woman or a man find you. It comes from sign-up and
-  your ID check (Male, Female or Other), so no agent asks for it: a dating listing carries it by
+- **Your gender** is how people looking for a woman or a man find you. It's an account fact:
+  what you said at sign-up (Male, Female or Other), or your ID check's once you're verified, so no agent asks for it: a dating listing carries it by
   itself, and you only choose whether it's shown. You can keep it hidden, but a hidden detail never decides a match, so then only
   people open to anyone can match you, and you may get fewer matches. Without knowing who you'd
   like to meet, Belong can't match a dating listing at all.
@@ -276,6 +286,13 @@ nothing), to show the leak reports still pass. `python3 tools/compare_judges.py 
 compares the rules with the Matchmaker AI on the same shortlists and on pairs outside them, by
 disagreement bucket, with the simulation's ground truth saying who is right, and the tokens used; it
 sends nothing without `--yes` (live, it costs money).
+
+**What is simulated.** The ID check (no document is read), payments ($3 to get verified, $9 a month:
+nothing is charged), text messages (no message is sent: the phone shows the code, labelled "Demo only:
+no text message is sent"), the registered AI clients' sign-in (no OAuth runs; the connector mockup
+stands for one), and email (nothing is sent). The compute puzzle, the one-account-per-number and
+per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
+forgets them. The admin panel's numbers are the one thing the server keeps (`out/admin.json`).
 
 ## Run it online
 
@@ -374,6 +391,9 @@ belong/                                    [open] = published as open source
                    synthetic people taken over from the inspector
   probe.py         canary test + attack suite for outside agents, and stand-in
                    Matchmaker AIs that answer as badly as they can
+  doors.py         [open] the doors in (compute puzzle, text message,     §2
+                          registered client) and the ID check (simulated)
+  clients.py       [open] the fixed list of registered AI clients        §2
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)

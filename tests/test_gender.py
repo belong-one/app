@@ -247,7 +247,7 @@ class FilledInNeverAsked(unittest.TestCase):
         row = gender_row(s.slots["A"].listing().draft)
         self.assertEqual((row["value"], row["fixed"]), ("woman", True))
         told = json.dumps(client.requests[-1]["messages"][-1]["content"])
-        self.assertIn("comes from their ID check (woman)", told)
+        self.assertIn("gender is an account fact (woman)", told)
 
     def test_a_refused_gender_chooses_nothing_about_shown_or_hidden(self):
         """A value the builder throws away as not theirs never decides whether their gender is shown: only a save of
@@ -293,15 +293,17 @@ class FilledInNeverAsked(unittest.TestCase):
 
     def test_no_agent_is_told_to_ask_and_each_is_told_it_is_known(self):
         self.assertNotIn("ask plainly", SYSTEM_PROMPT)
-        self.assertIn("Their first name, age band and gender are known from their ID check", SYSTEM_PROMPT)
+        self.assertIn("Their first name, age band and gender are account facts, known from sign-up or their ID check",
+                      SYSTEM_PROMPT)
+        self.assertIn("account facts (from sign-up, or their ID check once verified)", who_line("Ken", "35-39", "man"))
         self.assertIn("gender man", who_line("Ken", "35-39", "man"))
-        self.assertIn("from their ID check", profile_so_far({"kind": "dating", "intent_text": "x", "fields": [
+        self.assertIn("an account fact: never ask", profile_so_far({"kind": "dating", "intent_text": "x", "fields": [
             {"key": "gender", "value": "man", "visibility": SHOWN, "enabled": True}]}))
         self.assertIn("never ask for them", main_agent.MAIN_SYSTEM)
         self.assertIn("never ask for them", your_info.INFO_SYSTEM)
         self.assertNotIn("gender", main_agent.greeting("Ines").lower())
         s = two_people()
-        self.assertIn("From their ID check: age band 30-34, gender woman.", main_agent.context(s.phone_state("A")))
+        self.assertIn("Account facts: age band 30-34, gender woman.", main_agent.context(s.phone_state("A")))
 
 
 class YourInfo(unittest.TestCase):
@@ -310,7 +312,7 @@ class YourInfo(unittest.TestCase):
                                                               {"name": "age band", "values": ["50+"], "hidden": False}]})
         self.assertEqual(rows, [])
         self.assertEqual([name for name, _ in refused], ["Gender", "age band"])
-        self.assertIn("comes from your ID check", refused[0][1][0])
+        self.assertIn("is an account fact", refused[0][1][0])
 
     def test_the_main_agents_update_is_refused_in_honest_words_and_the_phone_shows_the_account_fact(self):
         stub = MainStub([("update_info", {"items": [{"name": "gender", "values": ["man"], "hidden": False}],
@@ -320,7 +322,7 @@ class YourInfo(unittest.TestCase):
         p = s.phone_state("A")
         self.assertNotIn("gender", [r["key"] for r in p["info"]])
         self.assertEqual(p["gender"], "woman")
-        self.assertIn("comes from your ID check", p["main_chat"][-1]["text"] + json.dumps(stub.results))
+        self.assertIn("is an account fact", p["main_chat"][-1]["text"] + json.dumps(stub.results))
         # A listing's gender is never gathered into it either: the account holds it.
         s.llm = None
         s.agent_message("A", DATING)

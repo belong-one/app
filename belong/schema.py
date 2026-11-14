@@ -645,7 +645,7 @@ def shown_claim_problems(fields) -> list[str]:
 # word forms of GENDERS' three values, as a whole value: everyday text that merely contains one stays usable.
 _GENDER_VALUE = re.compile(r"^(?:an? |the )?(?:wom[ae]n|females?|girls?|lad(?:y|ies)|m[ae]n|males?|guys?|"
                            r"non ?binary|enb(?:y|ies))(?: (?:person|people))?$")
-GENDER_ONLY_BUILT_IN = ("a gender goes only in the built-in details: your own comes from your ID check, and who "
+GENDER_ONLY_BUILT_IN = ("a gender goes only in the built-in details: your own is an account fact, and who "
                         "you'd like to meet is said on a dating listing")
 
 

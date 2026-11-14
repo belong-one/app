@@ -21,6 +21,7 @@ from belong import main_agent, preferences
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, SHOWN, Field, Listing, Person
+from tests.test_accounts import by_text, puzzle, session as account_session
 from tests.test_demo import _Page
 from tests.test_main_agent import MainStub, answer_greeting, two_people
 from tests.test_opportunities import WANTED, f, live, seed, session, tell
@@ -60,6 +61,17 @@ class FirstSignIn(unittest.TestCase):
             self.assertIn(words, p["main_chat"][0]["text"])
         s.verify("A", "Ines", 34, "woman")  # signing in again doesn't greet again
         self.assertEqual(len(s.phone_state("A")["main_chat"]), 1)
+
+    def test_signing_up_through_a_door_greets_them_the_same_way(self):
+        """An unverified account, opened through any door, gets the same first greeting as one opened through the ID
+        check, once."""
+        s = account_session()
+        by_text(s, "A", name="Ines")
+        s.sign_up("B", "proof_of_work", "Mads", 51, "man", puzzle(s, "B"))
+        for slot, name in (("A", "Ines"), ("B", "Mads")):
+            p = s.phone_state(slot)
+            self.assertEqual(p["main_chat"], [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}])
+            self.assertTrue(p["greeted"])
 
     def test_without_a_model_what_they_answer_goes_to_your_info_and_no_listing_starts(self):
         s = two_people(None)

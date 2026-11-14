@@ -117,8 +117,8 @@ class OpenAIAgent:
         `edit`: what the person changed on their profile themselves, when user_text is the app's turn about it
         (agent_llm.EDIT_TURN): every save is held to agent.keep_edit, and a reply without one is fine.
         `said`: what the person typed themselves, as the demo gives it for where each save lands (agent_llm.typed_for):
-        a wish is a must only if they said it (agent_llm.build_draft, the same rule as the Claude agent). `gender`: theirs
-        from the ID check, known and never asked (agent_llm.who_line), put on a dating draft by build_draft."""
+        a wish is a must only if they said it (agent_llm.build_draft, the same rule as the Claude agent). `gender`: theirs,
+        an account fact, known and never asked (agent_llm.who_line), put on a dating draft by build_draft."""
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         use = "edit" if edit else "listing"

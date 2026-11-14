@@ -95,16 +95,18 @@ MAX_TOOL_ROUNDS = 5
 INFO_ROUNDS = 3  # the info chat's turns of the save_info tool (your_info.py)
 KINDS = list(_KIND_NAMES)
 EDITABLE_KEYS = [k for k in FIELD_REGISTRY if k not in ("first_name", "age_band")]
-# From the ID check (schema.Person): known, never asked, never written by an agent. Its gender only goes on a listing
+# Account facts (schema.Person: stated at sign-up, or the ID check's once verified): known, never asked, never
+# written by an agent. Its gender only goes on a listing
 # that carries the gender detail (agent.fill_account_gender); an agent may only choose it shown or hidden.
 ACCOUNT_KEYS = ("first_name", "age_band", "gender")
 
 
 def who_line(first_name: str, age_band: str, gender: str = "") -> str:
-    """The line of the system prompt about the person, from their ID check: what their agent never asks."""
+    """The line of the system prompt about the person, from their account: what their agent never asks. True for any
+    account: stated at sign-up, or checked by the ID check once verified (SPEC §2)."""
     known = f"first name {first_name}, age band {age_band}" + (f", gender {gender}" if gender in GENDERS else "")
-    return (f"\nThe person you work for: {known}. These come from their ID check: they're known, so never ask for "
-            "them.\n")
+    return (f"\nThe person you work for: {known}. These are account facts (from sign-up, or their ID check once "
+            "verified): they're known, so never ask for them.\n")
 
 # One open detail, as the agent writes it. Every property is required and nothing else is allowed, so the
 # schema is valid in both providers' strict modes; the caps (how many, how long) are checked in build_draft
@@ -183,7 +185,7 @@ UPDATE_LISTING_TOOL = {
                                                   "take one of them. Dating only: wants_gender takes woman, man "
                                                   "and/or nonbinary (all three for anyone); wants_age takes one "
                                                   "age range in years written lo-hi, e.g. 30-39 (18 to 99). "
-                                                  "gender comes from their ID check: Belong fills it in, so list "
+                                                  "gender is an account fact: Belong fills it in, so list "
                                                   "it only to choose shown or hidden."},
                         "visibility": {"type": "string", "enum": [SHOWN, HIDDEN]},
                     },
@@ -384,7 +386,7 @@ age" is about one age band either side of theirs (age band 35-39: "30-49"), "ear
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Ask only for what they gave nothing about; until they give ages they're open to \
 people one age band either side of their own.
-- Their first name, age band and gender are known from their ID check (below): never ask for any of them, and \
+- Their first name, age band and gender are account facts, known from sign-up or their ID check (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
 that's how people looking for a woman or a man find them. They can keep it hidden if they ask (list "gender" as \
 hidden in fields), but a hidden gender can't help others find them (a hidden detail never decides a match), so then \
@@ -444,7 +446,7 @@ not a person, write it so that no two capitalised words stand together (e.g. "th
 "Lake Geneva"), and tell the person what you changed. If it could be a person's name, don't reword it: refuse as \
 above.
 - Where a field lists allowed values below, use one of them; fields marked "free text" take any \
-short wording. Their first name, age band and gender come from their ID check; don't set or change them.
+short wording. Their first name, age band and gender are account facts; don't set or change them.
 - Only say you've added or changed something after update_listing replied "Draft saved". If it \
 replied with problems you couldn't fix, say so plainly. Never claim a change that wasn't saved.
 - What's private: the description (intent_text) is NEVER shown to other people, not even to matches; \
@@ -1116,7 +1118,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             if key in chose:
                 visibility[key] = f["visibility"]
             if key == "gender" and any(canonical(str(v)) != gender for v in f.get("values") or []):
-                notes.append(f"gender comes from their ID check ({gender}), so it stays {gender}: only whether it's "
+                notes.append(f"gender is an account fact ({gender}), so it stays {gender}: only whether it's "
                              "shown or hidden is theirs to choose. Never ask them for it.")
             continue
         value, err = _clean_value(key, f.get("values") or [])
@@ -1688,7 +1690,7 @@ def profile_so_far(draft) -> str:
                 parts.append(_detail_line(f))
                 continue
             shown = ", ".join(value) if isinstance(value, list) else value
-            known = ", from their ID check: never ask, only shown or hidden can change" if f["key"] in ACCOUNT_KEYS \
+            known = ", an account fact: never ask, only shown or hidden can change" if f["key"] in ACCOUNT_KEYS \
                 else ""
             parts.append(f"{f['key']} ({f.get('visibility')}{known}): {shown}")
     return "The profile so far (keep all of it when you save, unless they change something): " + "; ".join(parts) + "." + kept

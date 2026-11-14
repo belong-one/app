@@ -16,15 +16,16 @@ from the same understanding.
 ## 1. Priorities (from Jad, in order)
 
 1. **Privacy between users** (nobody learns anything about anyone, or finds them, without a two-way match)
-2. **No spam, no fakes**
+2. **No spam, no fakes**: every account comes through a gated door, a match always shows whether the other
+   person is verified, nobody can claim to be, and a listing can ask for verified people only (§2)
 3. **Efficiency**
 
 When two goals conflict, the higher one wins.
 
 ## 2. The system in one paragraph
 
-Each person is KYC-verified by a third party (e.g. Stripe Identity), which gives Belong three facts:
-that they're verified, their age band and their gender (sign-up asks Male, Female or Other, kept as
+Each person has an account, verified or not (below). Every account has three facts: whether it is verified, its
+age band and its gender (sign-up asks the first name, an age from 18 to 99 and Male, Female or Other, kept as
 `man`, `woman` or `nonbinary`). These are account facts: no agent ever asks for them, and a listing that
 carries the gender detail takes it from the account; no open detail may state a gender, and signing in again
 never changes them. Each person has an AI
@@ -37,12 +38,65 @@ Nothing the Matchmaker agent sees ever leaves the room. Proposals go out only
 through the Warden agent's exit check, which strips anything not marked shown.
 Both people must say yes before they are introduced.
 
-**Plans** (`belong/plans.py`, `belong/usage.py`) are on the account, never on the person on the board. Free
-gives all of a person's agents one daily allowance of tokens (the model's own usage counts; the rule-based
-agent's turns count by estimate): a notice once at 90%, in fixed words with a way to subscribe, and a pause
-until the next day at 100%, while matching, answering matches, messages and settings carry on. Monthly
-(simulated payment) includes the ID check and has a high daily cap. The admin panel (`/admin`, presenter
-only) changes these numbers within fixed ranges, each change a receipt, and shows counts of accounts only.
+### Accounts and doors (`belong/doors.py`, `belong/clients.py`)
+
+Nobody needs an ID check to use Belong, dating included. An account is opened through one of three **doors**
+(`schema.DOORS`), each a weak gate whose cost or key bounds how many accounts one actor can make. The door is kept
+on the account (`Person.door`), read only by the Warden's entry check, and never shown to anyone, never on a
+listing, never in an output or a request to the Matchmaker AI:
+
+| Door | Who uses it | What it costs, and its key |
+|---|---|---|
+| `known_client` | A registered AI client: the AI front ends of Google, Anthropic, OpenAI and xAI, a published, fixed list (`clients.REGISTERED_CLIENTS`, pure data) | The client's own sign-in. A client is known by its id and the exact hosts its sign-in returns to, never by the name it gives itself. One account per client user: a keyed hash of the client id and its subject for that user |
+| `proof_of_work` | Any other AI or client | A compute puzzle (hashcash): Belong hands out a challenge it signs with its own key (random nonce, difficulty in bits, expiry; nothing kept), the client finds a counter so that sha256(challenge + ":" + counter) starts with that many zero bits. Each solved challenge opens one account only (kept as spent until it expires), and one handed out easier than today's difficulty is refused. Difficulty 20 bits by default, about a second or a few in a browser |
+| `sms` | Belong's own front ends: the app and Belong by email | A code by text message. Belong keeps only a keyed hash of the number, never the number; one account per number; codes limited per number and per phone a day, wrong codes too |
+
+Through a door the age and gender are **stated**, not checked: account facts exactly as the ID check's would be
+(held to every listing by the Warden, never asked again), only unverified. Signing up with an age outside 18 to 99
+or without one of the three genders is refused before the door's proof is used up. The demo's sign-up form can
+also open an account straight through the ID check (`schema.ID_CHECK`), which only a verified person has passed.
+
+Simulated in the demo: no text message is sent (the phone shows the code, labelled "Demo only: no text message is
+sent"), no OAuth runs (the connector mockup, `/connector`, stands for a registered client, and its "Other AI"
+solves a real puzzle in the browser), no payment is taken and no document is read. The compute puzzle and every
+limit are real.
+
+### Verification (the Belong Verified Account)
+
+**Verified** means the account passed a third-party ID check (simulated in the demo; in production a provider such
+as Stripe Identity). It costs the check's price, $3 on Free (`plans` "verification_fee_usd", simulated payment), and
+is included with Monthly. The check gives Belong only three facts: verified, age band and gender. Its age band and
+gender replace the stated ones; if they differ, every live listing is re-checked by the Warden with them
+(`Warden.recheck_account`: receipted, never held back by the daily update limit, the same once per change of facts),
+its introductions reissued, and a reissue that no longer fits is reduced; a listing the Warden refuses with the new
+facts comes off the board, its draft kept. One verified account per identity document (a keyed hash of it): a second
+account with the same document is refused verification. Verification is never taken away, not by a plan ending.
+
+Every view of a match shows whether the other person is verified, in the Warden's words only ("Verified" or "Not
+verified", §7), and nobody can write "verified", "KYC", "ID checked" or the badge's words into anything shown, their
+first name included (§4).
+
+### Plans and the admin panel (`belong/plans.py`, `belong/usage.py`)
+
+**Plans** are on the account, never on the person on the board, never in anything sent to anyone else; a phone
+sees only its own. **Free** gives all of a person's agents (listing agents, the main agent, Your info's chat, and the
+turns the app starts itself) one daily allowance of tokens (default 50,000; the model's own usage counts; the
+rule-based agent's turns, and an answer with no usage, count by estimate, characters / 4): a notice once at 90%, in
+fixed words with a way to subscribe, and a pause until the next day at 100%, while matching, answering matches,
+messages and settings carry on; where the app would ask a paused agent to reword, the phone's own "Change these
+too?" panel offers it instead. Verification is optional, $3. **Monthly** ($9 a month, simulated payment) includes
+the ID check (subscribing starts it with no fee) and has a high daily cap for extreme cases only (default 2,000,000
+tokens), with the same notice. Going back to Free keeps verification.
+
+The **admin panel** (`/admin`, presenter only, behind the demo password like the inspector) changes every number in
+`plans.NUMBERS` (the allowances, the notice point, the prices, the compute puzzle's difficulty and lifetime, the
+text-message limits) only within its fixed range, all checked or none changed; each change is a receipt in the
+hash-chained log with no content (`admin_setting`). It shows counts only: accounts by door, by plan, verified or
+not, never a name or a person. `python3 -m belong serve` keeps the numbers in `out/admin.json` (git-ignored); tests
+keep them in memory.
+
+**What the prices pay for:** $3 is what the ID check costs; Monthly pays for heavier use of Belong's agents, whose
+model calls cost money. Free's allowance keeps everyday use free.
 
 ## 3. Roles
 
@@ -50,7 +104,10 @@ only) changes these numbers within fixed ranges, each change a receipt, and show
 |---|---|---|---|
 | Person | App | Their own data, their matches | Intent, listing, yes/no |
 | Personal agent (A, B…) | Outside the room | Its person's data; the shared list of details in use (§6) | Drafts intent + listing (person approves); relays follow-up answers |
-| KYC provider | Third party | ID documents | `verified: bool`, `age_band`, `gender` only |
+| KYC provider | Third party, only for people who choose to get verified | ID documents | `verified: bool`, `age_band`, `gender` only |
+| Text-message provider | Third party (simulated: nothing is sent) | The phone number and the code it delivers | Nothing to Belong; Belong keeps a keyed hash of the number |
+| Registered AI client | The person's AI front end (Google, Anthropic, OpenAI, xAI) | What the person writes there | Its id, where its sign-in returns to, and its subject for that user (kept as a keyed hash) |
+| Payment provider | Third party (simulated: nothing is charged) | Payment details | That a payment went through; nothing reaches the board |
 | Warden agent | Boundary (entry + exit) | Inputs at entry, proposals at exit, the Marketboard (to build the shared list) | Accept/reject; sanitized outputs; the shared list; tamper-proof check receipts (no content) |
 | Matchmaker agent | Inside the room | Everything on the Marketboard | Proposals (internal only); fixed-menu follow-up questions; with the Matchmaker AI, requests to its judge |
 | Matchmaker AI (judge) | OpenAI's API (the demo's profiles are synthetic), treated as hostile | Per pair the hard rules allow: both listings' shown details and descriptions, names, ids and hidden texts taken out, under request-local labels | Verdicts to the Matchmaker only (match / close / no each way, a fit, listings that seem to hunt one person), read strictly |
@@ -103,7 +160,14 @@ Every view of a match carries the Warden's badge, "Verified" or "Not verified" (
 
 ```text
 Person
-  id, verified: bool, age_band, created_at, gender   # gender: one of GENDERS, from the ID check
+  id, verified: bool, age_band, created_at, gender   # gender: one of GENDERS; age band and gender stated at
+                                                     #   sign-up, or the ID check's once verified
+  door                       # one of DOORS ("known_client", "proof_of_work", "sms") or ID_CHECK; read only by
+                             #   the Warden's entry check, never shown. One record per owner, every version kept
+                             #   (Marketboard.person_as_of), so audits read the person as they were
+
+Account (on the account only: never on the board, never sent to anyone else)
+  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches)
 
 Listing                      # several per person (at most 5 live), versioned
   person_id, owner_id
@@ -145,8 +209,8 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
 
 **Built-in fields** (`schema.FIELD_REGISTRY`, a fixed set):
 
-- from sign-up and the ID check: `first_name`, `age_band`, and on a dating listing `gender` (filled in from the
-  account; the person chooses only shown or hidden);
+- account facts (stated at sign-up, or the ID check's once verified): `first_name`, `age_band`, and on a dating
+  listing `gender` (filled in from the account; the person chooses only shown or hidden);
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
   `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
   (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
@@ -171,7 +235,7 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
   `topics`, `pay`;
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
   (`wants_gender`) and those people's ages (`wants_age`); a dating listing also carries the person's own `gender`,
-  from the ID check;
+  from the account;
 - hidden by default, values in the person's own words (short plain text, no list of choices):
   `children`, `neighborhood`, `employer`, and the sensitive categories `religion`, `politics`,
   `health`, `income_band` and `kinks` (intimacy, on dating listings only). A sensitive one is shown
@@ -187,8 +251,9 @@ about the other person (their own value, or the request's, is one step). It says
 have in common, so it is never a reason. One entry rule (`schema.detail_problems`) holds for every
 detail, checked by the Warden at entry and by the agents before saving: a name of 1 to 3 plain words
 in any script (letters, the marks on them, digits) that isn't a built-in's name or a word the ID check or Belong
-vouches for; short plain values and steps with no contact details and no "verified" or "KYC" (nor
-in the shown headline, phrases, topics, pay or format, `schema.shown_claim_problems`); at most 12
+vouches for; short plain values and steps with no contact details and no "verified", "KYC" or "ID checked" (nor
+in the shown headline, phrases, topics, pay or format, nor the first name, `schema.shown_claim_problems`), so only
+the Warden's badge ever says whether someone is verified (§7); at most 12
 details; a wish (`them`) and what the request needs both to share (`both`) are always shown. Open
 details are never sensitive: a name, value or step with a sensitive word is refused and sent to the
 hidden built-in category it belongs in, and intimacy is refused outright on a listing that isn't for
@@ -213,7 +278,8 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 ## 5. Matching rules
 
-- **One kind of match.** No tiers. The person's intent text + exactness define it.
+- **One kind of match.** The person's intent text + exactness define it. By default everyone matches everyone,
+  verified or not.
 - **Verified people only.** A fixed hard rule, both ways: a listing with `verified_only` is paired only with a
   listing whose person is verified (`Person.verified`, read from the board), for introductions, close matches,
   "also offer" questions and opportunities alike. Matching never decides, judges, asks about or proposes a pair it
@@ -419,7 +485,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 - **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
-  (their age band and gender are account facts from the ID check, shown beside it, never items),
+  (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
   each value once, several values kept when listings differ, each value keeping its own shown or hidden
   (hidden wins for that value; a sensitive one always hidden; the phone shows an item's shown and hidden
   values as separate rows), plus what they tell their agent about themselves in its own chat (a
@@ -511,15 +577,16 @@ provider; inbound mail is a plain dict `{from, to, subject, body, auth}`, where 
 SPF, DKIM and DMARC results.
 
 - **The same methods as the app.** Email acts only through the methods a phone's taps call (`main_message`,
-  `agent_message`, `submit`, `answer_followup`, `decide`, `send_message`, `verify`), so every Warden check and hard
+  `agent_message`, `submit`, `answer_followup`, `decide`, `send_message`, `sign_up`, `verify`), so every Warden check and hard
   rule applies unchanged. Every email about the person's account is written from their own `phone_state`.
 - **Only mail its sender's domain vouches for** is read (`mail.authenticated`: DMARC passed, aligned to the From
   address's domain, SPF or DKIM passing). Forged mail gets no action and no reply, so nobody can make Belong write to
   someone else.
-- **Sign-up by email.** Mail from an address with no account gets one reply with a link to the ID check, the same
-  `verify` as the app's sign-up (first name, age, gender). Until it passes there is no account: nothing goes live and
-  nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main agent once they're
-  verified. An address with no account behind it (or with Belong by email off) gets at most `UNVERIFIED_PER_DAY` (3)
+- **Sign-up by email.** Mail from an address with no account gets one reply with a link to sign up (first name, age,
+  gender): through a code by text message (the `sms` door, `mail.sms_start`, `signup`: an unverified account), or
+  straight through the ID check (a verified account). Until one passes there is no account: nothing goes live and
+  nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main agent once they
+  have one. An address with no account behind it (or with Belong by email off) gets at most `UNVERIFIED_PER_DAY` (3)
   emails in any 24 hours, in fixed words; Belong reads at most `INBOUND_PER_DAY` emails from one address a day.
 - **App accounts.** The app's sign-up (and later Settings, "Email") can take an email address; it counts once the
   code Belong emails to it is typed on the phone that added it (`confirm`, at most `CONFIRM_TRIES` wrong codes), so
@@ -568,9 +635,11 @@ SPF, DKIM and DMARC results.
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:
-- The person has an account: through one of Belong's doors (verified or not), or through the ID check.
-- What the ID check vouches for is what the listing says: its age band is the person's, and a gender it
-  carries is the one the ID check gave (none for someone whose gender it didn't give).
+- The person has an account: through one of Belong's doors (verified or not), or through the ID check, which only
+  a verified person has passed (`account`).
+- The account's facts are what the listing says, stated or checked: its age band is the person's, and a gender it
+  carries is the account's (none for an account with no gender). Bringing a live listing in line with new verified
+  facts goes through `recheck_account`, never held back by the daily update limit.
 - Listing matches the schema: built-ins take their fixed forms (kind, format, travel, who and what
   ages for dating) or short plain text; open details pass the one entry rule (§4); intimacy only on
   dating listings; sensitive fields default to hidden.
@@ -661,7 +730,8 @@ Build constraints that mirror the room:
 
 - **Step 3 — Verifiable code:** a signed attestation that the running code is the published
   code, reproducible builds, an outside audit of the Warden's rules.
-- **Step 4 — Trust and safety + app:** KYC integration, approach limits, consent
+- **Step 4 — Trust and safety + app:** a real ID provider, text-message provider, payment provider and registered
+  clients' sign-in in place of the simulated ones; approach limits, consent
   screens, a privacy policy reviewed by a lawyer (what Belong can see, what goes to AI
   providers), closed pilot.
 
@@ -672,5 +742,7 @@ Build constraints that mirror the room:
 - Value of *k* for the crowd threshold and the shared list (20 is a placeholder), the list's caps
   and its 7-day wait.
 - Certification process for outside agents.
+- Whether the crowd of *k* should count verified people only, or weigh accounts by their door: today it counts
+  every account (TRUST.md §5, limit 31).
 - Model choice for the Matchmaker AI (OpenAI's API today; the tiers in `models.py` are November 2026 defaults,
   to be checked with `tools/compare_judges.py` on new examples before relying on them).

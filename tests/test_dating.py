@@ -491,13 +491,13 @@ class YourGender(unittest.TestCase):
                            {"key": "wants_age", "values": ["30-33"], "visibility": SHOWN}]
         draft, problems, _ = build_draft(args, "Mika", "30-34", gender="woman")
         self.assertFalse(any("wants_" in m for m in draft["missing"]))
-        # An agent that writes another gender is told it stays the ID check's; only hidden is the person's choice.
+        # An agent that writes another gender is told it stays the account's; only hidden is the person's choice.
         args["fields"].append({"key": "gender", "values": ["man"], "visibility": HIDDEN})
         draft, problems, notes = build_draft(args, "Mika", "30-34", gender="woman")
         self.assertEqual(problems, [])
         gender = next(f for f in draft["fields"] if f["key"] == "gender")
         self.assertEqual((gender["value"], gender["visibility"]), ("woman", HIDDEN))
-        self.assertTrue(any("comes from their ID check" in n for n in notes))
+        self.assertTrue(any("gender is an account fact" in n for n in notes))
         self.assertTrue(any("fewer matches" in n for n in notes))
 
 

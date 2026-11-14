@@ -3939,8 +3939,13 @@ class DemoSession:
                         row["crowd"] = best
                         row["usable"] = best >= K_CROWD + 2
                     rows.append(row)
+                # Their account as matching reads it (presenter only, never on a phone): verified or not, the door it
+                # came through, and whether this listing asks for verified people only.
+                person = self.board.person(l.person_id)
                 inside.append({"slot": st.slot, "name": st.name, "title": self._live_title(l),
-                               "intent_text": l.intent_text, "fields": rows})
+                               "intent_text": l.intent_text, "fields": rows,
+                               "account": {"verified": bool(person.verified), "door": person.door,
+                                           "plan": st.plan, "verified_only": bool(l.verified_only)}})
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
                len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),

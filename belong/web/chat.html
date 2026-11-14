@@ -205,6 +205,7 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display
 async function api(action, body = {}) {
   const r = await fetch("/api/chat/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await r.json();
+  L.reply = data;  // door_challenge's answer carries "door": the compute puzzle
   if (data.error) toast(data.error);
   if (data.me) ME = data.me;
   return !data.error;
@@ -212,6 +213,9 @@ async function api(action, body = {}) {
 const listing = () => ME.listings.find(l => l.id === ME.current) || ME.listings[ME.listings.length - 1] || null;
 const shownOf = l => Object.fromEntries(((l && l.draft) ? l.draft.fields : []).filter(f => f.enabled && f.visibility !== "hidden" &&
   f.value !== null && f.value !== "" && !(Array.isArray(f.value) && !f.value.length)).map(f => [f.key, f.value]));
+// Whether the person a match shows passed the ID check: only the Warden's own words on the view (schema.BADGE), as a
+// small plain badge.
+const verifiedBadge = view => view && ["Verified", "Not verified"].includes(view.verified) ? `<span class="badge plain">${esc(view.verified)}</span>` : "";
 const label = () => `<div class="app-label"><span class="app-icon" aria-hidden="true">B.</span>Belong</div>`;
 
 // ---- cards (live: they read the current state) ----
@@ -235,12 +239,12 @@ function matchCard(i) {
   const name = i.view.fields.first_name || "Someone", t = i.thread || [];
   const unread = t.length - (L.read[i.intro_id] || 0), last = t[t.length - 1];
   return `<div class="card"><p class="for">For “${esc(cap(i.listing.title))}”</p>
-    <p class="title">${esc(name)}<span class="badge plain">Introduced</span>${unread > 0 && !last.mine ? `<span class="badge">${unread} new</span>` : ""}</p>
+    <p class="title">${esc(name)}${verifiedBadge(i.view)}<span class="badge plain">Introduced</span>${unread > 0 && !last.mine ? `<span class="badge">${unread} new</span>` : ""}</p>
     <p class="sub">${last ? `${last.mine ? "You: " : ""}${esc(last.text.slice(0, 90))}` : "You both said yes. Say hello."}</p>
     <div class="actions"><button class="btn primary" onclick="openThread('${i.intro_id}')">Open chat</button></div></div>`;
 }
 const isOpen = c => openActions().some(o => o.kind === c.kind && o.id === c.id);
-const liveListings = () => ME.verified ? ME.listings.filter(l => l.listed) : [];
+const liveListings = () => ME.account ? ME.listings.filter(l => l.listed) : [];
 function listingCard(l = listing()) {
   if (!l || !l.draft || !(l.draft.intent_text || Object.keys(shownOf(l)).some(k => !["first_name", "age_band"].includes(k)))) return "";
   const s = shownOf(l), live = l.listed && !l.unsaved, paused = l.listed && l.active === false;
@@ -281,7 +285,7 @@ function introCard(id) {
     else facts.push(`${cap(d.name)}: ${detailValues(d.about, v.values || [])}`);
   }
   const status = { pending: "", waiting: '<span class="badge plain">You said yes</span>', connected: '<span class="badge">Introduced</span>', closed: '<span class="badge plain">Not this time</span>' }[i.status] || "";
-  return `<div class="card"><p class="for">For “${esc(cap(owner.title))}”</p><p class="title">${esc(name)}${status}</p><p class="sub">${esc(facts.slice(0, 5).join(" · "))}</p>
+  return `<div class="card"><p class="for">For “${esc(cap(owner.title))}”</p><p class="title">${esc(name)}${verifiedBadge(i.view)}${status}</p><p class="sub">${esc(facts.slice(0, 5).join(" · "))}</p>
     ${wishes.length ? `<p class="sub">What they'd like: ${esc(wishes.join(" · "))}</p>` : ""}
     ${i.view.reason ? `<p class="quote">${esc(i.view.reason)}</p>` : ""}
     ${i.status === "pending" ? `<div class="actions"><button class="btn primary" onclick="ask('say_yes','${id}')">Say yes</button>
@@ -363,7 +367,7 @@ function render() {
       }
     }
     if (t.bot) out.push(`<div class="bot">${esc(t.bot)}</div>`);
-    if (t.connect && !ME.verified) out.push(`<div><button class="btn system" onclick="openPopup()">Connect Belong</button></div>`);
+    if (t.connect && !ME.account) out.push(`<div><button class="btn system" onclick="openPopup()">Connect Belong</button></div>`);
   });
   if (!L.log.length) out.push(`<div class="bot">What can I help with?</div>`);
   if (L.sending) out.push(`<div class="typing" aria-label="Thinking"><span></span><span></span><span></span></div>`);
@@ -371,9 +375,9 @@ function render() {
   $("col").innerHTML = out.join("");
   if (atEnd || L.jump) { pane.scrollTop = pane.scrollHeight; L.jump = false; }
   $("send").disabled = L.sending;
-  const mine = ME.verified ? ME.listings.filter(l => l.listed || l.chat.some(m => m.from === "me")) : [];
+  const mine = ME.account ? ME.listings.filter(l => l.listed || l.chat.some(m => m.from === "me")) : [];
   $("side").innerHTML = `<button class="item" onclick="newChat()">New chat</button>
-    <p class="side-label">Apps</p><div class="item">${ME.verified ? "Belong · connected" : '<span class="muted">Belong · not connected</span>'}</div>
+    <p class="side-label">Apps</p><div class="item">${ME.account ? "Belong · connected" : '<span class="muted">Belong · not connected</span>'}</div>
     <p class="side-label">Chats</p>${mine.map(l => `<div class="item${l.id === (listing() || {}).id ? " on" : ""}">${esc(cap(l.title))}</div>`).join("")}
     <div class="item muted">Weekend trip ideas</div><div class="item muted">Fix my CV</div>
     <p class="side-note">A mockup of Belong as an app in ChatGPT, following OpenAI's Apps SDK UI guidelines. <a href="/demo">Phone demo</a> · <a href="/trust">Trust</a></p>
@@ -391,8 +395,8 @@ async function sendMsg() {
   $("box").value = ""; $("box").style.height = "auto";
   L.log.push({ me: text }); L.sending = true; L.jump = true; render();
   try {
-    if (!ME.verified) {
-      L.log.push({ bot: "I can do that with the Belong app. Connect it first: you'll sign in on the Belong website, where your ID check and privacy choices live.", connect: true });
+    if (!ME.account) {
+      L.log.push({ bot: "I can do that with the Belong app. Connect it first: you'll sign in on the Belong website, where your account and privacy choices live.", connect: true });
       L.pendingText = text;
       return;
     }
@@ -541,6 +545,7 @@ function renderLayer() {
         ${row("Active", l.active !== false, `setActive('${l.id}', this.checked)`)}
         ${row("Close matches", pr.notify_close, `setPref('${l.id}', 'notify_close', this.checked)`)}
         ${row("Questions", pr.notify_questions, `setPref('${l.id}', 'notify_questions', this.checked)`)}
+        ${row("Verified people only", pr.verified_only, `setPref('${l.id}', 'verified_only', this.checked)`)}
         <button class="btn secondary danger" onclick="ask('delete_listing','${l.id}')">Delete listing</button></div></div>`;
     return;
   }
@@ -553,22 +558,31 @@ function renderLayer() {
       <div class="actions"><button class="btn secondary" onclick="L.confirm=null; renderLayer()">Cancel</button>
         <button class="btn system" onclick="confirmIt()">Confirm</button></div></div></div>`;
   } else if (L.popup) {
-    const step = L.popup.step;
+    // Our own site's sign-in for an AI client (simulated OAuth). ChatGPT is a registered AI client (clients.py), so it
+    // opens the account directly; "Other AI" shows what any other client does: it solves a compute puzzle first, for
+    // real, here in the browser (doors.ProofOfWork).
+    const step = L.popup.step, other = L.popup.door === "other", work = L.popup.work;
     layer.innerHTML = `<div class="scrim"><div class="popup" role="dialog" aria-modal="true" aria-label="Sign in to Belong">
       <div class="chrome"><span>●●●</span><span class="url">belong.example/connect</span></div>
       <div class="body"><span class="wordmark">Belong.</span>
-      ${step === 0 ? `<h3>Connect to ChatGPT</h3><p>Sign in with your verified Belong account. An independent ID provider checks your document; we receive only that you're verified, your age band and your gender.</p>
+      ${step === 0 ? `<h3>${other ? "Connect your AI" : "Connect to ChatGPT"}</h3><p>Open your Belong account from here. You say your age and gender yourself, and matches see that you're not verified. You can get verified later with an ID check: then Belong receives only that you're verified, your age band and your gender.</p>
+        <span class="f" id="pd">Your AI</span><div class="seg" role="group" aria-labelledby="pd">${[["chatgpt", "ChatGPT"], ["other", "Other AI"]].map(([v, label]) =>
+          `<button aria-pressed="${(L.popup.door || "chatgpt") === v}" class="${(L.popup.door || "chatgpt") === v ? "on" : ""}" data-door="${v}" onclick="L.popup.door='${v}'; renderLayer(); document.querySelector('[data-door=${v}]')?.focus()">${label}</button>`).join("")}</div>
+        <p class="fine" style="margin-top: 6px">${other ? "Belong doesn't know this client, so it solves a compute puzzle first: a few seconds of real work in this browser, which makes opening many accounts costly."
+          : "ChatGPT is a registered AI client, so it opens your account directly. One account per ChatGPT user."}</p>
         <label class="f" for="pn">First name</label><input class="i" id="pn" value="${esc(L.form.name || "")}" oninput="L.form.name=this.value">
         <label class="f" for="pa">Age</label><input class="i" id="pa" type="number" value="${esc(L.form.age || "")}" oninput="L.form.age=this.value">
         <span class="f" id="pg">Gender</span><div class="seg" role="group" aria-labelledby="pg">${[["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]].map(([v, label]) =>
           `<button aria-pressed="${L.form.gender === v}" class="${L.form.gender === v ? "on" : ""}" data-gender="${v}" onclick="L.form.gender='${v}'; renderLayer(); document.querySelector('[data-gender=${v}]')?.focus()">${label}</button>`).join("")}</div>
         <button class="go" onclick="popupNext()">Continue</button>`
-      : `<h3>What ChatGPT can do</h3>
+      : work ? `<h3>Solving the compute puzzle</h3>
+        <p role="status">${work.done ? "Solved. Opening your account…" : `${work.tries.toLocaleString()} tries so far. Each try is one SHA-256 hash; Belong asks for one that starts with ${work.bits} zero bits.`}</p>`
+      : `<h3>What ${other ? "your AI" : "ChatGPT"} can do</h3>
         <ul class="facts"><li>Draft and update your listings, with you.</li><li>Show you introductions and questions when you ask.</li>
           <li>Ask before it changes anything. Saying yes is always your tap.</li></ul>
-        <p>Your hidden details are never shown to matches. What you tell ChatGPT goes to OpenAI under their terms.</p>
+        <p>Your hidden details are never shown to matches. What you tell ${other ? "your AI goes to whoever runs it" : "ChatGPT goes to OpenAI"} under their terms.</p>
         <button class="go" onclick="popupDone()">Allow and connect</button>`}
-      <p class="fine">Mockup of the sign-in a real connector would open (OAuth) on our own site.</p></div></div></div>`;
+      <p class="fine">Mockup of the sign-in a real connector would open (OAuth) on our own site: no real sign-in runs${other ? ", but the compute puzzle is real" : ""}.</p></div></div></div>`;
   } else layer.innerHTML = "";
 }
 function openThread(id) { L.thread = id; L.msg = ""; renderLayer(); setTimeout(() => $("msg") && $("msg").focus(), 0); }
@@ -593,7 +607,7 @@ async function setPref(id, key, on) {
 // "New chat" is just a new conversation: your listings and their live cards carry on. To add a listing,
 // ask in any chat ("I'm also looking for...") and the agent starts a separate one.
 function newChat() {
-  if (!ME.verified || L.sending) return;
+  if (!ME.account || L.sending) return;
   L.log = [{ bot: "New chat. Your Belong listings carry on; ask me anything about them, or tell me what else you're looking for." }];
   L.jump = true; render();
 }
@@ -602,10 +616,44 @@ function confirmIt() {
   if (r && r.checked) L.remember[ACTIONS[c.kind].tool] = true;
   run(c.kind, c.arg);
 }
-function openPopup() { L.popup = { step: 0 }; renderLayer(); }
+function openPopup() { L.popup = { step: 0, door: "chatgpt" }; renderLayer(); }
 function popupNext() { if (!L.form.name || !L.form.age || !L.form.gender) return toast("Enter your first name and age, and choose your gender."); L.popup.step = 1; renderLayer(); }
+// The registered client this mockup stands for (clients.DEMO_CLIENT) and where its sign-in comes back to: a real
+// connector's sign-in knows them, and the client's own id for its user (simulated here, one per visit to the page).
+const DEMO_CLIENT = "openai-chatgpt", DEMO_REDIRECT = "https://chatgpt.com/connector/oauth/callback";
+const SUBJECT = "demo-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+// How many zero bits a SHA-256 digest starts with.
+function zeroBits(digest) {
+  let n = 0;
+  for (const b of new Uint8Array(digest)) { if (b) return n + Math.clz32(b) - 24; n += 8; }
+  return n;
+}
+// The compute puzzle (doors.ProofOfWork), solved as any client would: a counter so that sha256(challenge + ":" +
+// counter) starts with `bits` zero bits. Each bit doubles the work. Hashes in batches, telling `progress` the tries.
+async function solvePuzzle(challenge, bits, progress = () => {}) {
+  const enc = new TextEncoder(), BATCH = 4096;
+  for (let start = 0; ; start += BATCH) {
+    const digests = await Promise.all(Array.from({ length: BATCH }, (_, k) => crypto.subtle.digest("SHA-256", enc.encode(`${challenge}:${start + k}`))));
+    const hit = digests.findIndex(d => zeroBits(d) >= bits);
+    if (hit >= 0) return String(start + hit);
+    progress(start + BATCH);
+  }
+}
+// An unverified account through the door the client has: the registered client's, or a solved compute puzzle.
+async function signUp() {
+  const facts = { name: L.form.name, age: L.form.age, gender: L.form.gender };
+  if (L.popup.door !== "other") {
+    return api("sign_up", { ...facts, door: "known_client", proof: { client_id: DEMO_CLIENT, redirect_uri: DEMO_REDIRECT, subject: SUBJECT } });
+  }
+  if (!await api("door_challenge", {}) || !L.reply.door) return false;
+  const { challenge, bits } = L.reply.door;
+  L.popup.work = { tries: 0, bits }; renderLayer();
+  const counter = await solvePuzzle(challenge, bits, n => { L.popup.work.tries = n; renderLayer(); });
+  L.popup.work.done = true; renderLayer();
+  return api("sign_up", { ...facts, door: "proof_of_work", proof: { challenge, counter } });
+}
 async function popupDone() {
-  if (!await api("verify", { name: L.form.name, age: L.form.age, gender: L.form.gender })) { L.popup.step = 0; return renderLayer(); }
+  if (!await signUp()) { Object.assign(L.popup, { step: 0, work: null }); return renderLayer(); }
   await api("new_listing", {});
   L.popup = null;
   L.log.push({ app: true, cards: [], bot: `Belong is connected. ${L.pendingText ? "Let's start on that." : "Tell me who you'd like to meet, or what you need."}` });
@@ -636,7 +684,7 @@ $("box").addEventListener("input", e => { e.target.style.height = "auto"; e.targ
 fetch("/api/chat/state").then(r => r.json()).then(d => {
   ME = d.me;
   // A fresh visit rebuilds the conversation from what Belong holds for this chat.
-  const l = ME.verified ? listing() : null;
+  const l = ME.account ? listing() : null;
   if (l) for (const m of l.chat.slice(1)) L.log.push(m.from === "me" ? { me: m.text } : { app: !!m.draft_updated, cards: [], bot: m.text });
   if (l && l.draft) L.log.push({ app: true, cards: [{ kind: "listing", latest: true }] });
   render();

@@ -70,6 +70,8 @@
   .hidden-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
   .link-card { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-4);
     background: var(--surface-raised); display: flex; flex-direction: column; gap: var(--space-3); }
+  /* The sign-up page's text message, simulated: the code shown on the page, under the demo's own note. */
+  .sms-demo { background: var(--surface-card); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
   .compose { display: flex; flex-direction: column; gap: var(--space-3); }
   .compose-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
   .check { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
@@ -176,7 +178,7 @@ function paragraphHtml(text) {
   }
   out += esc(text.slice(last));
   const buttons = links.map(([, token]) =>
-    `<button class="btn secondary sm" type="button" data-signup="${esc(token)}">Open the ID check link</button>`);
+    `<button class="btn secondary sm" type="button" data-signup="${esc(token)}">Open the sign-up link</button>`);
   return `<p>${out}</p>${buttons.length ? `<div class="row">${buttons.join("")}</div>` : ""}`;
 }
 
@@ -223,7 +225,10 @@ let filter = "all";
 let auth = "pass";
 let draft = { to: BELONG_ADDRESS, subject: "", body: "" };
 let whoMsg = "", sendMsg = "", sendErr = "", whoErr = "", paneErr = "";
-let idcheck = null;      // a sign-up token whose ID check is open
+let idcheck = null;      // a sign-up token whose page is open
+// That page's way in (a code by text message, or the ID check), the code the text message brought (simulated: the
+// answer carries it, with its "Demo only" note), and what's typed so far.
+let signupWay = "sms", smsSent = null, signupTyped = {};
 let lastSeen = "";
 
 async function call(url, body) {
@@ -299,7 +304,7 @@ function renderWho() {
     if (box) {
       html += box.slot
         ? `<p class="note" style="margin-top: var(--space-3)">This address has an account: <a href="/demo?phone=${encodeURIComponent(box.slot)}" target="_blank">open its phone</a>.</p>`
-        : `<p class="note" style="margin-top: var(--space-3)">No account yet. Writing to Belong gets one reply with the ID check link, and at most a few fixed emails a day until it's done.</p>`;
+        : `<p class="note" style="margin-top: var(--space-3)">No account yet. Writing to Belong gets one reply with the sign-up link, and at most a few fixed emails a day until it's done.</p>`;
     }
   } else if (!phone) {
     html = `<p class="note">Loading phone ${esc(who)}…</p>`;
@@ -383,18 +388,39 @@ function renderMailbox() {
     : `<div class="empty"><p class="body-s secondary" style="margin: 0">${filter === "all" ? "No mail yet. Write to Belong to start." : "Nothing here."}</p></div>`);
 }
 
+// The sign-up link's page: the same sign-up as the app's. A code by text message opens an account that isn't verified
+// (their age and gender as they give them), or the ID check opens a verified one (simulated: nothing is charged and no
+// document is read). Every button here is secondary: the page's one coral button is Send.
 function idcheckHtml() {
+  const t = signupTyped, sms = signupWay === "sms";
   return `<form class="link-card" id="idcheck-form" style="margin: var(--space-4) var(--space-5) 0">
-      <div><p class="heading-s" style="margin: 0">The ID check</p>
-        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same check as the app's sign-up. Belong gets that you're verified, your age band and your gender.</p></div>
-      <div><label class="field-label" for="id-name">First name</label><input class="input" id="id-name" autocomplete="off" maxlength="30" required></div>
+      <div><p class="heading-s" style="margin: 0">Sign up for Belong</p>
+        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${sms
+          ? "You give your age and gender yourself, and matches see that you're not verified. You can get verified later."
+          : "An independent ID provider checks your document. Belong gets only that you're verified, your age band and your gender. Nothing is charged and no document is read."}</p></div>
+      <div class="segmented" role="radiogroup" aria-label="How to sign up">
+        <button type="button" role="radio" aria-checked="${sms}" class="${sms ? "on" : ""}" data-way="sms">Text message</button>
+        <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>
+      <div><label class="field-label" for="id-name">First name</label><input class="input" id="id-name" autocomplete="off" maxlength="30" value="${esc(t.name || "")}" required></div>
       <div class="row">
-        <div style="flex: 1 1 100px"><label class="field-label" for="id-age">Age</label><input class="input" id="id-age" type="number" min="18" max="99" required></div>
+        <div style="flex: 1 1 100px"><label class="field-label" for="id-age">Age</label><input class="input" id="id-age" type="number" min="18" max="99" value="${esc(t.age || "")}" required></div>
         <div style="flex: 1 1 140px"><label class="field-label" for="id-gender">Gender</label><select class="select" id="id-gender" required>
-          <option value="">Choose</option>${GENDER_CHOICES.map(([v, label]) => `<option value="${v}">${label}</option>`).join("")}</select></div>
+          <option value="">Choose</option>${GENDER_CHOICES.map(([v, label]) => `<option value="${v}"${t.gender === v ? " selected" : ""}>${label}</option>`).join("")}</select></div>
       </div>
-      <div class="row"><button class="btn secondary sm" type="submit">Finish the ID check</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
+      ${sms ? `<div><label class="field-label" for="id-number">Phone number</label>
+          <div class="row"><input class="input" id="id-number" type="tel" inputmode="tel" autocomplete="tel" value="${esc(t.number || "")}" style="flex: 1 1 160px">
+          <button class="btn secondary sm" type="button" data-sms>${smsSent ? "Send a new code" : "Send code"}</button></div>
+          <p class="note" style="margin-top: var(--space-1)">One account per number. Belong keeps only a keyed hash of it, never the number.</p></div>
+        ${smsSent ? `<div class="sms-demo" role="status"><p class="label" style="margin: 0">${esc(smsSent.note)}</p><p class="note" style="margin: var(--space-1) 0 0">The code: <span class="addr">${esc(smsSent.code)}</span></p></div>
+          <div><label class="field-label" for="id-code">The code Belong texted you</label><input class="input" id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>` : ""}` : ""}
+      <div class="row"><button class="btn secondary sm" type="submit" ${sms && !smsSent ? "disabled" : ""}>${sms ? "Create account" : "Get verified"}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
     </form>`;
+}
+// What's typed on the sign-up page so far, kept across its redraws.
+function keepSignup() {
+  for (const [k, id] of [["name", "id-name"], ["age", "id-age"], ["gender", "id-gender"], ["number", "id-number"]]) {
+    const el = $(id); if (el) signupTyped[k] = el.value;
+  }
 }
 
 function renderCompose() {
@@ -422,7 +448,7 @@ function renderCompose() {
 
 const RESULT = {
   done: "Belong read it and answered.",
-  signup: "Belong answered once, with the link to the ID check.",
+  signup: "Belong answered once, with the link to sign up.",
   limited: "Belong answered with a fixed notice (at most a few a day to an address it can't act for).",
   ignored: "Belong ignored it: nothing was done and no reply was sent.",
 };
@@ -470,10 +496,19 @@ document.addEventListener("click", async ev => {
   } else if (t.dataset.auth) {
     keepDraft(); auth = t.dataset.auth; renderCompose();
   } else if (t.dataset.signup) {
-    idcheck = t.dataset.signup; paneErr = ""; renderMailbox();
+    idcheck = t.dataset.signup; paneErr = ""; signupWay = "sms"; smsSent = null; signupTyped = {}; renderMailbox();
     const f = $("id-name"); if (f) f.focus();
   } else if ("idcheckCancel" in t.dataset) {
     idcheck = null; renderMailbox();
+  } else if (t.dataset.way) {
+    keepSignup(); signupWay = t.dataset.way; renderMailbox();
+  } else if ("sms" in t.dataset) {
+    keepSignup();
+    try {
+      smsSent = await call("/api/mail/sms", { token: idcheck, number: signupTyped.number || "" });
+      whoErr = "";
+    } catch (e) { whoErr = e.message; whoMsg = ""; }
+    renderAll();
   } else if (t.id === "remove-address") {
     await phoneAction("email_address", { slot: who, address: "" }, "The address is off this phone.");
   }
@@ -508,8 +543,10 @@ document.addEventListener("submit", async ev => {
                       "The address is confirmed: it can use Belong by email now.");
   } else if (f.id === "idcheck-form") {
     try {
-      const d = await call("/api/mail/signup", { token: idcheck, name: $("id-name").value,
-                                                 age: $("id-age").value, gender: $("id-gender").value });
+      keepSignup();
+      const d = await call("/api/mail/signup", { token: idcheck, name: $("id-name").value, age: $("id-age").value,
+                                                 gender: $("id-gender").value,
+                                                 ...(signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
       box = d; idcheck = null; paneErr = "";
       whoErr = ""; whoMsg = `Signed up: this address has an account now (phone ${d.slot}).`;
     } catch (e) { paneErr = ""; whoErr = e.message; whoMsg = ""; }

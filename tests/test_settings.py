@@ -435,12 +435,14 @@ S = {json.dumps(state)}; go("A", "belong");
     def test_the_menu_has_active_close_matches_questions_and_delete(self):
         out = self.phone(self.two, f'toggleGear("A", "{self.live_id}"); var out = phone("A");')
         menu = self.menu(out["out"])
-        self.assertEqual(re.findall(r'<span class="pop-label">([^<]*)</span>', menu), ["Active", "Close matches", "Questions"])
+        self.assertEqual(re.findall(r'<span class="pop-label">([^<]*)</span>', menu),
+                         ["Active", "Close matches", "Questions", "Verified people only"])
         self.assertIn(f"askDelete('A','{self.live_id}')", menu)
         self.assertIn("Delete listing", menu)
         self.assertIn(f"setPref('A','{self.live_id}','notify_close',this.checked)", menu)
         self.assertIn(f"setPref('A','{self.live_id}','notify_questions',this.checked)", menu)
-        self.assertEqual(menu.count("checked"), menu.count("this.checked") + 1)  # only Active is on
+        self.assertIn(f"setPref('A','{self.live_id}','verified_only',this.checked)", menu)
+        self.assertEqual(menu.count("checked"), menu.count("this.checked") + 1)  # only Active is on: verified only too is off
 
     def test_each_switch_changes_only_its_own_choice(self):
         """Each tap changes its own switch and sends the other as the screen shows it: a second switch tapped before
@@ -549,11 +551,13 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
     def test_the_settings_page_has_both_switches_off_by_default(self):
         out = self.phone(self.two, 'menuGo("A", "settings"); var out = phone("A");')
         page = out["out"]
-        # The two account settings, then Opportunities (SPEC §6.1), all off until turned on.
+        # The three account settings, then Opportunities (SPEC §6.1), all off until turned on.
         self.assertEqual(re.findall(r'<span class="pop-label">([^<]*)</span>', page),
-                         ["Always include close matches", "Always allow questions", "Opportunities"])
-        self.assertEqual(len(re.findall(r'<span class="pop-note">[^<]+</span>', page)), 3)
-        self.assertEqual(len(re.findall(r'class="switch"', page)), 3)
+                         ["Always include close matches", "Always allow questions", "Always verified people only",
+                          "Opportunities"])
+        self.assertEqual(len(re.findall(r'<span class="pop-note">[^<]+</span>', page)), 4)
+        self.assertEqual(len(re.findall(r'class="switch"', page)), 4)
+        self.assertIn("setSetting('A','always_verified',this.checked)", page)
         self.assertNotRegex(page, r'class="switch" checked')
         self.assertIn("tap the gear on it", page)
         on = self.phone(self.on, 'menuGo("A", "settings"); var out = phone("A");')["out"]

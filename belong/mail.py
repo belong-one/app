@@ -438,8 +438,9 @@ class Mailer:
         if text and len(p["held"]) < HELD_MAX:
             p["held"].append(text)
         sent = self._send_limited(sender, "signup", "Finish signing up for Belong",
-                                  "To use Belong by email, first finish the ID check: "
-                                  f"{SIGNUP_LINK}{p['token']}\n\nIt asks your first name, your age and your gender. "
+                                  "To use Belong by email, first sign up: "
+                                  f"{SIGNUP_LINK}{p['token']}\n\nIt asks your first name, your age and your gender, "
+                                  "and a code by text message (or an ID check, if you'd like to be verified). "
                                   "Until it's done, nothing you send goes live and nobody is matched with you. What "
                                   "you wrote is kept for your agent until then.\n\nIf you didn't write to Belong, "
                                   "ignore this email.")

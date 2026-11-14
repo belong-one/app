@@ -426,6 +426,15 @@
   .segmented.choice { display: flex; width: 100%; }
   .segmented.choice button { flex: 1; text-align: center; padding: var(--space-2) var(--space-3); font: var(--text-body-s); }
   .segmented.choice button + button { border-left: 1px solid var(--border-default); }
+  /* Sign-up's text message, simulated: the code shown here in a cream highlight panel, under the demo's own note. */
+  .sms-demo { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--surface-raised); border-radius: var(--radius-md); }
+  .sms-code { font-family: var(--font-mono); font-weight: 600; color: var(--text-primary); }
+  .signin-body .row .input { flex: 1; }
+  /* Above a chat's composer while the person's agents are paused for the day. */
+  .paused-line { margin: 0; padding: var(--space-2) var(--space-4) 0; border-top: 1px solid var(--border-subtle); background: var(--surface-card); }
+  .paused-line + .composer-bar { border-top: 0; }
+  /* The plan screen: the plan they're on has the coral line's deeper border. */
+  .plan-card.current { border: 1px solid var(--border-accent); }
   /* Looks like a link; not clickable yet (bring-your-own-agent isn't built). */
   .connect-agent { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
 
@@ -609,6 +618,23 @@ const orList = v => { const a = [].concat(v).map(String); return a.length > 1 ? 
 const $ = id => document.getElementById(id);
 const composing = e => e.isComposing || e.keyCode === 229;  // an Enter that picks a word in an input method
 const badge = (tone, text) => `<span class="badge ${tone}">${esc(text)}</span>`;
+// A price in dollars as the server says it (phone_state "prices": the admin panel's numbers), or nothing without one.
+const usd = n => Number.isInteger(n) ? `$${n}` : "";
+// Whether the person a match shows passed the ID check: only the Warden's own words on the view (schema.BADGE, stamped
+// at exit), never anything a person wrote, as a plain badge (never coral, mint or the agent's colour). Nothing on a
+// view that carries none (one emptied of everything).
+const BADGE_WORDS = ["Verified", "Not verified"];
+const verifiedBadge = view => view && BADGE_WORDS.includes(view.verified) ? badge("", view.verified) : "";
+// Their agents are paused for the rest of the day (their plan's allowance is used: DemoSession._paused). The server
+// refuses a message to an agent meanwhile; the phone's chats say why and point to the plan. Messages to people, answering
+// matches and settings never stop.
+const agentsPaused = p => !!(p && p.usage && p.usage.paused);
+// A plan notice in a chat (plans.NOTICE: the agent's fixed words, once a day, that it will pause soon or has paused). On
+// Free it offers Monthly: a way to the plan screen, never the coral button.
+const planNote = (slot, m) => m.plan_notice && m.subscribe ? `<div class="bubble-note"><button class="btn secondary sm" onclick="openView('${slot}','plan')">See plans</button></div>` : "";
+// Above a chat's composer while their agents are paused: why it takes no message, and where their plan is.
+const pausedLine = slot => `<p class="caption secondary paused-line" role="status">Your agents are paused until tomorrow. Your listings keep matching, and you can still answer matches and send messages. <button class="btn ghost sm" onclick="openView('${slot}','plan')">See your plan</button></p>`;
+const PAUSED_PLACEHOLDER = "Paused until tomorrow";
 const tags = values => values.map(v => `<span class="tag">${esc(v)}</span>`).join("");
 const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 const hasValue = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== "";
@@ -673,6 +699,7 @@ const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : SINGLE ? `/api
 const STATE_URL = IN_CHAT ? "/api/chat/state?full=1" : SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
 if (IN_CHAT || window.top !== window) document.documentElement.classList.add("embedded");
 let inflight = 0;
+let lastReply = null;  // the server's last answer (sms_start's carries "door": the code, with its "Demo only" note)
 const saving = {};  // per phone: its own requests still on their way (a new profile is shown only after them)
 // background: a long request (the main agent's turn) that doesn't hold up the page's check-ins meanwhile, so both
 // phones keep updating, and what it does (a listing it starts) shows as it happens.
@@ -682,6 +709,7 @@ async function api(action, body = {}, background = false) {
   try {
     const r = await fetch(apiUrl(action), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json();
+    lastReply = data;
     if (data.error) toast(data.error);
     if (data.phones) { S = data; render(body.slot ? [body.slot] : []); }
     return !data.error;
@@ -773,7 +801,7 @@ function applyScenario(draft, sc) {
 // to), or a screen opened from them (a listing's profile and chat, a chat with a match, receipts).
 function screenFor(slot) {
   const p = S.phones[slot], L = local[slot];
-  if (!p.verified) return "verify";
+  if (!p.account) return "verify";  // no account yet (verified or not): the title screen and sign-up
   if (L.signedOut) return "signedout";
   return L.view || L.tab || "belong";
 }
@@ -801,7 +829,7 @@ function renderPhone(slot) {
     if ($("label-" + slot)) $("label-" + slot).textContent = "Synthetic person";
     return;
   }
-  if (S.phones[slot].verified) { syncDraft(slot); flushHeld(slot); }
+  if (S.phones[slot].account) { syncDraft(slot); flushHeld(slot); }
   const p = S.phones[slot], L = local[slot], screen = screenFor(slot);
   if (p.taken_over && $("label-" + slot)) {
     $("label-" + slot).textContent = `Answering as ${p.name}`;
@@ -822,12 +850,12 @@ function renderPhone(slot) {
         `<button class="${id}${screen === id ? " on" : ""}" aria-current="${screen === id ? "page" : "false"}" onclick="go('${slot}','${id}')">
           <span class="tab-label">${label}${dot ? '<span class="dot" aria-label="needs you"></span>' : ""}</span></button>`).join("")}
     </nav>` : "";
-  const menu = p.verified && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
-    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ["receipts", "Receipts"]].map(([v, label]) =>
+  const menu = p.account && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
+    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
       `<button role="menuitem" onclick="menuGo('${slot}','${v}')">${label}</button>`).join("")}
       <button role="menuitem" class="sep" onclick="signOut('${slot}')">Log out</button></div>` : ""}` : "";
   // Where there's no tab bar (a listing's profile, and the menu's pages) a home icon beside the menu goes back to Belong.
-  const home = ["profile", "me", "settings", "receipts", "info", "agent"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
+  const home = ["profile", "me", "settings", "plan", "receipts", "info", "agent"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
   // The top bar carries no status pill; each listing shows its own.
   const status = "";
   // The agent chat's height before this redraw, so it can slide to its new one (slideSheet).
@@ -957,11 +985,23 @@ const SCREENS = {
       return `<div class="start"><span class="wordmark">Belong.</span>
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
+    // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
+    // here, labelled so), their age and gender as they say them. Or straight through the ID check, verified at once
+    // (simulated: nothing is charged and no document is read). One coral button at each step.
+    const way = (L.signup || {}).way === "verified" ? "verified" : "sms", sent = way === "sms" && (L.signup || {}).sent;
+    const fee = usd((p.prices || {}).verification_usd);
+    const primary = way === "verified" ? `<button class="btn block lg" onclick="verify('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button>`
+      : sent ? `<button class="btn block lg" onclick="createAccount('${slot}')">Create account</button>`
+      : `<button class="btn block lg" onclick="sendCode('${slot}')">Send code</button>`;
+    const other = way === "verified" ? `<button class="btn ghost sm" onclick="signupWay('${slot}','sms')">Use a text message instead</button>`
+      : `<button class="btn ghost sm" onclick="signupWay('${slot}','verified')">Get verified instead${fee ? ` (${fee})` : ""}</button>`;
     return `<div class="signin">
       <div class="back-bar"><button class="btn ghost sm" onclick="local['${slot}'].signin=false; renderPhone('${slot}')"><span class="back-chev" aria-hidden="true"></span>Back</button></div>
       <div class="signin-body">
-        <h2 class="heading-l">Sign in or register</h2>
-        <p class="body-s secondary">An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender.</p>
+        <h2 class="heading-l">Create your account</h2>
+        <p class="body-s secondary">${way === "verified"
+          ? "An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. Simulated in this demo: nothing is charged and no document is read."
+          : "You say your age and gender yourself, and matches see that you're not verified. You can get verified with an ID check whenever you like."}</p>
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
         <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
@@ -973,10 +1013,17 @@ const SCREENS = {
           }).join("")}</div></div>
         <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value">
           <p class="caption secondary" style="margin: var(--space-1) 0 0">To use Belong by email too. Belong emails you a code to type in Settings.</p></div>
+        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" oninput="local['${slot}'].form.number=this.value">
+          <p class="caption secondary" style="margin: var(--space-1) 0 0">Belong texts you a code. One account per number. Belong keeps only a keyed hash of it, never the number, and never shows it to anyone.</p></div>
+        ${sent ? `<div class="sms-demo" role="status"><p class="label" style="margin:0">${esc(sent.note)}</p><p class="body-s" style="margin: var(--space-1) 0 0">Your code is <span class="sms-code">${esc(sent.code)}</span></p></div>
+          <div class="form-row"><label class="field-label" for="code-${slot}">The code Belong texted you</label>
+            <div class="row"><input class="input" id="code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(L.form.code ?? "")}" oninput="local['${slot}'].form.code=this.value">
+            <button class="btn ghost sm" onclick="sendCode('${slot}')">Send a new code</button></div></div>` : ""}` : ""}
       </div>
       <div class="signin-foot">
-        <button class="btn block lg" onclick="verify('${slot}')">Verify with the ID provider</button>
-        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
+        ${primary}
+        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>
+        <p class="caption" style="margin: var(--space-2) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
       </div></div>`;
   },
 
@@ -1024,7 +1071,7 @@ const SCREENS = {
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}</span></div>` : ""}
-          <p class="caption tertiary" style="margin: var(--space-2) 0 0">From your ID check, so your agent never asks. They can't be changed here.</p></div>` : ""}
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${p.id_verified ? "From your ID check" : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
@@ -1039,7 +1086,7 @@ const SCREENS = {
   // as your own taps, and passes what a listing needs to that listing's own agent. A listing it started or wrote to
   // can be opened from its reply.
   agent(slot, p, L) {
-    const chat = p.main_chat || [], busy = p.main_busy || L.mainSending;
+    const chat = p.main_chat || [], busy = p.main_busy || L.mainSending, paused = agentsPaused(p);
     // What they sent shows at once, until the server has it (a check-in meanwhile brings it with the chat).
     const lastMine = [...chat].reverse().find(m => m.from === "me");
     const sending = L.mainSending && !(p.main_busy && lastMine && lastMine.text === L.mainSending) ? L.mainSending : null;
@@ -1050,11 +1097,11 @@ const SCREENS = {
     const opens = m => (m.listings || []).map(titled).filter(Boolean).map(l =>
       `<div class="bubble-note"><button class="btn secondary sm" onclick="openListing('${slot}','${l.id}')">Open ${esc(l.title || "listing")}</button></div>`).join("");
     return `<div class="chat-sheet full"><div class="sheet-head static"><span class="eyebrow">Your agent</span></div>
-      <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) + asked(m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+      <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) + asked(m) + planNote(slot, m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
         ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
-      <div class="composer-bar"><textarea class="textarea" id="main-${slot}" aria-label="Message to your agent" placeholder="What would you like to do?" oninput="local['${slot}'].mainText=this.value"
+      ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="main-${slot}" aria-label="Message to your agent" placeholder="${paused ? PAUSED_PLACEHOLDER : "What would you like to do?"}" ${paused ? "disabled" : ""} oninput="local['${slot}'].mainText=this.value"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendMain('${slot}')}">${esc(L.mainText || "")}</textarea>
-        <button class="btn" ${busy ? "disabled" : ""} onclick="sendMain('${slot}')">Send</button></div></div>`;
+        <button class="btn" ${busy || paused ? "disabled" : ""} onclick="sendMain('${slot}')">Send</button></div></div>`;
   },
 
   found(slot, p, L) {
@@ -1068,7 +1115,7 @@ const SCREENS = {
         const t = i.thread || [], lastMsg = t[t.length - 1];
         return `<button class="found-card card sm" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">
           <span class="monogram" aria-hidden="true">${esc((i.view.fields.first_name || "?").slice(0, 1).toUpperCase())}</span>
-          <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")}</span>
+          <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")} ${verifiedBadge(i.view)}</span>
             <span class="caption secondary">${esc(cap(i.listing.title))}</span>
             <span class="body-s ${lastMsg ? "" : "tertiary"} msg-preview">${lastMsg ? (lastMsg.mine ? "You: " : "") + esc(lastMsg.text) : "Say hello"}</span></span>
           ${unread(slot, i) ? '<span class="unread-dot" aria-label="New message"></span>' : !(i.thread || []).length ? badge("accent", "New") : ""}</button>`;
@@ -1087,7 +1134,7 @@ const SCREENS = {
       <div class="thread-head">
         <button class="btn ghost sm back" onclick="go('${slot}','found')" aria-label="Back to Found"><span class="back-chev" aria-hidden="true"></span></button>
         ${avatar(name)}
-        <div class="grow"><div class="heading-s">${esc(name)}</div>
+        <div class="grow"><div class="heading-s">${esc(name)} ${verifiedBadge(i.view)}</div>
           <button class="why" aria-expanded="${!!L.why}" onclick="local['${slot}'].why=!local['${slot}'].why; renderPhone('${slot}')">Why you matched<span class="chevron" aria-hidden="true"></span></button></div></div>
       ${L.why ? `<div class="why-panel">${i.view.reason ? `<p class="reason" style="margin-top:0">${esc(i.view.reason)}</p>` : ""}<div>${tags(facts)}</div>
         ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${connectedBlock(slot, i.listing, i)}</div>` : ""}
@@ -1109,12 +1156,13 @@ const SCREENS = {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
       <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
-        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div></div>
+        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
             oninput="local['${slot}'].pname=this.value; $('save-name-${slot}').disabled = !this.value.trim() || this.value.trim() === S.phones['${slot}'].name"
             onkeydown="if(event.key==='Enter' && !composing(event) && !$('save-name-${slot}').disabled) saveProfile('${slot}')"></div>
-        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. Your age band and gender come from your ID check and can't be changed.</p>
+        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${p.id_verified ? "Your age band and gender come from your ID check and can't be changed."
+          : `Your age band and gender are as you gave them when you signed up, and can't be changed here. <button class="btn ghost sm" onclick="menuGo('${slot}','plan')">Get verified</button>`}</p>
         <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span>
           <button class="btn sm" id="save-name-${slot}" ${!(L.pname ?? p.name).trim() || (L.pname ?? p.name).trim() === p.name ? "disabled" : ""} onclick="saveProfile('${slot}')">Save</button></div></div>
       <div class="card md" style="margin-top: var(--space-4)">
@@ -1130,16 +1178,48 @@ const SCREENS = {
       <p class="eyebrow group-title" style="margin-top:0">Your listings</p>
       <div class="card pop-rows">
         ${popRow("Always include close matches", "Added without asking if there's no match yet", set.always_close, change("always_close"), false, "always_close")}
-        ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}</div>
+        ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}
+        ${popRow("Always verified people only", "New listings match only people who passed the ID check", set.always_verified, change("always_verified"), false, "always_verified")}</div>
       <p class="caption secondary settings-foot">Each listing has its own settings too: tap the gear on it.</p>
       <p class="eyebrow group-title">Ideas for you</p>
       <div class="card pop-rows">
         ${popRow("Opportunities", "Listings by other people looking for what you could offer", tab.opportunities, tabChange("opportunities"), false, "opportunities")}</div>
+      <p class="eyebrow group-title">Plan</p>
+      <div class="card md"><div class="row"><span class="body-s grow">${p.plan === "monthly" ? "Monthly" : "Free"}</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+        <p class="caption" style="margin: var(--space-2) 0 0"><button class="btn ghost sm" onclick="menuGo('${slot}','plan')">See your plan</button></p></div>
       <p class="eyebrow group-title">Email</p>
       ${emailSettings(slot, p, L)}
       <p class="eyebrow group-title">Your agent</p>
       <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>
         <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>`;
+  },
+
+  // Their plan and their account (plans.py; SPEC §2): Free or Monthly, what their agents used today, and verified or
+  // not. Their own alone. Payment and the ID check are simulated, and the page says so. One coral button: Subscribe
+  // while on Free.
+  plan(slot, p, L) {
+    const u = p.usage || {}, monthly = p.plan === "monthly", pr = p.prices || {};
+    const pct = u.allowance ? Math.min(100, Math.round(100 * (u.used || 0) / u.allowance)) : 0;
+    const today = u.paused ? "Your agents have used today's allowance, so they're paused until tomorrow. Your listings keep matching, and you can still answer matches, send messages and change settings."
+      : `Your agents have used ${pct}% of today's ${monthly ? "limit" : "allowance"}. It starts again tomorrow.`;
+    const fee = usd(pr.verification_usd), price = usd(pr.monthly_usd);
+    return `<h2 class="heading-s page-title">Plan</h2>
+      <div class="card md"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${p.id_verified
+          ? "You passed the ID check. Your age band and gender come from it, and your matches see that you're verified."
+          : "You said your age and gender yourself, and your matches see that you're not verified. Some people match only verified people."}</p>
+        ${p.id_verified ? "" : `<p class="caption secondary" style="margin: var(--space-2) 0 0">An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. They replace the ones you gave.</p>
+          <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button></div>`}</div>
+      <div class="card md" style="margin-top: var(--space-4)"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
+        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p></div>
+      <p class="eyebrow group-title">Plans</p>
+      <div class="card md plan-card${monthly ? "" : " current"}"><div class="row"><span class="heading-s grow">Free</span>${monthly ? "" : badge("", "Your plan")}</div>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents. Matching, matches and messages never stop.${p.id_verified ? "" : ` Get verified${fee ? ` for ${fee}` : ""} whenever you like.`}</p></div>
+      <div class="card md plan-card${monthly ? " current" : ""}" style="margin-top: var(--space-3)"><div class="row"><span class="heading-s grow">Monthly${price ? `, ${price} a month` : ""}</span>${monthly ? badge("", "Your plan") : ""}</div>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going, with a high daily limit for extreme cases only. Verification included.</p>
+        <div class="row" style="margin-top: var(--space-3)">${monthly ? `<button class="btn ghost sm" onclick="endPlan('${slot}')">Go back to Free</button>`
+          : `<button class="btn sm" onclick="subscribe('${slot}')">Subscribe${price ? ` for ${price} a month` : ""}</button>`}</div></div>
+      <p class="caption tertiary settings-foot">Simulated in this demo: nothing is charged, and no document is read.</p>`;
   },
 
   signedout(slot, p, L) {
@@ -1243,6 +1323,7 @@ function listingCard(slot, p, l) {
                  active, `setActive('${slot}','${l.id}',this.checked)`, !l.listed, `${l.id}:active`)}
         ${popRow("Close matches", "Almost what you asked for", pr.notify_close, `setPref('${slot}','${l.id}','notify_close',this.checked)`, false, `${l.id}:notify_close`)}
         ${popRow("Questions", "To help find you a match", pr.notify_questions, `setPref('${slot}','${l.id}','notify_questions',this.checked)`, false, `${l.id}:notify_questions`)}
+        ${popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`)}
         <div class="pop-sep" role="separator"></div>
         <button class="pop-row danger" onclick="askDelete('${slot}','${l.id}')">${TRASH}<span>Delete listing</span></button></div>`;
   return `<div class="card md listing-card${paused ? " paused" : ""}">
@@ -1322,7 +1403,7 @@ function opportunityCard(slot, o) {
     : "Nobody is told unless you tap Interested. Then they get a match with your yes already given, and you're connected only if they say yes too.";
   return `<details class="card sm opp-card"${open ? " open" : ""} ontoggle="oppToggle('${slot}','${esc(o.id)}',this.open)">
     <summary class="row opp-bar"><span class="monogram" aria-hidden="true">${esc((f.first_name || "?").slice(0, 1).toUpperCase())}</span>
-      <div class="grow"><div class="heading-s">${esc(f.first_name || "Someone")}</div>
+      <div class="grow"><div class="heading-s">${esc(f.first_name || "Someone")} ${verifiedBadge(o.view)}</div>
         <div class="caption secondary">Looking for ${esc(f.seeking || "")}</div></div><span class="opp-chev" aria-hidden="true"></span></summary>
     ${o.view.reason ? `<p class="reason">${esc(o.view.reason)}</p>` : ""}
     ${facts.length ? `<div style="margin-top: var(--space-3)">${tags(facts)}</div>` : ""}
@@ -1710,7 +1791,7 @@ function editorHtml(slot, c) {
 // Your info's agent, in the same chat sheet as a listing's (chatHtml): its header opens or minimises it, and minimised
 // it shows the agent's latest message.
 function infoChatHtml(slot, p, L) {
-  const chat = p.info_chat || [], sending = L.infoSending, busy = p.info_busy || sending, min = L.infoChatMin !== false;
+  const chat = p.info_chat || [], sending = L.infoSending, busy = p.info_busy || sending, min = L.infoChatMin !== false, paused = agentsPaused(p);
   const last = [...chat].reverse().find(m => m.from === "agent");
   const flip = `local['${slot}'].infoChatMin=${min ? "false" : "true"}; renderPhone('${slot}')`;
   const head = `<button class="sheet-head" aria-expanded="${!min}" aria-label="Your agent: press to ${min ? "open" : "minimize"}" onclick="${flip}">
@@ -1721,11 +1802,11 @@ function infoChatHtml(slot, p, L) {
     return `<div class="chat-sheet min">${head}${peek ? `<button class="peek" onclick="${flip}" aria-label="Open the chat with your agent">${peek}</button>` : ""}</div>`;
   }
   return `<div class="chat-sheet">${head}
-    <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+    <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
       ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
-    <div class="composer-bar"><textarea class="textarea" id="info-${slot}" aria-label="Tell your agent about yourself" placeholder="What you do, what you're good at" oninput="local['${slot}'].infoText=this.value"
+    ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="info-${slot}" aria-label="Tell your agent about yourself" placeholder="${paused ? PAUSED_PLACEHOLDER : "What you do, what you're good at"}" ${paused ? "disabled" : ""} oninput="local['${slot}'].infoText=this.value"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendInfo('${slot}')}">${esc(L.infoText || "")}</textarea>
-      <button class="btn" ${busy ? "disabled" : ""} onclick="sendInfo('${slot}')">Send</button></div></div>`;
+      <button class="btn" ${busy || paused ? "disabled" : ""} onclick="sendInfo('${slot}')">Send</button></div></div>`;
 }
 function chatHtml(slot, l, c) {
   const sc = SCENARIOS[scenario]?.[slot];
@@ -1733,7 +1814,7 @@ function chatHtml(slot, l, c) {
   const text = c.chatText || (l.n === 1 && !l.chat.some(fromThem) && sc && sc.message ? sc.message : "");
   const lastMine = [...l.chat].reverse().find(m => m.from === "me");
   const pending = c.sending && !(l.agent_busy && lastMine && lastMine.text === c.sending) ? `<div class="bubble me">${esc(c.sending)}</div>` : "";
-  const busy = c.sending || l.agent_busy;
+  const busy = c.sending || l.agent_busy, paused = agentsPaused(S.phones[slot]);
   // "Save changes" only applies to updates made after the listing last went live.
   const liveAt = l.chat.map(m => !!m.live).lastIndexOf(true);
   const lastUpdate = l.chat.map(m => !!m.draft_updated).lastIndexOf(true);
@@ -1757,14 +1838,14 @@ function chatHtml(slot, l, c) {
   // (No "Profile updated" before there's a profile on screen.)
   return `<div class="chat-sheet${full ? " full" : ""}"${c.chatH && !full ? ` style="height: ${Math.round(c.chatH)}px"` : ""}>${head}
     <div class="chat-pane">
-      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>`) + (full ? "" :
+      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`) + (full ? "" :
         m.draft_updated && l.unsaved && n === lastUpdate && canSave(c, l) ? `<div class="bubble-note">${badge("ai", "Profile updated")} <button class="btn sm" onclick="submit('${slot}')">Save changes</button></div>` :
          m.draft_updated ? `<div class="bubble-note">${badge("ai", "Profile updated")}${l.listed && n > liveAt ? ` <span class="caption secondary">Save changes to make it live</span>` : ""}</div>` : "")).join("")}${pending}
       ${holding ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
         : busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
-    <div class="composer-bar"><textarea class="textarea" id="chat-${slot}" aria-label="Message to your agent" placeholder="${l.chat.length > 1 ? "Reply to your agent" : "What are you looking for?"}" oninput="cur('${slot}').chatText=this.value"
+    ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="chat-${slot}" aria-label="Message to your agent" placeholder="${paused ? PAUSED_PLACEHOLDER : l.chat.length > 1 ? "Reply to your agent" : "What are you looking for?"}" ${paused ? "disabled" : ""} oninput="cur('${slot}').chatText=this.value"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();send('${slot}')}">${esc(text)}</textarea>
-      <button class="btn" ${busy || holding ? "disabled" : ""} onclick="send('${slot}')">Send</button></div>
+      <button class="btn" ${busy || holding || paused ? "disabled" : ""} onclick="send('${slot}')">Send</button></div>
   </div>`;
 }
 
@@ -2000,7 +2081,7 @@ function fieldRow(slot, f) {
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${S.phones[slot] && S.phones[slot].id_verified ? "from your ID check" : "from your account"}</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighbouring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -2143,7 +2224,7 @@ function introCard(slot, l, i) {
   else if (i.status === "closed") action = `<p class="body-s secondary" style="margin: var(--space-4) 0 0">Not this time.</p>`;
   else { status = badge("success", "Introduced"); action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">Open chat in Found</button>`; }
   return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match: not exactly what you asked for</p>` : ""}
-    <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${status}</div>
+    <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${verifiedBadge(i.view)}${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
     <div class="intro-facts" style="margin-top: var(--space-3)">${tags(facts)}</div>
     ${wishes.length ? `<div class="intro-wishes"><p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div></div>` : ""}
@@ -2167,8 +2248,16 @@ function connectedBlock(slot, l, i) {
 // actions
 // A gender chosen on the sign-up form: what's typed so far stays as it is, and focus stays on the choice.
 function keepSignin(slot) {
-  Object.assign(local[slot].form, { name: $("name-" + slot).value, age: $("age-" + slot).value });
+  readSignin(slot);
   renderPhone(slot);
+}
+// What's typed on the sign-up form so far, onto the phone's copy of it (a field not on screen keeps what it had).
+function readSignin(slot) {
+  const F = local[slot].form, sc = SCENARIOS[scenario]?.[slot] || {}, typed = id => { const el = $(`${id}-${slot}`); return el ? el.value : undefined; };
+  // (Each field keeps the phone's copy as it's typed; this picks up what a field shows that was never typed, a preset's.)
+  for (const k of ["name", "age", "email", "number", "code"]) { const v = typed(k); if (v) F[k] = v; }
+  F.gender = F.gender ?? sc.gender;
+  return F;
 }
 function pickGender(slot, v) {
   local[slot].form.gender = v;
@@ -2183,16 +2272,41 @@ function genderKey(e, slot) {
   const at = GENDER_CHOICES.findIndex(([v]) => v === e.target.dataset.gender);
   pickGender(slot, GENDER_CHOICES[(at + step + GENDER_CHOICES.length) % GENDER_CHOICES.length][0]);
 }
-async function verify(slot) {
-  const sc = SCENARIOS[scenario]?.[slot] || {};
-  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value, gender: local[slot].form.gender ?? sc.gender,
-                       email: $("email-" + slot).value.trim() };
-  // The first sign-in opens their agent, which greets them and asks about them for Your info.
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
-                            email: local[slot].form.email || null })) {
-    go(slot, "belong");
-    if (S.phones[slot].greeted) openView(slot, "agent");
+// The first sign-in opens their agent, which greets them and asks about them for Your info.
+function signedIn(slot) {
+  local[slot].signup = null;
+  go(slot, "belong");
+  if (S.phones[slot].greeted) openView(slot, "agent");
+}
+// A text message or the ID check: what's typed stays as it is.
+function signupWay(slot, way) {
+  readSignin(slot);
+  local[slot].signup = { way };
+  renderPhone(slot);
+}
+// The text message door's first step: a code to their number (simulated: the answer carries it, and the phone shows it
+// with the server's "Demo only" note). Asked only once the rest of the form is filled in.
+async function sendCode(slot) {
+  const F = readSignin(slot);
+  if (!String(F.name || "").trim() || !F.age || !F.gender) return toast("Enter your first name and age, and choose your gender.");
+  if (await api("sms_start", { slot, number: F.number || "" }) && lastReply && lastReply.door) {
+    local[slot].signup = { way: "sms", sent: { code: String(lastReply.door.code), note: String(lastReply.door.note) } };
+    F.code = "";
+    renderPhone(slot);
   }
+}
+// An account through the text message door (DemoSession.sign_up, "sms"): not verified, their age and gender as stated.
+async function createAccount(slot) {
+  const F = readSignin(slot);
+  if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender,
+                             proof: { number: F.number || "", code: (F.code || "").trim() }, email: (F.email || "").trim() || null })) signedIn(slot);
+}
+// Straight through the ID check (DemoSession.verify): verified at once, simulated.
+async function verify(slot) {
+  const F = readSignin(slot);
+  F.email = (F.email || "").trim();
+  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
+                            email: local[slot].form.email || null })) signedIn(slot);
 }
 // Shown or hidden choices made in the editor and not saved yet, as the server's "visibility" action takes
 // them: every detail switched since the server's copy, and a new row only when it was hidden (a new row's
@@ -2391,6 +2505,20 @@ async function setSetting(slot, key, on) {
   await setChoice(pendingSettings, slot, shownSettings(slot, S.phones[slot]), key, on, settings => api("settings", { slot, settings }));
   renderPhone(slot); refocusSwitch(slot, key);
 }
+// The plan screen's actions (simulated payment and ID check): the ID check on Free, Monthly (its ID check included),
+// and back to Free. Each is the server's to refuse; it says why.
+async function getVerified(slot) {
+  if (await api("get_verified", { slot, via: "payment" })) toast("Your account is verified.");
+  renderPhone(slot);
+}
+async function subscribe(slot) {
+  if (await api("subscribe", { slot })) toast(S.phones[slot].id_verified ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
+  renderPhone(slot);
+}
+async function endPlan(slot) {
+  if (await api("end_plan", { slot })) toast("You're on Free. Your account stays as it is.");
+  renderPhone(slot);
+}
 // What the Belong tab offers beyond your listings: suggestions and opportunities.
 async function setTab(slot, key, on) {
   await setChoice(pendingTab, slot, shownTab(slot, S.phones[slot]), key, on, settings => api("tab_settings", { slot, settings }));
@@ -2471,9 +2599,17 @@ function renderRoom() {
 function insideCard(l) {
   return `<div class="inside"><p class="label" style="margin:0">What the Matchmaker agent reads about ${esc(l.name)} (${l.slot}): ${esc(l.title)}</p>
     <p class="intent">${esc(l.intent_text)}</p>
+    ${accountRow(l.account)}
     ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label.replace(" (from ID check)", ""))}</span>
       <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}
         <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>` : esc(f.value)}</span></div>`).join("")}</div>`;
+}
+// Their account as matching reads it, for the presenter alone (never on a phone): verified or not, the way in it came
+// through (simulated doors), their plan, and whether this listing matches verified people only.
+const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };
+function accountRow(a) {
+  if (!a) return "";
+  return `<div class="frow"><span class="k">Account</span><span>${a.verified ? "Verified" : "Not verified"} · through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${a.verified_only ? " · verified people only" : ""}</span></div>`;
 }
 // The shared list of details in use, as the Warden built it today: what every person's agent is given (phones
 // never are). Entries only: it holds no counts and nothing hidden.
@@ -2531,7 +2667,7 @@ async function fastForward() {
     for (const slot of ["A", "B"]) {
       const sc = SCENARIOS[scenario][slot];
       toast(`Setting up phone ${slot}…`);
-      if (!S.phones[slot].verified && !await api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })) return;
+      if (!S.phones[slot].account && !await api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })) return;
       let l = S.phones[slot].listings.find(x => x.chat.some(m => m.from === "me" && m.text === sc.message));
       if (!l) {
         if (!await api("new_listing", { slot })) return;

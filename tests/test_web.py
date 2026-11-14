@@ -15,7 +15,7 @@ class Screens(unittest.TestCase):
         defined = set(re.findall(r"^  (\w+)\(slot, p, L\) \{", PAGE, flags=re.M))
         opened = set(re.findall(r"""(?:openView|menuGo)\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
         opened |= set(re.findall(r"""go\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
-        opened |= set(re.findall(r'\[\s*"(\w+)",\s*"(?:Profile|Settings|Receipts)"\s*\]', PAGE))
+        opened |= set(re.findall(r'\[\s*"(\w+)",\s*"(?:Profile|Settings|Plan|Receipts)"\s*\]', PAGE))
         opened |= {"verify", "signedout", "belong", "found", "thread", "profile"}
         self.assertTrue(opened)
         self.assertEqual(opened - defined, set(), "screens the page opens but doesn't define")
@@ -80,7 +80,7 @@ class MailboxPage(unittest.TestCase):
     def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
         from belong import server
         called = set(re.findall(r"[`\"]/api/([\w/]+)", self.MAIL))
-        self.assertEqual(called, {"mail", "mail/send", "mail/signup", "state"})
+        self.assertEqual(called, {"mail", "mail/send", "mail/sms", "mail/signup", "state"})
         # No link confirms an address: only its code. The sign-up link's text message code (sms) opens an account
         # through that door; it confirms no address either.
         self.assertEqual({"send", "sms", "signup"}, set(server.MAIL_POSTS))
@@ -199,7 +199,7 @@ class MailboxPage(unittest.TestCase):
         hidden_value = hidden_line.split(": ", 1)[1]
         shown_line = draft.split("\nShown\n", 1)[1].split("\n")[0].strip()
         shown_value = shown_line.split(": ", 1)[1]
-        signup_body = "To use Belong by email, first finish the ID check: " + M.SIGNUP_LINK + "ab" * 16
+        signup_body = "To use Belong by email, first sign up: " + M.SIGNUP_LINK + "ab" * 16
         html, confirm, signup, hostile = self._render([draft, confirm_body, signup_body, "<script>x</script> & 'q'"])
         before, well = html.split('<div class="hidden-well">', 1)
         self.assertIn(hidden_value, well)

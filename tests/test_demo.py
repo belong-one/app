@@ -1695,7 +1695,8 @@ class ListsOnThePages(_Node, unittest.TestCase):
                 "both:venue": {"values": ["hall", "yard", "roof"], "compare": "same", "steps": [], "required": True},
                 "me:tools": {"values": ["saw", "drill"], "compare": "same", "steps": [], "required": True}}
         out = self.run_js(("const esc", "const cap", "const val", "const orList", "const detailParts", "const isDetail",
-                           "const detailValues", "const shownOf", "function listingCard", "function introCard"), f"""
+                           "const detailValues", "const shownOf", "const verifiedBadge", "function listingCard",
+                               "function introCard"), f"""
 const matchingStatus = () => "";
 const ME = {{ listings: [{{ title: "a workshop", intros: [{{ intro_id: "i1", status: "pending",
   view: {{ fields: {json.dumps(view)}, reason: "" }} }}] }}] }};
@@ -1716,7 +1717,8 @@ class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
     def test_an_introduction_without_a_reason_shows_none(self):
         names = ("const esc", "const badge", "const tags", "const val", "const andList", "const orList", "const cap",
                  "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
-                 "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "function introCard")
+                 "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "const BADGE_WORDS",
+                 "const verifiedBadge", "function introCard")
         out = self.run_js(names, """
 const card = reason => introCard("A", { kind: "other" }, { intro_id: "i1", status: "pending", close: false,
   view: { fields: { first_name: "Ana", city: "Porto" }, reason } });

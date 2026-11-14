@@ -259,6 +259,7 @@ def _person_row(p, board, entry, as_entered=None) -> dict:
     return {
         "id": pid,
         "verified": p.person.verified,
+        "door": p.person.door,  # the way their account was opened (presenter only: never shown to anyone)
         "admitted": entry.accepted,
         "entry_problems": entry.problems,
         "kind": kind.value if kind else p.values.get("kind"),  # the kind of match on their listing
@@ -270,6 +271,7 @@ def _person_row(p, board, entry, as_entered=None) -> dict:
         "exactness": listing.exactness if listing else p.truth.exactness,
         "notify_close": bool(listing and listing.notify_close),
         "notify_questions": bool(listing and listing.notify_questions),
+        "verified_only": bool(listing and listing.verified_only),
         "updated_at": listing.updated_at if listing else None,
         "fields": [_field_row(f) for f in listing.fields] if listing else [],
     }

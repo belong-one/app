@@ -46,10 +46,13 @@ MATCHMAKER_FILES = [
     "matching/narrow.py",
     "matching/text.py",
 ]
-# Signing in (accounts.py: the kept accounts, sessions and the rule for which phone a browser holds): published, and
-# measured on its own, apart from both agents (it is no part of the Warden's checks or of matching).
+# Signing in (accounts.py: the kept accounts, sessions and the rule for which phone a browser holds; passkeys.py: how
+# a passkey is checked): published, and measured on its own, apart from both agents (it is no part of the Warden's
+# checks or of matching). passkeys.py verifies signatures with the cryptography package, third-party code that isn't
+# part of this measurement.
 ACCOUNT_FILES = [
     "accounts.py",
+    "passkeys.py",
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).

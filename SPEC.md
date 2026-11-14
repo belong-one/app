@@ -120,6 +120,21 @@ pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked),
 in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests, the connector's mockup) the
 demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
 
+### Passkeys (`belong/passkeys.py`)
+
+A signed-in account adds **passkeys** (WebAuthn) in Settings, and any browser signs in to it with one on phone A or B
+(`/api/passkey/...`: `register`, `signin` and `confirm`, each `options` then `finish`, plus `rename` and `remove`).
+Belong asks for no attestation and keeps only the credential id, the public key (normalised), its key type and
+algorithm (ES256, RS256, EdDSA), the counter, the days it was added and last used, and the person's own name for it;
+the passkey's user name is "Belong account". User verification is required. The site's address (rpId) is the allowed
+name the request came to, never an IP address, over https or at localhost. Challenges (`accounts.Challenges`) are in
+memory, one-time, two minutes, bound to the browser (before sign-in) or the session, at most 1,000 at once. A sign-in
+uses the stored algorithm, needs the user handle, and its counter must move forward (a compare-and-set in the store).
+Once an account has a passkey, adding another, removing one or deleting the account needs a fresh confirmation with
+one (five minutes, that session only), and each change is written in the main chat. Answers are read by a strict CBOR
+decoder in plain Python; signatures are verified with the `cryptography` package, imported only when needed, and
+without it the passkey endpoints answer 503. TRUST.md #79.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |

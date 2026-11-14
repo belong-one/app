@@ -9,7 +9,7 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import attest, doors, leaks, probe, schema
+from belong import accounts, attest, doors, leaks, passkeys, probe, schema
 from belong.demo import DemoError, DemoSession
 from belong import warden as warden_module
 from belong.matching import hybrid, matcher
@@ -406,6 +406,21 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
             ("See another browser's accounts, listings and log in the presenter's view",): [
                 mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
+            # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
+            # by a compare-and-set; user verification and this site's address.
+            ("Answer a passkey challenge a second time",): [
+                mock.patch.object(accounts.Challenges, "_take", lambda self, key: self._open.get(key))],
+            ("Answer a passkey challenge after it expired",): [
+                mock.patch.object(accounts.Challenges, "_live", staticmethod(lambda c, now: True))],
+            ("Answer a passkey challenge given to another browser",): [
+                mock.patch.object(accounts.Challenges, "_bound", staticmethod(lambda c, kind, binding: True))],
+            ("Sign in with a copied passkey whose counter didn't move forward",): [
+                mock.patch.object(passkeys, "check_counter", lambda stored, new: new >= stored)],
+            ("Sign in twice with one counter value at the same moment",): [
+                mock.patch.object(accounts.AccountStore, "bump_counter", lambda self, cred, new, now: self._write(
+                    "UPDATE passkeys SET sign_count=? WHERE credential_id=?", (new, cred)).rowcount == 1)],
+            ("Add a passkey whose device didn't check it's the person", "Add a passkey made for another site's address"): [
+                mock.patch.object(passkeys, "_check_flags", lambda auth, rp_id: None)],
         })
         everything = got([])
         for names, patches in cases.items():

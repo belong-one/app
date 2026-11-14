@@ -315,6 +315,11 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
 
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
+**Passkeys** check their signatures with one package, installed once on the VM:
+`sudo apt install python3-cryptography`. Without it the demo still runs and says passkeys aren't available.
+Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own computer), never at
+an IP address, and a passkey made at one address can't sign in at another.
+
 **Updates deploy themselves.** Once set up, every merge to `main` that passes the tests is sent to
 the VM by GitHub ([ci.yml](.github/workflows/ci.yml)), and the demo restarts fresh. One-time setup:
 a deploy key (its private half is a GitHub secret, `VM_SSH_KEY`), the VM's address and host key as
@@ -394,6 +399,10 @@ belong/                                    [open] = published as open source
   doors.py         [open] the doors in (compute puzzle, text message,     §2
                           registered client) and the ID check (simulated)
   clients.py       [open] the fixed list of registered AI clients        §2
+  accounts.py      [open] kept accounts (SQLite), signed-in browsers,     §2
+                          passkey challenges, which phone a browser holds
+  passkeys.py      [open] passkeys checked strictly (WebAuthn: CBOR,      §2
+                          keys, signatures through cryptography)
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)

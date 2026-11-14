@@ -649,5 +649,245 @@ class Connector(Served):
         self.assertFalse(any(n.startswith("belong_a_") for n in b.jar))  # nothing to log out of on the server
 
 
+try:
+    from tests.passkey_helpers import HAVE_CRYPTOGRAPHY, Authenticator
+except ImportError:  # pragma: no cover
+    HAVE_CRYPTOGRAPHY = False
+
+
+class PasskeysOff(Served):
+    """Without the cryptography package the server runs, and every passkey endpoint says passkeys aren't available."""
+
+    def test_without_the_package_every_endpoint_says_so(self):
+        from belong import passkeys
+        b = self.browser(host=f"localhost:{self.port}")
+        b.sign_up("A")
+        with mock.patch.object(passkeys, "_crypto", False):
+            for name in sorted(server.PASSKEY_POSTS):
+                status, out = b.post(f"/api/passkey/{name}", {"slot": "A"})
+                self.assertEqual((status, out["error"]), (503, server.PASSKEYS_OFF), name)
+            phone = b.get("/api/state?phone=A")[1]["phones"]["A"]
+            self.assertFalse(phone["signin"]["available"])
+            self.assertEqual(b.get("/api/state?phone=B")[1]["phones"]["B"]["signin"]["available"], False)
+
+
+@unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package isn't installed here (CI installs it)")
+class Passkeys(Served):
+    """Passkeys over HTTP, on localhost (a secure context for passkeys), played by a software authenticator."""
+
+    def browser(self, **kw):
+        kw.setdefault("host", f"localhost:{self.port}")
+        return Browser(self.port, **kw)
+
+    @property
+    def origin(self):
+        return f"http://localhost:{self.port}"
+
+    def account(self, b, label="A"):
+        return self.store.session(b.jar[f"belong_a_{label}"], self.session._real_now(), 30, 180)[0]
+
+    def add(self, b, auth, label="A", **kw):
+        status, out = b.post("/api/passkey/register/options", {"slot": label})
+        self.assertEqual(status, 200, out)
+        answer = auth.register(out["passkey"], self.origin, **kw)
+        return b.post("/api/passkey/register/finish", {"slot": label, **answer, "label": "Laptop"})
+
+    def confirm(self, b, auth, label="A"):
+        status, out = b.post("/api/passkey/confirm/options", {"slot": label})
+        self.assertEqual(status, 200, out)
+        status, out = b.post("/api/passkey/confirm/finish", {"slot": label, **auth.assert_(out["passkey"], self.origin)})
+        self.assertEqual(status, 200, out)
+        return out
+
+    def sign_in(self, b, auth, label="A", **kw):
+        status, out = b.post("/api/passkey/signin/options", {"slot": label})
+        self.assertEqual(status, 200, out)
+        return b.post("/api/passkey/signin/finish", {"slot": label, **auth.assert_(out["passkey"], self.origin, **kw)})
+
+    def test_register_and_sign_in_from_another_browser(self):
+        b = self.browser()
+        b.sign_up("A")
+        status, out = b.post("/api/passkey/register/options", {"slot": "A"})
+        self.assertEqual(status, 200, out)
+        opts = out["passkey"]
+        self.assertEqual((opts["rp"]["id"], opts["attestation"]), ("localhost", "none"))
+        self.assertEqual(opts["authenticatorSelection"]["userVerification"], "required")
+        self.assertEqual(opts["user"]["name"], "Belong account")  # never the first name
+        self.assertEqual(opts["user"]["displayName"], "Belong account")
+        self.assertNotIn("Odile", json.dumps(opts))
+        auth = Authenticator()
+        status, out = b.post("/api/passkey/register/finish",
+                             {"slot": "A", **auth.register(opts, self.origin), "label": "Laptop"})
+        self.assertEqual(status, 200, out)
+        keys = out["phones"]["A"]["signin"]["passkeys"]
+        self.assertEqual([k["label"] for k in keys], ["Laptop"])
+        # Another browser, another device's window: signs in with the passkey and gets the account.
+        other = self.browser()
+        self.assertFalse(other.get("/api/state?phone=A")[1]["phones"]["A"]["account"])
+        status, out = self.sign_in(other, auth)
+        self.assertEqual((status, out.get("signed_in")), (200, "A"), out)
+        self.assertEqual(out["phones"]["A"]["name"], "Odile")
+        self.assertNotEqual(other.jar["belong_a_A"], b.jar["belong_a_A"])  # a fresh token, never one reused
+        self.assertEqual(self.store.passkey(keys[0]["id"])["sign_count"], 1)
+
+    def test_passkey_sign_in_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "belong.db"
+            first = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            first.run_inline = True
+            b, auth = self.browser(), Authenticator(alg=-8)
+            with mock.patch.object(server, "SESSION", first):
+                b.sign_up("A")
+                self.assertEqual(self.add(b, auth)[0], 200)
+            first.store.close()
+            again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            again.run_inline = True
+            with mock.patch.object(server, "SESSION", again):
+                status, out = self.sign_in(self.browser(), auth, "B")
+                self.assertEqual((status, out["phones"]["B"]["name"]), (200, "Odile"), out)
+            again.store.close()
+
+    def test_refusals_over_http(self):
+        b = self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        # Wrong rpId, no user verification: refused.
+        for kw in ({"rp_id": "elsewhere.test"}, {"flags": 0x41}):
+            status, out = self.add(b, auth, **kw)
+            self.assertEqual(status, 400, kw)
+        # Wrong origin: refused, and the challenge is used up by that answer.
+        status, out = b.post("/api/passkey/register/options", {"slot": "A"})
+        answer = auth.register(out["passkey"], "http://elsewhere.test")
+        self.assertEqual(b.post("/api/passkey/register/finish", {"slot": "A", **answer})[0], 400)
+        good = auth.register(out["passkey"], self.origin)
+        status, out = b.post("/api/passkey/register/finish", {"slot": "A", **good})
+        self.assertEqual((status, out["error"]), (400, server.EXPIRED))  # one answer per challenge, right or wrong
+        self.assertEqual(self.add(b, auth)[0], 200)
+        # Signing in: an unknown passkey, a replayed answer, a bad signature, a counter going back.
+        other = self.browser()
+        status, out = self.sign_in(other, Authenticator())
+        self.assertEqual((status, out["error"]), (400, server.UNKNOWN_PASSKEY))
+        status, opts = other.post("/api/passkey/signin/options", {"slot": "A"})
+        answer = auth.assert_(opts["passkey"], self.origin)
+        self.assertEqual(other.post("/api/passkey/signin/finish", {"slot": "A", **answer})[0], 200)
+        status, out = other.post("/api/passkey/signin/finish", {"slot": "A", **answer})
+        self.assertEqual((status, out["error"]), (400, server.EXPIRED))
+        self.assertEqual(self.sign_in(self.browser(), auth, tamper=True)[0], 400)
+        status, out = self.sign_in(self.browser(), auth, count=1)
+        self.assertEqual(status, 400)
+        self.assertIn("copy", out["error"])
+        # Another browser's challenge can't be answered from this one.
+        status, opts = other.post("/api/passkey/signin/options", {"slot": "B"})
+        thief = self.browser()
+        status, out = thief.post("/api/passkey/signin/finish",
+                                 {"slot": "B", **auth.assert_(opts["passkey"], self.origin)})
+        self.assertEqual((status, out["error"]), (400, server.EXPIRED))
+        self.assertFalse(out["phones"]["B"]["account"])
+
+    def test_passkeys_need_a_secure_context(self):
+        b = self.browser(host=f"127.0.0.1:{self.port}")  # an IP address, never an rpId
+        b.sign_up("A")
+        status, out = b.post("/api/passkey/register/options", {"slot": "A"})
+        self.assertEqual((status, out["error"]), (400, server.PASSKEYS_NEED))
+        self.assertFalse(out["phones"]["A"]["signin"]["rp_ok"])
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.test"}):
+            plain = self.browser(host="belong.test")  # a name, but plain http: not a secure context
+            self.assertEqual(plain.post("/api/passkey/signin/options", {"slot": "A"})[1]["error"], server.PASSKEYS_NEED)
+            with mock.patch.dict(os.environ, {"BELONG_BEHIND_PROXY": "1"}):
+                https = self.browser(host="belong.test", headers={"X-Forwarded-Proto": "https"})
+                status, out = https.post("/api/passkey/signin/options", {"slot": "A"})
+                self.assertEqual((status, out["passkey"]["rpId"]), (200, "belong.test"))
+
+    def test_adding_second_passkey_needs_confirmation(self):
+        b = self.browser()
+        b.sign_up("A")
+        first, second = Authenticator(), Authenticator(alg=-8)
+        self.assertEqual(self.add(b, first)[0], 200)
+        status, out = b.post("/api/passkey/register/options", {"slot": "A"})
+        self.assertEqual((status, out["error"]), (403, server.CONFIRM_FIRST))
+        out = self.confirm(b, first)
+        self.assertTrue(out["phones"]["A"]["signin"]["confirmed"])
+        self.assertEqual(self.add(b, second)[0], 200)
+        self.assertEqual(len(self.store.passkeys_of(self.account(b))), 2)
+        # A confirmation is for its own session: another browser signed in to the account isn't confirmed by it.
+        other = self.browser()
+        self.assertEqual(self.sign_in(other, second)[0], 200)
+        self.assertEqual(other.post("/api/passkey/register/options", {"slot": "A"})[0], 403)
+
+    def test_remove_and_rename(self):
+        b = self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        out = self.add(b, auth)[1]
+        cred = out["phones"]["A"]["signin"]["passkeys"][0]["id"]
+        status, out = b.post("/api/passkey/rename", {"slot": "A", "id": cred, "label": "  Work\nlaptop  "})
+        self.assertEqual(out["phones"]["A"]["signin"]["passkeys"][0]["label"], "Work laptop")
+        self.assertEqual(b.post("/api/passkey/remove", {"slot": "A", "id": cred})[0], 403)
+        # Another account can't rename or remove it.
+        other = self.browser()
+        other.sign_up("A", "Bea")
+        self.assertEqual(other.post("/api/passkey/rename", {"slot": "A", "id": cred, "label": "Mine"})[0], 404)
+        self.confirm(b, auth)
+        status, out = b.post("/api/passkey/remove", {"slot": "A", "id": cred})
+        self.assertEqual(status, 200)
+        self.assertEqual(out["phones"]["A"]["signin"]["passkeys"], [])
+
+    def test_passkey_change_written_to_main_chat(self):
+        b = self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        out = self.add(b, auth)[1]
+        chat = [m["text"] for m in out["phones"]["A"]["main_chat"]]
+        self.assertTrue(any(t.startswith("A passkey was added on ") for t in chat), chat)
+        self.confirm(b, auth)
+        cred = out["phones"]["A"]["signin"]["passkeys"][0]["id"]
+        out = b.post("/api/passkey/remove", {"slot": "A", "id": cred})[1]
+        chat = [m["text"] for m in out["phones"]["A"]["main_chat"]]
+        self.assertTrue(any(t.startswith("A passkey was removed on ") for t in chat), chat)
+
+    def test_delete_with_passkey_after_confirmation(self):
+        b = self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        self.add(b, auth)
+        aid = self.account(b)
+        self.assertEqual(b.post("/api/account/delete", {"slot": "A", "confirm": True})[0], 403)
+        self.confirm(b, auth)
+        status, out = b.post("/api/account/delete", {"slot": "A", "confirm": True})
+        self.assertEqual((status, out["account_deleted"]), (200, True))
+        self.assertIsNone(self.store.get(aid))
+        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0], 0)
+        self.assertEqual(self.session.challenges.outstanding(), 0)
+        self.assertEqual(self.sign_in(self.browser(), auth)[1]["error"], server.UNKNOWN_PASSKEY)
+
+    def test_one_account_one_label_per_browser(self):
+        b = self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        self.add(b, auth)
+        status, out = self.sign_in(b, auth, "B")
+        self.assertEqual((status, out["error"]), (400, "This account is already open on phone A."))
+        self.assertFalse(out["phones"]["B"]["account"])
+
+    def test_sign_in_replaces_the_labels_old_session(self):
+        b, other = self.browser(), self.browser()
+        b.sign_up("A")
+        auth = Authenticator()
+        self.add(b, auth)
+        other.sign_up("A", "Bea")
+        old = other.jar["belong_a_A"]
+        status, out = self.sign_in(other, auth)
+        self.assertEqual((status, out["phones"]["A"]["name"]), (200, "Odile"))
+        self.assertIsNone(self.store.session(old, self.session._real_now(), 30, 180)[0])
+
+    def test_only_a_phones_own_passkeys_are_listed(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A")
+        two.sign_up("A", "Bea")
+        self.add(one, Authenticator())
+        self.assertEqual(two.get("/api/state?phone=A")[1]["phones"]["A"]["signin"]["passkeys"], [])
+        self.assertNotIn("Laptop", json.dumps(two.get("/api/state")[1]))
+
+
 if __name__ == "__main__":
     unittest.main()

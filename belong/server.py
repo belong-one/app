@@ -33,6 +33,19 @@ be one of allowed_hosts() (else 421), and a POST must come from the same origin 
   POST /api/account/logout_all          {slot}: every session of that account ends
   POST /api/account/delete              {slot, confirm: true}: the account deleted (DemoSession.delete_account)
   After a log out, an account nobody can sign back into is deleted; the reply says so ("account_deleted").
+  Passkeys (belong/passkeys.py, SPEC §2 "Passkeys"), each {slot} one of this browser's phones; without the
+  cryptography package every one answers 503:
+  POST /api/passkey/register/options    {slot}: options for adding a passkey ("passkey"); with one already, only
+                                        after a confirmation
+  POST /api/passkey/register/finish     {slot, rawId, response: {clientDataJSON, attestationObject}, label?}
+  POST /api/passkey/signin/options      {slot: A or B}: options for signing in with a passkey
+  POST /api/passkey/signin/finish       {slot, rawId, response: {clientDataJSON, authenticatorData, signature,
+                                        userHandle}}: a fresh session for that label ("signed_in")
+  POST /api/passkey/confirm/options     {slot}: options for confirming it's you with one of the account's passkeys
+  POST /api/passkey/confirm/finish      {slot, rawId, response}: this session confirmed for 5 minutes
+  POST /api/passkey/rename              {slot, id, label}
+  POST /api/passkey/remove              {slot, id}: after a confirmation
+  A phone's state carries "signin": whether passkeys work here, and an account's own passkeys.
 
 Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mailbox in memory, and nothing is sent.
   GET  /api/mail?address=<a>            that address's own mailbox (or ?phone=<slot>: the mailbox of the address
@@ -81,7 +94,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, attest, places, probe
+from . import accounts, attest, passkeys, places, probe
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .mail import MailError, address as mail_address, simulated_auth
@@ -279,6 +292,15 @@ ANONYMOUS = {"sign_up", "verify", "sms_start", "door_challenge", "client_sign_in
 OPENS = {"sign_up", "verify"}  # of those, what opens an account
 PRESENTER = {"reset", "match", "attack", "take_over"}  # the presenter's actions, which take no phone
 ACCOUNT_POSTS = {"logout", "logout_all", "delete"}  # /api/account/<name>
+# /api/passkey/<name>: add a passkey (register), sign in with one on A or B (signin), confirm it's you with one
+# (confirm: needed for adding a second, removing one, and deleting the account), rename and remove.
+PASSKEY_POSTS = {"register/options", "register/finish", "signin/options", "signin/finish", "confirm/options",
+                 "confirm/finish", "rename", "remove"}
+PASSKEYS_OFF = "Passkeys aren't available on this server."
+PASSKEYS_NEED = "Passkeys need a secure connection to this site's own name (https, or localhost on this computer)."
+CONFIRM_FIRST = "Confirm it's you with your passkey first."
+EXPIRED = "That passkey request has expired or was already used. Try again."
+UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
 PRE_SECONDS = 3600  # the browser's one cookie from before it signs in (the text-message door's asker)
 
 
@@ -294,6 +316,7 @@ class Browser:
         self.secure, self.peer = secure, peer
         self.cookies = []  # Set-Cookie values for the reply
         self._resolved = {}
+        self.rp = None  # (rpId, origin) where passkeys can be used for this request, else None (_Handler._rp)
 
     @property
     def days(self) -> tuple:
@@ -333,9 +356,18 @@ class Browser:
         return phone.slot if phone.kind in ("account", "simulated") else None
 
     def phone_view(self, phone: accounts.Phone) -> dict:
+        """A phone's own state; for kept accounts also "signin": whether passkeys work on this server and this
+        address, and on an account's phone its own passkeys (id, name, dates) and whether it just confirmed it's them."""
+        signin = {"available": passkeys.available(), "rp_ok": self.rp is not None}
         if phone.kind == "anonymous":
-            return self.session.blank_phone(phone.label)
-        return {**self.session.phone_state(phone.slot), "slot": phone.label}
+            return {**self.session.blank_phone(phone.label), "signin": signin}
+        out = {**self.session.phone_state(phone.slot), "slot": phone.label}
+        if phone.kind == "account":
+            signin["passkeys"] = [{"id": k["credential_id"], "label": k["label"], "added": k["created_on"],
+                                   "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
+            signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
+            out["signin"] = signin
+        return out
 
     def account_phones(self) -> dict:
         """{label: Phone} for every label this browser holds a live account session for."""
@@ -386,24 +418,32 @@ class Browser:
             raise DemoError(Limits.REFUSED)
 
     def signed_up(self, slot: str, label: str = None, email: bool = False) -> str:
-        """A new account on this slot signs this browser in: a fresh session token in the label's cookie (an email
-        account gets the next email label free here). A label already signed in elsewhere has its old session ended
-        on the server first. Returns the label."""
+        """A new account on this slot signs this browser in (signed_in; an email account gets the next email label
+        free here), and counts towards the caps on new accounts. Returns the label."""
         if email:
             held = set(accounts.account_labels(self.jar, self.secure))
             n = 1
             while f"e{n}" in held:
                 n += 1
             label = f"e{n}"
+        self.signed_in(self.session.account_of[slot], label)
+        LIMITS.record(self.peer)
+        return label
+
+    def signed_in(self, account_id: str, label: str) -> None:
+        """This browser signed in to the account under the label: always a fresh session token in the label's cookie,
+        never one reused. A label already signed in has its old session ended on the server first."""
         old = self.resolve(label)
         if old.kind == "account":
             self.store.end_session(old.token)
-        account_id = self.session.account_of[slot]
+            self.session.challenges.forget(binding=accounts.token_hash(old.token))
         token = self.store.new_session(account_id, self.now())
         self._cookie(cookie_name("account", self.secure, label), token, self.days[0] * 86400)
         self._resolved.pop(label, None)
-        LIMITS.record(self.peer)
-        return label
+
+    def pre_binding(self, label: str) -> str:
+        """What a passkey sign-in's challenge is bound to: this browser's cookie from before signing in, and the label."""
+        return hashlib.sha256(f"{self.pre()}:{label}".encode()).hexdigest()
 
     def sign_out(self, label: str) -> None:
         self._cookie(cookie_name("account", self.secure, label), "", 0)
@@ -412,6 +452,154 @@ class Browser:
     def take_cookie(self, slot: str, token: str = None) -> None:
         self._cookie(cookie_name("take", self.secure, slot), token or "", 3600 * 24 if token else 0)
         self._resolved.pop(slot, None)
+
+
+class Refused(Exception):
+    """A passkey request refused, with its status code and one plain sentence."""
+
+    def __init__(self, code: int, text: str):
+        super().__init__(text)
+        self.code = code
+
+
+def _answer(body: dict, fields: tuple) -> tuple:
+    """A passkey answer's parts, each canonical base64url within its size (passkeys.b64url_decode): rawId, then the
+    response's fields in order."""
+    response = body.get("response")
+    if not isinstance(response, dict):
+        raise passkeys.PasskeyError("That passkey answer isn't in the right shape.")
+    sizes = {"clientDataJSON": passkeys.CLIENT_DATA_MAX, "attestationObject": passkeys.ATTESTATION_MAX,
+             "authenticatorData": 1024, "signature": passkeys.SIGNATURE_MAX, "userHandle": passkeys.USER_HANDLE_MAX}
+    raw_id = passkeys.b64url_decode(body.get("rawId"), passkeys.CREDENTIAL_ID_MAX)
+    return (raw_id, *(passkeys.b64url_decode(response.get(f), sizes[f]) for f in fields))
+
+
+def _ceremony(who: Browser, client_raw: bytes, kind: str, binding: str):
+    """The challenge this answer names, taken out of the outstanding ones before anything else is checked
+    (accounts.Challenges.pop); refused unless it is live, this binding's, of this kind, and for this address."""
+    c = who.session.challenges.pop(passkeys.challenge_of(client_raw), kind, binding)
+    if c is None or (c.rp_id, c.origin) != who.rp:
+        raise Refused(400, EXPIRED)
+    return c
+
+
+def _options(c, credentials=()) -> dict:
+    return {"challenge": passkeys.b64url(c.challenge), "rpId": c.rp_id, "userVerification": "required",
+            "allowCredentials": [{"type": "public-key", "id": k} for k in credentials],
+            "timeout": accounts.Challenges.LIFETIME * 1000}
+
+
+def _issued(c):
+    if c is None:
+        raise Refused(503, "Too many passkey requests at once. Try again in a minute.")
+    return c
+
+
+def _signed_assertion(who: Browser, c, raw_id: bytes, client_raw: bytes, auth_raw: bytes, signature: bytes,
+                      handle: bytes, account_id: str = None) -> dict:
+    """A sign-in answer checked against the stored passkey it names (of this account, if one is given), and its
+    counter moved forward by a compare-and-set (AccountStore.bump_counter). Returns the account's row."""
+    store = who.store
+    cred = store.passkey(passkeys.b64url(raw_id))
+    if cred is None or (account_id is not None and cred["account_id"] != account_id):
+        raise Refused(400, UNKNOWN_PASSKEY)
+    row = store.get(cred["account_id"])
+    if row is None:
+        raise Refused(400, UNKNOWN_PASSKEY)
+    count = passkeys.verify_assertion(client_raw, auth_raw, signature, handle, cred, row["user_handle"], c.challenge,
+                                      c.rp_id, c.origin)
+    if not store.bump_counter(cred["credential_id"], count, who.now()):
+        raise Refused(400, "That passkey looks like a copy: its counter didn't move forward.")
+    return row
+
+
+def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, name: str, body: dict) -> dict:
+    """One passkey step for one of this browser's phones (lock held); what it adds to the reply. Adding, confirming,
+    renaming and removing need that account's session; signing in is for A or B. Each answer's challenge is taken out
+    before it is checked (_ceremony). Once an account has a passkey, adding another or removing one needs a fresh
+    confirmation with one (accounts.Challenges.confirmed); each change is written in the account's main chat."""
+    store, challenges = who.store, session.challenges
+    if name.startswith("signin/"):
+        if found.label not in accounts.APP_LABELS or found.kind not in ("anonymous", "account"):
+            raise Refused(400, "Sign in with a passkey on phone A or B.")
+    elif found.kind != "account":
+        raise Refused(401, "Sign in first.")
+    if name in ("rename", "remove"):
+        cred_id = body.get("id") if isinstance(body.get("id"), str) else ""
+        if name == "rename":
+            if not store.rename_passkey(found.account, cred_id, passkeys.clean_label(body.get("label"))):
+                raise Refused(404, "No such passkey.")
+            return {}
+        if not challenges.confirmed(accounts.token_hash(found.token), found.account):
+            raise Refused(403, CONFIRM_FIRST)
+        if not store.remove_passkey(found.account, cred_id):
+            raise Refused(404, "No such passkey.")
+        session.passkey_noted(found.slot, added=False)
+        return {}
+    if who.rp is None:
+        raise Refused(400, PASSKEYS_NEED)
+    rp_id, origin = who.rp
+    if name.startswith("signin/"):
+        binding = who.pre_binding(found.label)
+        if name == "signin/options":
+            return {"passkey": _options(_issued(challenges.issue("signin", binding, rp_id, origin, passkeys.OFFERED)))}
+        raw_id, client_raw, auth_raw, signature, handle = _answer(
+            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
+        c = _ceremony(who, client_raw, "signin", binding)
+        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle)
+        for label, phone in who.account_phones().items():
+            if phone.account == row["id"] and label != found.label:
+                raise Refused(400, f"This account is already open on phone {label}.")
+        who.signed_in(row["id"], found.label)
+        return {"signed_in": found.label}
+    binding = accounts.token_hash(found.token)
+    keys = store.passkeys_of(found.account)
+    if name == "confirm/options":
+        if not keys:
+            raise Refused(400, "This account has no passkey yet.")
+        c = _issued(challenges.issue("confirm", binding, rp_id, origin, passkeys.OFFERED, found.account))
+        return {"passkey": _options(c, [k["credential_id"] for k in keys])}
+    if name == "confirm/finish":
+        raw_id, client_raw, auth_raw, signature, handle = _answer(
+            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
+        c = _ceremony(who, client_raw, "confirm", binding)
+        if c.account_id != found.account:
+            raise Refused(400, EXPIRED)
+        _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, found.account)
+        challenges.confirm(binding, found.account)
+        return {"confirmed": True}
+    # register/options and register/finish
+    if len(keys) >= passkeys.PASSKEYS_MAX:
+        raise Refused(400, f"Belong keeps up to {passkeys.PASSKEYS_MAX} passkeys for an account. Remove one first.")
+    if keys and not challenges.confirmed(binding, found.account):
+        raise Refused(403, CONFIRM_FIRST)
+    if name == "register/options":
+        c = _issued(challenges.issue("register", binding, rp_id, origin, passkeys.OFFERED, found.account))
+        row = store.get(found.account)
+        return {"passkey": {
+            "challenge": passkeys.b64url(c.challenge), "rp": {"id": rp_id, "name": passkeys.RP_NAME},
+            "user": {"id": passkeys.b64url(row["user_handle"]), "name": passkeys.USER_NAME,
+                     "displayName": passkeys.USER_NAME},
+            "pubKeyCredParams": [{"type": "public-key", "alg": a} for a in passkeys.OFFERED],
+            "authenticatorSelection": {"residentKey": "required", "requireResidentKey": True,
+                                       "userVerification": "required"},
+            "attestation": "none", "excludeCredentials": [{"type": "public-key", "id": k["credential_id"]}
+                                                          for k in keys],
+            "timeout": accounts.Challenges.LIFETIME * 1000}}
+    raw_id, client_raw, att_raw = _answer(body, ("clientDataJSON", "attestationObject"))
+    c = _ceremony(who, client_raw, "register", binding)
+    if c.account_id != found.account:
+        raise Refused(400, EXPIRED)
+    new = passkeys.verify_registration(client_raw, att_raw, raw_id, c.challenge, c.rp_id, c.origin, c.offered)
+    if store.passkey(new.credential_id) is not None:
+        raise Refused(400, "That passkey is already added.")
+    try:
+        store.add_passkey(found.account, new.credential_id, new.public_key, new.kty, new.alg, new.sign_count,
+                          passkeys.clean_label(body.get("label")), who.now())
+    except StoreError:
+        raise Refused(400, "That passkey is already added.")
+    session.passkey_noted(found.slot, added=True)
+    return {"passkey_added": True}
 
 
 def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
@@ -656,7 +844,27 @@ class _Handler(BaseHTTPRequestHandler):
     def _browser(self, session: DemoSession) -> Browser:
         """This request's browser (kept accounts), whose cookies go out with the reply."""
         self._who = Browser(session, self.headers.get("Cookie", ""), self._secure(), self._peer())
+        self._who.rp = self._rp()
         return self._who
+
+    def _rp(self):
+        """(rpId, origin) for passkeys on this request, or None. The rpId is the allowed name this request is for
+        (allowed_hosts, never the raw header), never an IP address; passkeys need a secure context: https, or
+        localhost on this computer. The origin is the scheme, that name and the port the browser used."""
+        found = _HOST.fullmatch(self.headers.get("Host", "").strip())
+        name = self._host()
+        if found is None or name is None:
+            return None
+        try:
+            ipaddress.ip_address(name.strip("[]"))
+            return None
+        except ValueError:
+            pass
+        https = self._https()
+        if not https and name != "localhost":
+            return None
+        port = found.group(2)
+        return name, ("https://" if https else "http://") + name + (f":{port}" if port else "")
 
     def _locked_out(self, path: str) -> bool:
         if path in OPEN_PATHS or path.startswith("/ds/") or _authorized(self.headers.get("Cookie", "")):
@@ -938,6 +1146,14 @@ class _Handler(BaseHTTPRequestHandler):
             if body is None:
                 return
             return self._account_post(name, body, self._query().get("phone"))
+        if path.startswith("/api/passkey/"):
+            name = path.removeprefix("/api/passkey/")
+            if name not in PASSKEY_POSTS:
+                return self.send_error(404)
+            body = self._read_json()
+            if body is None:
+                return
+            return self._passkey_post(name, body, self._query().get("phone"))
         session, shape = SESSION, lambda s: s.state()
         phone = self._query().get("phone")
         if phone is not None and not path.startswith("/api/chat/"):
@@ -1036,14 +1252,17 @@ class _Handler(BaseHTTPRequestHandler):
             if name == "delete":
                 if body.get("confirm") is not True:
                     return fail(400, "Confirm that you want to delete your account.")
-                if session.store.passkeys_of(found.account):
-                    return fail(403, "Confirm it's you with your passkey first.")
+                if session.store.passkeys_of(found.account) and \
+                        not session.challenges.confirmed(accounts.token_hash(found.token), found.account):
+                    return fail(403, CONFIRM_FIRST)
                 session.delete_account(found.slot)
                 deleted = True
             elif name == "logout":
                 session.store.end_session(found.token)
+                session.challenges.forget(binding=accounts.token_hash(found.token))
             else:
                 session.store.end_all(found.account)
+                session.challenges.forget(account_id=found.account)
             who.sign_out(label)
             if not deleted:
                 deleted = session.release(found.account)
@@ -1051,6 +1270,34 @@ class _Handler(BaseHTTPRequestHandler):
             session.persist_accounts()
             code, out = view(session, who, phone)
             return self._json(code, {**out, "account_deleted": deleted})
+
+    def _passkey_post(self, name: str, body: dict, phone) -> None:
+        """The passkey endpoints (PASSKEY_POSTS), each for one of this browser's phones, with the session's lock held
+        throughout (passkey_action). Without the cryptography package every one answers 503."""
+        session = SESSION
+        with session.lock:
+            who = self._browser(session) if session.store is not None else None
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
+            if who is None:
+                return fail(400, "This server keeps no accounts.")
+            label = body.get("slot")
+            if phone is not None and label != phone:
+                return fail(400, "This page is another phone.")
+            found = who.resolve(label)
+            if found.kind == "none":
+                return fail(404, "No such phone.")
+            if not passkeys.available():
+                return fail(503, PASSKEYS_OFF)
+            try:
+                extra = passkey_action(session, who, found, name, body)
+            except passkeys.PasskeyError as e:
+                return fail(400, str(e))
+            except Refused as e:
+                return fail(e.code, str(e))
+            session.changes += 1
+            session.persist_accounts()
+            code, out = view(session, who, phone)
+            return self._json(code, {**out, **extra})
 
     def _kept_post(self, name: str, action, body: dict, phone) -> None:
         """An action with kept accounts. Every phone it names goes through resolve_phone for this browser: an

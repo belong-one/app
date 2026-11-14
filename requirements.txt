@@ -1,3 +1,6 @@
 # Optional: powers the personal agent in the demo (python3 -m belong serve).
-# Everything else runs on the Python standard library alone.
+# Everything else runs on the Python standard library alone, besides passkeys below.
 anthropic
+# Optional: checks passkey signatures (belong/passkeys.py imports it only when needed). Without it the server still
+# runs and says passkeys aren't available. Debian 12's python3-cryptography (38) is enough.
+cryptography

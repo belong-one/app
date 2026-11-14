@@ -18,8 +18,9 @@ Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is 
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
 back into (no live session, no passkey, no confirmed email) is deleted (orphans).
 
-Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the in-memory caps on new
-accounts (Limits: the connection's address only in memory, for an hour, never stored), and resolve_phone, which decides
+Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the one-time passkey
+challenges and fresh passkey confirmations (Challenges: in memory only, never on disk; passkeys.py checks the answers),
+the in-memory caps on new accounts (Limits: the connection's address only in memory, for an hour, never stored), and resolve_phone, which decides
 from a browser's cookies alone which phone a label is: an account's (its session cookie), the title screen, a
 simulated person this browser took over, or none at all. A phone link alone is never a key.
 
@@ -414,6 +415,145 @@ class AccountStore:
             cur = self._write("DELETE FROM passkeys WHERE account_id=? AND credential_id=?", (account_id, credential_id))
             self._checkpoint()
         return cur.rowcount == 1
+
+    def rename_passkey(self, account_id: str, credential_id: str, label: str) -> bool:
+        """The person's own name for one of their passkeys (only theirs: the account is part of the match)."""
+        cur = self._write("UPDATE passkeys SET label=? WHERE account_id=? AND credential_id=?",
+                          (str(label)[:40] or "Passkey", account_id, credential_id))
+        return cur.rowcount == 1
+
+    def bump_counter(self, credential_id: str, new: int, now) -> bool:
+        """A sign-in's counter, written only if it still moves forward from what is stored (or stays 0 for a passkey
+        that never counts): a compare-and-set, so of two sign-ins with the same counter (a copied passkey, used at the
+        same moment) only one wins. Whether this one did."""
+        if not isinstance(new, int) or isinstance(new, bool) or not 0 <= new < 2 ** 32:
+            return False
+        cur = self._write("UPDATE passkeys SET sign_count=?, last_used_on=? WHERE credential_id=? AND "
+                          "(sign_count < ? OR (sign_count = 0 AND ? = 0))", (new, _day(now), credential_id, new, new))
+        return cur.rowcount == 1
+
+
+# -- passkey challenges and confirmations (in memory, never on disk) -------------------------------------------------
+
+@dataclass(frozen=True)
+class Challenge:
+    """One outstanding passkey challenge: what it is for (kind: register, signin or confirm), who it is bound to (a
+    hash of the browser's cookie before sign-in, or of the session's token), the site's address and origin it was
+    given for, the algorithms offered, and the account (for register and confirm)."""
+    challenge: bytes
+    kind: str
+    binding: str
+    rp_id: str
+    origin: str
+    offered: tuple
+    account_id: str | None
+    expires: float
+
+
+class Challenges:
+    """One-time passkey challenges, in memory only: 32 random bytes each, for LIFETIME seconds, bound to one browser or
+    session and one kind, at most one outstanding per binding and kind (a new one replaces it). At CAP outstanding,
+    new ones are refused, never old ones dropped. An answer names its challenge (in its client data); the challenge is
+    looked up by a hash of its bytes, taken out before anything else is checked, pass or fail, so it can be answered
+    once at most, and counts only if it is still live and was given to this binding for this kind. Also the sessions
+    that just confirmed it's them with a passkey, for CONFIRMED_FOR seconds (adding a second passkey, removing one,
+    deleting the account)."""
+
+    LIFETIME = 120
+    CAP = 1000
+    CONFIRMED_FOR = 300
+    KINDS = ("register", "signin", "confirm")
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._open: dict = {}  # sha256(challenge) -> Challenge
+        self._latest: dict = {}  # (kind, binding) -> sha256(challenge): one outstanding each
+        self._confirmed: dict = {}  # session token hash -> (account id, until)
+
+    @staticmethod
+    def _key(challenge: bytes) -> bytes:
+        return hashlib.sha256(challenge).digest()
+
+    def _drop(self, key) -> None:
+        c = self._open.pop(key, None)
+        if c is not None and self._latest.get((c.kind, c.binding)) == key:
+            del self._latest[(c.kind, c.binding)]
+
+    def _trim(self, now: float) -> None:
+        for key in [k for k, c in self._open.items() if not self._live(c, now)]:
+            self._drop(key)
+        for key in [k for k, (_, until) in self._confirmed.items() if until <= now]:
+            del self._confirmed[key]
+
+    @staticmethod
+    def _live(c: Challenge, now: float) -> bool:
+        return now < c.expires
+
+    @staticmethod
+    def _bound(c: Challenge, kind: str, binding: str) -> bool:
+        return c.kind == kind and hmac.compare_digest(c.binding, binding)
+
+    def _take(self, key):
+        c = self._open.get(key)
+        self._drop(key)
+        return c
+
+    def issue(self, kind: str, binding: str, rp_id: str, origin: str, offered=(), account_id=None):
+        """A new challenge (the Challenge) or None at the cap."""
+        if kind not in self.KINDS or not isinstance(binding, str) or not binding:
+            return None
+        with self._lock:
+            now = self._clock()
+            self._trim(now)
+            old = self._latest.get((kind, binding))
+            if old is not None:
+                self._drop(old)
+            if len(self._open) >= self.CAP:
+                return None
+            c = Challenge(secrets.token_bytes(32), kind, binding, rp_id, origin, tuple(offered), account_id,
+                          now + self.LIFETIME)
+            key = self._key(c.challenge)
+            self._open[key] = c
+            self._latest[(kind, binding)] = key
+            return c
+
+    def pop(self, challenge, kind: str, binding: str):
+        """The challenge an answer names (its raw bytes), taken out whatever happens next; returned only if it is still
+        live and was given to this binding for this kind, else None."""
+        if not isinstance(challenge, (bytes, bytearray)) or len(challenge) != 32 or not isinstance(binding, str):
+            return None
+        with self._lock:
+            c = self._take(self._key(bytes(challenge)))
+            if c is None or not self._live(c, self._clock()) or not self._bound(c, kind, binding):
+                return None
+            return c
+
+    def outstanding(self) -> int:
+        with self._lock:
+            self._trim(self._clock())
+            return len(self._open)
+
+    def confirm(self, token_hash: str, account_id: str) -> None:
+        with self._lock:
+            self._confirmed[token_hash] = (account_id, self._clock() + self.CONFIRMED_FOR)
+
+    def confirmed(self, token_hash: str, account_id: str) -> bool:
+        """Did this session confirm it's them with a passkey of this account in the last CONFIRMED_FOR seconds?"""
+        with self._lock:
+            held = self._confirmed.get(token_hash)
+            return held is not None and held[0] == account_id and self._clock() < held[1]
+
+    def forget(self, account_id: str = None, binding: str = None) -> None:
+        """Every challenge and confirmation of this account (deleted), or bound to this session or browser (ended)."""
+        with self._lock:
+            for key in [k for k, c in self._open.items()
+                        if (account_id is not None and c.account_id == account_id) or
+                        (binding is not None and c.binding == binding)]:
+                self._drop(key)
+            for key in [k for k, (a, _) in self._confirmed.items()
+                        if (account_id is not None and a == account_id) or (binding is not None and k == binding)]:
+                del self._confirmed[key]
 
 
 # -- caps on new accounts --------------------------------------------------------------------------------------------

@@ -869,6 +869,7 @@ def attack_suite(body: dict) -> dict:
     _plan_attacks(attempt, seed)
     _verified_phone_attacks(attempt, seed)
     _account_attacks(attempt, seed)
+    _passkey_attacks(attempt)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -1718,6 +1719,104 @@ def _account_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
             by="DemoSession.presenter_view: one browser's view shows only its own phones")
+
+
+def _passkey_attacks(attempt) -> None:
+    """Passkeys (passkeys.py, accounts.Challenges, AccountStore.bump_counter), with no cryptography package needed: a
+    challenge answered twice, after it expired, or from another browser; a copied passkey whose counter didn't move
+    forward, or two sign-ins with one counter value at the same moment; a new passkey whose device didn't check it was
+    the person, or one made for another site's address. Each has a control that must go through, so rules that
+    refused everything wouldn't count as blocking them."""
+    from . import passkeys
+    from .accounts import AccountStore, Challenges
+    rp, origin = "belong.test", "https://belong.test"
+
+    def clocked():
+        t = [0.0]
+        return Challenges(clock=lambda: t[0]), t
+
+    def replay():
+        c, _ = clocked()
+        made = c.issue("signin", "browser-1", rp, origin)
+        if c.pop(made.challenge, "signin", "browser-1") is None:
+            return True  # the control: answered once, it counts
+        return True if c.pop(made.challenge, "signin", "browser-1") is not None else None
+    attempt("passkeys", "Answer a passkey challenge a second time", replay,
+            by="accounts.Challenges.pop: a challenge is taken out before its answer is checked")
+
+    def expired():
+        c, t = clocked()
+        fresh = c.issue("signin", "browser-1", rp, origin)
+        t[0] = Challenges.LIFETIME - 1
+        if c.pop(fresh.challenge, "signin", "browser-1") is None:
+            return True  # the control: still live, it counts
+        stale = c.issue("signin", "browser-1", rp, origin)
+        t[0] += Challenges.LIFETIME + 1
+        return True if c.pop(stale.challenge, "signin", "browser-1") is not None else None
+    attempt("passkeys", "Answer a passkey challenge after it expired", expired,
+            by="accounts.Challenges: a challenge lasts two minutes")
+
+    def other_browser():
+        c, _ = clocked()
+        mine = c.issue("signin", "browser-1", rp, origin)
+        if c.pop(mine.challenge, "signin", "browser-1") is None:
+            return True  # the control: its own browser answers it
+        theirs = c.issue("signin", "browser-1", rp, origin)
+        return True if c.pop(theirs.challenge, "signin", "browser-2") is not None else None
+    attempt("passkeys", "Answer a passkey challenge given to another browser", other_browser,
+            by="accounts.Challenges: a challenge counts only for the browser or session it was given to")
+
+    def copied():
+        if not passkeys.check_counter(5, 6):
+            return True  # the control: a counter that moved forward
+        return True if passkeys.check_counter(5, 5) or passkeys.check_counter(5, 0) else None
+    attempt("passkeys", "Sign in with a copied passkey whose counter didn't move forward", copied,
+            by="passkeys.check_counter: after a count, always more than before")
+
+    def at_once():
+        store = AccountStore(":memory:")
+        try:
+            aid = store.create({"first_name": "Probe", "age_band": "30-34", "gender": "woman",
+                                "door": "proof_of_work", "verified": False, "plan": "free", "settings": {},
+                                "front": "app"}, "2026-01-01T00:00:00Z")
+            store.add_passkey(aid, "probe-cred", b"k" * 32, 1, passkeys.EDDSA, 5, "Probe", "2026-01-01T00:00:00Z")
+            if not store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z"):
+                return True  # the control: the first sign-in with 6 wins
+            return True if store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z") else None
+        finally:
+            store.close()
+    attempt("passkeys", "Sign in twice with one counter value at the same moment", at_once,
+            by="AccountStore.bump_counter: a compare-and-set, so only one wins")
+
+    def registration(flags: int, site: str):
+        """A new passkey's answer, made by hand (an EdDSA key; no package needed to read it): checked or refused."""
+        challenge = secrets.token_bytes(32)
+        credential = secrets.token_bytes(16)
+        key = bytes([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20]) + secrets.token_bytes(32)
+        auth = (hashlib.sha256(site.encode()).digest() + bytes([flags]) + b"\x00" * 4 + b"\x00" * 16 +
+                len(credential).to_bytes(2, "big") + credential + key)
+        att = bytes([0xa3, 0x63]) + b"fmt" + bytes([0x64]) + b"none" + bytes([0x67]) + b"attStmt" + bytes([0xa0]) + \
+            bytes([0x68]) + b"authData" + bytes([0x58, len(auth)]) + auth
+        client = json.dumps({"type": "webauthn.create", "challenge": passkeys.b64url(challenge), "origin": origin,
+                             "crossOrigin": False}).encode()
+        try:
+            return passkeys.verify_registration(client, att, credential, challenge, rp, origin, passkeys.OFFERED)
+        except passkeys.PasskeyError:
+            return None
+
+    def unverified():
+        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
+            return True  # the control: a device that checked it's them
+        return True if registration(passkeys.UP | passkeys.AT, rp) is not None else None
+    attempt("passkeys", "Add a passkey whose device didn't check it's the person", unverified,
+            by="passkeys: user verification required")
+
+    def other_site():
+        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
+            return True  # the control: made for this site's address
+        return True if registration(passkeys.UP | passkeys.UV | passkeys.AT, "elsewhere.test") is not None else None
+    attempt("passkeys", "Add a passkey made for another site's address", other_site,
+            by="passkeys: the rpId hash must be this site's")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:

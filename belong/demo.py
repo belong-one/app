@@ -90,7 +90,7 @@ from . import agent, main_agent, persona_chat, plans, preferences, usage, your_i
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
-from .accounts import KeyMismatch, StoreError
+from .accounts import Challenges, KeyMismatch, StoreError
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .leaks import leak_report
@@ -471,6 +471,9 @@ class DemoSession:
         # told, because what they write to that person passes through the assistant's provider.
         self.assistant_slots: set = set()
         self.run_inline = False  # tests: run agent work directly instead of on a thread
+        # Passkey challenges and fresh confirmations (accounts.Challenges): in memory only, kept across resets (they
+        # are bound to browsers and sessions, not to seats).
+        self.challenges = Challenges()
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -1364,6 +1367,8 @@ class DemoSession:
         self.departed[st.person_id] = self.mail.own_words(st)
         self.doors.unbind(st.door_key, st.id_key)
         self.mail.forget(slot)
+        if account_id is not None:
+            self.challenges.forget(account_id=account_id)  # its passkey challenges and confirmations
         st.deleted = True
         del self.slots[slot]
         self.seats.pop(account_id, None)
@@ -1380,8 +1385,18 @@ class DemoSession:
             return self.delete_account(slot)
         row = self.store.get(account_id)
         self.store.delete(account_id)
+        self.challenges.forget(account_id=account_id)
         if row is not None:
             self.doors.unbind(row["door_key"], row["id_key"])
+
+    def passkey_noted(self, slot: str, added: bool) -> None:
+        """A line in the account's main chat each time a passkey is added or removed, with the day (lock held)."""
+        st = self.slots.get(slot)
+        if st is None or st.person is None:
+            return
+        day = datetime.fromisoformat(self._real_now().rstrip("Z"))
+        when = f"{day.day} {day.strftime('%b')}"
+        st.main_chat.append({"from": "agent", "text": f"A passkey was {'added' if added else 'removed'} on {when}."})
 
     def release(self, account_id: str) -> bool:
         """After a sign-out: an account nobody can sign back into (no live session, no passkey, no confirmed address)

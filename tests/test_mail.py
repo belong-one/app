@@ -142,7 +142,7 @@ class SignUpByEmail(unittest.TestCase):
         self.assertEqual(len(inbox(s)), M.UNVERIFIED_PER_DAY)  # never a spam source
         self.assertEqual(len({link_in(s)} | {re.search(r"/signup/(\w+)", m["body"]).group(1) for m in inbox(s)}), 1)
         self.assertEqual(len(s.mail.pending[REN]["held"]), M.HELD_MAX)
-        s.clock.advance(days=1, minutes=1)
+        s.wall.advance(days=1, minutes=1)
         self.assertEqual(send(s, M.BELONG_ADDRESS, "Hello again"), "signup")
         self.assertEqual(len(inbox(s)), M.UNVERIFIED_PER_DAY + 1)
 
@@ -256,10 +256,38 @@ class AppAccounts(unittest.TestCase):
             s.set_email("A", "victim@mail.example")
         self.assertEqual(s.mail.mailbox("victim@mail.example"), [])
 
+    def test_the_daily_limits_and_a_codes_freshness_run_on_real_time_never_the_demos_clock(self):
+        """The demo's clock moves on every time the Matchmaker runs, and any phone can make it run: none of the email
+        limits (to an address without an account, confirmation codes, mail read from one address, address changes) is
+        reset by it, and no link or code ages by it; a real day going by resets and ages them."""
+        s = session()
+        for _ in range(M.UNVERIFIED_PER_DAY + 2):
+            send(s, M.BELONG_ADDRESS, "Are you there?")
+        self.assertEqual(len(inbox(s)), M.UNVERIFIED_PER_DAY)
+        s.clock.advance(days=M.TOKEN_DAYS + 1)  # the demo's clock: a week of Matchmaker runs
+        send(s, M.BELONG_ADDRESS, "Hello again")
+        self.assertEqual(len(inbox(s)), M.UNVERIFIED_PER_DAY)  # still today's limit
+        s.verify("B", "Mallory", 30, "man")
+        s.set_email("B", EVE)
+        code = code_in(s, EVE)
+        for i in range(M.ADDRESS_CHANGES_PER_DAY - 1):
+            s.set_email("B", f"eve{i}@example.org")
+        with self.assertRaises(DemoError):
+            s.set_email("B", "eve-again@example.org")
+        s.clock.advance(days=2)
+        with self.assertRaises(DemoError):
+            s.set_email("B", "eve-again@example.org")  # the demo's clock doesn't reset it
+        s.wall.advance(days=1, minutes=1)
+        s.set_email("B", EVE)  # a real day does
+        code = code_in(s, EVE)
+        s.clock.advance(days=M.TOKEN_DAYS + 1)
+        s.confirm_email("B", code)  # the code hasn't aged by the demo's clock
+        self.assertTrue(s.phone_state("B")["email"]["confirmed"])
+
     def test_with_belong_by_email_off_mail_is_not_read(self):
         s = session()
         slot = signed_up(s)
-        s.clock.advance(days=1, minutes=1)  # past the day of its sign-up email
+        s.wall.advance(days=1, minutes=1)  # past the day of its sign-up email
         s.set_email_prefs(slot, {"on": False})
         chat = list(s.slots[slot].main_chat)
         for _ in range(5):
@@ -600,7 +628,7 @@ class ReviewedCases(unittest.TestCase):
         s.verify("B", "Mallory", 30, "man")
         s.set_email("B", EVE)
         code = code_in(s, EVE)
-        s.clock.advance(days=M.TOKEN_DAYS, minutes=1)
+        s.wall.advance(days=M.TOKEN_DAYS, minutes=1)
         self.assertIsNone(s.phone_state("B")["email"])
         with self.assertRaises(DemoError):
             s.confirm_email("B", code)
@@ -662,7 +690,7 @@ class ReviewedCases(unittest.TestCase):
         send(s, M.BELONG_ADDRESS, "Hi", frm=shared)
         s.set_email("A", YUKI)
         s.verify("B", "Ren", 29, "man")
-        s.clock.advance(days=1, minutes=1)  # one confirmation code a day to an address, whoever asks
+        s.wall.advance(days=1, minutes=1)  # one confirmation code a day to an address, whoever asks
         confirmed(s, "B", shared)
         send(s, M.BELONG_ADDRESS, "Hello", frm=shared)
         self.assertTrue(audit(s)["ok"], audit(s)["findings"])

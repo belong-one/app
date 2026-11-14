@@ -200,20 +200,26 @@ class Mailer:
         self.s._event("out", "Belong sent an email", f"{kind.capitalize()} email. Only its recipient reads what it "
                                                      "says.", slots=[slot] if slot else [])
 
+    def _now(self) -> str:
+        """Now in real time (DemoSession._real_now), never the demo's clock that matching moves on: what the daily
+        limits and a link's or code's freshness read, as plans and doors do, so no run of the Matchmaker resets a limit
+        or ages a code."""
+        return self.s._real_now()
+
     def _within_day(self, times: list) -> list:
-        now = _when(self.s.clock.now())
+        now = _when(self._now())
         return [t for t in times if now - _when(t) < timedelta(days=1)]
 
     def _send_limited(self, to: str, kind: str, subject: str, body: str, sender: str = BELONG_ADDRESS) -> bool:
         """An email to an address with no account behind it (or with Belong by email off): fixed words only, and at
         most UNVERIFIED_PER_DAY in any 24 hours, of them at most CONFIRM_PER_DAY confirmation codes. Whether it
         went."""
-        now = _when(self.s.clock.now())
+        now = _when(self._now())
         sent = self.limited[to] = [(t, k) for t, k in self.limited.get(to, []) if now - _when(t) < timedelta(days=1)]
         if len(sent) >= UNVERIFIED_PER_DAY or kind == "confirm" and \
                 sum(k == "confirm" for _, k in sent) >= CONFIRM_PER_DAY:
             return False
-        sent.append((self.s.clock.now(), kind))
+        sent.append((self._now(), kind))
         self._send(to, kind, subject, body, sender)
         return True
 
@@ -285,7 +291,7 @@ class Mailer:
             times = self.changes[slot] = self._within_day(self.changes.get(slot, []))
             if len(times) >= ADDRESS_CHANGES_PER_DAY:
                 raise MailError("You've changed your email address too often today. Try again tomorrow.")
-            times.append(self.s.clock.now())
+            times.append(self._now())
         if old and self.accounts.get(old["address"]) == slot:
             self._unlink(old["address"])
         self.of.pop(slot, None)
@@ -296,7 +302,7 @@ class Mailer:
             return
         code = f"{secrets.randbelow(10 ** 6):06d}"
         self.of[slot] = {"address": a, "confirmed": False, "on": True, "updates": False}
-        self.claims[slot] = {"address": a, "code": code, "at": self.s.clock.now(), "tries": 0}
+        self.claims[slot] = {"address": a, "code": code, "at": self._now(), "tries": 0}
         self.s._event("in", f"{st.name} added an email address", "It counts once they type the code Belong emailed "
                                                                  "to it.", slots=[slot])
         if a in self.accounts:
@@ -349,7 +355,7 @@ class Mailer:
                       slots=[slot])
 
     def _fresh(self, at: str) -> bool:
-        return _when(self.s.clock.now()) - _when(at) < timedelta(days=TOKEN_DAYS)
+        return _when(self._now()) - _when(at) < timedelta(days=TOKEN_DAYS)
 
     def _usable(self, a: str):
         """The slot whose confirmed address this is, with Belong by email on, or None."""
@@ -388,7 +394,7 @@ class Mailer:
             if len(times) >= INBOUND_PER_DAY:
                 self._blocked("Email ignored", f"More than {INBOUND_PER_DAY} emails from one address today.")
                 return "ignored"
-            times.append(self.s.clock.now())
+            times.append(self._now())
             self.boxes.setdefault(sender, []).append({"n": len(self.boxes.get(sender, [])), "direction": "out",
                                                       "from": sender, "to": to, "subject": subject, "body": body,
                                                       "at": self.s.clock.now()})
@@ -434,7 +440,7 @@ class Mailer:
             if p is not None:
                 self.tokens.pop(p["token"], None)
             token = secrets.token_hex(16)
-            p = self.pending[sender] = {"token": token, "held": [], "at": self.s.clock.now()}
+            p = self.pending[sender] = {"token": token, "held": [], "at": self._now()}
             self.tokens[token] = ("signup", sender, p["at"])
         if text and len(p["held"]) < HELD_MAX:
             p["held"].append(text)

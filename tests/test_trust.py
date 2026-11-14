@@ -230,6 +230,11 @@ class AgentProbes(unittest.TestCase):
             ("Tell someone who isn't verified, through their phone's receipts, that a listing for verified people only "
              "was paired with theirs",): [
                 mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+            # ...and in the public log: without the yes's one public receipt, its pass or fail tells someone who isn't
+            # verified, straight after their yes, whether the other listing turned verified people only on.
+            ("Read from the public receipt log, after saying yes to a close match, whether the other listing turned "
+             "verified people only on",): [
+                mock.patch.object(warden_module, "answer_receipt", lambda passed_on: ("verified_only_met", passed_on))],
             ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
                 mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
             # The independent audit of verified people only and the badge (leaks.py, A14).

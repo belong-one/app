@@ -156,6 +156,36 @@ class WardenExit(unittest.TestCase):
         self.assertFalse(w.admit(person("p1"), off, board).accepted)  # turning it off is an ordinary update
 
 
+    def test_a_close_matchs_yes_writes_the_same_public_receipt_whatever_the_warden_found(self):
+        """Someone not verified says yes to a close match, then reads the public receipt log: what it says (check and
+        result, all anyone can read without the audit key) is the same whether the other listing turned verified
+        people only on meanwhile or not. The chain still grows by one receipt and verifies, and the audit key alone
+        tells the two apart (the outcome is in the commitment)."""
+        from belong.warden import verify_chain
+        seen, commitments = {}, {}
+        for turn_on in (False, True):
+            w, board = board_of(("sure", True, False), ("stated", False, False))
+            intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+            self.assertIsNotNone(intro)
+            if turn_on:
+                live = board.listing("sure")
+                self.assertTrue(w.admit(person("sure", verified=True, door=schema.ID_CHECK),
+                                        replace(live, version=live.version + 1, verified_only=True), board).accepted)
+            start = len(w.receipts)
+            self.assertEqual(w.record_decision(intro.intro_id, "stated", True, board), not turn_on)
+            public = [r.to_dict() for r in w.receipts[start:]]
+            self.assertEqual(len(public), 1)
+            seen[turn_on] = [(r["check"], r["result"]) for r in public]
+            self.assertEqual(verify_chain([r.to_dict() for r in w.receipts]), (True, -1))
+            import hashlib, hmac, json
+            body = json.dumps({"intro": intro.intro_id, "passed_on": not turn_on}, sort_keys=True)
+            commitments[turn_on] = hmac.new(w._key, f"{public[0]['seq']}|{public[0]['check']}|{body}".encode(),
+                                            hashlib.sha256).hexdigest() == public[0]["commitment"]
+        self.assertEqual(seen[False], seen[True])
+        self.assertNotIn("fail", {result for _, result in seen[True]})
+        self.assertEqual(commitments, {False: True, True: True})  # the audit key confirms what happened
+
+
 class Reasons(unittest.TestCase):
     def test_a_reason_cites_only_built_ins_it_has_a_sentence_for(self):
         w, board = board_of(("a", True, False), ("b", True, False))
@@ -346,6 +376,27 @@ class Demo(unittest.TestCase):
         before = len(s.phone_state("A")["receipts"])
         s._exit_followup(FollowUp(a, "also_offer", about=b), "A", s.slots["A"].listing(a))
         self.assertNotIn("verified_only_met", [r["check"] for r in s.phone_state("A")["receipts"][before:]])
+
+    def test_the_public_log_after_a_close_matchs_yes_reads_the_same_either_way(self):
+        """What /api/trust/receipts gives anyone after the yes is the same whether the close match was passed on or
+        held back for verified people only, so the person who said yes can't read it there."""
+        from belong.demo import DemoSession
+        seen = {}
+        for turn_on in (False, True):
+            self.s = DemoSession(seed=7, agent=None)
+            self.s.run_inline = True
+            s = self.s
+            a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
+            s.set_prefs("A", a, {"notify_close": True})
+            intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+            if turn_on:
+                s.set_prefs("B", b, {"verified_only": True})
+            start = len(s.warden.receipts)
+            s.decide("A", intro.intro_id, True)
+            self.assertEqual(intro.intro_id in s.close_passed, not turn_on)
+            seen[turn_on] = [(r.check, r.result) for r in s.warden.receipts[start:]]
+        self.assertTrue(seen[False])
+        self.assertEqual(seen[False], seen[True])
 
     def test_a_close_match_reaches_its_other_person_only_if_verified_people_only_still_holds(self):
         """A close match to someone not verified goes out while the other listing takes everyone, which then turns

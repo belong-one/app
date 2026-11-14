@@ -1807,6 +1807,38 @@ vm.runInContext(BODY, ctx);
         return json.loads(out.stdout)
 
 
+class APhoneTheDemoDoesntHave(_Page, unittest.TestCase):
+    """/demo?phone=C (a mistyped link, or one from before a restart): the server answers 404 for a phone it doesn't
+    have, and the page says so in plain words instead of a blank page and a script error."""
+
+    STUB = _Page.STUB.replace('location: { search: "" }', 'location: { search: SEARCH }').replace(
+        "fetch: () => new Promise(() => {}),", "fetch: () => Promise.resolve(ANSWER),")
+
+    def opened(self, search, answer):
+        body = """(async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  console.log(JSON.stringify({ html: phone(%s) }));
+})();""" % json.dumps(search.split("=")[1])
+        self.STUB = f"const SEARCH = {json.dumps(search)};\n" + type(self).STUB.replace("ANSWER", answer)
+        return self.run_page(body)["html"]
+
+    def test_an_unknown_phone_shows_a_plain_message(self):
+        html = self.opened("?phone=C", "{ ok: false, status: 404, json: () => Promise.resolve({ error: 'No such phone.' }) }")
+        self.assertIn("No such phone", html)
+        self.assertIn("no phone called C", html)
+        self.assertIn('href="/demo"', html)
+
+    def test_an_answer_that_isnt_json_shows_the_same(self):
+        html = self.opened("?phone=Q7", "{ ok: false, status: 502, json: () => Promise.reject(new Error('not json')) }")
+        self.assertIn("No such phone", html)
+
+    def test_a_phone_the_server_has_still_draws(self):
+        st = json.loads(json.dumps(DemoSession(seed=7, agent=None).phone_state("A")))
+        html = self.opened("?phone=A", f"{{ ok: true, json: () => Promise.resolve({{ phones: {{ A: {json.dumps(st)} }} }}) }}")
+        self.assertNotIn("No such phone", html)
+        self.assertTrue(html)
+
+
 class AListingHasItsProfileForGood(unittest.TestCase):
     """The server keeps whether the phone shows a listing's profile (has_profile): from the first time the listing is
     live or its draft is ready, for good, so every page and a reload agree; a reset starts again. The offline agent

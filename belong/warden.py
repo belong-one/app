@@ -279,7 +279,8 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_pe
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
                "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
-               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge")
+               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
+               "close_match_answered")
 
 
 class Clock:
@@ -1337,6 +1338,16 @@ def kyc_problems(person: Person, listing: Listing) -> list:
     return out
 
 
+def answer_receipt(passed_on: bool) -> tuple:
+    """The public receipt of a close match's yes (record_decision): (check, ok), the same whatever the Warden found.
+    The yes is the one moment a person who may not be verified chooses when the rule is checked, and then reads the
+    public log (/api/trust/receipts) straight after, so a pass or a fail there would tell them whether the other
+    listing turned verified people only on (SPEC §5): the receipt says only that a yes was answered
+    ("close_match_answered", always "pass"), and whether the match was passed on is inside its commitment, which the
+    audit key confirms and nobody else can read. Still appended to the chain, every time, like every receipt."""
+    return "close_match_answered", True
+
+
 def verified_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
     """Verified people only (SPEC §5), both ways: a listing that asks for it (Listing.verified_only) is paired only with
     someone whose account passed the ID check (Person.verified, from the board, never from the Matchmaker), and the
@@ -1878,8 +1889,9 @@ class Warden:
     def record_decision(self, intro_id: str, person_id: str, yes: bool, board: Marketboard = None) -> bool:
         """One person's yes or no to an introduction. A close match reaches its other person only once its recipient
         says yes, and then only if verified people only still holds both ways on the board as it is now
-        (verified_only_met, receipted: either listing may have turned it on since the match went out, and the yes is
-        when the match first reaches the listing that did), so the recipient's yes needs the board. Returns whether
+        (verified_only_met: either listing may have turned it on since the match went out, and the yes is when the
+        match first reaches the listing that did), so the recipient's yes needs the board. Its receipt is the same
+        whether the match goes on or not (answer_receipt): the outcome is only in the commitment. Returns whether
         the introduction reaches the other person now (True for any other decision)."""
         intro = self._intros[intro_id]
         if person_id not in (intro.person_a, intro.person_b):
@@ -1895,7 +1907,9 @@ class Warden:
         a_id, b_id = intro.person_a, intro.person_b
         ok = a_id in board and b_id in board and verified_only_met(
             board.listing(a_id), board.person(a_id), board.listing(b_id), board.person(b_id))
-        if self._receipt("verified_only_met", ok, {"intro": intro_id, "passed_on": True}):
+        check, result = answer_receipt(ok)
+        self._receipt(check, result, {"intro": intro_id, "passed_on": ok})
+        if ok:
             self._passed_on[intro_id] = board.changes
         return ok
 

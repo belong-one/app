@@ -417,7 +417,8 @@ class _Slot:
 
 class RealClock:
     """Real time (UTC), for what no phone may move: each account's day for its plan's allowance (plans.py) and the
-    doors' codes, puzzles and daily limits (doors.py). The demo's own clock (Clock) moves on every time the Matchmaker
+    doors' codes, puzzles and daily limits (doors.py), and Belong by email's daily limits and its links' and codes'
+    freshness (mail.py). The demo's own clock (Clock) moves on every time the Matchmaker
     runs, and any phone can make it run, so nothing that limits or runs out reads that one. advance: tests and the
     probe only, to stand for a day going by."""
 

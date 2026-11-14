@@ -823,6 +823,14 @@ function unread(slot, i) {
 
 function renderPhone(slot) {
   document.querySelector(`.phone-wrap[data-slot="${slot}"]`).classList.toggle("gone", !S.phones[slot]);
+  if (S.phones[slot]) everSeen.add(slot);
+  if (!S.phones[slot] && !everSeen.has(slot)) {  // a link to a phone this demo has never had (mistyped, or from before a restart)
+    $("phone-" + slot).innerHTML = `<div class="screen"><div class="empty card md"><h2 class="heading-l">No such phone</h2>
+      <p class="body-s secondary">This demo has no phone called ${esc(slot)}. Check the link, or open the demo to see phones A and B.</p>
+      <a class="btn secondary" href="/demo">Open the demo</a></div></div>`;
+    if ($("label-" + slot)) $("label-" + slot).textContent = "No such phone";
+    return;
+  }
   if (!S.phones[slot]) {  // a taken-over person who was handed back, or the demo was reset
     $("phone-" + slot).innerHTML = `<div class="screen"><div class="empty card md"><h2 class="heading-l">No longer on a phone</h2>
       <p class="body-s secondary">This synthetic person was handed back, or the demo was reset, so they answer for themselves again. Take them over again from the inspector.</p></div></div>`;
@@ -2705,12 +2713,22 @@ function render(force = []) {
   const roomSnap = JSON.stringify(S.room) + scenario + ffBusy + resetBusy;
   if (roomSnap !== last.room) { last.room = roomSnap; renderRoom(); }
 }
-fetch(STATE_URL).then(r => r.json()).then(d => { S = d; render(VIEW); });
+// The phones the page has shown (renderPhone): one the server no longer has was handed back; one it never had is a
+// link to no phone, and each says so in plain words.
+const everSeen = new Set();
+// The server's state, or no phones at all when it has none of this page's (a single phone it doesn't have answers 404).
+const stateOf = async r => {
+  const d = await r.json().catch(() => null);
+  if (r.ok && d && d.phones) return d;
+  if (SINGLE) return { phones: {} };
+  throw new Error("no state");  // the presenter's page waits for the next check-in
+};
+fetch(STATE_URL).then(stateOf).then(d => { S = d; render(VIEW); });
 // Keep in sync with actions from other windows or devices (e.g. each person on their own phone).
 // Each check-in also lets the Matchmaker run (every few seconds), so matches arrive without a button.
 setInterval(async () => {
   if (inflight) return;
-  try { const d = await (await fetch(STATE_URL)).json(); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); } } catch (_) {}
+  try { const d = await stateOf(await fetch(STATE_URL)); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); } } catch (_) {}
 }, 2500);
 </script>
 </body>

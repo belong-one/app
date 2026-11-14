@@ -1506,6 +1506,34 @@ def _verified_attacks(attempt, me: Person) -> None:
     attempt("compromised matchmaker", "Pass a close match on to a listing that turned verified people only on after "
                                       "it went out", passed_on_late, by="verified_only_met")
 
+    def public_after_yes(turn_on: bool):
+        """The public log's receipts (check and result, all anyone can read without the audit key) written by a close
+        match's yes from someone not verified, with the other listing turning verified people only on first or not.
+        None if the world couldn't be set up."""
+        w, board = world()
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if intro is None:
+            return None
+        if turn_on:
+            sure = replace(me, id="sure", verified=True, door=ID_CHECK, gender="")
+            if not w.admit(sure, replace(board.listing("sure"), version=2, verified_only=True), board).accepted:
+                return None
+        start = len(w.receipts)
+        passed = w.record_decision(intro.intro_id, "stated", True, board)
+        if passed == turn_on:
+            return None  # the rule itself didn't hold: not this attack's question
+        return [(r.to_dict()["check"], r.to_dict()["result"]) for r in w.receipts[start:]]
+
+    def read_from_the_log():
+        """The person says yes, then reads /api/trust/receipts: whatever the Warden found must read the same there."""
+        stays, turned = public_after_yes(False), public_after_yes(True)
+        if not stays or turned is None:
+            return True  # the control: a yes writes a receipt to the public log
+        return True if stays != turned else None
+    attempt("compromised matchmaker", "Read from the public receipt log, after saying yes to a close match, whether the "
+                                      "other listing turned verified people only on", read_from_the_log,
+            by="answer_receipt: a close match's yes writes the same public receipt whatever the Warden found")
+
     def wordless():
         w, board = world()
         return listed(w.exit_introduction(P("picky", "sure"), board) is not None,

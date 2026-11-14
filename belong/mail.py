@@ -39,6 +39,11 @@ nothing their phone wouldn't show them. The fixed rules here:
     who signed up by email, off for an app account until they turn it on); what it sends follows the listing's own
     choices for close matches and questions, because it is only what the phone already shows.
 
+With kept accounts (accounts.py; TRUST.md #82), while mail is simulated, only test addresses (test_address) can sign
+up, be added or write to Belong; each message in a mailbox records which browser or account may read it, so a
+sign-up link or code sent for one browser's sign-up shows in no other and works in no other; and mail from an address
+someone else holds or is signing up with gets a stand-in answer only its writer sees, the same as a free address's.
+
 Every email Belong sends is kept (sent) for the leak audit (leaks.py, A13), which checks each one against what its
 recipient may know, by its own code.
 """
@@ -72,6 +77,23 @@ _ADDRESS = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})
 _TOKEN_ADDRESS = re.compile(r"([li])-([0-9a-f]{32})@" + re.escape(BELONG_DOMAIN))
 _ANY_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _AGE_RANGE = re.compile(r"(\d{2})\s*(?:to|-|–)\s*(\d{2})")  # an age range answer, the whole reply
+
+
+# The names set aside for examples and tests (RFC 2606, RFC 6761), which no real mailbox uses. With kept accounts, while
+# mail is simulated (the demo shows every mailbox on screen), only addresses here can sign up, be added to an account or
+# write to Belong, so nobody can put a real person's address on an account, lock its owner out, or ask whether it has an
+# account (Mailer.test_only).
+TEST_DOMAINS = ("example.com", "example.org", "example.net")
+TEST_ENDINGS = (".test", ".invalid", ".example")
+TEST_ONLY = ("Use a made-up address at example.com or ending in .test, like ren@example.com: this demo shows every "
+             "mailbox on screen.")
+DEAD_LINK = "That link doesn't work any more. Write to Belong again for a new one."
+
+
+def test_address(a: str) -> bool:
+    """Is this address (in address() form) at a name set aside for examples and tests?"""
+    domain = a.rpartition("@")[2]
+    return domain in TEST_DOMAINS or domain.endswith(TEST_ENDINGS)
 
 
 class MailError(ValueError):
@@ -174,6 +196,11 @@ class Mailer:
         self.inbound = {}  # address -> times mail from it was read
         self.changes = {}  # slot -> times it asked to link an address
         self.told = {}  # slot -> what was already emailed to it (sync)
+        # With kept accounts, each message in a mailbox carries who may read it ("owner"): the browser that wrote it
+        # (a hash of its mail cookie) or the account that asked for a code ("slot:<slot>"); None for mail to a
+        # confirmed account. The server shows a browser only its own (server.mailbox). Mail from an address someone
+        # else holds or is signing up with gets a stand-in answer only its writer sees (_stand_in), counted here.
+        self.stand_ins = {}  # (owner, address) -> {"read": [times], "sent": [times], "token": a link that works nowhere}
         self.next_slot = 1
 
     def _lock(self):
@@ -184,8 +211,13 @@ class Mailer:
 
     # -- sending -----------------------------------------------------------------------------------
 
+    @property
+    def test_only(self) -> bool:
+        """With kept accounts: only test addresses (test_address) may sign up, be added or write to Belong."""
+        return self.s.store is not None
+
     def _send(self, to: str, kind: str, subject: str, body: str, sender: str = BELONG_ADDRESS, person=None,
-              intro_id=None, author=None, slot=None) -> None:
+              intro_id=None, author=None, slot=None, owner=None) -> None:
         at = self.s.clock.now()
         rec = {"n": len(self.sent), "at": at, "from": sender, "to": to, "subject": subject[:SUBJECT_MAX],
                "body": body[:BODY_MAX], "kind": kind, "person": person, "board_change": self.s.board.changes}
@@ -195,7 +227,8 @@ class Mailer:
             rec["author"] = author
         self.sent.append(rec)
         self.boxes.setdefault(to, []).append({"n": len(self.boxes.get(to, [])), "direction": "in", "from": sender,
-                                              "to": to, "subject": rec["subject"], "body": rec["body"], "at": at})
+                                              "to": to, "subject": rec["subject"], "body": rec["body"], "at": at,
+                                              "owner": owner})
         # The presenter sees that Belong wrote, and what kind of email: never to whom or what it says.
         self.s._event("out", "Belong sent an email", f"{kind.capitalize()} email. Only its recipient reads what it "
                                                      "says.", slots=[slot] if slot else [])
@@ -210,7 +243,8 @@ class Mailer:
         now = _when(self._now())
         return [t for t in times if now - _when(t) < timedelta(days=1)]
 
-    def _send_limited(self, to: str, kind: str, subject: str, body: str, sender: str = BELONG_ADDRESS) -> bool:
+    def _send_limited(self, to: str, kind: str, subject: str, body: str, sender: str = BELONG_ADDRESS,
+                      owner=None) -> bool:
         """An email to an address with no account behind it (or with Belong by email off): fixed words only, and at
         most UNVERIFIED_PER_DAY in any 24 hours, of them at most CONFIRM_PER_DAY confirmation codes. Whether it
         went."""
@@ -220,7 +254,7 @@ class Mailer:
                 sum(k == "confirm" for _, k in sent) >= CONFIRM_PER_DAY:
             return False
         sent.append((self._now(), kind))
-        self._send(to, kind, subject, body, sender)
+        self._send(to, kind, subject, body, sender, owner=owner)
         return True
 
     def _to(self, slot: str, via: str | None = None):
@@ -284,6 +318,8 @@ class Mailer:
         a = address(value) if value else ""
         if value and not a:
             raise MailError("That doesn't look like an email address.")
+        if a and self.test_only and not test_address(a):
+            raise MailError(TEST_ONLY)
         old = self.of.get(slot)
         if old and old["address"] == a:
             return
@@ -312,7 +348,7 @@ class Mailer:
                            "made in the Belong app. If it was you, type this code in the app, on the phone where you "
                            "added the address. Replying to this email or forwarding it does nothing.\n\nIf it wasn't "
                            "you, ignore this email: nothing is linked, and nothing more is sent about it. To use "
-                           f"Belong by email yourself, write to {BELONG_ADDRESS}.")
+                           f"Belong by email yourself, write to {BELONG_ADDRESS}.", owner=f"slot:{slot}")
 
     def confirm(self, slot: str, code) -> str:
         """Their address is theirs: they typed, on the phone that added it, the code Belong emailed to it. Returns the
@@ -368,9 +404,15 @@ class Mailer:
 
     # -- receiving -----------------------------------------------------------------------------------
 
-    def receive(self, mail) -> str:
+    def receive(self, mail, owner=None, closed=False) -> str:
         """One email arriving at Belong. Call WITHOUT the session lock (the agents are called off it). Returns what
-        happened, in one word, for the demo's mailbox: "ignored", "limited", "signup", "done"."""
+        happened, in one word, for the demo's mailbox: "ignored", "limited", "signup", "done".
+
+        With kept accounts: only test addresses are read (test_only). owner: the browser writing (a hash of its mail
+        cookie), whose own messages these are; closed: the server found the address on an account this browser isn't
+        signed in to. Mail from such an address, or from one another browser is signing up with, does nothing for
+        anyone and gets a stand-in answer only its writer sees (_stand_in), the same as a free address's, so nobody
+        learns whether an address is held."""
         with self._lock():
             if not isinstance(mail, dict):
                 return "ignored"
@@ -380,6 +422,9 @@ class Mailer:
             if not sender or not to:
                 return "ignored"
             self._expire()
+            if self.test_only and not test_address(sender):
+                self._blocked("Email ignored", "Only made-up test addresses can use Belong by email in this demo.")
+                return "ignored"
             if not authenticated(mail):
                 # Its sender may not be who the From line says: nothing is done and nothing is sent back to that
                 # address (it could be someone else's), and nothing of it is kept.
@@ -393,6 +438,8 @@ class Mailer:
                 # step taken that its person didn't write.
                 self._blocked("Automatic email ignored", "Belong never reads or answers automatic mail.")
                 return "ignored"
+            if owner is not None and (closed or self._pending_other(sender, owner)):
+                return self._stand_in(sender, to, subject, body, owner)
             times = self.inbound[sender] = self._within_day(self.inbound.get(sender, []))
             if len(times) >= INBOUND_PER_DAY:
                 self._blocked("Email ignored", f"More than {INBOUND_PER_DAY} emails from one address today.")
@@ -400,12 +447,12 @@ class Mailer:
             times.append(self._now())
             self.boxes.setdefault(sender, []).append({"n": len(self.boxes.get(sender, [])), "direction": "out",
                                                       "from": sender, "to": to, "subject": subject, "body": body,
-                                                      "at": self.s.clock.now()})
+                                                      "at": self.s.clock.now(), "owner": owner})
             text = own_text(body)
             if to == BELONG_ADDRESS:
                 slot = self._usable(sender)
                 if slot is None:
-                    return self._unknown(sender, text)
+                    return self._unknown(sender, text, owner)
                 route = ("main", slot)
             else:
                 m = _TOKEN_ADDRESS.fullmatch(to)
@@ -426,7 +473,54 @@ class Mailer:
             return self._to_listing(route[1], route[2], text, sender)
         return self._to_intro(route[1], route[2], route[3], text, sender)
 
-    def _unknown(self, sender: str, text: str) -> str:
+    def _pending_other(self, a: str, owner: str) -> bool:
+        """Is another browser signing up with this address (a live sign-up link that it wrote for)?"""
+        p = self.pending.get(a)
+        return p is not None and self._fresh(p["at"]) and p.get("owner") not in (None, owner)
+
+    @staticmethod
+    def _signup_text(token: str) -> str:
+        return ("To use Belong by email, first sign up: "
+                f"{SIGNUP_LINK}{token}\n\nIt asks your first name, your age and your gender, "
+                "and a code by text message (or an ID check, if you'd like to be verified). "
+                "Until it's done, nothing you send goes live and nobody is matched with you. What "
+                "you wrote is kept for your agent until then.\n\nIf you didn't write to Belong, "
+                "ignore this email.")
+
+    def _stand_in(self, sender: str, to: str, subject: str, body: str, owner: str) -> str:
+        """Lock held. Mail from an address someone else holds or is signing up with, written in this browser: nothing
+        is done, read or kept for anyone else, and the writer gets exactly what a free address gets (its own message in
+        its mailbox, the same events, and to Belong the sign-up email, under the same daily limits), except that its
+        link works nowhere. Only this browser sees it, and nothing counts against the address's own limits."""
+        now = self._now()
+        kept = self.stand_ins.setdefault((owner, sender), {"read": [], "sent": [], "token": secrets.token_hex(16)})
+        kept["read"] = self._within_day(kept["read"])
+        if len(kept["read"]) >= INBOUND_PER_DAY:
+            self._blocked("Email ignored", f"More than {INBOUND_PER_DAY} emails from one address today.")
+            return "ignored"
+        kept["read"].append(now)
+        box = self.boxes.setdefault(sender, [])
+        box.append({"n": len(box), "direction": "out", "from": sender, "to": to, "subject": subject, "body": body,
+                    "at": self.s.clock.now(), "owner": owner})
+        if to != BELONG_ADDRESS:
+            m = _TOKEN_ADDRESS.fullmatch(to)
+            found = self.tokens.get(m.group(2)) if m else None
+            if not found or found[0] != m.group(1):
+                self._blocked("Email ignored", "Sent to a reply address Belong never gave out.")
+            else:
+                self._blocked("Email ignored", "A reply address used by an address it wasn't given to.")
+            return "ignored"
+        kept["sent"] = self._within_day(kept["sent"])
+        if len(kept["sent"]) >= UNVERIFIED_PER_DAY:
+            return "ignored"
+        kept["sent"].append(now)
+        box.append({"n": len(box), "direction": "in", "from": BELONG_ADDRESS, "to": sender,
+                    "subject": "Finish signing up for Belong", "body": self._signup_text(kept["token"]),
+                    "at": self.s.clock.now(), "owner": owner})
+        self.s._event("out", "Belong sent an email", "Signup email. Only its recipient reads what it says.", slots=[])
+        return "signup"
+
+    def _unknown(self, sender: str, text: str, owner=None) -> str:
         """Lock held. Mail to Belong from an address it can't act for: no account has it confirmed (sign-up), or
         Belong by email turned off. Another account's claim on the address that nobody confirmed changes nothing
         here: it's mail from an address without an account. Fixed words only, at most UNVERIFIED_PER_DAY a day."""
@@ -443,45 +537,46 @@ class Mailer:
             if p is not None:
                 self.tokens.pop(p["token"], None)
             token = secrets.token_hex(16)
-            p = self.pending[sender] = {"token": token, "held": [], "at": self._now()}
+            p = self.pending[sender] = {"token": token, "held": [], "at": self._now(), "owner": owner}
             self.tokens[token] = ("signup", sender, p["at"])
         if text and len(p["held"]) < HELD_MAX:
             p["held"].append(text)
-        sent = self._send_limited(sender, "signup", "Finish signing up for Belong",
-                                  "To use Belong by email, first sign up: "
-                                  f"{SIGNUP_LINK}{p['token']}\n\nIt asks your first name, your age and your gender, "
-                                  "and a code by text message (or an ID check, if you'd like to be verified). "
-                                  "Until it's done, nothing you send goes live and nobody is matched with you. What "
-                                  "you wrote is kept for your agent until then.\n\nIf you didn't write to Belong, "
-                                  "ignore this email.")
+        sent = self._send_limited(sender, "signup", "Finish signing up for Belong", self._signup_text(p["token"]),
+                                  owner=owner)
         return "signup" if sent else "ignored"
 
-    def _signup_token(self, token) -> str:
-        """Lock held. The address a sign-up link is for, or MailError once it doesn't work."""
+    def _signup_token(self, token, owners=None) -> str:
+        """Lock held. The address a sign-up link is for, or MailError once it doesn't work. owners: with kept
+        accounts, what the browser using it may read (server.Browser.mail_owners); the link then works only in the
+        browser that wrote for it, so a link seen or guessed elsewhere opens nothing."""
         found = self.tokens.get(token) if isinstance(token, str) else None
         if not found or found[0] != "signup" or not self._fresh(found[2]):
-            raise MailError("That link doesn't work any more. Write to Belong again for a new one.")
+            raise MailError(DEAD_LINK)
+        if owners is not None and (self.pending.get(found[1]) or {}).get("owner") not in owners:
+            raise MailError(DEAD_LINK)
+        if self.test_only and not test_address(found[1]):
+            raise MailError(DEAD_LINK)
         return found[1]
 
-    def sms_start(self, token, number) -> dict:
+    def sms_start(self, token, number, owners=None) -> dict:
         """Lock held. The sign-up link's code by text message (Belong's own front end's door, doors.SmsDoor; simulated,
         so the answer carries the code and its "Demo only" note): for that link alone, under the same limits as a
         phone's."""
         from .demo import DemoError
-        self._signup_token(token)
+        self._signup_token(token, owners)
         try:
             return self.s.sms_start(None, number, asker=f"mail:{token}")
         except DemoError as e:
             raise MailError(str(e))
 
-    def signup(self, token, name, age, gender, number=None, code=None) -> str:
+    def signup(self, token, name, age, gender, number=None, code=None, owners=None) -> str:
         """The sign-up link's page: the same sign-up as the app's. With a phone number and the code sms_start sent for
         this link, an unverified account through the text message door (sign_up); without, the account straight
         through the ID check (verify). Makes their account (a phone slot of its own), links the address, and passes
         what they wrote before to their main agent. Call WITHOUT the session lock. Returns the new account's slot."""
         from .demo import DemoError, _Slot
         with self._lock():
-            a = self._signup_token(token)
+            a = self._signup_token(token, owners)
             if self.s.email_held(a):
                 raise MailError("That address already has an account.")
             if self.s.store is not None:
@@ -861,6 +956,8 @@ class Mailer:
         for held in (a, (self.claims.get(slot) or {}).get("address")):
             if held:
                 self.boxes.pop(held, None)
+                for key in [k for k in self.stand_ins if k[1] == held]:
+                    del self.stand_ins[key]
                 self.pending.pop(held, None)
                 self.inbound.pop(held, None)
                 self.limited.pop(held, None)
@@ -874,9 +971,12 @@ class Mailer:
             for key in [k for k in kept if k[0] == slot]:
                 del kept[key]
 
-    def mailbox(self, a: str) -> list:
-        """One address's own mail, both ways (only ever shown for that address)."""
-        return [dict(m) for m in self.boxes.get(address(a), [])]
+    def mailbox(self, a: str, owners=None) -> list:
+        """One address's own mail, both ways (only ever shown for that address). owners: with kept accounts, only the
+        messages whose "owner" is in it (server.mailbox: None in it for the mail to the account this browser holds);
+        the owner itself is never given out, and the messages are numbered again, so no gap shows another's."""
+        mine = [m for m in self.boxes.get(address(a), []) if owners is None or m.get("owner") in owners]
+        return [{**{k: v for k, v in m.items() if k != "owner"}, "n": n} for n, m in enumerate(mine)]
 
     def audit_input(self) -> dict:
         """Everything the leak audit (leaks.py, A13) reads about email, as plain data: every email sent, who held

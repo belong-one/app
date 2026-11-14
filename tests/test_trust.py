@@ -11,6 +11,7 @@ from unittest import mock
 
 from belong import accounts, attest, doors, leaks, passkeys, probe, schema
 from belong.demo import DemoError, DemoSession
+from belong import mail as mail_module
 from belong import warden as warden_module
 from belong.matching import hybrid, matcher
 from belong.matching.marketboard import Marketboard
@@ -396,7 +397,7 @@ class AgentProbes(unittest.TestCase):
                 schema, "_one_detail_problems",
                 lambda f, kind: [p for p in one_detail(f, kind) if p != schema.GENDER_ONLY_BUILT_IN])],
         }
-        presenter_view = DemoSession.presenter_view
+        presenter_view, mailbox = DemoSession.presenter_view, mail_module.Mailer.mailbox
         cases.update({
             # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
             # filtered to one browser. Without each rule, its attack gets through.
@@ -406,6 +407,16 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
             ("See another browser's accounts, listings and log in the presenter's view",): [
                 mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
+            # While texts and mail are simulated: made-up numbers and test addresses only, a browser's own mail, and
+            # an address someone holds answering as a free one.
+            ("Put a real person's phone number on a kept account (and learn whether it has one)",): [
+                mock.patch.object(doors, "MADE_UP_NUMBERS", re.compile(r"\+[0-9]+"))],
+            ("Put a real person's email address on a kept account, or start a sign-up with it",): [
+                mock.patch.object(mail_module, "test_address", lambda a: True)],
+            ("Read or use the sign-up link sent for another browser's sign-up",): [
+                mock.patch.object(mail_module.Mailer, "mailbox", lambda self, a, owners=None: mailbox(self, a))],
+            ("Learn whether an address has an account by writing from it",): [
+                mock.patch.object(mail_module.Mailer, "_stand_in", lambda self, *a: "ignored")],
             # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
             # by a compare-and-set; user verification and this site's address.
             ("Answer a passkey challenge a second time",): [

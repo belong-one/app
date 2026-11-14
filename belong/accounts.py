@@ -622,9 +622,10 @@ def parse_cookies(header) -> dict:
 
 
 def cookie_name(kind: str, secure: bool, label: str = "") -> str:
-    """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in).
-    Over https with the __Host- prefix: Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
-    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre"}[kind] + label
+    """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in),
+    mail (one per browser: whose mail it wrote, server.Browser.mail_binding). Over https with the __Host- prefix:
+    Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
+    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "mail": "belong_m"}[kind] + label
     return ("__Host-" if secure else "") + base
 
 

@@ -15,6 +15,7 @@ anyone:
                   (plans.NUMBERS "pow_bits"); a challenge handed out easier than the difficulty now is refused.
   sms             Belong's own app and Belong by email: a code by text message. Belong keeps only a keyed hash of the
                   number (never the number), one account per number, and limits codes per number and per phone.
+                  With kept accounts, while texts are simulated, only numbers set aside for fiction (TRUST.md #82).
 
 The ID check (IdCheck) makes an account verified: one verified account per identity document (a keyed hash of it).
 
@@ -43,6 +44,16 @@ _CHALLENGE = re.compile(rf"{POW_VERSION}\.([0-9a-f]{{32}})\.([0-9]{{1,2}})\.([0-
 # number with its leading 0, 011, no country code) is refused, never guessed at.
 _NUMBER = re.compile(r"\+[1-9][0-9]{6,14}")
 _NUMBER_JOINS = re.compile(r"[\s().-]")
+# The numbers set aside for fiction, which no real handset holds: North America's 555-0100 to 555-0199 (after any
+# area code, or none), the UK's 07700 900000 to 900999, and the Australian mobile numbers its regulator reserves for
+# drama. While text messages are simulated (the demo shows the code on screen) and accounts are kept, only these are
+# accepted, so nobody can put a real person's number on an account or ask whether one has an account
+# (SmsDoor.made_up_only).
+MADE_UP_NUMBERS = re.compile(r"\+1(?:[2-9][0-9]{2})?55501[0-9]{2}|\+447700900[0-9]{3}"
+                             r"|\+61491570(?:006|110|156|157|158|159|313|737)")
+MADE_UP_ONLY = "Use a made-up number, like +44 7700 900123: this demo shows the code on screen."
+# What a number that already has an account is told when its code is typed: no more than that it can't be used.
+NUMBER_REFUSED = "That number already has an account."
 CLIENT_TOKEN_VERSION = "c1"
 CLIENT_TOKEN_MINUTES = 10  # how long a client's sign-in token can be used
 _CLIENT_TOKEN = re.compile(rf"{CLIENT_TOKEN_VERSION}\.([a-z0-9-]{{1,64}})\.([0-9a-f]{{32}})\.([0-9]{{8}}T[0-9]{{6}}Z)"
@@ -148,15 +159,24 @@ class SmsDoor:
         self._sends: dict[str, list] = {}  # number's hash -> when codes went to it
         self._starts: dict[str, list] = {}  # asker -> when it asked for codes
         self._wrong: dict[str, list] = {}  # asker -> when it typed a wrong code
+        self.made_up_only = False  # with kept accounts: only MADE_UP_NUMBERS (Doors, stable key)
 
-    def number_key(self, number) -> str:
-        """The keyed hash Belong keeps instead of a number, or DoorError if it isn't a phone number in its one form
-        (_NUMBER): the same number written with spaces, dashes, brackets or 00 for the "+" is the same key."""
+    def plain(self, number) -> str:
+        """The number in its one form (_NUMBER), or DoorError: the same number written with spaces, dashes, brackets or
+        00 for the "+" is the same number. With made_up_only, a number outside MADE_UP_NUMBERS is refused too."""
         plain = _NUMBER_JOINS.sub("", number) if isinstance(number, str) and len(number) <= 32 else ""
         if plain.startswith("00"):
             plain = "+" + plain[2:]
         if not _NUMBER.fullmatch(plain):
             raise DoorError("Please enter your phone number with its country code, starting with +.")
+        if self.made_up_only and not MADE_UP_NUMBERS.fullmatch(plain):
+            raise DoorError(MADE_UP_ONLY)
+        return plain
+
+    def number_key(self, number) -> str:
+        """The keyed hash Belong keeps instead of a number, or DoorError if it isn't a phone number in its one form
+        (plain): the same number written with spaces, dashes, brackets or 00 for the "+" is the same key."""
+        plain = self.plain(number)
         return hmac.new(self._key, f"sms|{plain[1:]}".encode(), hashlib.sha256).hexdigest()
 
     @staticmethod
@@ -215,7 +235,7 @@ class SmsDoor:
             raise DoorError("That code isn't right.")
         del self._codes[where]
         if self._number_taken(key):
-            raise DoorError("That number already has an account.")
+            raise DoorError(NUMBER_REFUSED)
         return key
 
     def bind(self, key: str, person_id: str) -> None:
@@ -333,6 +353,7 @@ class Doors:
         self.settings = settings
         self.pow = ProofOfWork(sub("pow"), settings)
         self.sms = SmsDoor(kept("sms"), settings)
+        self.sms.made_up_only = stable is not None  # kept accounts: made-up numbers only while texts are simulated
         self.clients = ClientDoor(kept("clients"), sub("client-sign-in"))
         self.id_check = IdCheck(kept("id_check"))
         self.opened: dict[str, int] = {}  # door -> accounts opened through it (counts only, for the admin panel)

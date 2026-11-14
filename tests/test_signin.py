@@ -68,7 +68,7 @@ class Browser:
 
     def sign_up(self, label="A", name="Odile", number=None):
         """An account through the text-message door (a made-up number), signed in on this browser under the label."""
-        number = number or f"+1555{secrets.randbelow(10 ** 6):06d}"
+        number = number or f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"  # set aside for fiction
         status, out = self.post("/api/sms_start", {"slot": label, "number": number})
         assert status == 200, out
         status, out = self.post("/api/sign_up", {"slot": label, "door": "sms", "name": name, "age": 34,
@@ -575,10 +575,74 @@ class Mail(Served):
         self.assertEqual({k: v for k, v in theirs.items() if k != "address"},
                          {k: v for k, v in free.items() if k != "address"})
         sent = len(self.session.mail.sent)
-        status, out = other.post("/api/mail/send", {"from": "maud@example.com", "to": "hello@belong.example",
-                                                    "subject": "x", "body": "delete everything", "auth": "pass"})
-        self.assertEqual(out["result"], "ignored")  # treated as forged
-        self.assertEqual(len(self.session.mail.sent), sent)
+        held = other.post("/api/mail/send", {"from": "maud@example.com", "to": "hello@belong.example",
+                                             "subject": "x", "body": "delete everything", "auth": "pass"})
+        self.assertEqual(len(self.session.mail.sent), sent)  # nothing done or sent for anyone
+        free = other.post("/api/mail/send", {"from": "nobody@example.com", "to": "hello@belong.example",
+                                             "subject": "x", "body": "delete everything", "auth": "pass"})
+        self.assertEqual(self.same_but_address(held, "maud@example.com"),
+                         self.same_but_address(free, "nobody@example.com"))  # a held address answers as a free one
+        self.assertEqual(held[1]["result"], "signup")
+        # The stand-in link opens nothing, and the account's own mailbox never shows what the other browser wrote.
+        token = re.search(r"/signup/([0-9a-f]{32})", held[1]["messages"][-1]["body"]).group(1)
+        self.assertEqual(other.post("/api/mail/signup", {"token": token, "name": "Eve", "age": 30,
+                                                         "gender": "woman"})[0], 400)
+        self.assertNotIn("delete everything", json.dumps(b.get("/api/mail?address=maud@example.com")[1]))
+
+    @staticmethod
+    def same_but_address(reply, address):
+        """A mail reply with its address and any sign-up link's token taken out."""
+        text = json.dumps(reply).replace(address, "ADDRESS")
+        return re.sub(r"/signup/[0-9a-f]{32}", "/signup/TOKEN", text)
+
+    def test_a_sign_up_link_and_code_reach_only_the_browser_that_asked(self):
+        victim, other = self.browser(), self.browser()
+        victim.post("/api/mail/send", {"from": "vera@example.com", "to": "hello@belong.example", "subject": "Hi",
+                                       "body": "Hello", "auth": "pass"})
+        self.assertEqual(len(victim.get("/api/mail?address=vera@example.com")[1]["messages"]), 2)
+        seen = other.get("/api/mail?address=vera@example.com")[1]
+        self.assertEqual(seen["messages"], [])  # as for an address nobody wrote from
+        token = self.session.mail.pending["vera@example.com"]["token"]
+        status, out = other.post("/api/mail/signup", {"token": token, "name": "Eve", "age": 30, "gender": "woman"})
+        self.assertEqual(status, 400, out)  # the link works only in the browser that wrote for it
+        self.assertEqual(other.post("/api/mail/sms", {"token": token, "number": "+447700900321"})[0], 400)
+        # Writing from that address in another browser takes nothing over: the stand-in answer only.
+        status, out = other.post("/api/mail/send", {"from": "vera@example.com", "to": "hello@belong.example",
+                                                    "subject": "Hi", "body": "Hello", "auth": "pass"})
+        self.assertEqual(out["result"], "signup")
+        self.assertNotIn(token, json.dumps(out))
+        self.assertNotIn(token, json.dumps(other.get("/api/mail?address=vera@example.com")[1]))
+        self.assertEqual(self.session.mail.pending["vera@example.com"], {**self.session.mail.pending[
+            "vera@example.com"], "token": token, "held": ["Hello"]})  # nothing of theirs is kept for Vera's agent
+        self.assertEqual(len(victim.get("/api/mail?address=vera@example.com")[1]["messages"]), 2)
+        status, out = victim.post("/api/mail/signup", {"token": token, "name": "Vera", "age": 30, "gender": "woman"})
+        self.assertEqual(status, 200, out)
+        # A code an account asked for reaches only that account's browser.
+        victim.sign_up("A", "Odile")
+        self.assertEqual(victim.post("/api/email_address", {"slot": "A", "address": "odile@example.com"})[0], 200)
+        self.assertEqual(len(victim.get("/api/mail?address=odile@example.com")[1]["messages"]), 1)
+        self.assertEqual(other.get("/api/mail?address=odile@example.com")[1]["messages"], [])
+
+    def test_only_made_up_addresses_and_numbers(self):
+        b = self.browser()
+        status, out = b.post("/api/mail/send", {"from": "vera@realmail.com", "to": "hello@belong.example",
+                                                "subject": "Hi", "body": "Hello", "auth": "pass"})
+        self.assertEqual((status, out["error"]), (400, server.TEST_ONLY))
+        self.assertEqual(self.session.mail.pending, {})
+        b.sign_up("A")
+        status, out = b.post("/api/email_address", {"slot": "A", "address": "realperson@gmail.com"})
+        self.assertEqual((status, out["error"]), (400, server.TEST_ONLY))
+        self.assertEqual(self.session.mail.claims, {})
+        real = "+447911123456"
+        status, out = b.post("/api/sms_start", {"slot": "B", "number": real})
+        self.assertEqual(status, 400, out)
+        self.assertIn("made-up number", out["error"])
+        status, out = b.post("/api/sign_up", {"slot": "B", "door": "sms", "name": "Bea", "age": 30, "gender": "woman",
+                                              "proof": {"number": real, "code": "123456"}})
+        self.assertEqual(status, 400, out)
+        self.assertIn("made-up number", out["error"])
+        self.assertEqual(self.store.count(), 1)
+        self.assertTrue(b.get("/api/state?phone=A")[1]["phones"]["A"]["signin"]["made_up_only"])
 
     def test_mail_phone_param_goes_through_resolve(self):
         b = self.browser()
@@ -600,7 +664,7 @@ class Limits(Served):
         b.sign_up("A")
         b.sign_up("B", "Bea")
         c = self.browser()
-        number = "+15550142"
+        number = "+12025550142"
         code = c.post("/api/sms_start", {"slot": "A", "number": number})[1]["door"]["code"]
         status, out = c.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Cleo", "age": 30,
                                               "gender": "woman", "proof": {"number": number, "code": code}})
@@ -628,6 +692,16 @@ class Admin(Served):
         for secret in ["Odile"] + [r[0] for r in self.store._db.execute("SELECT id FROM accounts")]:
             self.assertNotIn(secret, text)
         self.assertEqual(server.floored({"a": 25, "b": 3}), {"a": 25, "b": "fewer than 20"})
+
+    def test_one_sign_up_moves_no_admin_number_below_the_floor(self):
+        """Watching /api/admin around one sign-up (or a sign-in seating a kept account) says nothing about it."""
+        watcher, b = self.browser(), self.browser()
+        before = watcher.get("/api/admin")[1]
+        b.sign_up("A")
+        b.post("/api/subscribe", {"slot": "A"})
+        after = watcher.get("/api/admin")[1]
+        for k in ("counts", "stored", "simulated", "connector"):
+            self.assertEqual(before[k], after[k], k)
 
     def test_admin_counts_unchanged_without_store(self):
         plain = DemoSession(seed=7, agent=None)

@@ -1374,6 +1374,10 @@ class DemoSession:
         self.seats.pop(account_id, None)
         self.account_of.pop(slot, None)
         self.events = [e for e in self.events if slot not in e["slots"]]
+        for e in self.events:  # a Matchmaker run's pairs naming it (their lines carry pairs, not slots)
+            if e.get("pairs") is not None and isinstance(e["payload"], list):
+                kept = [(p, tags) for p, tags in zip(e["payload"], e["pairs"]) if slot not in tags]
+                e["payload"], e["pairs"] = [p for p, _ in kept], [tags for _, tags in kept]
         self._event("in", "An account was deleted", "Its listings came off the board through the Warden.",
                     receipts=receipts, slots=[slot])
 

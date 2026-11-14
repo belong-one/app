@@ -298,6 +298,7 @@ function renderWho() {
         <div><label class="field-label" for="address">Email address</label>
         <div class="row"><input class="input" id="address" type="email" autocomplete="off" placeholder="someone@mail.example" value="${esc(other)}">
         <button class="btn secondary sm" type="submit">Open mailbox</button></div></div>
+        ${box && box.made_up_only ? `<p class="note" style="margin: 0">Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen.</p>` : ""}
         ${known.length ? `<div><p class="note" style="margin-bottom: var(--space-2)">Opened before on this browser</p>
           <div class="known">${known.map(a => `<button class="tag${a === other ? " on" : ""}" type="button" data-known="${esc(a)}">${esc(a)}</button>`).join("")}</div></div>` : ""}
       </form>`;
@@ -413,7 +414,7 @@ function idcheckHtml() {
       ${sms ? `<div><label class="field-label" for="id-number">Phone number</label>
           <div class="row"><input class="input" id="id-number" type="tel" inputmode="tel" autocomplete="tel" value="${esc(t.number || "")}" placeholder="Starting with + and your country code" style="flex: 1 1 160px">
           <button class="btn secondary sm" type="button" data-sms>${smsSent ? "Send a new code" : "Send code"}</button></div>
-          <p class="note" style="margin-top: var(--space-1)">One account per number. Belong keeps only a keyed hash of it, never the number.</p></div>
+          <p class="note" style="margin-top: var(--space-1)">${box && box.made_up_only ? "Use a made-up number, like +44 7700 900123: this demo shows the code on screen. " : ""}One account per number. Belong keeps only a keyed hash of it, never the number.</p></div>
         ${smsSent ? `<div class="sms-demo" role="status"><p class="label" style="margin: 0">${esc(smsSent.note)}</p><p class="note" style="margin: var(--space-1) 0 0">The code: <span class="addr">${esc(smsSent.code)}</span></p></div>
           <div><label class="field-label" for="id-code">The code Belong texted you</label><input class="input" id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>` : ""}` : ""}
       <div class="row"><button class="btn secondary sm" type="submit" ${sms && !smsSent ? "disabled" : ""}>${sms ? "Create account" : `Get verified${fee ? ` for ${fee}` : ""}`}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>

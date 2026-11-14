@@ -4,6 +4,7 @@ touches out/."""
 from __future__ import annotations
 
 import io
+import json
 import os
 import secrets
 import sqlite3
@@ -336,6 +337,20 @@ class Accounts(unittest.TestCase):
         self.assertNotIn(slot, self.s.mail.of)
         self.assertNotIn("odile@example.com", self.s.mail.boxes)
         self.assertNotIn(slot, self.s.mail.claims)
+
+    def test_delete_clears_its_matchmaker_pairs(self):
+        """A Matchmaker run's line names each pair (its first names, the hidden fields that raised it) and is tagged
+        by pairs, not slots: deleting the account takes its pairs out of it too."""
+        slot, aid = sign_up_sms(self.s)
+        self.s._event("inside", "Matchmaker ran", "Proposed 2 pairs.",
+                      payload=[{"pair": "Odile + Bram", "hidden_fields_that_raised_it": ["employer"]},
+                               {"pair": "Cleo + Dov", "hidden_fields_that_raised_it": []}],
+                      pairs=[[slot], []])
+        self.s.delete_account(slot)
+        line = next(e for e in self.s.events if e["title"] == "Matchmaker ran")
+        self.assertNotIn("Odile", json.dumps(line))
+        self.assertEqual((line["payload"], line["pairs"]),
+                         ([{"pair": "Cleo + Dov", "hidden_fields_that_raised_it": []}], [[]]))
 
     def test_persist_saves_only_changes(self):
         slot, aid = sign_up_sms(self.s)

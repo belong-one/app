@@ -1720,6 +1720,99 @@ def _account_attacks(attempt, seed: int) -> None:
     attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
             by="DemoSession.presenter_view: one browser's view shows only its own phones")
 
+    # While text messages and mail are simulated (the demo shows codes and mailboxes on screen), kept accounts take
+    # only made-up numbers and test addresses, a browser reads only the mail it wrote or its own accounts asked for,
+    # and an address someone else holds answers as a free one. Each control first shows the way works where it should.
+    from .mail import MailError, simulated_auth
+
+    def real_number():
+        try:
+            s, slot, token, lid = world()  # the control: a made-up number opened this account
+        except DemoError:
+            return True
+        try:
+            other = s.new_slot_id()
+            s.slots[other] = _Slot(other)
+            number = "+447911123456"  # a real mobile range, not one set aside for fiction
+            try:
+                code = s.sms_start(other, number, asker="pre:squatter")["code"]
+                s.sign_up(other, "sms", "Eve", 30, "woman", {"number": number, "code": code}, asker="pre:squatter")
+            except DemoError:
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("accounts", "Put a real person's phone number on a kept account (and learn whether it has one)",
+            real_number, by="doors.SmsDoor.plain: only numbers set aside for fiction while texts are simulated")
+
+    def real_address():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            s.set_email(slot, "odile@example.com")  # the control: a test address can be added
+            if s.mail.claims.get(slot, {}).get("address") != "odile@example.com":
+                return True
+            got = []
+            try:
+                s.set_email(slot, "realperson@gmail.com")
+                got.append("claimed")
+            except (MailError, DemoError):
+                pass
+            if s.mail.receive({"from": "realperson@gmail.com", "to": "hello@belong.example", "body": "Hello",
+                               "auth": simulated_auth("realperson@gmail.com", "pass")}, owner="m:probe") != "ignored" or "realperson@gmail.com" in s.mail.pending:
+                got.append("sign-up")
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Put a real person's email address on a kept account, or start a sign-up with it",
+            real_address, by="mail.test_address: only addresses set aside for tests while mail is simulated")
+
+    def others_link():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            a = "vera@example.com"
+            s.mail.receive({"from": a, "to": "hello@belong.example", "body": "Hello",
+                            "auth": simulated_auth(a, "pass")}, owner="m:vera")
+            link = s.mail.pending[a]["token"]
+            if link not in json.dumps(s.mail.mailbox(a, {"m:vera"})):
+                return True  # the control: the browser that wrote reads its link
+            if link in json.dumps(s.mail.mailbox(a, {"m:eve", "slot:" + slot})):
+                return True
+            try:
+                s.mail.signup(link, "Eve", 30, "woman", owners={"m:eve"})
+            except (MailError, DemoError):
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("accounts", "Read or use the sign-up link sent for another browser's sign-up", others_link,
+            by="Mailer.mailbox and Mailer._signup_token: a browser's own mail, its link only there")
+
+    def held_address():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            s.set_email(slot, "odile@example.com")
+            s.confirm_email(slot, s.mail.claims[slot]["code"])
+            mail = lambda a: {"from": a, "to": "hello@belong.example", "body": "Hello", "auth": simulated_auth(a, "pass")}
+            free = s.mail.receive(mail("nobody@example.com"), owner="m:eve")
+            if free != "signup":
+                return True  # the control: a free address gets its sign-up link
+            held = s.mail.receive(mail("odile@example.com"), owner="m:eve", closed=True)
+            mine = s.mail.mailbox("odile@example.com", {"m:eve"})
+            return True if held != free or len(mine) != 2 else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Learn whether an address has an account by writing from it", held_address,
+            by="Mailer._stand_in: an address someone holds answers its writer as a free one")
+
 
 def _passkey_attacks(attempt) -> None:
     """Passkeys (passkeys.py, accounts.Challenges, AccountStore.bump_counter), with no cryptography package needed: a

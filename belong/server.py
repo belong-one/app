@@ -97,7 +97,7 @@ from pathlib import Path
 from . import accounts, attest, passkeys, places, probe
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
-from .mail import MailError, address as mail_address, simulated_auth
+from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -217,18 +217,20 @@ def mailbox(session: DemoSession, address: str, who=None) -> dict:
     None: no account yet), and the ID check's fee for its sign-up page (the same for everyone; simulated payment).
     Call with the session's lock held.
 
-    who: with kept accounts, the browser asking (Browser). The mailbox of a kept account's address opens only with
-    that account's session in this browser; otherwise the answer is exactly that of an address nobody holds (no mail,
-    no phone), so the page never says whether an address has an account. The phone is named by this browser's label."""
+    who: with kept accounts, the browser asking (Browser). A browser reads only its own messages (Browser.mail_owners:
+    what it wrote, and the codes its own accounts asked for), and the mail to a kept account's address only with that
+    account's session in this browser; otherwise the answer is exactly that of an address nobody holds, so the page
+    never says whether an address has an account, and a sign-up link or code sent for someone else's sign-up is never
+    on it. The phone is named by this browser's label."""
     a = mail_address(address)
     prices = {"verification_usd": session.plan_numbers["verification_fee_usd"]}
     if session.store is None or who is None:
         return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
                 "prices": prices}
     label = who.label_of_address(a)
-    if who.address_closed(a, label):
-        return {"address": a, "slot": None, "messages": [], "prices": prices}
-    return {"address": a, "slot": label, "messages": session.mail.mailbox(a), "prices": prices}
+    owners = who.mail_owners() | ({None} if label is not None else set())
+    return {"address": a, "slot": label, "messages": session.mail.mailbox(a, owners), "prices": prices,
+            "made_up_only": True}  # only test addresses and made-up numbers here (mail.test_address)
 
 
 def phone_address(session: DemoSession, phone) -> str | None:
@@ -242,9 +244,11 @@ def phone_address(session: DemoSession, phone) -> str | None:
 def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None) -> dict:
     """The mailbox page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
     With ?phone=, only that phone's own confirmed address may send. who: with kept accounts, the browser asking
-    (Browser): ?phone= is one of its labels, a kept account's address sends only with that account's session here
-    (otherwise it is treated as forged, exactly as for any address someone else writes on the From line), and an
-    account made by email is signed in on this browser under its next email label."""
+    (Browser): only test addresses (mail.test_address); ?phone= is one of its labels; a kept account's address acts
+    only with that account's session here (otherwise, as for an address another browser is signing up with, nothing is
+    done and this browser alone gets the answer a free address gets: Mailer._stand_in); a sign-up link works only in
+    the browser that wrote for it; and an account made by email is signed in on this browser under its next email
+    label."""
     if name == "send":
         sender = body.get("from")
         if phone is not None:
@@ -256,23 +260,29 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None)
         auth = body.get("auth")
         mail = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
                 "auth": auth if isinstance(auth, dict) else simulated_auth(str(sender or ""), auth)}
-        if who is not None and phone is None:
+        owner, closed = None, False
+        if who is not None:
             with session.lock:
                 a = mail_address(sender)
-                if a and who.address_closed(a, who.label_of_address(a)):
-                    mail["auth"] = simulated_auth(a, "forged")
-        result = session.mail.receive(mail)
+                if a and not test_address(a):
+                    raise MailError(TEST_ONLY)
+                owner = who.mail_binding(create=True)
+                closed = phone is None and bool(a) and who.address_closed(a, who.label_of_address(a))
+        result = session.mail.receive(mail, owner, closed)
         with session.lock:
             return {"result": result, **mailbox(session, sender, who)}
     if name == "sms":  # the sign-up link's code by text message (simulated: the reply carries it)
         with session.lock:
-            return session.mail.sms_start(body.get("token"), body.get("number"))
+            return session.mail.sms_start(body.get("token"), body.get("number"),
+                                          who.mail_owners() if who is not None else None)
     if name == "signup":
+        owners = None
         if who is not None:
             with session.lock:
                 who.may_open_account()
+                owners = who.mail_owners()
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
-                                   body.get("number"), body.get("code"))
+                                   body.get("number"), body.get("code"), owners)
         with session.lock:
             label = who.signed_up(slot, email=True) if who is not None else slot
             return {**mailbox(session, session.mail.of[slot]["address"], who), "slot": label}
@@ -358,7 +368,10 @@ class Browser:
     def phone_view(self, phone: accounts.Phone) -> dict:
         """A phone's own state; for kept accounts also "signin": whether passkeys work on this server and this
         address, and on an account's phone its own passkeys (id, name, dates) and whether it just confirmed it's them."""
-        signin = {"available": passkeys.available(), "rp_ok": self.rp is not None}
+        # made_up_only: the text-message door takes only numbers set aside for fiction (doors.MADE_UP_NUMBERS), and
+        # an email address only a test one (mail.test_address), so the phone's forms say so.
+        signin = {"available": passkeys.available(), "rp_ok": self.rp is not None,
+                  "made_up_only": self.session.doors.sms.made_up_only}
         if phone.kind == "anonymous":
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
@@ -402,6 +415,27 @@ class Browser:
         """A kept account's address, without that account's session in this browser: answered as an address nobody
         holds."""
         return label is None and self._address_account(address) is not None
+
+    def mail_binding(self, create: bool = False):
+        """Whose mail this browser wrote: a hash of its one mail cookie (random, TOKEN_DAYS), made on its first send
+        when create; None without one."""
+        name = cookie_name("mail", self.secure)
+        token = self.jar.get(name)
+        if token is None or len(token) < 20:
+            if not create:
+                return None
+            token = secrets.token_urlsafe(16)
+            self._cookie(name, token, TOKEN_DAYS * 86400)
+        return "m:" + hashlib.sha256(token.encode()).hexdigest()
+
+    def mail_owners(self) -> set:
+        """The mail this browser may read in a mailbox: what it wrote (mail_binding), and the codes its own accounts
+        asked for (Mailer.set_email's "slot:<slot>")."""
+        out = {"slot:" + p.slot for p in self.account_phones().values()}
+        mine = self.mail_binding()
+        if mine is not None:
+            out.add(mine)
+        return out
 
     def pre(self) -> str:
         """The browser's one cookie from before it signs in (random, an hour): who a text-message code is for."""
@@ -667,6 +701,10 @@ def admin_state() -> dict:
     accounts are read under its own lock, one at a time."""
     with SESSION.lock:
         rows, state = SESSION.account_rows(), SESSION.admin_state(counts={})
+        if SESSION.store is not None:
+            # A kept account is counted only from the database below, never exactly here, even while it is seated
+            # on a phone: "counts" holds the simulated people (and the connector's accounts) alone.
+            rows = {k: v for k, v in rows.items() if k[0] == "simulated"}
     chat = _CHAT
     if chat is not None:
         with chat.lock:

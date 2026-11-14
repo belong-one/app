@@ -360,13 +360,18 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
 # The key from your .env, and a password you choose (typed, not shown, not saved in history):
 grep '^OPENAI_API_KEY=' .env | cut -d= -f2- | tr -d '\r\n "' | gcloud secrets create openai-api-key --data-file=-
 read -s "PW?Demo password: " && printf %s "$PW" | gcloud secrets create belong-password --data-file=- && unset PW
+# The account key the server needs to start (64 hex characters, made here, never shown or saved):
+python3 -c 'import secrets; print(secrets.token_hex(32), end="")' | gcloud secrets create belong-account-key --data-file=-
 # Let Cloud Run read them:
 SA="$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-for s in openai-api-key belong-password; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
-# Build and deploy (run again to update; each deploy starts the demo fresh):
+for s in openai-api-key belong-password belong-account-key; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
+# Build and deploy (run again to update; each deploy starts the demo fresh). The first deploy prints the service's
+# address; put its name (without https://) in BELONG_HOSTS and deploy again, or every page answers 421:
+HOST=belong-XXXXXXXXXX-uc.a.run.app
 gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated \
   --min-instances 1 --max-instances 1 \
-  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_PASSWORD=belong-password:latest
+  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_PASSWORD=belong-password:latest,BELONG_ACCOUNT_KEY=belong-account-key:latest \
+  --set-env-vars BELONG_HOSTS=$HOST
 ```
 
 `--allow-unauthenticated` lets the page load at all; the demo password is what keeps people out.
@@ -376,7 +381,8 @@ when idle, at the cost of one instance kept warm. To take it down:
 
 Cloud Run isn't a setup for accounts: an instance has no disk of its own, so accounts go with it, and the image has
 no `cryptography`, so there are no passkeys (TRUST.md §5, limit 35). The server still needs `BELONG_ACCOUNT_KEY`
-(64 hex characters, from Secret Manager like the password) and `BELONG_HOSTS` (the service's own name) to start.
+and `BELONG_HOSTS` (both in the commands above): without the key it stops at start (exit 78), and without the host
+every page answers 421.
 
 ## Layout
 

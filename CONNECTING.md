@@ -38,10 +38,12 @@ library that supports PKCE and DPoP rather than writing the cryptography yoursel
   stable id for the person as `client_subject` in the authorize request. Belong takes it as true, so
   never reuse one person's id for another.
 - **Any other front end** (yours, most likely): a person new to Belong signing up through you needs a
-  solved compute puzzle. Call `challenge` (no token needed) for `{challenge, bits}`, find a counter such
-  that sha256(challenge + ":" + counter) starts with `bits` zero bits (20 by default: about a million
-  tries, a second or a few in a browser with WebCrypto, less in native code), and send both as
-  `puzzle=<challenge>:<counter>` in the authorize request. Belong uses it only if the person signs up
+  solved compute puzzle. Call `challenge` (no token needed) for `{challenge, bits}`. The challenge reads
+  `b1.<nonce>.<bits>.<expiry>.<signature>` (32 hex digits, the difficulty, a UTC time like
+  `20261115T101500Z`, 64 hex digits); send it back exactly as given. Find a counter (digits only, at
+  most 20) such that sha256(challenge + ":" + counter) starts with `bits` zero bits (20 by default:
+  about a million tries, a second or a few in a browser with WebCrypto, less in native code), and send
+  both as `puzzle=<challenge>:<counter>` in the authorize request. Belong uses it only if the person signs up
   there; a challenge lasts 10 minutes and opens one account only. A person who already has an account
   just signs in, and the puzzle isn't used. If Belong raised the difficulty since you asked, fetch a new
   one.
@@ -87,7 +89,8 @@ https://belong.example/oauth/authorize?response_type=code&client_id=cl_8f2kq0
   &redirect_uri=https%3A%2F%2Fallotmentfinder.example%2Fcallback
   &scope=listings%3Aread%20listings%3Awrite%20matches%3Aread%20matches%3Aanswer%20introductions%3Aread
   &state=Wq3n...&code_challenge=E9Mel...&code_challenge_method=S256
-  &resource=https%3A%2F%2Fbelong.example%2Fv0&dpop_jkt=NzbLs...&puzzle=bp1.Yw9...%3A1838204
+  &resource=https%3A%2F%2Fbelong.example%2Fv0&dpop_jkt=NzbLs...
+  &puzzle=b1.78377b525757b494427f89014f97d799.20.20261115T101500Z.a543997d84f12798350c09bdef2cdb171bf41ed3e4a5f808af2feb0c56263009%3A1838204
 ```
 
 The person signs in with their passkey (or, new to Belong, signs up: their first name, age and gender,

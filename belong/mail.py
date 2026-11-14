@@ -305,7 +305,7 @@ class Mailer:
         self.claims[slot] = {"address": a, "code": code, "at": self._now(), "tries": 0}
         self.s._event("in", f"{st.name} added an email address", "It counts once they type the code Belong emailed "
                                                                  "to it.", slots=[slot])
-        if a in self.accounts:
+        if self.s.email_held(a, slot):
             return  # another account's: nothing is sent, and nothing says so
         self._send_limited(a, "confirm", "Your code for Belong",
                            f"Your code is {code}.\n\nSomeone asked Belong to use this address for an account they "
@@ -324,7 +324,7 @@ class Mailer:
             raise MailError("There's no email address waiting for a code. Add your address first.")
         a = claim["address"]
         typed = re.sub(r"\s+", "", code) if isinstance(code, str) else ""
-        if a in self.accounts or not secrets.compare_digest(typed.encode(), claim["code"].encode()):
+        if self.s.email_held(a, slot) or not secrets.compare_digest(typed.encode(), claim["code"].encode()):
             claim["tries"] += 1
             if claim["tries"] >= CONFIRM_TRIES:
                 del self.claims[slot], self.of[slot]
@@ -358,7 +358,10 @@ class Mailer:
         return _when(self._now()) - _when(at) < timedelta(days=TOKEN_DAYS)
 
     def _usable(self, a: str):
-        """The slot whose confirmed address this is, with Belong by email on, or None."""
+        """The slot whose confirmed address this is, with Belong by email on, or None. With kept accounts, one not on a
+        phone since a restart is seated for it (DemoSession.seat_by_email)."""
+        if a not in self.accounts:
+            self.s.seat_by_email(a)
         slot = self.accounts.get(a)
         mine = self.of.get(slot) if slot else None
         return slot if mine and mine["confirmed"] and mine["on"] and slot in self.s.slots else None
@@ -479,13 +482,17 @@ class Mailer:
         from .demo import DemoError, _Slot
         with self._lock():
             a = self._signup_token(token)
-            if a in self.accounts:
+            if self.s.email_held(a):
                 raise MailError("That address already has an account.")
-            slot = f"E{self.next_slot}"
-            while slot in self.s.slots or slot in self.s.handed_back:
-                self.next_slot += 1
+            if self.s.store is not None:
+                slot = self.s.new_slot_id()  # a kept account's seat: random, like every seat
+            else:
                 slot = f"E{self.next_slot}"
+                while slot in self.s.slots or slot in self.s.handed_back:
+                    self.next_slot += 1
+                    slot = f"E{self.next_slot}"
             self.s.slots[slot] = _Slot(slot)
+            self.s.slots[slot].front = "email"
             try:
                 if number is None:
                     self.s.verify(slot, name, age, gender)
@@ -495,7 +502,8 @@ class Mailer:
             except DemoError:
                 del self.s.slots[slot]
                 raise
-            self.next_slot += 1
+            if self.s.store is None:
+                self.next_slot += 1
             del self.tokens[token]
             held = self.pending.pop(a, {}).get("held", [])
             self.of[slot] = {"address": a, "confirmed": True, "on": True, "updates": True}
@@ -833,6 +841,39 @@ class Mailer:
 
     # -- the demo's mailbox, and the audit ----------------------------------------------------------------
 
+    @staticmethod
+    def own_words(st) -> list:
+        """What a person typed themselves (their name, their chats): their own words may come back to them."""
+        words = [st.name or ""] + [m["text"] for m in st.main_chat + st.info_chat if m.get("from") == "me"]
+        for l in st.listings:
+            words += [m.get("typed") or m["text"] for m in l.chat if m.get("from") in ("me", "main")]
+            words += list(l.said_before)
+        return [w for w in words if w]
+
+    def forget(self, slot: str) -> None:
+        """A deleted account (DemoSession.delete_account): its address unlinked, and its mailbox, sign-up link, codes,
+        reply addresses and what was emailed to it gone from memory. What was sent stays in `sent` for the leak audit
+        until a restart, and who held the address when (`links`) with it."""
+        mine = self.of.pop(slot, None)
+        a = mine["address"] if mine else None
+        if a and self.accounts.get(a) == slot:
+            self._unlink(a)
+        for held in (a, (self.claims.get(slot) or {}).get("address")):
+            if held:
+                self.boxes.pop(held, None)
+                self.pending.pop(held, None)
+                self.inbound.pop(held, None)
+                self.limited.pop(held, None)
+        self.claims.pop(slot, None)
+        self.told.pop(slot, None)
+        self.changes.pop(slot, None)
+        for token, found in list(self.tokens.items()):
+            if found[0] in ("l", "i") and found[1] == slot or found[0] == "signup" and found[1] == a:
+                del self.tokens[token]
+        for kept in (self.listing_token, self.intro_token):
+            for key in [k for k in kept if k[0] == slot]:
+                del kept[key]
+
     def mailbox(self, a: str) -> list:
         """One address's own mail, both ways (only ever shown for that address)."""
         return [dict(m) for m in self.boxes.get(address(a), [])]
@@ -841,13 +882,9 @@ class Mailer:
         """Everything the leak audit (leaks.py, A13) reads about email, as plain data: every email sent, who held
         each address between which emails, the threads relayed messages come from, what each person typed themselves
         (their own words may come back to them), and which decisions were yes."""
-        own = {}
+        own = {pid: list(words) for pid, words in self.s.departed.items()}
         for st in list(self.s.slots.values()) + list(self.s.handed_back.values()):
-            words = [st.name or ""] + [m["text"] for m in st.main_chat + st.info_chat if m.get("from") == "me"]
-            for l in st.listings:
-                words += [m.get("typed") or m["text"] for m in l.chat if m.get("from") in ("me", "main")]
-                words += list(l.said_before)
-            own[st.person_id] = [w for w in words if w]
+            own[st.person_id] = self.own_words(st)
         return {"mails": [dict(m) for m in self.sent], "domain": BELONG_DOMAIN,
                 "links": {a: [dict(h) for h in held] for a, held in self.links.items()},
                 "limited_per_day": UNVERIFIED_PER_DAY, "own_words": own,

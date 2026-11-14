@@ -32,6 +32,12 @@ NUMBERS = {
     "sms_starts_per_account_per_day": (3, 1, 20),
     "sms_wrong_codes_per_account_per_day": (10, 1, 50),
     "sms_code_minutes": (10, 1, 60),
+    # Signing in (accounts.py): a browser stays signed in this many days after its last visit, and never more than
+    # session_max_days after signing in; and the caps on new kept accounts, an hour across the server and in all.
+    "session_days": (30, 1, 90),
+    "session_max_days": (180, 30, 365),
+    "accounts_per_hour": (60, 1, 1000),
+    "accounts_max": (2000, 10, 100_000),
 }
 
 
@@ -94,4 +100,6 @@ def validated(changes, current: dict = None) -> dict:
     if out["sms_sends_per_number_per_day"] <= out["sms_starts_per_account_per_day"]:
         raise PlanError("Codes to one number a day must be more than one sign-up may ask for, so no one sign-up can "
                         "use up a number's codes.")
+    if out["session_max_days"] < out["session_days"]:
+        raise PlanError("The longest a sign-in lasts can't be shorter than the days it lasts after a visit.")
     return out

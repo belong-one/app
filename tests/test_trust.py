@@ -396,6 +396,17 @@ class AgentProbes(unittest.TestCase):
                 schema, "_one_detail_problems",
                 lambda f, kind: [p for p in one_detail(f, kind) if p != schema.GENDER_ONLY_BUILT_IN])],
         }
+        presenter_view = DemoSession.presenter_view
+        cases.update({
+            # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
+            # filtered to one browser. Without each rule, its attack gets through.
+            ("Act as someone's account through its phone link alone",): [
+                mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: True)],
+            ("Read the messages of a simulated person another browser took over",): [
+                mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
+            ("See another browser's accounts, listings and log in the presenter's view",): [
+                mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
+        })
         everything = got([])
         for names, patches in cases.items():
             self.assertTrue(names)

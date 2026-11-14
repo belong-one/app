@@ -46,13 +46,18 @@ MATCHMAKER_FILES = [
     "matching/narrow.py",
     "matching/text.py",
 ]
+# Signing in (accounts.py: the kept accounts, sessions and the rule for which phone a browser holds): published, and
+# measured on its own, apart from both agents (it is no part of the Warden's checks or of matching).
+ACCOUNT_FILES = [
+    "accounts.py",
+]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
 WARDEN_DATA = [
     "places.tsv",
 ]
 # Everything published for anyone to read and scrutinise: the code of both agents (OPEN_SOURCE), and the Warden's data.
-OPEN_SOURCE = WARDEN_FILES + MATCHMAKER_FILES
+OPEN_SOURCE = WARDEN_FILES + MATCHMAKER_FILES + ACCOUNT_FILES
 PUBLISHED = OPEN_SOURCE + WARDEN_DATA
 
 POLICY = {
@@ -135,9 +140,10 @@ def measurements() -> dict:
     return {
         "warden": _combined({rel: files[rel] for rel in warden}),
         "matchmaker": _combined({rel: files[rel] for rel in MATCHMAKER_FILES}),
+        "accounts": _combined({rel: files[rel] for rel in ACCOUNT_FILES}),
         "policy": hashlib.sha256(json.dumps(POLICY, sort_keys=True).encode()).hexdigest(),
         "open_source_files": files,
-        "groups": {"warden": warden, "matchmaker": MATCHMAKER_FILES},
+        "groups": {"warden": warden, "matchmaker": MATCHMAKER_FILES, "accounts": ACCOUNT_FILES},
     }
 
 

@@ -868,6 +868,7 @@ def attack_suite(body: dict) -> dict:
     _door_attacks(attempt, seed, warden, board, me, a_listing)
     _plan_attacks(attempt, seed)
     _verified_phone_attacks(attempt, seed)
+    _account_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -1630,6 +1631,93 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
                                       "for verified people only was paired with theirs", refused_out_loud,
             by="DemoSession._for_phone: no phone gets the receipts of a refusal for verified people only")
+
+
+def _account_attacks(attempt, seed: int) -> None:
+    """Kept accounts (accounts.py; demo.py with a store): a demo session of its own over a store in memory (rules only,
+    no network), with one account signed in, its listing holding a hidden detail. Another browser tries to reach it:
+    through a phone link alone (label A without its session, the raw seat id, a made-up take-over cookie), through a
+    simulated person the first browser took over, and through the presenter's view. Each control first shows the
+    way in works for the browser that holds it, so a world where nothing resolves doesn't count as blocked."""
+    from .accounts import AccountStore, cookie_name, resolve_phone
+    from .demo import DemoError, DemoSession, _Slot
+    secret = _token()
+
+    def world():
+        store = AccountStore(":memory:")
+        try:
+            return built(DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                                     account_key=secrets.token_bytes(32)))
+        except BaseException:
+            store.close()
+            raise
+
+    def built(s):
+        s.run_inline = True
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        code = s.sms_start(slot, "+15550100", asker="pre:probe")["code"]
+        s.sign_up(slot, "sms", "Odile", 34, "woman", {"number": "+15550100", "code": code}, asker="pre:probe")
+        lid = s.new_listing(slot)
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": "Odile", "country": "Portugal", "city": "Braga", "seeking": "a bell ringing partner",
+                 "offering": "a bell ringing partner"}.items()]
+        rows.append({"key": "employer", "value": secret, "visibility": HIDDEN})
+        s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                        "exactness": 0.6, "fields": rows}, lid)
+        return s, slot, s.store.new_session(s.account_of[slot], s._real_now()), lid
+
+    def resolve(s, jar, label):
+        return resolve_phone(s, s.store, jar, label, s._real_now(), False, 30, 180)
+
+    def phone_link():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            if resolve(s, {cookie_name("account", False, "A"): token}, "A").slot != slot:
+                return True  # the control: its own browser reaches it
+            tries = [({}, "A"), ({}, slot), ({cookie_name("take", False, slot): _token() * 2}, slot),
+                     ({cookie_name("account", False, "A"): _token() * 2}, "A")]
+            return True if any(resolve(s, jar, label).slot == slot for jar, label in tries) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Act as someone's account through its phone link alone", phone_link,
+            by="accounts.resolve_phone: an account's phone only through its session cookie")
+
+    def take_over_snoop():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            pid = next(p for p in sorted(s.personas) if p in s.board and s.board.listing(p).owner == p)
+            mine = _token() * 2
+            s.take_over(pid, hashlib.sha256(mine.encode()).hexdigest())
+            if resolve(s, {cookie_name("take", False, pid): mine}, pid).kind != "simulated":
+                return True  # the control: the browser that took them over holds them
+            tries = [{}, {cookie_name("take", False, pid): _token() * 2}]
+            return True if any(resolve(s, jar, pid).kind != "none" for jar in tries) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Read the messages of a simulated person another browser took over", take_over_snoop,
+            by="DemoSession.holds_take_over: only the browser holding its take-over token")
+
+    def presenter():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            if secret not in json.dumps(s.presenter_view({slot: "A"})):
+                return True  # the control: its own browser's view shows its hidden detail
+            seen = json.dumps(s.presenter_view({}))
+            return True if any(x in seen for x in (secret, "Odile", lid, slot)) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
+            by="DemoSession.presenter_view: one browser's view shows only its own phones")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:

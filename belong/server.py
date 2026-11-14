@@ -22,6 +22,18 @@ a cookie that proves it without containing it.
                             B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
                             session: A or B only)
 
+Kept accounts (belong/accounts.py, SPEC §2 "Signing in"): serve() alone opens the accounts' database (open_accounts:
+BELONG_DB, else out/belong.db; the key from BELONG_ACCOUNT_KEY, else out/account.key) and says which. Then a "slot" in
+a request or ?phone= is the browser's own label (A, B, e1, e2, ..., or a simulated person it took over), read with its
+cookies through accounts.resolve_phone: an account's phone only with that account's session cookie, A or B without
+one only to open an account, anything else "No such phone.". Every reply is shaped by view(): this browser's phones,
+and the presenter's view filtered to them (DemoSession.presenter_view). Only Belong's own pages may act: the Host must
+be one of allowed_hosts() (else 421), and a POST must come from the same origin (Sec-Fetch-Site or Origin).
+  POST /api/account/logout              {slot}: this browser's session for that phone ends
+  POST /api/account/logout_all          {slot}: every session of that account ends
+  POST /api/account/delete              {slot, confirm: true}: the account deleted (DemoSession.delete_account)
+  After a log out, an account nobody can sign back into is deleted; the reply says so ("account_deleted").
+
 Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mailbox in memory, and nothing is sent.
   GET  /api/mail?address=<a>            that address's own mailbox (or ?phone=<slot>: the mailbox of the address
                                         that phone has confirmed, and nothing before it's confirmed)
@@ -57,16 +69,21 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
+import re
+import secrets
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import attest, places, probe
-from .demo import DemoError, DemoSession
+from . import accounts, attest, places, probe
+from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
+from .demo import DemoError, DemoSession, _Slot
 from .mail import MailError, address as mail_address, simulated_auth
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -182,13 +199,23 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 
-def mailbox(session: DemoSession, address: str) -> dict:
+def mailbox(session: DemoSession, address: str, who=None) -> dict:
     """One address's own mailbox, for the demo's mailbox page: its mail both ways, the phone it's linked to (or
     None: no account yet), and the ID check's fee for its sign-up page (the same for everyone; simulated payment).
-    Call with the session's lock held."""
+    Call with the session's lock held.
+
+    who: with kept accounts, the browser asking (Browser). The mailbox of a kept account's address opens only with
+    that account's session in this browser; otherwise the answer is exactly that of an address nobody holds (no mail,
+    no phone), so the page never says whether an address has an account. The phone is named by this browser's label."""
     a = mail_address(address)
-    return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
-            "prices": {"verification_usd": session.plan_numbers["verification_fee_usd"]}}
+    prices = {"verification_usd": session.plan_numbers["verification_fee_usd"]}
+    if session.store is None or who is None:
+        return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
+                "prices": prices}
+    label = who.label_of_address(a)
+    if who.address_closed(a, label):
+        return {"address": a, "slot": None, "messages": [], "prices": prices}
+    return {"address": a, "slot": label, "messages": session.mail.mailbox(a), "prices": prices}
 
 
 def phone_address(session: DemoSession, phone) -> str | None:
@@ -199,34 +226,221 @@ def phone_address(session: DemoSession, phone) -> str | None:
     return session.mail._to(phone)
 
 
-def mail_post(session: DemoSession, name: str, body: dict, phone=None) -> dict:
+def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None) -> dict:
     """The mailbox page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
-    With ?phone=, only that phone's own confirmed address may send."""
+    With ?phone=, only that phone's own confirmed address may send. who: with kept accounts, the browser asking
+    (Browser): ?phone= is one of its labels, a kept account's address sends only with that account's session here
+    (otherwise it is treated as forged, exactly as for any address someone else writes on the From line), and an
+    account made by email is signed in on this browser under its next email label."""
     if name == "send":
         sender = body.get("from")
         if phone is not None:
             with session.lock:
-                mine = phone_address(session, phone)
+                slot = who.phone_slot(phone) if who is not None else phone
+                mine = phone_address(session, slot)
             if mine is None or mail_address(sender) != mine:
                 raise MailError("This page is another address.")
         auth = body.get("auth")
         mail = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
                 "auth": auth if isinstance(auth, dict) else simulated_auth(str(sender or ""), auth)}
+        if who is not None and phone is None:
+            with session.lock:
+                a = mail_address(sender)
+                if a and who.address_closed(a, who.label_of_address(a)):
+                    mail["auth"] = simulated_auth(a, "forged")
         result = session.mail.receive(mail)
         with session.lock:
-            return {"result": result, **mailbox(session, sender)}
+            return {"result": result, **mailbox(session, sender, who)}
     if name == "sms":  # the sign-up link's code by text message (simulated: the reply carries it)
         with session.lock:
             return session.mail.sms_start(body.get("token"), body.get("number"))
     if name == "signup":
+        if who is not None:
+            with session.lock:
+                who.may_open_account()
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
                                    body.get("number"), body.get("code"))
         with session.lock:
-            return {**mailbox(session, session.mail.of[slot]["address"]), "slot": slot}
+            label = who.signed_up(slot, email=True) if who is not None else slot
+            return {**mailbox(session, session.mail.of[slot]["address"], who), "slot": label}
     raise KeyError(name)
 
 
 MAIL_POSTS = {"send", "sms", "signup"}
+
+
+# -- Kept accounts: who is asking (accounts.py; SPEC §2, "Signing in") ----------------------------------------------
+
+# Caps on new kept accounts (accounts.Limits): an hour and in all (admin numbers), and per connection, its address held
+# only in memory.
+LIMITS = Limits()
+# What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
+ANONYMOUS = {"sign_up", "verify", "sms_start", "door_challenge", "client_sign_in"}
+OPENS = {"sign_up", "verify"}  # of those, what opens an account
+PRESENTER = {"reset", "match", "attack", "take_over"}  # the presenter's actions, which take no phone
+ACCOUNT_POSTS = {"logout", "logout_all", "delete"}  # /api/account/<name>
+PRE_SECONDS = 3600  # the browser's one cookie from before it signs in (the text-message door's asker)
+
+
+class Browser:
+    """One request's browser, with kept accounts: its cookies (read strictly, accounts.parse_cookies), whether they go
+    over https, its address (only for the caps on new accounts, in memory), and the cookies to set in the reply. Every
+    phone label it names goes through accounts.resolve_phone here, so a phone link alone is never a key. Use with the
+    session's lock held."""
+
+    def __init__(self, session: DemoSession, header: str, secure: bool, peer: str):
+        self.session, self.store = session, session.store
+        self.jar = parse_cookies(header)
+        self.secure, self.peer = secure, peer
+        self.cookies = []  # Set-Cookie values for the reply
+        self._resolved = {}
+
+    @property
+    def days(self) -> tuple:
+        n = self.session.plan_numbers
+        return n["session_days"], n["session_max_days"]
+
+    def now(self) -> str:
+        return self.session._real_now()
+
+    def _cookie(self, name: str, value: str, max_age: int) -> None:
+        self.cookies.append(f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+                            + ("; Secure" if self.secure else ""))
+        if max_age:
+            self.jar[name] = value
+        else:
+            self.jar.pop(name, None)
+
+    def resolve(self, label) -> accounts.Phone:
+        """Which phone this label is for this browser. A session cookie that no longer signs anyone in is cleared in
+        the reply; a live one seen for the first time in an hour is sent again with its full lifetime."""
+        key = label if isinstance(label, str) else repr(label)
+        if key in self._resolved:
+            return self._resolved[key]
+        days, max_days = self.days
+        phone = resolve_phone(self.session, self.store, self.jar, label, self.now(), self.secure, days, max_days)
+        if isinstance(label, str) and accounts.LABEL.fullmatch(label):
+            name = cookie_name("account", self.secure, label)
+            if phone.kind == "account" and phone.touched:
+                self._cookie(name, phone.token, days * 86400)
+            elif phone.kind != "account" and name in self.jar:
+                self._cookie(name, "", 0)
+        self._resolved[key] = phone
+        return phone
+
+    def phone_slot(self, label):
+        phone = self.resolve(label)
+        return phone.slot if phone.kind in ("account", "simulated") else None
+
+    def phone_view(self, phone: accounts.Phone) -> dict:
+        if phone.kind == "anonymous":
+            return self.session.blank_phone(phone.label)
+        return {**self.session.phone_state(phone.slot), "slot": phone.label}
+
+    def account_phones(self) -> dict:
+        """{label: Phone} for every label this browser holds a live account session for."""
+        out = {}
+        for label in accounts.account_labels(self.jar, self.secure):
+            phone = self.resolve(label)
+            if phone.kind == "account":
+                out[label] = phone
+        return out
+
+    def visible(self) -> dict:
+        """{slot: label}: what this browser may see in the presenter's view, its own accounts and its own take-overs
+        (the simulated people are always seen)."""
+        labels = {p.slot: label for label, p in self.account_phones().items()}
+        for slot in list(self.session.take_overs):
+            if self.resolve(slot).kind == "simulated":
+                labels[slot] = slot
+        return labels
+
+    def label_of_address(self, address: str):
+        """This browser's label for the kept account whose confirmed address this is, or None."""
+        account = self._address_account(address)
+        if account is None:
+            return None
+        return next((label for label, p in self.account_phones().items() if p.account == account), None)
+
+    def _address_account(self, address: str):
+        slot = self.session.mail.accounts.get(address)
+        return self.session.account_of.get(slot) or self.store.find_by_email(address)
+
+    def address_closed(self, address: str, label) -> bool:
+        """A kept account's address, without that account's session in this browser: answered as an address nobody
+        holds."""
+        return label is None and self._address_account(address) is not None
+
+    def pre(self) -> str:
+        """The browser's one cookie from before it signs in (random, an hour): who a text-message code is for."""
+        name = cookie_name("pre", self.secure)
+        token = self.jar.get(name)
+        if token is None or len(token) < 20:
+            token = secrets.token_urlsafe(16)
+            self._cookie(name, token, PRE_SECONDS)
+        return token
+
+    def may_open_account(self) -> None:
+        n = self.session.plan_numbers
+        if not LIMITS.allowed(self.peer, self.store.count(), n["accounts_per_hour"], n["accounts_max"]):
+            raise DemoError(Limits.REFUSED)
+
+    def signed_up(self, slot: str, label: str = None, email: bool = False) -> str:
+        """A new account on this slot signs this browser in: a fresh session token in the label's cookie (an email
+        account gets the next email label free here). A label already signed in elsewhere has its old session ended
+        on the server first. Returns the label."""
+        if email:
+            held = set(accounts.account_labels(self.jar, self.secure))
+            n = 1
+            while f"e{n}" in held:
+                n += 1
+            label = f"e{n}"
+        old = self.resolve(label)
+        if old.kind == "account":
+            self.store.end_session(old.token)
+        account_id = self.session.account_of[slot]
+        token = self.store.new_session(account_id, self.now())
+        self._cookie(cookie_name("account", self.secure, label), token, self.days[0] * 86400)
+        self._resolved.pop(label, None)
+        LIMITS.record(self.peer)
+        return label
+
+    def sign_out(self, label: str) -> None:
+        self._cookie(cookie_name("account", self.secure, label), "", 0)
+        self._resolved.pop(label, None)
+
+    def take_cookie(self, slot: str, token: str = None) -> None:
+        self._cookie(cookie_name("take", self.secure, slot), token or "", 3600 * 24 if token else 0)
+        self._resolved.pop(slot, None)
+
+
+def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
+    """(status, body) for every reply about the demo, GET, POST and error alike, with the session's lock held.
+    Without kept accounts, as before: one phone (?phone=) or every phone with the presenter's view. With them, for
+    this browser only: a phone it holds (its label's account, the title screen for A or B, a simulated person it took
+    over), or 404 "No such phone." for anything else; without ?phone=, its own phones and the presenter's view filtered
+    to them (DemoSession.presenter_view)."""
+    if session.store is None or who is None:
+        if phone is not None:
+            if phone not in session.slots:
+                return 404, {"error": "No such phone."}
+            return 200, {"phones": {phone: session.phone_state(phone)}}
+        return 200, session.state()
+    if phone is not None:
+        found = who.resolve(phone)
+        if found.kind == "none":
+            return 404, {"error": "No such phone."}
+        return 200, {"phones": {phone: who.phone_view(found)}}
+    phones = {}
+    for label in dict.fromkeys(list(accounts.APP_LABELS) + list(who.account_phones())):
+        found = who.resolve(label)
+        if found.kind != "none":
+            phones[label] = who.phone_view(found)
+    labels = who.visible()
+    for slot, label in labels.items():
+        if label == slot:  # a simulated person this browser took over
+            phones[slot] = session.phone_state(slot)
+    return 200, {"phones": phones, "room": session.presenter_view(labels)}
 
 
 # -- The admin panel (/admin): the numbers behind plans and doors ----------------------------------
@@ -269,8 +483,28 @@ def admin_state() -> dict:
     if chat is not None:
         with chat.lock:
             more = chat.account_rows()
-        return {**state, "counts": DemoSession.count_accounts(rows, more)}
-    return {**state, "counts": DemoSession.count_accounts(rows)}
+        state = {**state, "counts": DemoSession.count_accounts(rows, more)}
+    else:
+        state = {**state, "counts": DemoSession.count_accounts(rows)}
+    store = SESSION.store
+    if store is not None:
+        # The kept accounts, counted from the database, each count under COUNT_FLOOR said only as "fewer than 20", so
+        # watching the counts around one person's sign-up says nothing about their door, plan or verification. The
+        # simulated people, and the connector's session, which keeps nothing.
+        state["stored"] = floored(store.counts())
+        state["simulated"] = len(SESSION.personas)
+        state["connector"] = "not stored"
+    return state
+
+
+COUNT_FLOOR = 20
+
+
+def floored(counts):
+    """Counts with every number under COUNT_FLOOR said only as "fewer than 20"."""
+    if isinstance(counts, dict):
+        return {k: floored(v) for k, v in counts.items()}
+    return f"fewer than {COUNT_FLOOR}" if isinstance(counts, int) and counts < COUNT_FLOOR else counts
 
 
 def admin_post(body: dict) -> dict:
@@ -298,6 +532,17 @@ _failures: list = []
 _failures_lock = threading.Lock()
 
 
+# On every reply: scripts and styles only from this server (the pages' own inline ones included), nothing framed by
+# another site, no plugins, no base or form target elsewhere, and no referrer sent on.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' "
+                               "'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; "
+                               "base-uri 'none'; frame-ancestors 'self'; connect-src 'self'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
 def _password() -> str:
     return os.environ.get("BELONG_PASSWORD", "")
 
@@ -313,12 +558,7 @@ def _authorized(cookie_header: str) -> bool:
     password = _password()
     if not password:
         return True
-    from http.cookies import CookieError, SimpleCookie
-    try:
-        jar = SimpleCookie(cookie_header or "")
-    except CookieError:
-        return False
-    given = jar[COOKIE].value if COOKIE in jar else ""
+    given = parse_cookies(cookie_header or "").get(COOKIE, "")
     return hmac.compare_digest(given.encode(), _session_token(password).encode())
 
 
@@ -336,7 +576,88 @@ def _safe_next(target: str) -> str:
     return target if target.startswith("/") and not target.startswith("//") and "\\" not in target else "/"
 
 
+# -- Which addresses the server answers to, and requests from other sites ---------------------------------------------
+
+_bound_host = None  # the --host address serve() listens on
+
+
+def allowed_hosts() -> set:
+    """The names this server answers to (the Host header, without its port): localhost, 127.0.0.1 and [::1], the
+    address it listens on unless that is every address, and BELONG_HOSTS (comma-separated; the hosted server sets its
+    own name). Anything else gets 421 with no body, which also stops DNS rebinding against a local server."""
+    hosts = {"localhost", "127.0.0.1", "[::1]"}
+    if _bound_host and _bound_host not in ("0.0.0.0", "::", ""):
+        hosts.add(_bound_host.lower() if ":" not in _bound_host else f"[{_bound_host.lower()}]")
+    hosts |= {h.strip().lower() for h in os.environ.get("BELONG_HOSTS", "").split(",") if h.strip()}
+    return hosts
+
+
+_HOST = re.compile(r"(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?")
+
+
+def host_name(header):
+    """The name in a Host header (lower case, without its port), or None if it isn't one."""
+    found = _HOST.fullmatch(header.strip()) if isinstance(header, str) else None
+    return found.group(1).lower() if found else None
+
+
+def _loopback(address) -> bool:
+    try:
+        return ipaddress.ip_address(str(address).split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
 class _Handler(BaseHTTPRequestHandler):
+    def _host(self):
+        """The allowed name this request is for, or None (then 421)."""
+        name = host_name(self.headers.get("Host", ""))
+        return name if name in allowed_hosts() else None
+
+    def _behind_proxy(self) -> bool:
+        """X-Forwarded-* is believed only behind the server's own proxy: BELONG_BEHIND_PROXY=1 and a loopback peer."""
+        return os.environ.get("BELONG_BEHIND_PROXY") == "1" and _loopback(self.client_address[0])
+
+    def _https(self) -> bool:
+        return self._behind_proxy() and self.headers.get("X-Forwarded-Proto", "") == "https"
+
+    def _secure(self) -> bool:
+        """Cookies Secure (and __Host- named): over https, and always on the hosted demo except to a loopback host."""
+        if self._https():
+            return True
+        host = host_name(self.headers.get("Host", "")) or ""
+        return bool(os.environ.get("BELONG_REQUIRE_PASSWORD")) and host not in ("localhost", "127.0.0.1", "[::1]")
+
+    def _peer(self) -> str:
+        """The connection's address, for the caps on new accounts only (in memory, never stored or logged)."""
+        if self._behind_proxy():
+            hops = [h.strip() for h in self.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
+            if hops:
+                return hops[-1]
+        return str(self.client_address[0])
+
+    def _origin(self) -> str:
+        return ("https://" if self._https() else "http://") + self.headers.get("Host", "").strip()
+
+    def _cross_site(self) -> bool:
+        """A POST from another site: Sec-Fetch-Site, when sent, must be same-origin; otherwise Origin, when sent, must
+        be this server's own; with neither, it is refused only when it carries an account cookie (so a plain HTTP
+        client without cookies still works)."""
+        fetch_site = self.headers.get("Sec-Fetch-Site")
+        if fetch_site is not None:
+            return fetch_site.strip().lower() != "same-origin"
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            return origin.strip() != self._origin()
+        jar = parse_cookies(self.headers.get("Cookie", ""))
+        return any(n.startswith(("belong_a_", "__Host-belong_a_", "belong_pre", "__Host-belong_pre", "belong_t_",
+                                 "__Host-belong_t_")) for n in jar)
+
+    def _browser(self, session: DemoSession) -> Browser:
+        """This request's browser (kept accounts), whose cookies go out with the reply."""
+        self._who = Browser(session, self.headers.get("Cookie", ""), self._secure(), self._peer())
+        return self._who
+
     def _locked_out(self, path: str) -> bool:
         if path in OPEN_PATHS or path.startswith("/ds/") or _authorized(self.headers.get("Cookie", "")):
             return False
@@ -384,7 +705,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(form.get("password", "").encode(), password.encode()):
             _too_many_failures(record=True)
             return self._login_page(401, next_path, "That password isn't right.")
-        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
+        secure = "; Secure" if self._secure() else ""
         self.send_response(303)
         self.send_header("Set-Cookie", f"{COOKIE}={_session_token(password)}; Path=/; Max-Age={SIGNED_IN_FOR}; "
                                        f"HttpOnly; SameSite=Lax{secure}")
@@ -400,15 +721,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
+        for header, value in SECURITY_HEADERS.items():
+            self.send_header(header, value)
+        who = getattr(self, "_who", None)
+        for cookie in (who.cookies if who is not None else ()):
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
     def _json(self, code: int, obj) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
 
+    def _refuse_host(self) -> bool:
+        """421 with no body for a Host this server doesn't answer to (allowed_hosts)."""
+        self._who = None
+        if self._host() is not None:
+            return False
+        length = self._body_length() if self.command == "POST" else 0
+        if length and length <= MAX_BODY:
+            self.rfile.read(length)
+        self.send_response(421)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def do_GET(self):
         path = self.path.split("?")[0]
-        if self._locked_out(path):
+        if self._refuse_host() or self._locked_out(path):
             return
         if path == "/login":
             if _authorized(self.headers.get("Cookie", "")):  # signed in already, or no password set
@@ -418,26 +757,25 @@ class _Handler(BaseHTTPRequestHandler):
             phone = self._query().get("phone")
             with SESSION.lock:
                 _match_if_due(SESSION)
-                if phone is not None:
-                    # A single-phone page (a phone of its own, or a taken-over person): just that
-                    # phone, without the presenter's view and its leak audit.
-                    if phone not in SESSION.slots:
-                        return self._json(404, {"error": "No such phone."})
-                    return self._json(200, {"phones": {phone: SESSION.phone_state(phone)}})
-                return self._json(200, SESSION.state())
+                # A single-phone page (a phone of its own, or a taken-over person): just that phone, without the
+                # presenter's view and its leak audit. With kept accounts, only what this browser holds (view).
+                who = self._browser(SESSION) if SESSION.store is not None else None
+                return self._json(*view(SESSION, who, phone))
         if path == "/api/mail":
             q = self._query()
             with SESSION.lock:
                 _match_if_due(SESSION)
                 SESSION.mail.sync()
+                who = self._browser(SESSION) if SESSION.store is not None else None
                 if q.get("phone") is not None:
-                    mine = phone_address(SESSION, q["phone"])
+                    slot = who.phone_slot(q["phone"]) if who is not None else q["phone"]
+                    mine = phone_address(SESSION, slot)
                     if mine is None:
                         return self._json(404, {"error": "That phone has no confirmed email address."})
-                    return self._json(200, mailbox(SESSION, mine))
+                    return self._json(200, mailbox(SESSION, mine, who))
                 if not mail_address(q.get("address")):
                     return self._json(400, {"error": "Give an email address."})
-                return self._json(200, mailbox(SESSION, q["address"]))
+                return self._json(200, mailbox(SESSION, q["address"], who))
         if path == "/api/admin":
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
@@ -513,8 +851,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if self._locked_out(path):
+        if self._refuse_host() or self._locked_out(path):
             return
+        if (path.startswith("/api/") or path == "/login") and self._cross_site():
+            length = self._body_length()
+            if length and length <= MAX_BODY:
+                self.rfile.read(length)
+            return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
         if path == "/login":
             return self._login()
         if path.startswith("/api/probe/"):
@@ -575,13 +918,26 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError
             except ValueError:
                 return self._json(400, {"error": "Bad request."})
+            who = None
+            if SESSION.store is not None:
+                with SESSION.lock:
+                    who = self._browser(SESSION)
             try:
-                out = mail_post(SESSION, name, body, self._query().get("phone"))
+                out = mail_post(SESSION, name, body, self._query().get("phone"), who)
             except (DemoError, MailError) as e:
                 return self._json(400, {"error": str(e)})
             with SESSION.lock:
                 SESSION.changes += 1
+                SESSION.persist_accounts()
             return self._json(200, out)
+        if path.startswith("/api/account/"):
+            name = path.removeprefix("/api/account/")
+            if name not in ACCOUNT_POSTS:
+                return self.send_error(404)
+            body = self._read_json()
+            if body is None:
+                return
+            return self._account_post(name, body, self._query().get("phone"))
         session, shape = SESSION, lambda s: s.state()
         phone = self._query().get("phone")
         if phone is not None and not path.startswith("/api/chat/"):
@@ -608,6 +964,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json(400, {"error": "Bad request."})
+        if session is SESSION and session.store is not None:
+            return self._kept_post(path.removeprefix("/api/"), action, body, phone)
         if session is not SESSION:
             # The chat is person A; the optional test phone beside it is person B.
             body["slot"] = body.get("slot") if body.get("slot") in ("A", "B") else "A"
@@ -638,6 +996,179 @@ class _Handler(BaseHTTPRequestHandler):
             if action in (ACTIONS["door_challenge"], ACTIONS["client_sign_in"], ACTIONS["sms_start"]):
                 out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
             return self._json(200, out)
+
+    def _read_json(self):
+        """The request's JSON object, or None once an error reply went out."""
+        length = self._body_length()
+        if length is None:
+            self._json(400, {"error": "Bad request: Content-Length"})
+            return None
+        if length > MAX_BODY:
+            self._json(413, {"error": "Request too large."})
+            return None
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            self._json(400, {"error": "Bad request."})
+            return None
+        return body
+
+    def _account_post(self, name: str, body: dict, phone) -> None:
+        """Log out (this browser), log out of every device, and delete the account: each needs that account's session
+        in this browser. After a log out, an account nobody can sign back into (no session, passkey or confirmed
+        address) is deleted (DemoSession.release), and the reply says so."""
+        session = SESSION
+        with session.lock:
+            who = self._browser(session) if session.store is not None else None
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
+            if who is None:
+                return fail(400, "This server keeps no accounts.")
+            label = body.get("slot")
+            if phone is not None and label != phone:
+                return fail(400, "This page is another phone.")
+            found = who.resolve(label)
+            if found.kind != "account":
+                return fail(404 if found.kind == "none" else 401,
+                            "No such phone." if found.kind == "none" else "Sign in first.")
+            deleted = False
+            if name == "delete":
+                if body.get("confirm") is not True:
+                    return fail(400, "Confirm that you want to delete your account.")
+                if session.store.passkeys_of(found.account):
+                    return fail(403, "Confirm it's you with your passkey first.")
+                session.delete_account(found.slot)
+                deleted = True
+            elif name == "logout":
+                session.store.end_session(found.token)
+            else:
+                session.store.end_all(found.account)
+            who.sign_out(label)
+            if not deleted:
+                deleted = session.release(found.account)
+            session.changes += 1
+            session.persist_accounts()
+            code, out = view(session, who, phone)
+            return self._json(code, {**out, "account_deleted": deleted})
+
+    def _kept_post(self, name: str, action, body: dict, phone) -> None:
+        """An action with kept accounts. Every phone it names goes through resolve_phone for this browser: an
+        account's only with its session, a simulated person only for the browser that took them over, and a phone
+        with no account here (A or B) may only open one; a sign-up signs this browser in. The presenter's actions see
+        only this browser's phones: attack uses only its own listings, a take-over is held by this browser alone, and
+        reset also logs it out of A and B. Every reply is shaped by view()."""
+        session = SESSION
+        result = None
+        with session.lock:
+            who = self._browser(session)
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
+            if phone is not None and "slot" in body and body["slot"] != phone:
+                return fail(400, "This page is another phone.")
+            if name in PRESENTER:
+                try:
+                    result = self._presenter(name, body, who)
+                except DemoError as e:
+                    return fail(400, str(e))
+                return self._reply(session, who, phone, name, result)
+            found = who.resolve(body.get("slot"))
+            if found.kind == "none":
+                return fail(404, "No such phone.")
+            if found.kind == "anonymous":
+                if name not in ANONYMOUS:
+                    return fail(401, "Sign in first.")
+                try:
+                    result = self._anonymous(name, body, who, found.label)
+                except DemoError as e:
+                    return fail(400, str(e))
+                return self._reply(session, who, phone, name, result)
+            if name == "hand_back":
+                if found.kind != "simulated":
+                    return fail(400, "Only a synthetic person who was taken over can be handed back.")
+                who.take_cookie(found.slot)
+            body["slot"] = found.slot
+        try:
+            if action in UNLOCKED:
+                result = action(session, body)  # takes the session lock itself, around the slow agent call
+            else:
+                with session.lock:
+                    result = action(session, body)
+        except DemoError as e:
+            with session.lock:
+                return fail(400, str(e))
+        with session.lock:
+            return self._reply(session, who, phone, name, result)
+
+    def _reply(self, session: DemoSession, who: Browser, phone, name: str, result) -> None:
+        session.changes += 1  # something happened: the Matchmaker will look again
+        session.persist_accounts()
+        code, out = view(session, who, phone)
+        if name == "take_over":
+            out["slot"] = result
+        if name in ("door_challenge", "client_sign_in", "sms_start"):
+            out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
+        return self._json(code, out)
+
+    def _presenter(self, name: str, body: dict, who: Browser):
+        """reset, match, attack and take_over, with kept accounts (lock held)."""
+        session = SESSION
+        if name == "match":
+            return session.run_matchmaker()
+        if name == "attack":
+            return session.attack(set(who.visible()))
+        if name == "take_over":
+            pid = body.get("persona_id") if isinstance(body.get("persona_id"), str) else ""
+            mine = who.jar.get(cookie_name("take", who.secure, pid)) if accounts.TAKE_OVER_ID.fullmatch(pid) else None
+            token = mine if mine is not None and session.holds_take_over(pid, mine) else secrets.token_urlsafe(32)
+            slot = session.take_over(pid, hashlib.sha256(token.encode()).hexdigest())
+            if token is not mine:
+                who.take_cookie(slot, token)
+            return slot
+        # reset: this browser's A and B are signed out too, so it starts again on two title screens; an account
+        # nobody can sign back into then is deleted (DemoSession.release).
+        held = []
+        for label in accounts.APP_LABELS:
+            found = who.resolve(label)
+            if found.kind == "account":
+                session.store.end_session(found.token)
+                held.append(found.account)
+            who.sign_out(label)
+        session.reset()
+        for account in held:
+            session.release(account)
+        who._resolved.clear()
+        return None
+
+    def _anonymous(self, name: str, body: dict, who: Browser, label: str):
+        """A phone with no account in this browser: open one (lock held). The steps run on a slot of their own,
+        dropped unless an account was opened on it; a sign-up signs this browser in under the label."""
+        session = SESSION
+        if name in OPENS:
+            who.may_open_account()
+        asker = "pre:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
+        slot = session.new_slot_id()
+        session.slots[slot] = _Slot(slot)
+        try:
+            if name == "sign_up":
+                session.sign_up(slot, body.get("door"), body.get("name"), body.get("age"), body.get("gender"),
+                                body.get("proof"), body.get("email"), asker=asker)
+            elif name == "verify":
+                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"))
+            elif name == "sms_start":
+                return session.sms_start(slot, body.get("number"), asker=asker)
+            elif name == "door_challenge":
+                return session.door_challenge(slot)
+            else:
+                return session.client_sign_in(slot, body.get("client_id"))
+        except (DemoError, MailError) as e:
+            if slot in session.account_of:
+                session.delete_account(slot)  # opened, then its email refused: nothing is kept
+            raise DemoError(str(e))
+        finally:
+            if slot not in session.account_of:
+                session.slots.pop(slot, None)
+        who.signed_up(slot, label=label)
+        return None
 
     def log_message(self, *args):
         pass
@@ -671,15 +1202,61 @@ def _match_if_due(session: DemoSession) -> None:
     except DemoError:
         more = False  # no demo listings yet
     _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": more}
+    if session.store is not None:
+        session.persist_accounts()  # what an agent's turn changed off the lock (a setting, say)
+        if now - _last_purge.get(id(session), now - PURGE_EVERY) >= PURGE_EVERY:
+            _last_purge[id(session)] = now
+            session.purge_accounts()  # expired sessions, and accounts nobody can sign back into
+
+
+PURGE_EVERY = 24 * 3600  # seconds
+_last_purge: dict = {}
+
+
+def open_accounts(session: DemoSession, environ=None, out: Path = None) -> AccountStore:
+    """The kept accounts' database, opened by serve() alone (importing this module opens nothing; tests pass a store of
+    their own): BELONG_DB, else out/belong.db, with the account key from BELONG_ACCOUNT_KEY (the hosted server's comes
+    from a root-only environment file), else out/account.key for a local server. The hosted demo
+    (BELONG_REQUIRE_PASSWORD) refuses to start without BELONG_ACCOUNT_KEY, and any server with a key that doesn't
+    match the database stops with exit code 78 (the service file doesn't restart it then). Says which database it
+    opened. Each server has its own database, never shared: a local one keeps test accounts only."""
+    environ = os.environ if environ is None else environ
+    out = ROOT / "out" if out is None else Path(out)
+    if environ.get("BELONG_REQUIRE_PASSWORD") and not environ.get("BELONG_ACCOUNT_KEY"):
+        print("BELONG_ACCOUNT_KEY isn't set. The hosted demo keeps its account key apart from the database (README, "
+              "\"Run it online\").", file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    try:
+        key = accounts.load_account_key(environ, out / "account.key")
+    except StoreError as e:
+        print(str(e), file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    path = Path(environ.get("BELONG_DB") or out / "belong.db").resolve()
+    store = AccountStore(path)
+    try:
+        with session.lock:
+            session.attach_store(store, key)
+    except KeyMismatch:
+        store.close()
+        print("The account key doesn't match this database: restore the key, or delete the database to start fresh.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    print(f"Accounts: {path} ({store.count()} accounts)", flush=True)
+    if environ.get("BELONG_REQUIRE_PASSWORD") and out.resolve() in path.parents:
+        print("Warning: the accounts' database is under out/, which a deploy may delete. Set BELONG_DB.", flush=True)
+    return store
 
 
 def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     """Listen on loopback only (IPv4 and IPv6) unless a host is given (the hosted container)."""
-    global _admin_path
+    global _admin_path, _bound_host
+    os.umask(0o077)  # every file the server makes is its own user's alone, the accounts' database first
+    _bound_host = host
     places._data()  # read the world city list now, not inside the first listing's admission
     _admin_path = ADMIN_FILE  # the admin panel's numbers, kept between restarts
     with SESSION.lock:
         load_admin(SESSION, _admin_path)
+    open_accounts(SESSION)
     attest.measurements()  # and hash the published files once
     httpd = ThreadingHTTPServer((host, port), _Handler)
     if host == "127.0.0.1":

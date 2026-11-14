@@ -322,16 +322,38 @@ class IdCheck:
 
 
 class Doors:
-    """Every door and the ID check, each with its own key."""
+    """Every door and the ID check, each with its own key. stable: the account key, when accounts are kept between
+    restarts (accounts.py): the keyed hashes that are kept with an account (a number's, a client user's, a document's)
+    come from it, so they can be compared after a restart; what is never kept (the compute puzzles' signatures, the
+    demo's client sign-in tokens) still comes from `key`, which is new on each start."""
 
-    def __init__(self, key: bytes, settings: dict):
-        sub = lambda name: hmac.new(key, name.encode(), hashlib.sha256).digest()
+    def __init__(self, key: bytes, settings: dict, stable: bytes = None):
+        sub = lambda name, k=key: hmac.new(k, name.encode(), hashlib.sha256).digest()
+        kept = lambda name: sub(name, stable if stable is not None else key)
         self.settings = settings
         self.pow = ProofOfWork(sub("pow"), settings)
-        self.sms = SmsDoor(sub("sms"), settings)
-        self.clients = ClientDoor(sub("clients"), sub("client-sign-in"))
-        self.id_check = IdCheck(sub("id_check"))
+        self.sms = SmsDoor(kept("sms"), settings)
+        self.clients = ClientDoor(kept("clients"), sub("client-sign-in"))
+        self.id_check = IdCheck(kept("id_check"))
         self.opened: dict[str, int] = {}  # door -> accounts opened through it (counts only, for the admin panel)
+
+    def restore(self, door: str, door_key, id_key, owner: str) -> None:
+        """A kept account's keyed hashes held again (after a restart, or when it signs in: owner is who holds them
+        now), so one account per number, client user and document still holds. Counts nothing as opened."""
+        if door_key and door == "known_client":
+            self.clients._users[door_key] = owner
+        elif door_key and door == "sms":
+            self.sms._numbers[door_key] = owner
+        if id_key:
+            self.id_check._documents[id_key] = owner
+
+    def unbind(self, door_key=None, id_key=None) -> None:
+        """A deleted account's number, client user and document free again."""
+        if door_key:
+            self.clients._users.pop(door_key, None)
+            self.sms._numbers.pop(door_key, None)
+        if id_key:
+            self.id_check._documents.pop(id_key, None)
 
     def check(self, door: str, proof, asker: str, now):
         """Check (and for a compute puzzle, spend) the proof for a door: returns the key to bind once the account is

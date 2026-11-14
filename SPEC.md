@@ -99,6 +99,27 @@ keep them in memory.
 **What the prices pay for:** $3 is what the ID check costs; Monthly pays for heavier use of Belong's agents, whose
 model calls cost money. Free's allowance keeps everyday use free.
 
+### Signing in (`belong/accounts.py`)
+
+`python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
+`out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, age band, gender, door,
+verified or not, plan, settings and confirmed email address, with the number, client user and identity document as
+keyed hashes (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
+matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
+database: the online server holds the only real accounts, a local one test accounts only.
+
+A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
+and e1, e2, ... for accounts made by email; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
+30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
+session, "Log out of every device" all of them, and an account nobody can sign back into (no session, passkey or
+confirmed address) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+listing through the Warden. A phone link is never a key: every label goes through `accounts.resolve_phone`, the
+presenter's view is filtered to the browser's own accounts and take-overs (`DemoSession.presenter_view`), a take-over
+belongs to the browser that made it, and a kept account's mailbox opens only with its session. Only Belong's own
+pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked), and new accounts are capped an hour,
+in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests, the connector's mockup) the
+demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |

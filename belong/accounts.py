@@ -1,0 +1,530 @@
+"""Accounts that survive a restart, and signing in (SPEC §2, "Signing in"). OPEN SOURCE.
+
+What Belong keeps about an account, in one SQLite database that only the server's own user can read (the folder 0700,
+the files 0600):
+
+  accounts   a random id that never leaves this module and the session that seats it (never a URL, an event, a
+             receipt or a reply); the first name, age band, gender, door, verified or not, plan, settings and the
+             confirmed email address; the phone number or AI client user that opened it, and the identity document
+             that verified it, only as keyed hashes (HMAC with the account key, which is kept apart from the database).
+             Dates to the day only. No IP address and no browser details, ever.
+  sessions   a signed-in browser: only the SHA-256 of a random 256-bit token (the token itself is only in the
+             browser's cookie), when it signed in and when it was last seen. Expiry is worked out when checked: the
+             last visit plus session_days, and never more than session_max_days after signing in.
+  passkeys   only what checking a passkey needs: its id, public key, algorithm, counter, dates, and the person's own
+             name for it. Never anything about the device.
+
+Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
+only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
+back into (no live session, no passkey, no confirmed email) is deleted (orphans).
+
+Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the in-memory caps on new
+accounts (Limits: the connection's address only in memory, for an hour, never stored), and resolve_phone, which decides
+from a browser's cookies alone which phone a label is: an account's (its session cookie), the title screen, a
+simulated person this browser took over, or none at all. A phone link alone is never a key.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+SCHEMA_VERSION = "1"
+KEY_CHECK = b"belong account key check"
+# Labels a browser gives its phones: A, B, and e1, e2, ... for accounts made by email. Local to one browser; a label
+# never names an account.
+LABEL = re.compile(r"[A-Za-z0-9]{1,8}")
+APP_LABELS = ("A", "B")
+EMAIL_LABEL = re.compile(r"e[1-9][0-9]{0,6}")
+TAKE_OVER_ID = re.compile(r"[A-Za-z0-9]{1,16}")
+COOKIE_HEADER_MAX = 8 * 1024
+COOKIE_PAIRS_MAX = 64
+_COOKIE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_COOKIE_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,256}")
+TOUCH_EVERY = timedelta(hours=1)  # a session's last visit is written at most this often
+PER_CONNECTION_PER_HOUR = 10  # new accounts from one connection's address in an hour
+SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_suggestions", "tab_opportunities")
+DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
+PLAN_NAMES = ("free", "monthly")
+FRONTS = ("app", "email")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (
+  id            TEXT PRIMARY KEY,
+  user_handle   BLOB NOT NULL UNIQUE,
+  first_name    TEXT NOT NULL,
+  age_band      TEXT NOT NULL,
+  gender        TEXT NOT NULL,
+  door          TEXT NOT NULL,
+  door_key      TEXT,
+  verified      INTEGER NOT NULL,
+  id_key        TEXT UNIQUE,
+  plan          TEXT NOT NULL,
+  settings      TEXT NOT NULL,
+  email         TEXT UNIQUE,
+  email_on      INTEGER NOT NULL DEFAULT 0,
+  email_updates INTEGER NOT NULL DEFAULT 0,
+  front         TEXT NOT NULL,
+  created_on    TEXT NOT NULL,
+  updated_on    TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_door_key ON accounts(door, door_key) WHERE door_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT PRIMARY KEY,
+  account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at   TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);
+CREATE TABLE IF NOT EXISTS passkeys (
+  credential_id TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  public_key    BLOB NOT NULL,
+  kty           INTEGER NOT NULL,
+  alg           INTEGER NOT NULL,
+  sign_count    INTEGER NOT NULL,
+  label         TEXT NOT NULL,
+  created_on    TEXT NOT NULL,
+  last_used_on  TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account_id);
+"""
+
+# What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
+FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id_key", "plan", "settings", "email",
+         "email_on", "email_updates", "front")
+
+
+class StoreError(Exception):
+    """The store refused (a door, document or address already held) or failed. Its words never say which."""
+
+
+class KeyMismatch(StoreError):
+    """The account key doesn't match the database: its keyed hashes could never be compared again."""
+
+
+def _when(now) -> datetime:
+    return datetime.fromisoformat(str(now).rstrip("Z"))
+
+
+def _stamp(t: datetime) -> str:
+    return t.replace(microsecond=0).isoformat() + "Z"
+
+
+def _day(now) -> str:
+    return str(now)[:10]
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def key_check(key: bytes) -> str:
+    return hmac.new(key, KEY_CHECK, hashlib.sha256).hexdigest()
+
+
+def load_account_key(environ=None, fallback: Path = None) -> bytes:
+    """The account key: BELONG_ACCOUNT_KEY (64 hex characters; on the hosted server it comes from a root-only
+    environment file, never from beside the database), else, for a local server, a file of 32 random bytes made at
+    first start (mode 0600). Raises StoreError for a key that isn't 64 hex characters."""
+    environ = os.environ if environ is None else environ
+    given = environ.get("BELONG_ACCOUNT_KEY", "").strip()
+    if given:
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", given):
+            raise StoreError("BELONG_ACCOUNT_KEY must be 64 hex characters.")
+        return bytes.fromhex(given)
+    if fallback is None:
+        raise StoreError("No account key.")
+    fallback = Path(fallback)
+    if fallback.exists():
+        raw = fallback.read_bytes()
+        if len(raw) != 32:
+            raise StoreError(f"{fallback} isn't an account key.")
+        return raw
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    raw = secrets.token_bytes(32)
+    fd = os.open(fallback, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+    return raw
+
+
+class AccountStore:
+    """One SQLite connection behind its own lock. Lock order: a session's lock, then this one, never the reverse; the
+    store never calls back into a session. `now` is real time (an ISO string, UTC), passed in."""
+
+    def __init__(self, path=":memory:"):
+        self.path = str(path)
+        self.memory = self.path == ":memory:"
+        self._lock = threading.RLock()
+        if not self.memory:
+            folder = Path(self.path).resolve().parent
+            if not folder.exists():
+                folder.mkdir(parents=True, mode=0o700)
+                os.chmod(folder, 0o700)
+        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        with self._lock:
+            for pragma in ("foreign_keys=ON", "secure_delete=ON", "synchronous=NORMAL"):
+                self._db.execute(f"PRAGMA {pragma}")
+            if not self.memory:
+                self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.executescript(_SCHEMA)
+            self._db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+            self._private()
+
+    # -- the files ----------------------------------------------------------------------------------------------
+
+    def _private(self) -> None:
+        """The database and its write-ahead files readable by the server's own user alone."""
+        if self.memory:
+            return
+        for suffix in ("", "-wal", "-shm"):
+            p = self.path + suffix
+            if os.path.exists(p):
+                os.chmod(p, 0o600)
+
+    def _checkpoint(self) -> None:
+        """After a delete: the write-ahead log emptied, so a deleted row isn't left in it."""
+        if not self.memory:
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._private()
+
+    def _write(self, sql: str, args=()) -> sqlite3.Cursor:
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute(sql, args)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+            return cur
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- the account key ----------------------------------------------------------------------------------------
+
+    def check_key(self, key: bytes) -> bool:
+        """Does this key match the database? A database with no keyed hash in it takes any key (and remembers it);
+        one with keyed hashes needs the key they were made with."""
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key='key_check'").fetchone()
+            if row is not None and hmac.compare_digest(row["value"], key_check(key)):
+                return True
+            keyed = self._db.execute("SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL "
+                                     "LIMIT 1").fetchone()
+            if row is not None and keyed is not None:
+                return False
+            self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))
+            return True
+
+    # -- accounts -----------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _row_args(facts: dict) -> tuple:
+        settings = facts.get("settings") or {}
+        settings = {k: settings.get(k) is True for k in SETTINGS_KEYS}
+        if facts["door"] not in DOOR_NAMES or facts["plan"] not in PLAN_NAMES or facts["front"] not in FRONTS:
+            raise StoreError("That account can't be kept.")
+        return (str(facts["first_name"]), str(facts["age_band"]), str(facts["gender"]), facts["door"],
+                facts.get("door_key"), int(bool(facts["verified"])), facts.get("id_key"), facts["plan"],
+                json.dumps(settings, sort_keys=True), facts.get("email") or None, int(bool(facts.get("email_on"))),
+                int(bool(facts.get("email_updates"))), facts["front"])
+
+    def create(self, facts: dict, now) -> str:
+        """A new account with these facts: its id. StoreError if its door key, document or address is already held
+        (the same words whichever it is)."""
+        account_id = secrets.token_hex(16)
+        try:
+            self._write("INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
+                        "id_key, plan, settings, email, email_on, email_updates, front, created_on, updated_on) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now)))
+        except sqlite3.IntegrityError:
+            raise StoreError("That can't open an account.")
+        return account_id
+
+    def get(self, account_id) -> dict | None:
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["settings"] = json.loads(out["settings"])
+        return out
+
+    def find_by_email(self, address) -> str | None:
+        """The account whose confirmed address this is (in mail.address form), or None."""
+        if not isinstance(address, str) or not address:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id FROM accounts WHERE email=?", (address,)).fetchone()
+        return row["id"] if row else None
+
+    def save(self, account_id: str, facts: dict, now) -> bool:
+        """An account's facts as they are now: only ever an UPDATE of a row that is there, so a late save never brings
+        a deleted account back. Whether the row was there. StoreError on a held door key, document or address."""
+        try:
+            cur = self._write("UPDATE accounts SET first_name=?, age_band=?, gender=?, door=?, door_key=?, verified=?, "
+                              "id_key=?, plan=?, settings=?, email=?, email_on=?, email_updates=?, front=?, "
+                              "updated_on=? WHERE id=?", (*self._row_args(facts), _day(now), account_id))
+        except sqlite3.IntegrityError:
+            raise StoreError("That change can't be kept.")
+        return cur.rowcount == 1
+
+    def delete(self, account_id: str) -> bool:
+        """The account, its sessions and passkeys, gone (overwritten on disk), and the write-ahead log emptied."""
+        with self._lock:
+            cur = self._write("DELETE FROM accounts WHERE id=?", (account_id,))
+            self._checkpoint()
+        return cur.rowcount == 1
+
+    def all_keys(self) -> list:
+        """Every account's door and keyed hashes, for the doors to know what is held: [(id, door, door_key, id_key)]."""
+        with self._lock:
+            return [tuple(r) for r in self._db.execute("SELECT id, door, door_key, id_key FROM accounts")]
+
+    def count(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+
+    def counts(self) -> dict:
+        """Counts only: accounts in all, by door, by plan, verified or not. Never an id, a name or an address."""
+        with self._lock:
+            by_door = dict(self._db.execute("SELECT door, COUNT(*) FROM accounts GROUP BY door").fetchall())
+            by_plan = dict(self._db.execute("SELECT plan, COUNT(*) FROM accounts GROUP BY plan").fetchall())
+            verified = dict(self._db.execute("SELECT verified, COUNT(*) FROM accounts GROUP BY verified").fetchall())
+        return {"accounts": sum(by_door.values()), "by_door": {d: by_door.get(d, 0) for d in DOOR_NAMES},
+                "by_plan": {p: by_plan.get(p, 0) for p in PLAN_NAMES}, "verified": verified.get(1, 0),
+                "not_verified": verified.get(0, 0)}
+
+    # -- sessions -----------------------------------------------------------------------------------------------
+
+    def new_session(self, account_id: str, now) -> str:
+        """A new signed-in browser: a fresh random token (returned once, for its cookie); only its SHA-256 is kept."""
+        token = secrets.token_urlsafe(32)
+        stamp = _stamp(_when(now))
+        self._write("INSERT INTO sessions(token_hash, account_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)",
+                    (token_hash(token), account_id, stamp, stamp))
+        return token
+
+    @staticmethod
+    def _cutoffs(now, days: int, max_days: int) -> tuple:
+        t = _when(now)
+        return _stamp(t - timedelta(days=days)), _stamp(t - timedelta(days=max_days))
+
+    def session(self, token, now, days: int, max_days: int) -> tuple:
+        """(the account a session token signs in, whether its last visit was just written) or (None, False): live
+        while its last visit is less than `days` ago (the number as it is now) and it began less than `max_days` ago.
+        Its last visit is written at most once an hour."""
+        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+            return None, False
+        seen_after, made_after = self._cutoffs(now, days, max_days)
+        h = token_hash(token)
+        with self._lock:
+            row = self._db.execute("SELECT account_id, created_at, last_seen_at FROM sessions WHERE token_hash=?",
+                                   (h,)).fetchone()
+            if row is None or not (row["last_seen_at"] > seen_after and row["created_at"] > made_after):
+                return None, False
+            touched = _when(now) - _when(row["last_seen_at"]) >= TOUCH_EVERY
+            if touched:
+                self._write("UPDATE sessions SET last_seen_at=? WHERE token_hash=?", (_stamp(_when(now)), h))
+            return row["account_id"], touched
+
+    def end_session(self, token) -> None:
+        if isinstance(token, str):
+            self._write("DELETE FROM sessions WHERE token_hash=?", (token_hash(token),))
+
+    def end_all(self, account_id: str) -> int:
+        return self._write("DELETE FROM sessions WHERE account_id=?", (account_id,)).rowcount
+
+    def live_sessions(self, account_id: str, now, days: int, max_days: int) -> int:
+        seen_after, made_after = self._cutoffs(now, days, max_days)
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM sessions WHERE account_id=? AND last_seen_at>? AND "
+                                    "created_at>?", (account_id, seen_after, made_after)).fetchone()[0]
+
+    def reachable(self, account_id: str, now, days: int, max_days: int) -> bool:
+        """Can anyone ever sign back in to this account: a live session, a passkey or a confirmed address?"""
+        row = self.get(account_id)
+        if row is None:
+            return False
+        return bool(row["email"]) or bool(self.passkeys_of(account_id)) or \
+            self.live_sessions(account_id, now, days, max_days) > 0
+
+    def purge(self, now, days: int, max_days: int) -> list:
+        """Expired sessions deleted; returns the accounts nobody can ever sign back into (no live session, no passkey,
+        no confirmed address), for the caller to delete through the same path as Delete account."""
+        seen_after, made_after = self._cutoffs(now, days, max_days)
+        with self._lock:
+            self._write("DELETE FROM sessions WHERE last_seen_at<=? OR created_at<=?", (seen_after, made_after))
+            rows = self._db.execute(
+                "SELECT id FROM accounts a WHERE email IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id) "
+                "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id)").fetchall()
+            self._checkpoint()
+        return [r["id"] for r in rows]
+
+    # -- passkeys (checked by passkeys.py; kept here) -------------------------------------------------------------
+
+    def add_passkey(self, account_id: str, credential_id: str, public_key: bytes, kty: int, alg: int, sign_count: int,
+                    label: str, now) -> None:
+        try:
+            self._write("INSERT INTO passkeys(credential_id, account_id, public_key, kty, alg, sign_count, label, "
+                        "created_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (credential_id, account_id, public_key, int(kty), int(alg), int(sign_count),
+                         str(label)[:40] or "Passkey", _day(now)))
+        except sqlite3.IntegrityError:
+            raise StoreError("That passkey can't be added.")
+
+    def passkey(self, credential_id) -> dict | None:
+        if not isinstance(credential_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM passkeys WHERE credential_id=?", (credential_id,)).fetchone()
+        return dict(row) if row else None
+
+    def passkeys_of(self, account_id: str) -> list:
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT credential_id, label, alg, created_on, last_used_on FROM passkeys WHERE account_id=? "
+                "ORDER BY created_on, credential_id", (account_id,))]
+
+    def remove_passkey(self, account_id: str, credential_id: str) -> bool:
+        with self._lock:
+            cur = self._write("DELETE FROM passkeys WHERE account_id=? AND credential_id=?", (account_id, credential_id))
+            self._checkpoint()
+        return cur.rowcount == 1
+
+
+# -- caps on new accounts --------------------------------------------------------------------------------------------
+
+class Limits:
+    """At most `per_hour` new stored accounts an hour across the server, `max_total` in all, and
+    PER_CONNECTION_PER_HOUR from one connection's address. The address is held here only, in memory, for an hour, and
+    never stored or logged."""
+
+    REFUSED = "Belong isn't opening new accounts right now. Try again later."
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._all = deque()
+        self._by_peer: dict = {}
+
+    def _trim(self, now: float) -> None:
+        while self._all and now - self._all[0] >= 3600:
+            self._all.popleft()
+        for peer in list(self._by_peer):
+            times = self._by_peer[peer]
+            while times and now - times[0] >= 3600:
+                times.popleft()
+            if not times:
+                del self._by_peer[peer]
+
+    def allowed(self, peer, total: int, per_hour: int, max_total: int) -> bool:
+        with self._lock:
+            now = self._clock()
+            self._trim(now)
+            return total < max_total and len(self._all) < per_hour and \
+                len(self._by_peer.get(peer, ())) < PER_CONNECTION_PER_HOUR
+
+    def record(self, peer) -> None:
+        with self._lock:
+            now = self._clock()
+            self._all.append(now)
+            self._by_peer.setdefault(peer, deque()).append(now)
+
+    def held_addresses(self) -> int:
+        with self._lock:
+            self._trim(self._clock())
+            return len(self._by_peer)
+
+
+# -- cookies ---------------------------------------------------------------------------------------------------------
+
+def parse_cookies(header) -> dict:
+    """A Cookie header read strictly: name=value pairs whose name and value match fixed patterns, anything malformed
+    skipped (never an error, so a planted bad cookie can't lock anyone out), at most COOKIE_PAIRS_MAX pairs, and
+    nothing at all from a header over COOKIE_HEADER_MAX. The first of two with the same name wins."""
+    if not isinstance(header, str) or len(header) > COOKIE_HEADER_MAX:
+        return {}
+    jar = {}
+    for n, part in enumerate(header.split(";")):
+        if n >= COOKIE_PAIRS_MAX:
+            break
+        name, eq, value = part.strip().partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        if eq and _COOKIE_NAME.fullmatch(name) and _COOKIE_VALUE.fullmatch(value) and name not in jar:
+            jar[name] = value
+    return jar
+
+
+def cookie_name(kind: str, secure: bool, label: str = "") -> str:
+    """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in).
+    Over https with the __Host- prefix: Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
+    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre"}[kind] + label
+    return ("__Host-" if secure else "") + base
+
+
+def account_labels(jar: dict, secure: bool) -> list:
+    """The labels this browser holds an account cookie for (at most 32), app labels first."""
+    prefix = cookie_name("account", secure)
+    found = [n[len(prefix):] for n in jar if n.startswith(prefix) and LABEL.fullmatch(n[len(prefix):])]
+    return sorted(found, key=lambda l: (l not in APP_LABELS, len(l), l))[:32]
+
+
+@dataclass(frozen=True)
+class Phone:
+    """What a label is for one browser: kind "account" (slot: its seat), "anonymous" (A or B, the title screen),
+    "simulated" (a simulated person this browser took over; slot: theirs) or "none" (answered as no such phone)."""
+    kind: str
+    label: str
+    slot: str | None = None
+    account: str | None = None
+    token: str | None = None
+    touched: bool = False
+
+
+def resolve_phone(session, store, jar: dict, label, now, secure: bool, days: int, max_days: int) -> Phone:
+    """Which phone a label is for this browser, from its cookies alone. Call with the session's lock held (it may seat
+    an account). An account's phone only through that account's session cookie; A or B without one is the title
+    screen; a simulated person only for the browser holding its take-over cookie; anything else, a raw seat id or
+    another browser's take-over included, is "none", answered exactly as a phone that doesn't exist."""
+    if not isinstance(label, str) or not LABEL.fullmatch(label) and not TAKE_OVER_ID.fullmatch(label):
+        return Phone("none", str(label)[:16])
+    if LABEL.fullmatch(label):
+        token = jar.get(cookie_name("account", secure, label))
+        if token is not None and store is not None:
+            account_id, touched = store.session(token, now, days, max_days)
+            if account_id is not None:
+                slot = session.seat(account_id)
+                if slot is not None:
+                    return Phone("account", label, slot, account_id, token, touched)
+        if label in APP_LABELS:
+            return Phone("anonymous", label)
+    held = jar.get(cookie_name("take", secure, label))
+    if held is not None and session.holds_take_over(label, held):
+        return Phone("simulated", label, label)
+    return Phone("none", label)

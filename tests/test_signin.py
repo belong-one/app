@@ -1,0 +1,653 @@
+"""Signing in, over HTTP (belong/server.py with kept accounts, belong/accounts.py; SPEC §2, "Signing in"; TRUST.md #75
+to #78, #80): each browser is a cookie jar of its own; the server's session is patched to one over a store in memory
+(or in a temporary folder, for a restart). No network beyond loopback."""
+from __future__ import annotations
+
+import ast
+import http.client
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from belong import accounts, server
+from belong.accounts import AccountStore
+from belong.demo import DemoSession
+from belong.schema import HIDDEN, SHOWN
+
+ROOT = Path(__file__).resolve().parent.parent
+SECRET = "Quillmoor Ltd"  # a hidden value of one browser's listing, which no other browser may ever see
+
+
+class Browser:
+    """One browser: its own cookie jar, sending what a page's fetch sends (Sec-Fetch-Site: same-origin)."""
+
+    def __init__(self, port, host=None, headers=None):
+        self.port, self.jar = port, {}
+        self.host = host or f"127.0.0.1:{port}"
+        self.headers = headers or {}
+        self.set_cookies = []
+
+    def request(self, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        h = {"Host": self.host, "Content-Type": "application/json", **self.headers, **(headers or {})}
+        if method == "POST":
+            h.setdefault("Sec-Fetch-Site", "same-origin")
+        if self.jar:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
+        c.request(method, path, json.dumps(body).encode() if body is not None else None, h)
+        r = c.getresponse()
+        raw = r.read()
+        self.set_cookies = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+        for cookie in self.set_cookies:
+            name, _, rest = cookie.partition("=")
+            value = rest.split(";")[0]
+            if "Max-Age=0" in cookie:
+                self.jar.pop(name, None)
+            else:
+                self.jar[name] = value
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            data = raw.decode()
+        self.last_headers = dict(r.getheaders())
+        c.close()
+        return r.status, data
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def post(self, path, body=None, **kw):
+        return self.request("POST", path, body or {}, **kw)
+
+    def sign_up(self, label="A", name="Odile", number=None):
+        """An account through the text-message door (a made-up number), signed in on this browser under the label."""
+        number = number or f"+1555{secrets.randbelow(10 ** 6):06d}"
+        status, out = self.post("/api/sms_start", {"slot": label, "number": number})
+        assert status == 200, out
+        status, out = self.post("/api/sign_up", {"slot": label, "door": "sms", "name": name, "age": 34,
+                                                 "gender": "woman",
+                                                 "proof": {"number": number, "code": out["door"]["code"]}})
+        assert status == 200, out
+        return out
+
+    def listing(self, label, name, seeking, offering, hidden=None):
+        """A live listing on this browser's phone: its id."""
+        status, out = self.post("/api/new_listing", {"slot": label})
+        assert status == 200, out
+        lid = out["phones"][label]["current"]
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": name, "country": "France", "city": "Lyon", "seeking": seeking,
+                 "offering": offering}.items()]
+        if hidden:
+            rows.append({"key": "employer", "value": hidden, "visibility": HIDDEN})
+        status, out = self.post("/api/submit", {"slot": label, "listing_id": lid, "listing": {
+            "intent_text": f"Looking for {seeking} in Lyon.", "exactness": 0.6, "fields": rows}})
+        assert status == 200, out
+        return lid
+
+
+class Served(unittest.TestCase):
+    """A server over a fresh session with kept accounts for each test."""
+
+    def setUp(self):
+        self.store = AccountStore(":memory:")
+        self.key = secrets.token_bytes(32)
+        self.session = DemoSession(seed=7, agent=None, store=self.store, account_key=self.key)
+        self.session.run_inline = True
+        self.patches = [mock.patch.object(server, "SESSION", self.session),
+                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
+                        mock.patch.object(server, "LIMITS", accounts.Limits())]
+        for p in self.patches:
+            p.start()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        for p in reversed(self.patches):
+            p.stop()
+        self.store.close()
+
+    def browser(self, **kw):
+        return Browser(self.port, **kw)
+
+
+class Cookies(Served):
+    def test_sign_up_sets_a_private_cookie(self):
+        b = self.browser()
+        b.sign_up("A")
+        cookie = next(c for c in b.set_cookies if c.startswith("belong_a_A="))
+        for part in ("HttpOnly", "SameSite=Strict", "Path=/", f"Max-Age={30 * 86400}"):
+            self.assertIn(part, cookie)
+        self.assertNotIn("Secure", cookie)
+        token = cookie.split(";")[0].split("=", 1)[1]
+        self.assertGreaterEqual(len(token), 43)
+        self.assertNotIn(token, "\n".join(self.store._db.iterdump()))
+        # Over https, behind the server's own proxy: the __Host- prefix and Secure.
+        with mock.patch.dict(os.environ, {"BELONG_BEHIND_PROXY": "1"}):
+            s = self.browser(headers={"X-Forwarded-Proto": "https"})
+            s.sign_up("A", "Bea")
+            cookie = next(c for c in s.set_cookies if c.startswith("__Host-belong_a_A="))
+            self.assertIn("; Secure", cookie)
+            self.assertEqual(s.get("/api/state?phone=A")[1]["phones"]["A"]["name"], "Bea")
+
+    def test_strict_cookie_parser_survives_junk(self):
+        b = self.browser()
+        b.sign_up("A")
+        b.jar = {'junk"': "x", **b.jar, "bad": "a,b", "x": "<script>"}
+        status, out = b.get("/api/state?phone=A")
+        self.assertEqual(status, 200)
+        self.assertEqual(out["phones"]["A"]["name"], "Odile")
+
+    def test_planted_cookie_replaced_on_sign_in(self):
+        b = self.browser()
+        b.jar["belong_a_A"] = "planted" + "x" * 40
+        self.assertEqual(b.get("/api/state?phone=A")[1]["phones"]["A"]["account"], False)
+        self.assertNotIn("belong_a_A", b.jar)  # a cookie that signs nobody in is cleared
+        b.sign_up("A")
+        self.assertEqual(b.get("/api/state?phone=A")[1]["phones"]["A"]["name"], "Odile")
+
+    def test_dead_cookie_cleared(self):
+        b = self.browser()
+        b.sign_up("A")
+        token = b.jar["belong_a_A"]
+        self.store.end_session(token)
+        b.get("/api/state")
+        self.assertTrue(any(c.startswith("belong_a_A=;") and "Max-Age=0" in c for c in b.set_cookies))
+
+    def test_security_headers(self):
+        b = self.browser()
+        for path in ("/", "/api/state", "/admin"):
+            b.get(path)
+            self.assertIn("frame-ancestors 'self'", b.last_headers.get("Content-Security-Policy", ""))
+            self.assertIn("object-src 'none'", b.last_headers["Content-Security-Policy"])
+            self.assertEqual(b.last_headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(b.last_headers.get("Referrer-Policy"), "no-referrer")
+
+
+class Hosts(Served):
+    def test_unknown_host_421(self):
+        b = self.browser(host="evil.example")
+        self.assertEqual(b.get("/api/state")[0], 421)
+        self.assertEqual(b.post("/api/verify", {"slot": "A"})[0], 421)
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org"}):
+            self.assertEqual(self.browser(host="belong.example.org").get("/api/state")[0], 200)
+        self.assertEqual(self.browser(host=f"localhost:{self.port}").get("/api/state")[0], 200)
+
+    def test_plain_http_lan_host_works(self):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20"}):
+            b = self.browser(host=f"192.168.1.20:{self.port}",
+                             headers={"Origin": f"http://192.168.1.20:{self.port}"})
+            b.headers.pop("Sec-Fetch-Site", None)
+            b.sign_up("A")
+            self.assertEqual(b.get("/api/state?phone=A")[1]["phones"]["A"]["name"], "Odile")
+
+    def test_forwarded_proto_ignored_without_proxy(self):
+        b = self.browser(headers={"X-Forwarded-Proto": "https"})
+        b.sign_up("A")
+        self.assertIn("belong_a_A", b.jar)  # not __Host-: the header is believed only behind the proxy
+        self.assertFalse(any("Secure" in c for c in b.set_cookies))
+
+    def test_cross_site_post_refused(self):
+        b = self.browser()
+        b.sign_up("A")
+        for headers in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}):
+            self.assertEqual(b.post("/api/new_listing", {"slot": "A"}, headers=headers)[0], 403)
+        c = self.browser()
+        c.jar = dict(b.jar)
+        c.request("POST", "/api/new_listing", {"slot": "A"}, headers={"Sec-Fetch-Site": "same-origin"})
+        status, _ = self._raw_post(c.jar, {"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        status, _ = self._raw_post(c.jar, {})  # no Origin, no Sec-Fetch-Site, but an account cookie
+        self.assertEqual(status, 403)
+        status, _ = self._raw_post({}, {})  # a plain client with no cookies still works
+        self.assertEqual(status, 401)
+
+    def _raw_post(self, jar, headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json", **headers}
+        if jar:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
+        c.request("POST", "/api/new_listing", b'{"slot": "A"}', h)
+        r = c.getresponse()
+        out = r.status, r.read()
+        c.close()
+        return out
+
+
+class Phones(Served):
+    def test_a_phone_link_alone_cannot_act_or_see_an_account(self):
+        b = self.browser()
+        b.sign_up("A")
+        lid = b.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
+        slot = next(iter(self.session.slots))
+        other = self.browser()
+        status, out = other.get("/api/state?phone=A")
+        self.assertEqual(out["phones"]["A"]["account"], False)  # A in another browser is its own title screen
+        for label in (slot, "e1", "Z"):
+            self.assertEqual(other.get(f"/api/state?phone={label}")[0], 404)
+            status, out = other.post("/api/delete_listing", {"slot": label, "listing_id": lid})
+            self.assertEqual((status, out["error"]), (404, "No such phone."))
+        self.assertEqual(other.post("/api/delete_listing", {"slot": "A", "listing_id": lid})[0], 401)
+        self.assertIn(lid, self.session.board)
+        status, out = other.get("/api/state")
+        self.assertNotIn(SECRET, json.dumps(out))
+        self.assertNotIn("Odile", json.dumps(out))
+
+    def test_two_labels_hold_two_accounts_in_one_browser(self):
+        b = self.browser()
+        b.sign_up("A", "Odile")
+        b.sign_up("B", "Bea")
+        _, out = b.get("/api/state")
+        self.assertEqual((out["phones"]["A"]["name"], out["phones"]["B"]["name"]), ("Odile", "Bea"))
+        self.assertEqual(b.get("/api/state?phone=B")[1]["phones"]["B"]["slot"], "B")
+        self.assertEqual(b.post("/api/settings", {"slot": "A", "settings": {"always_close": True}})[0], 200)
+        _, out = b.get("/api/state")
+        self.assertTrue(out["phones"]["A"]["settings"]["always_close"])
+        self.assertFalse(out["phones"]["B"]["settings"]["always_close"])
+
+    def test_restart_keeps_the_account_not_its_listings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "belong.db"
+            first = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            first.run_inline = True
+            with mock.patch.object(server, "SESSION", first):
+                b = self.browser()
+                b.sign_up("A")
+                b.listing("A", "Odile", "a kite repairer", "a kite owner")
+                b.post("/api/settings", {"slot": "A", "settings": {"always_questions": True}})
+            first.store.close()
+            again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            with mock.patch.object(server, "SESSION", again):
+                _, out = b.get("/api/state?phone=A")
+                phone = out["phones"]["A"]
+                self.assertEqual((phone["name"], phone["account"], phone["listings"]), ("Odile", True, []))
+                self.assertTrue(phone["settings"]["always_questions"])
+                self.assertFalse(self.browser().get("/api/state?phone=A")[1]["phones"]["A"]["account"])
+            again.store.close()
+
+    def test_ids_never_leave_the_store(self):
+        b = self.browser()
+        b.sign_up("A")
+        a = b.listing("A", "Odile", "a kite repairer", "a kite owner")
+        b.sign_up("B", "Bea")
+        c = b.listing("B", "Bea", "a sailing crew", "a boat")
+        ids = [r[0] for r in self.store._db.execute("SELECT id FROM accounts")]
+        texts = [json.dumps(b.get("/api/state")[1]), json.dumps(b.get("/api/trust/receipts")[1]),
+                 json.dumps(self.session.events), json.dumps(b.post("/api/match")[1])]
+        for aid in ids:
+            for text in texts:
+                self.assertNotIn(aid, text)
+        self.assertNotEqual(a[:4], c[:4])
+        self.assertTrue(a.startswith("L") and c.startswith("L"))
+
+    def test_actions_refuse_another_accounts_ids(self):
+        owner, thief = self.browser(), self.browser()
+        owner.sign_up("A", "Odile")
+        lid = owner.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
+        thief.sign_up("A", "Mallory")
+        mine = thief.listing("A", "Mallory", "a kite owner", "a kite repairer")
+        self.session.run_matchmaker()
+        intro = next(iter(self.session.intros), "i-none")
+        before = json.dumps(owner.get("/api/state?phone=A")[1]["phones"]["A"]["listings"])
+        for name in server.ACTIONS:
+            if name in server.PRESENTER or name in server.ANONYMOUS or name in ("hand_back",):
+                continue
+            body = {"slot": "A", "listing_id": lid, "intro_id": intro, "id": lid, "question_id": "broaden",
+                    "listing": {"intent_text": "x", "fields": []}, "draft": {}, "text": "hello", "yes": True,
+                    "active": False, "prefs": {"notify_close": True}, "keys": [], "visibility": SHOWN,
+                    "settings": {}, "name": "Mallory", "key": "seeking", "value": "x", "values": ["x"]}
+            if name in ("message", "decide", "reveal", "react") and intro in {
+                    i for l in self.session.slots[thief_slot(self.session, "Mallory")].listings for i in l.intro_ids}:
+                continue  # an introduction both share is theirs too
+            status, out = thief.post(f"/api/{name}", body)
+            self.assertNotIn(SECRET, json.dumps(out), name)
+        after = json.dumps(owner.get("/api/state?phone=A")[1]["phones"]["A"]["listings"])
+        self.assertEqual(json.loads(before)[0]["id"], json.loads(after)[0]["id"])
+        self.assertIn(lid, self.session.board)
+        self.assertTrue(self.session.board.listing(lid).active)
+        self.assertIn(mine, self.session.board)
+
+
+def thief_slot(session, name):
+    return next(s for s, st in session.slots.items() if st.name == name)
+
+
+class Presenter(Served):
+    def test_every_reply_is_filtered(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        lid = one.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
+        one.post("/api/match")
+        two.sign_up("B", "Bea")
+        replies = [two.get("/api/state")[1], two.post("/api/new_listing", {"slot": "B"})[1],
+                   two.post("/api/new_listing", {"slot": "A"})[1], two.post("/api/match")[1],
+                   two.post("/api/attack")[1], two.post("/api/delete_listing", {"slot": "B", "listing_id": "x"})[1],
+                   two.get("/api/state?phone=s0")[1], two.post("/api/nothing", {})]
+        for out in replies:
+            text = json.dumps(out)
+            for secret in (SECRET, "Odile", lid):
+                self.assertNotIn(secret, text)
+        self.assertIn(SECRET, json.dumps(one.get("/api/state")[1]))  # the presenter sees their own
+
+    def test_events_filtered_then_sliced(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        one.post("/api/settings", {"slot": "A", "settings": {"always_close": True}})
+        mine = [e for e in one.get("/api/state")[1]["room"]["events"] if "Odile" in e["title"]]
+        self.assertTrue(mine)
+        two.sign_up("A", "Bea")
+        for _ in range(80):  # Bea's activity floods the log
+            two.post("/api/settings", {"slot": "A", "settings": {"always_close": True}})
+            two.post("/api/settings", {"slot": "A", "settings": {"always_close": False}})
+        events = one.get("/api/state")[1]["room"]["events"]
+        self.assertTrue(any("Odile" in e["title"] for e in events), "others' activity pushed hers out")
+        self.assertFalse(any("Bea" in json.dumps(e) for e in events))
+        self.assertEqual([e["n"] for e in events], list(range(events[0]["n"], events[0]["n"] + len(events))))
+        self.assertFalse(any(re.fullmatch(r"s[0-9a-f]{14}", s) for e in events for s in e["slots"]))
+
+    def test_matchmaker_pairs_shown_only_when_both_visible(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        one.listing("A", "Odile", "a kite repairer", "a kite owner")
+        two.sign_up("A", "Bea")
+        two.listing("A", "Bea", "a kite owner", "a kite repairer")
+        self.session.run_matchmaker()
+        ran = [e for e in self.session.events if e["title"] == "Matchmaker ran"]
+        both = [p for e in ran for p in e["payload"] if "Odile" in p["pair"] and "Bea" in p["pair"]]
+        self.assertTrue(both, "the two phones were proposed to each other")
+        for b, other in ((one, "Bea"), (two, "Odile")):
+            seen = [e for e in b.get("/api/state")[1]["room"]["events"] if e["title"] == "Matchmaker ran"]
+            self.assertFalse(any(other in json.dumps(e["payload"]) for e in seen))
+            self.assertTrue(any("not shown here" in e["text"] for e in seen))
+
+    def test_leak_findings_counted_for_others(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        lid = one.listing("A", "Odile", "a kite repairer", "a kite owner")
+        two.sign_up("A", "Bea")
+        theirs = two.listing("A", "Bea", "a sailing crew", "a boat")
+        report = {"ok": False, "checked": {}, "findings": [{"audit": "A1", "detail": f"listing {lid} leaked"},
+                                                           {"audit": "A2", "detail": f"listing {theirs} leaked"}]}
+        with mock.patch.object(self.session, "_leak_report", return_value=report):
+            self.session._audit = (None, None)
+            seen = one.get("/api/state")[1]["room"]["leak_report"]
+        self.assertEqual([f["audit"] for f in seen["findings"]], ["A1"])
+        self.assertEqual(seen["others"], "1 finding about other people's listings")
+        self.assertNotIn(theirs, json.dumps(seen))
+
+    def test_attack_uses_only_own_listings(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        one.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
+        two.sign_up("A", "Bea")
+        theirs = two.listing("A", "Bea", "a sailing crew", "a boat")
+        status, out = two.post("/api/attack")
+        self.assertEqual(status, 200)
+        new = [e for e in self.session.events if "compromised" in e["title"] or e["title"].startswith("Blocked")]
+        self.assertTrue(new)
+        self.assertFalse(any("Odile" in json.dumps(e) for e in new))
+        self.assertTrue(any("Bea" in e["title"] for e in new))
+        self.assertNotIn("Bea", json.dumps(one.get("/api/state")[1]["room"]["events"]))
+        self.assertIn(theirs, self.session.board)
+
+    def test_every_event_naming_a_person_is_tagged(self):
+        """Static: every presenter log line in demo.py is tagged with the phones it names (slots=, or pairs= for a
+        payload of pairs), except the few whose title names nobody."""
+        named_nobody = {"Matching service started", "Details in use, for every person's agent",
+                        "Admin changed plan numbers"}
+        tree = ast.parse((ROOT / "belong" / "demo.py").read_text())
+        untagged = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "_event":
+                keywords = {k.arg for k in node.keywords}
+                title = node.args[1] if len(node.args) > 1 else None
+                constant = isinstance(title, ast.Constant) and title.value in named_nobody
+                if not (keywords & {"slots", "pairs"}) and not constant:
+                    untagged.append(node.lineno)
+        self.assertEqual(untagged, [])
+        # And at run time: two browsers through sign-up, a listing, a match, an attack and a message, then no line in
+        # one browser's view names the other's person.
+        one, two = self.browser(), self.browser()
+        one.sign_up("A", "Odile")
+        one.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
+        two.sign_up("A", "Bea")
+        two.listing("A", "Bea", "a kite owner", "a kite repairer")
+        one.post("/api/match")
+        one.post("/api/attack")
+        two.post("/api/attack")
+        two.post("/api/subscribe", {"slot": "A"})
+        two.post("/api/email_address", {"slot": "A", "address": "bea@example.com"})
+        for b, other in ((one, "Bea"), (two, "Odile")):
+            text = json.dumps(b.get("/api/state")[1]["room"])
+            self.assertNotIn(other, text)
+        self.assertNotIn(SECRET, json.dumps(two.get("/api/state")[1]))
+
+
+class TakeOvers(Served):
+    def persona(self):
+        return next(pid for pid in sorted(self.session.personas) if pid in self.session.board
+                    and self.session.board.listing(pid).owner == pid)
+
+    def test_take_over_bound_to_its_browser(self):
+        one, two = self.browser(), self.browser()
+        pid = self.persona()
+        status, out = one.post("/api/take_over", {"persona_id": pid})
+        self.assertEqual((status, out["slot"]), (200, pid))
+        self.assertIn(pid, one.get("/api/state")[1]["phones"])
+        self.assertEqual(one.get(f"/api/state?phone={pid}")[0], 200)
+        self.assertEqual(two.get(f"/api/state?phone={pid}")[0], 404)
+        self.assertNotIn(pid, two.get("/api/state")[1]["phones"])
+        self.assertEqual(two.post("/api/message", {"slot": pid, "intro_id": "x", "text": "hi"})[0], 404)
+        self.assertEqual(one.post("/api/take_over", {"persona_id": pid})[0], 200)  # the same browser again
+        self.assertEqual(one.post("/api/hand_back", {"slot": pid})[0], 200)
+        self.assertEqual(one.get(f"/api/state?phone={pid}")[0], 404)
+
+    def test_take_over_held_elsewhere_refused(self):
+        one, two = self.browser(), self.browser()
+        pid = self.persona()
+        one.post("/api/take_over", {"persona_id": pid})
+        status, out = two.post("/api/take_over", {"persona_id": pid})
+        self.assertEqual((status, out["error"]), (400, "Someone else has taken over this person."))
+        self.assertEqual(two.post("/api/hand_back", {"slot": pid})[0], 404)
+
+
+class Sessions(Served):
+    def test_log_out_ends_this_session(self):
+        b = self.browser()
+        b.sign_up("A")
+        token = b.jar["belong_a_A"]
+        aid = self.store.session(token, self.session._real_now(), 30, 180)[0]
+        self.store.add_passkey(aid, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")  # so it isn't deleted
+        status, out = b.post("/api/account/logout", {"slot": "A"})
+        self.assertEqual((status, out["account_deleted"]), (200, False))
+        self.assertNotIn("belong_a_A", b.jar)
+        self.assertFalse(out["phones"]["A"]["account"])
+        self.assertIsNone(self.store.session(token, self.session._real_now(), 30, 180)[0])
+        self.assertIsNotNone(self.store.get(aid))
+
+    def test_log_out_deletes_an_orphan(self):
+        b = self.browser()
+        b.sign_up("A")
+        b.listing("A", "Odile", "a kite repairer", "a kite owner")
+        self.assertEqual(self.store.count(), 1)
+        status, out = b.post("/api/account/logout", {"slot": "A"})
+        self.assertEqual((status, out["account_deleted"]), (200, True))
+        self.assertEqual(self.store.count(), 0)
+        self.assertEqual(self.session.slots, {})
+
+    def test_log_out_everywhere(self):
+        one, two = self.browser(), self.browser()
+        one.sign_up("A")
+        two.jar = dict(one.jar)  # the same account signed in on another device (a copied session, for the test)
+        aid = self.store.session(one.jar["belong_a_A"], self.session._real_now(), 30, 180)[0]
+        status, out = one.post("/api/account/logout_all", {"slot": "A"})
+        self.assertEqual(status, 200)
+        self.assertFalse(two.get("/api/state?phone=A")[1]["phones"]["A"]["account"])
+        self.assertIsNone(self.store.get(aid))  # no session, passkey or address left: deleted
+
+    def test_reset_logs_out_this_browsers_labels(self):
+        b, other = self.browser(), self.browser()
+        b.sign_up("A")
+        b.sign_up("B", "Bea")
+        other.sign_up("A", "Cleo")
+        status, out = b.post("/api/reset")
+        self.assertEqual(status, 200)
+        self.assertEqual((out["phones"]["A"]["account"], out["phones"]["B"]["account"]), (False, False))
+        self.assertEqual(self.store.count(), 1)  # Odile and Bea had no passkey or address: gone
+        self.assertEqual(other.get("/api/state?phone=A")[1]["phones"]["A"]["name"], "Cleo")
+
+    def test_delete_account_over_http(self):
+        b = self.browser()
+        b.sign_up("A")
+        lid = b.listing("A", "Odile", "a kite repairer", "a kite owner")
+        self.assertEqual(b.post("/api/account/delete", {"slot": "A"})[0], 400)  # it asks to confirm
+        self.assertEqual(self.browser().post("/api/account/delete", {"slot": "A", "confirm": True})[0], 401)
+        status, out = b.post("/api/account/delete", {"slot": "A", "confirm": True})
+        self.assertEqual((status, out["account_deleted"]), (200, True))
+        self.assertNotIn(lid, self.session.board)
+        self.assertEqual(self.store.count(), 0)
+        self.assertFalse(out["phones"]["A"]["account"])
+
+    def test_delete_with_passkey_needs_confirmation(self):
+        b = self.browser()
+        b.sign_up("A")
+        aid = self.store.session(b.jar["belong_a_A"], self.session._real_now(), 30, 180)[0]
+        self.store.add_passkey(aid, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
+        status, _ = b.post("/api/account/delete", {"slot": "A", "confirm": True})
+        self.assertEqual(status, 403)
+        self.assertIsNotNone(self.store.get(aid))
+
+
+class Mail(Served):
+    def signup_by_email(self, b, address):
+        """Belong by email's sign-up through the ID check: the account and its email label in this browser."""
+        b.post("/api/mail/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
+                                  "auth": "pass"})
+        token = server.SESSION.mail.pending[address]["token"]
+        status, out = b.post("/api/mail/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman"})
+        self.assertEqual(status, 200, out)
+        return out
+
+    def test_email_account_is_stored_and_reached_by_mail_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "belong.db"
+            first = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            first.run_inline = True
+            b = self.browser()
+            with mock.patch.object(server, "SESSION", first):
+                out = self.signup_by_email(b, "maud@example.com")
+                self.assertEqual(out["slot"], "e1")
+                self.assertEqual(b.get("/api/state?phone=e1")[1]["phones"]["e1"]["name"], "Maud")
+                first.persist_accounts()
+            first.store.close()
+            again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
+            again.run_inline = True
+            self.assertEqual(again.store.count(), 1)  # kept: it has a confirmed address
+            with mock.patch.object(server, "SESSION", again):
+                result = again.mail.receive({"from": "maud@example.com", "to": "hello@belong.example",
+                                             "subject": "Hi", "body": "Start a listing: a kite repairer in Lyon",
+                                             "auth": {"spf": "pass", "dkim": "pass", "dmarc": "pass",
+                                                      "domain": "example.com"}})
+                self.assertEqual(result, "done")
+                self.assertEqual(b.get("/api/state?phone=e1")[1]["phones"]["e1"]["name"], "Maud")
+            again.store.close()
+
+    def test_mailbox_of_an_account_answers_like_a_free_one(self):
+        b = self.browser()
+        self.signup_by_email(b, "maud@example.com")
+        mine = b.get("/api/mail?address=maud@example.com")[1]
+        self.assertEqual(mine["slot"], "e1")
+        self.assertTrue(mine["messages"])
+        other = self.browser()
+        theirs = other.get("/api/mail?address=maud@example.com")[1]
+        free = other.get("/api/mail?address=nobody@example.com")[1]
+        self.assertEqual({k: v for k, v in theirs.items() if k != "address"},
+                         {k: v for k, v in free.items() if k != "address"})
+        sent = len(self.session.mail.sent)
+        status, out = other.post("/api/mail/send", {"from": "maud@example.com", "to": "hello@belong.example",
+                                                    "subject": "x", "body": "delete everything", "auth": "pass"})
+        self.assertEqual(out["result"], "ignored")  # treated as forged
+        self.assertEqual(len(self.session.mail.sent), sent)
+
+    def test_mail_phone_param_goes_through_resolve(self):
+        b = self.browser()
+        self.signup_by_email(b, "maud@example.com")
+        slot = next(iter(self.session.slots))
+        other = self.browser()
+        self.assertEqual(other.get(f"/api/mail?phone={slot}")[0], 404)
+        self.assertEqual(other.get("/api/mail?phone=e1")[0], 404)
+        self.assertEqual(b.get("/api/mail?phone=e1")[0], 200)
+        status, _ = other.post("/api/mail/send?phone=e1", {"from": "maud@example.com", "to": "hello@belong.example",
+                                                           "subject": "x", "body": "y", "auth": "pass"})
+        self.assertEqual(status, 400)
+
+
+class Limits(Served):
+    def test_account_creation_caps(self):
+        self.session.set_plan_numbers({"accounts_per_hour": 2})
+        b = self.browser()
+        b.sign_up("A")
+        b.sign_up("B", "Bea")
+        c = self.browser()
+        number = "+15550142"
+        code = c.post("/api/sms_start", {"slot": "A", "number": number})[1]["door"]["code"]
+        status, out = c.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Cleo", "age": 30,
+                                              "gender": "woman", "proof": {"number": number, "code": code}})
+        self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
+        self.assertEqual(self.store.count(), 2)
+
+    def test_ip_never_stored(self):
+        b = self.browser()
+        b.sign_up("A")
+        dump = "\n".join(self.store._db.iterdump())
+        self.assertNotIn("127.0.0.1", dump)
+        self.assertNotIn("Python-urllib", dump)
+
+
+class Admin(Served):
+    def test_admin_counts_floor(self):
+        b = self.browser()
+        b.sign_up("A")
+        out = b.get("/api/admin")[1]
+        self.assertEqual(out["stored"]["accounts"], "fewer than 20")
+        self.assertEqual(out["stored"]["by_door"]["sms"], "fewer than 20")
+        self.assertEqual(out["connector"], "not stored")
+        self.assertIn("counts", out)
+        text = json.dumps(out)
+        for secret in ["Odile"] + [r[0] for r in self.store._db.execute("SELECT id FROM accounts")]:
+            self.assertNotIn(secret, text)
+        self.assertEqual(server.floored({"a": 25, "b": 3}), {"a": 25, "b": "fewer than 20"})
+
+    def test_admin_counts_unchanged_without_store(self):
+        plain = DemoSession(seed=7, agent=None)
+        with mock.patch.object(server, "SESSION", plain), mock.patch.object(server, "_CHAT", None):
+            out = server.admin_state()
+        self.assertEqual(set(out), {"numbers", "ranges", "counts"})
+
+
+class Connector(Served):
+    def test_connector_accounts_are_not_stored(self):
+        chat = DemoSession(seed=7, agent=None)
+        chat.assistant_slots = {"A"}
+        with mock.patch.object(server, "_CHAT", chat):
+            b = self.browser()
+            status, _ = b.post("/api/chat/verify", {"slot": "A", "name": "Cleo", "age": 30, "gender": "woman"})
+            self.assertEqual(status, 200)
+        self.assertEqual(self.store.count(), 0)
+        self.assertIsNone(chat.store)
+        self.assertFalse(any(n.startswith("belong_a_") for n in b.jar))  # nothing to log out of on the server
+
+
+if __name__ == "__main__":
+    unittest.main()

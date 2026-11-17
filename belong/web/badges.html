@@ -197,7 +197,7 @@ function badgeCard(b) {
   }).join("");
   const newInvite = inviting === b.number ? `<form class="panel" onsubmit="event.preventDefault(); newInvite(${b.number})">
       <p class="heading-s">New invite</p>
-      <div class="form-row" style="margin-top: var(--space-3)">${tipLabel("i-label", "Your reference", "Only you see it. Don't put a person's name here.")}<input class="input" id="i-label" maxlength="40" aria-describedby="i-label-hint"></div>
+      <div class="form-row" style="margin-top: var(--space-3)"><label class="field-label" for="i-label">Memo (optional)</label><input class="input" id="i-label" maxlength="40"></div>
       <fieldset class="form-row"><legend>How many times it works</legend>
         <label class="choice"><input type="radio" name="i-uses" value="any" checked> Any number of times</label>
         <label class="choice"><input type="radio" name="i-uses" value="single"> Once (single use: it stands for one person)</label>
@@ -265,9 +265,8 @@ async function newInvite(number) {
   const limit = Number(val("i-limit"));
   if (uses === "limit" && !(Number.isInteger(limit) && limit >= 1)) return say("A use limit is a whole number from 1.", true);
   const label = val("i-label");
-  if (!label) return say("Give the invite your own reference.", true);
   await act({action: "invite_new", number, label, single_use: uses === "single", use_limit: uses === "limit" ? limit : null,
-             expires_on: val("i-expires") || null}, out => { inviting = null; fresh = {number, label, code: out.code, link: out.link}; });
+             expires_on: val("i-expires") || null}, out => { inviting = null; fresh = {number, label: label || "New invite", code: out.code, link: out.link}; });
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); say("Copied."); } catch (_) { say("Couldn't copy: select it and copy it yourself.", true); }

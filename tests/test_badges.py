@@ -95,6 +95,16 @@ class Store(unittest.TestCase):
         self.assertEqual(len(keys), 2)  # one person's two holdings share nothing a copy of the database can join
         self.assertEqual(keys, {book.holder_key(n1, account), book.holder_key(n2, account)})
 
+    def test_an_invites_memo_is_optional(self):
+        book = self.book()
+        number, _, _ = self.issued(book)
+        book.invite_new("iss", number, "", NOW)
+        book.invite_new("iss", number, None, NOW)
+        labels = [r["label"] for r in book._rows("SELECT label FROM badge_invites WHERE badge=? ORDER BY rowid", (number,))]
+        self.assertEqual(labels, ["First invites", "Invite 2", "Invite 3"])
+        with self.assertRaises(badges_module.BadgeError):
+            book.invite_new("iss", number, "call 07700 900123", NOW)  # a memo given is still checked
+
     def test_an_invite_keeps_only_its_codes_keyed_hash(self):
         import hashlib
         book = self.book()
@@ -1230,7 +1240,7 @@ class Dashboard(Served):
         status, page = b.get("/badges")
         self.assertEqual(status, 200)
         self.assertIn("Badge dashboard", page)
-        self.assertIn("Don't put a person's name here.", page)
+        self.assertIn("Memo (optional)", page)
         self.assertEqual(page.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
 
     def test_without_kept_accounts_it_says_so(self):

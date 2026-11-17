@@ -423,9 +423,13 @@ class BadgeBook:
         """A new invite for one of the issuer's badges: (its id, its code), the code given once and kept only as a keyed
         hash."""
         self._owned(issuer, number, now)
-        problems = badge_text_problems(label, LABEL_MAX, check_words=False)
-        if problems:
-            raise BadgeError(f"The invite's label can't be used: {problems[0]}.")
+        label = label.strip() if isinstance(label, str) else label
+        if label:  # the memo is optional: without one the invite is named by its place, "Invite 3"
+            problems = badge_text_problems(label, LABEL_MAX, check_words=False)
+            if problems:
+                raise BadgeError(f"The invite's memo can't be used: {problems[0]}.")
+        elif label not in (None, ""):
+            raise BadgeError("The invite's memo can't be used.")
         limit = 1 if single_use is True else use_limit
         if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100_000):
             raise BadgeError("A use limit is a whole number from 1.")
@@ -433,13 +437,13 @@ class BadgeBook:
         code = new_code()
 
         def make(db):
-            if db.execute("SELECT COUNT(*) FROM badge_invites WHERE badge=?", (number,)).fetchone()[0] \
-                    >= INVITES_PER_BADGE:
+            made = db.execute("SELECT COUNT(*) FROM badge_invites WHERE badge=?", (number,)).fetchone()[0]
+            if made >= INVITES_PER_BADGE:
                 raise BadgeError(f"At most {INVITES_PER_BADGE} invites per badge.")
             iid = secrets.token_hex(8)
             db.execute("INSERT INTO badge_invites(id, badge, label, code_hash, use_limit, expires_on, enabled, "
                        "created_on) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-                       (iid, number, label, code_hash(self._key, code), limit, expires, _day(now)))
+                       (iid, number, label or f"Invite {made + 1}", code_hash(self._key, code), limit, expires, _day(now)))
             return iid
         return self._tx(make), code
 

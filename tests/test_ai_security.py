@@ -439,9 +439,11 @@ class AHostileMatchmakerAIOnASyntheticBoard(unittest.TestCase):
         self.assertIn("hostile stand-in", out.getvalue())
         # Both weeks, then both again with invented wishes, with the rule that a must comes from the person, without,
         # and with it while the agent quotes every answer, then the dialects' week with nobody typing their musts with
-        # their values, with the person's answers and by values alone, and the Belong tab's suggestions and opportunity
-        # cards (sim.belong_tab): every one audited.
-        self.assertEqual(out.getvalue().count("Leak report: PASS"), 11)
+        # their values, with the person's answers and by values alone, the Belong tab's suggestions and opportunity
+        # cards (sim.belong_tab), and the ID check and payments through Stripe played in memory (sim.payments_pass):
+        # every one audited.
+        self.assertEqual(out.getvalue().count("Leak report: PASS"), 12)
+        self.assertRegex(out.getvalue(), r"Payments \(Stripe's sandbox, played in memory\): .*requests to Stripe: [1-9]")
         self.assertRegex(out.getvalue(), r"Belong tab \(\d+ people\): suggestions: [1-9]\d*   opportunity cards: [1-9]")
         self.assertEqual(out.getvalue().count("Without the rule that a must comes from the person's own words"), 2)
         self.assertEqual(out.getvalue().count("their agent quoting the person's answer whatever it says"), 2)

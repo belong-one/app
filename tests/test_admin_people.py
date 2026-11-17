@@ -421,7 +421,8 @@ class Audit(unittest.TestCase):
 
     def test_a18_finds_a_card_out_of_shape(self):
         card = {"username": "Odile_9", "first_name": "Odile", "door": "Text message", "plan": "free", "verified": False,
-                "verified_by": None, "age_band": "30-34", "gender": "woman", "facts": "stated", "tokens_today": 0,
+                "verified_by": None, "age_band": "30-34", "gender": "woman", "facts": "stated",
+                "gender_facts": "stated", "tokens_today": 0,
                 "tokens_today_note": "since the server last started",
                 "daily_limit": {"own": None, "default": 50_000, "applies": True}}
         ok = leaks._admin_reply_problems([{"kind": "card", "reply": card},
@@ -429,7 +430,8 @@ class Audit(unittest.TestCase):
         self.assertEqual(ok, [])
         for bad in ({**card, "email": "o@example.com"}, {**card, "first_name": "o@example.com"},
                     {**card, "first_name": "Odile L" + "a" * 16}, {**card, "verified_by": "staff"},
-                    {**card, "first_name": "+1 555 010 0222"}, {**card, "door": "+15550100222"}):
+                    {**card, "first_name": "+1 555 010 0222"}, {**card, "door": "+15550100222"},
+                    {**card, "gender_facts": "checked"}):  # a gender is checked only on a verified account
             self.assertTrue(leaks._admin_reply_problems([{"kind": "card", "reply": bad}]), bad)
         self.assertTrue(leaks._admin_reply_problems([{"kind": "search", "reply": {"usernames": ["x"] * 21,
                                                                                   "more": True}}]))

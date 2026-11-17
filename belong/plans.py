@@ -6,8 +6,10 @@ range it must stay in. One place for them, so a check reads the same number the 
            Verification is optional, for VERIFICATION_FEE.
   Monthly  MONTHLY_PRICE a month, verification included, and a high daily cap for extreme cases only.
 
-Plans live on the account, never on the person on the board or in anything sent to anyone else. Payment is simulated
-in the demo (nothing is charged), and so are the ID check and the text messages.
+Plans live on the account, never on the person on the board or in anything sent to anyone else. With Stripe keys,
+payment is Stripe Checkout and the ID check Stripe Identity, both in Stripe's sandbox (payments.py), the amounts read
+from these numbers when each Checkout is made; without them both are simulated (nothing is charged). Text messages
+are always simulated.
 """
 from __future__ import annotations
 
@@ -20,6 +22,8 @@ NUMBERS = {
     "monthly_price_usd": (9, 1, 100),  # Monthly, a month (simulated payment)
     "monthly_tokens_per_day": (2_000_000, 1_000, 100_000_000),  # Monthly's cap, for extreme cases only
     "verification_fee_usd": (3, 0, 50),  # the ID check, on Free (included with Monthly)
+    # Failed tries one paid ID check (or one Monthly's) allows on its one Stripe Identity session (payments.py).
+    "id_check_tries": (3, 1, 10),
     # Leading zero bits a compute puzzle's answer must have (doors.ProofOfWork): each bit doubles the work. 20 is
     # about a second or a few in a browser.
     "pow_bits": (20, 8, 32),

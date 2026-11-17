@@ -84,7 +84,9 @@ class SignUp(unittest.TestCase):
     def test_the_form_asks_male_female_or_other_and_says_three_facts(self):
         self.assertIn('const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];', PAGE)
         self.assertEqual({v for v in re.findall(r'\["(\w+)", "(?:Male|Female|Other)"\]', PAGE)}, set(GENDERS))
-        self.assertIn("We receive only three facts: that you're verified, your age band and your gender.", PAGE)
+        # The screens are nearly text-free (the owner's choice): what Belong receives is said on the trust page.
+        trust = (Path(__file__).resolve().parent.parent / "belong" / "web" / "trust.html").read_text()
+        self.assertIn("Your account holds three facts: whether you're verified, your age band and your gender", trust)
         self.assertNotIn("two facts", PAGE)
         # Every preset's phone signs up with a gender, as its story has it.
         presets = PAGE[PAGE.index("const SCENARIOS = {"):PAGE.index("\n};", PAGE.index("const SCENARIOS = {"))]

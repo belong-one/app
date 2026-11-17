@@ -315,8 +315,13 @@ class ClientDoor:
         self._users[key] = person_id
 
 
+DOCUMENT_HELD = "held"  # a deleted account's document, which verifies nobody else for a while (Doors.unbind)
+
+
 class IdCheck:
-    """The ID check (simulated: no document is read). One verified account per identity document."""
+    """The ID check (simulated when Belong runs without Stripe keys: no document is read; with them, payments.py reads
+    Stripe Identity's answer and only the document's keyed hash comes here). One verified account per identity
+    document."""
 
     def __init__(self, key: bytes):
         self._key = key
@@ -369,12 +374,14 @@ class Doors:
             self.id_check._documents[id_key] = owner
 
     def unbind(self, door_key=None, id_key=None) -> None:
-        """A deleted account's number, client user and document free again."""
+        """A deleted account's number and client user free again. Its identity document stays held (DOCUMENT_HELD), so
+        verify, delete, verify again can't shed what the first account did: with kept accounts the store holds it for
+        usernames.HOLD_DAYS (accounts.AccountStore.delete's id_holds), and here until the server restarts."""
         if door_key:
             self.clients._users.pop(door_key, None)
             self.sms._numbers.pop(door_key, None)
         if id_key:
-            self.id_check._documents.pop(id_key, None)
+            self.id_check._documents[id_key] = DOCUMENT_HELD
 
     def check(self, door: str, proof, asker: str, now):
         """Check (and for a compute puzzle, spend) the proof for a door: returns the key to bind once the account is

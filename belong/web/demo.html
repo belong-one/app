@@ -757,6 +757,7 @@ async function api(action, body = {}, background = false) {
     lastReply = data;
     if (data.error) toast(data.error);
     if (data.phones) { S = data; render(body.slot ? [body.slot] : []); }
+    if (data.payment && body.slot) paymentNext(body.slot, data.payment);
     return !data.error;
   } finally { if (!background) inflight--; if (body.slot) saving[body.slot]--; }
 }
@@ -846,7 +847,10 @@ function applyScenario(draft, sc) {
 // to), or a screen opened from them (a listing's profile and chat, a chat with a match, receipts).
 function screenFor(slot) {
   const p = S.phones[slot], L = local[slot];
+  // Their document gave no gender: they choose it themselves (payments.py; kept as stated), before anything else.
+  if (!p.account && L.payNeeds === "gender") return "gender";
   if (!p.account) return "verify";  // no account yet (verified or not): the title screen and sign-up
+  if (p.pay && p.pay.needs === "gender" && !L.signedOut) return "gender";
   if (L.signedOut) return "signedout";
   if (p.username_needed) return "username";  // a kept account made before usernames: asked until it picks one
   return L.view || L.tab || "belong";
@@ -934,7 +938,7 @@ function renderPhone(slot) {
   // One detail open in a sheet: the rest of the phone is dimmed and out of reach until it's done.
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
-    : screen === "verify" || screen === "username" ? `<div class="screen" id="screen-${slot}">${SCREENS[screen](slot, p, L)}</div>`
+    : screen === "verify" || screen === "username" || screen === "gender" ? `<div class="screen" id="screen-${slot}">${SCREENS[screen](slot, p, L)}</div>`
     : `<div class="top"${inert}><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
     <div class="screen${split || screen === "info" || screen === "agent" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
@@ -1158,9 +1162,6 @@ const SCREENS = {
       <div class="signin-body">
         ${returning}
         <h2 class="heading-l">Create your account</h2>
-        <p class="body-s secondary">${way === "verified"
-          ? "An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. Simulated in this demo: nothing is charged and no document is read."
-          : "You say your age and gender yourself, and matches see that you're not verified. You can get verified with an ID check whenever you like."}</p>
         ${keptAccount(p) ? usernameRow(slot, L.form.username ?? "", "Only you see it. You can use it to sign in with your passkey.") : ""}
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
@@ -1183,6 +1184,19 @@ const SCREENS = {
         <p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>
         <p class="caption" style="margin: var(--space-2) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
       </div></div>`;
+  },
+
+  // Their ID document gave no gender (payments.py): they choose it themselves, and it's kept as stated.
+  gender(slot, p, L) {
+    const chosen = L.payGender ?? (p.gender || L.form.gender);
+    return `<div class="signin"><div class="signin-body">
+        <h2 class="heading-l" id="paygender-${slot}">Your gender</h2>
+        <div class="segmented choice" role="radiogroup" aria-labelledby="paygender-${slot}">${GENDER_CHOICES.map(([v, label], n) => {
+          const on = chosen === v, stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
+          return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" onclick="local['${slot}'].payGender='${v}'; renderPhone('${slot}')">${label}</button>`;
+        }).join("")}</div>
+      </div>
+      <div class="signin-foot"><button class="btn block lg" onclick="payGender('${slot}')">Done</button></div></div>`;
   },
 
   // A kept account made before usernames: asked for one each time the app opens, until it saves one (SPEC §2).
@@ -1241,7 +1255,7 @@ const SCREENS = {
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
-          ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}</span></div>` : ""}
+          ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
@@ -1407,23 +1421,18 @@ const SCREENS = {
     const ownLine = own ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Your daily allowance: ${Number(u.allowance).toLocaleString("en-US")} tokens, set for your account by Belong.</p>` : "";
     const fee = usd(pr.verification_usd), price = usd(pr.monthly_usd);
     return `<h2 class="heading-s page-title">Plan</h2>
+      ${p.pay && p.pay.pending && !p.pay.needs ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Checking your ID</div>` : ""}
       <div class="card md"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
-        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${p.id_verified
-          ? (p.staff_verified ? "Belong staff verified your account. Your age band and gender are checked, and your matches see that you're verified."
-            : "You passed the ID check. Your age band and gender come from it, and your matches see that you're verified.")
-          : "You said your age and gender yourself, and your matches see that you're not verified. Some people match only verified people."}</p>
-        ${p.id_verified ? "" : `<p class="caption secondary" style="margin: var(--space-2) 0 0">An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. They replace the ones you gave.</p>
-          <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button></div>`}</div>
+        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button></div>`}</div>
       <div class="card md" style="margin-top: var(--space-4)"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
         <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p>${ownLine}</div>
       <p class="eyebrow group-title">Plans</p>
       <div class="card md plan-card${monthly ? "" : " current"}"><div class="row"><span class="heading-s grow">Free</span>${monthly ? "" : badge("", "Your plan")}</div>
-        <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents. Matching, matches and messages never stop.${p.id_verified ? "" : ` Get verified${fee ? ` for ${fee}` : ""} whenever you like.`}</p></div>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents.</p></div>
       <div class="card md plan-card${monthly ? " current" : ""}" style="margin-top: var(--space-3)"><div class="row"><span class="heading-s grow">Monthly${price ? `, ${price} a month` : ""}</span>${monthly ? badge("", "Your plan") : ""}</div>
-        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going, with a high daily limit for extreme cases only. Verification included.</p>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going. Verification included.</p>
         <div class="row" style="margin-top: var(--space-3)">${monthly ? `<button class="btn ghost sm" onclick="endPlan('${slot}')">Go back to Free</button>`
-          : `<button class="btn sm" onclick="subscribe('${slot}')">Subscribe${price ? ` for ${price} a month` : ""}</button>`}</div></div>
-      <p class="caption tertiary settings-foot">Simulated in this demo: nothing is charged, and no document is read.</p>`;
+          : `<button class="btn sm" onclick="subscribe('${slot}')">Subscribe${price ? ` for ${price} a month` : ""}</button>`}</div></div>`;
   },
 
   signedout(slot, p, L) {
@@ -2478,7 +2487,7 @@ function fieldRow(slot, f) {
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${S.phones[slot] && S.phones[slot].id_verified ? "from your ID check" : "from your account"}</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${f.key === "gender" && S.phones[slot] && S.phones[slot].gender_stated ? "stated by you" : S.phones[slot] && S.phones[slot].id_verified ? "from your ID check" : "from your account"}</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighbouring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -2705,8 +2714,10 @@ async function createAccount(slot) {
 async function verify(slot) {
   const F = readSignin(slot);
   F.email = (F.email || "").trim();
+  const payRef = local[slot].payRef ? { pay_ref: local[slot].payRef } : {};
   if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
-                            email: local[slot].form.email || null, ...usernameOf(slot) })) signedIn(slot);
+                            email: local[slot].form.email || null, ...usernameOf(slot), ...payRef })
+      && !(lastReply && lastReply.payment && !lastReply.payment.done) && S.phones[slot] && S.phones[slot].account) signedIn(slot);
 }
 // Shown or hidden choices made in the editor and not saved yet, as the server's "visibility" action takes
 // them: every detail switched since the server's copy, and a new row only when it was hidden (a new row's
@@ -2908,12 +2919,68 @@ async function setSetting(slot, key, on) {
 // The plan screen's actions (simulated payment and ID check): the ID check on Free, Monthly (its ID check included),
 // and back to Free. Each is the server's to refuse; it says why.
 async function getVerified(slot) {
-  if (await api("get_verified", { slot, via: "payment" })) toast("Your account is verified.");
+  if (await api("get_verified", { slot, via: "payment" }) && !(lastReply && lastReply.payment)) toast("Your account is verified.");
   renderPhone(slot);
 }
 async function subscribe(slot) {
-  if (await api("subscribe", { slot })) toast(S.phones[slot].id_verified ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
+  if (await api("subscribe", { slot }) && !(lastReply && lastReply.payment)) toast(S.phones[slot].id_verified ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
   renderPhone(slot);
+}
+// Stripe (payments.py), when the server runs with its sandbox keys: where a reply says the phone goes next. Only to
+// Stripe's own Checkout or ID check pages (the server checks the same); back here, the page's own check (pay_return).
+const STRIPE_ORIGINS = ["https://checkout.stripe.com", "https://verify.stripe.com"];
+function stripeOrigin(url) { try { return STRIPE_ORIGINS.includes(new URL(url).origin); } catch (_) { return false; } }
+function paymentNext(slot, pay) {
+  if (pay.redirect && stripeOrigin(pay.redirect)) {
+    try { sessionStorage.setItem("belong_pay_slot", slot); } catch (_) { /* the first phone, then */ }
+    location.assign(pay.redirect);
+    return;
+  }
+  if (pay.needs === "gender") { local[slot].payNeeds = "gender"; renderPhone(slot); return; }
+  if (pay.signup_form) { local[slot].signin = true; local[slot].signup = { way: "verified" }; renderPhone(slot); return; }
+  if (pay.done === "verified") {
+    local[slot].payNeeds = local[slot].payRef = null;
+    toast("Your account is verified.");
+    if (S.phones[slot] && S.phones[slot].account && screenFor(slot) === "gender") go(slot, "belong");
+    else if (S.phones[slot] && S.phones[slot].account && !local[slot].view && !local[slot].tab) signedIn(slot);
+  } else if (pay.done === "monthly" && !pay.redirect) toast("You're on Monthly.");
+  else if (pay.done === "free") toast("You're on Free. Your account stays as it is.");
+  else if (pay.error) toast(pay.error);
+}
+// The gender their document didn't give, chosen by them (kept as stated).
+async function payGender(slot) {
+  const L = local[slot], p = S.phones[slot], gender = L.payGender ?? (p.gender || L.form.gender);
+  if (!gender) return toast("Please choose your gender.");
+  await api("pay_gender", { slot, gender, ...(L.payRef ? { ref: L.payRef } : {}) });
+}
+// Back from Stripe: the address says which payment (pay) and whether its page was left (cancel); nothing changed yet.
+// The page takes them out of the address and asks the server, same-origin with its cookies, to check with Stripe.
+const PAY_BACK = (() => {
+  const q = new URLSearchParams(location.search), ref = q.get("pay");
+  if (!ref || !/^[0-9a-f]{32}$/.test(ref)) return null;
+  q.delete("pay"); q.delete("cancel");
+  const cancel = new URLSearchParams(location.search).get("cancel") === "1";
+  history.replaceState(null, "", location.pathname.replace(/^\/pay\/return$/, "/") + (q.toString() ? "?" + q : ""));
+  let slot = null;
+  try { slot = sessionStorage.getItem("belong_pay_slot"); sessionStorage.removeItem("belong_pay_slot"); } catch (_) { /* none */ }
+  return { ref, cancel, slot };
+})();
+async function payBack() {
+  if (!PAY_BACK) return;
+  const slot = VIEW.includes(PAY_BACK.slot) ? PAY_BACK.slot : VIEW[0];
+  if (!S.phones[slot] || !S.phones[slot].account) local[slot].payRef = PAY_BACK.ref;
+  await api("pay_return", { slot, ref: PAY_BACK.ref, ...(PAY_BACK.cancel ? { cancel: true } : {}) });
+}
+// While an ID check is under way (a reload, another device, Stripe still processing): ask again now and then.
+const payAsked = {};
+function payPoll() {
+  for (const slot of VIEW) {
+    const p = S && S.phones[slot];
+    if (!p || !p.pay || !p.pay.pending || p.pay.needs || inflight) continue;
+    if (Date.now() - (payAsked[slot] || 0) < 12000) continue;
+    payAsked[slot] = Date.now();
+    api("pay_return", { slot }, true);
+  }
 }
 async function endPlan(slot) {
   if (await api("end_plan", { slot })) toast("You're on Free. Your account stays as it is.");
@@ -3117,12 +3184,12 @@ const stateOf = async r => {
   if (SINGLE) return { phones: {} };
   throw new Error("no state");  // the presenter's page waits for the next check-in
 };
-fetch(STATE_URL).then(stateOf).then(d => { S = d; render(VIEW); });
+fetch(STATE_URL).then(stateOf).then(d => { S = d; render(VIEW); payBack(); });
 // Keep in sync with actions from other windows or devices (e.g. each person on their own phone).
 // Each check-in also lets the Matchmaker run (every few seconds), so matches arrive without a button.
 setInterval(async () => {
   if (inflight) return;
-  try { const d = await stateOf(await fetch(STATE_URL)); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); } } catch (_) {}
+  try { const d = await stateOf(await fetch(STATE_URL)); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); payPoll(); } } catch (_) {}
 }, 2500);
 </script>
 </body>

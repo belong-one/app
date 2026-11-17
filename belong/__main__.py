@@ -13,7 +13,9 @@
                                                   them, and the rest (counted in musts: sim.unsaid_musts) only their
                                                   yes to their agent's question keeps; with that yes and by values
                                                   alone, to show what reading values alone would cost on those musts
-                                                  (neither with --matcher ai)
+                                                  (neither with --matcher ai); then the ID check and payments
+                                                  through Stripe, played in memory (sim.payments_pass: no network),
+                                                  audited with A19 and A20
                            [--matcher ai] [--ai-pairs 80]   opt-in: the Matchmaker AI judges the fuzzy part of up to
                                                   that many pairs a round (it calls the
                                                   API BELONG_MATCHMAKER_URL names, OpenAI's by default, and costs
@@ -35,7 +37,7 @@ from pathlib import Path
 
 from .matching.hybrid import MAX_PAIRS_PER_RUN
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .sim import RUN_FORMAT, belong_tab, run
+from .sim import RUN_FORMAT, belong_tab, payments_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -190,7 +192,15 @@ def main(argv=None) -> int:
         if not (tab["suggestions"] and tab["opportunities"] and tab["asks"]):
             print("  FAIL - the Belong tab's pass let out no suggestion, no opportunity card or no question about "
                   "opportunities, so A9, A10 or A11 read nothing")
-        reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs)]
+        # The ID check and payments through Stripe (sim.payments_pass): Stripe played in memory, no network; the pass
+        # fails unless requests went to Stripe, so A19 and A20 always read real ones.
+        paid = payments_pass(seed=args.seed)
+        print(f"Payments (Stripe's sandbox, played in memory): accounts: {paid['accounts']}   verified: "
+              f"{paid['verified']}   requests to Stripe: {paid['stripe_requests']}")
+        _leaks(paid["leak_report"], "  ")
+        if not paid["stripe_requests"]:
+            print("  FAIL - the payments pass sent nothing to Stripe, so A19 and A20 read nothing")
+        reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs), paid]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
             print("Matchmaker AI: a hostile stand-in (no model, no network) that says yes to every pair and answers out "
@@ -199,7 +209,7 @@ def main(argv=None) -> int:
         elif options:
             _ai_summary(options["judge"])
         return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
-            and tab["opportunities"] and tab["asks"] else 1
+            and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

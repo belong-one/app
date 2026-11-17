@@ -59,6 +59,8 @@ ACCOUNT_FILES = [
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
     "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
     "admin_people.py",  # Belong staff's person tools: their own password, sessions and caps
+    "stripe_api.py",  # Stripe's API in its sandbox only: api.stripe.com alone, no redirects, the webhook signature
+    "payments.py",  # the ID check and payments through Stripe: what is sent, what is read and kept, applied once
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).

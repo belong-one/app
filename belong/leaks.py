@@ -128,6 +128,20 @@ Audits:
                               invite code in any of it
   A17 usernames               no account's username in anything sent, logged, receipted or handed to a phone's shared
                               state, read from the account store with its own SQL
+  A19 what went to Stripe     every request the Stripe client sent (its own record, never the key) takes one of its
+                              own copies of the paths, with only the form keys allowed for that path and Checkout mode
+                              (card only, no Adaptive Pricing, customer_creation on a one-time payment only), the amount
+                              100 times a plans number for its kind, in US dollars, one 32-hex ref as the only
+                              metadata, return addresses on the server's own hosts and pages with only pay, cancel and
+                              phone; and no value of any request holds a first name, a username, an email address, a
+                              phone number, an account id or a listing's words, read from the store with its own SQL
+  A20 what is kept from       every payments row holds exactly its columns, each of its shape (a kind and a state from
+      Stripe                  their sets, Stripe-shaped ids only where its state needs them, the derived age band,
+                              gender and document hash only on a verified row, nothing shaped like a name, an email, a
+                              phone number or a date of birth); stripe_due and id_holds only an id, an action and a
+                              day or a hash and a day; every account's gender_stated 0 or 1, and 1 only if verified;
+                              and nothing the presenter, the receipts or any phone's state got holds a Stripe address,
+                              a Stripe object id or a webhook secret
   A18 Belong staff's person   every card and search reply the person tools let out has exactly its keys (its own copy),
       tools                   each value of its type and set (door words, plans, age bands, genders, how verified),
                               usernames of the username shape and at most 20 of them, and no string other than a
@@ -494,7 +508,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
-                phones=None, admin_replies=None) -> dict:
+                phones=None, admin_replies=None, stripe=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -529,7 +543,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     "canaries": usernames typed where nothing keeps them (plain strings)} (A17); None without them. phones: every
     phone's state as sessions hand it out (DemoSession.phone_state), none of which may carry a username, its own
     included (A17). admin_replies: every card and search reply Belong staff's person tools let out, as {"kind": "card"
-    or "search", "reply"} (A18); None without them.
+    or "search", "reply"} (A18); None without them. stripe: {"sent": the Stripe client's record of every request,
+    "numbers": every set of plans numbers in force while they went, "hosts": the server's own host names, "db": the
+    account store's connection, "lock": its lock, "outputs": everything else that went out (the presenter's log, the
+    receipts, every phone's state)} (A19, A20); None without Stripe.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -854,6 +871,13 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     # A18: what Belong staff's person tools showed, in its fixed shapes
     for problem in _admin_reply_problems(admin_replies or ()):
         find("A18", problem)
+
+    # A19 and A20: what went to Stripe, and what is kept from it
+    if stripe is not None:
+        for problem in stripe_sent_problems(stripe, board):
+            find("A19", problem)
+        for problem in stripe_kept_problems(stripe):
+            find("A20", problem)
 
     checked = {
         "introductions": len(introductions),
@@ -1375,7 +1399,7 @@ def _badge_reply_problems(replies) -> list:
 # --------------------------------------------------------------------------------------
 
 _CARD_KEYS = {"username", "first_name", "door", "plan", "verified", "verified_by", "age_band", "gender", "facts",
-              "tokens_today", "tokens_today_note", "daily_limit"}
+              "gender_facts", "tokens_today", "tokens_today_note", "daily_limit"}
 _CARD_LIMIT_KEYS = {"own", "default", "applies"}
 _CARD_DOORS = {"Text message", "ID check", "Registered AI client", "Compute puzzle", "Other"}
 _CARD_USERNAME = re.compile(r"[A-Za-z0-9_]{3,20}")
@@ -1412,7 +1436,8 @@ def _admin_reply_problems(replies) -> list:
               and type(verified) is bool
               and c["verified_by"] in (("id_check", "staff") if verified else (None,))
               and c["age_band"] in AGE_BANDS and c["gender"] in GENDERS
-              and c["facts"] == ("checked" if verified else "stated") and whole(c["tokens_today"])
+              and c["facts"] == ("checked" if verified else "stated")
+              and c["gender_facts"] in (("checked", "stated") if verified else ("stated",)) and whole(c["tokens_today"])
               and c["tokens_today_note"] == "since the server last started"
               and isinstance(limit, dict) and set(limit) == _CARD_LIMIT_KEYS
               and (limit["own"] is None or whole(limit["own"])) and whole(limit["default"], 1)
@@ -2210,3 +2235,217 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
         if any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", text) for x in names - allowed if x):
             problems.append(f"{where} names someone its recipient may not know of")
     return problems
+
+
+# A19 and A20: Stripe (its own code and its own copies of the shapes; nothing from payments.py, stripe_api.py, the
+# Warden or the account store's code).
+# --------------------------------------------------------------------------------------
+
+_S_ID = r"[A-Za-z0-9]{1,200}"
+_S_PATHS = tuple(re.compile(p) for p in (
+    r"/balance", r"/checkout/sessions", rf"/checkout/sessions/cs_test_{_S_ID}(?:/expire)?",
+    rf"/subscriptions/sub_{_S_ID}", rf"/customers/cus_{_S_ID}", rf"/invoices/in_{_S_ID}",
+    r"/identity/verification_sessions", rf"/identity/verification_sessions/vs_{_S_ID}(?:/redact)?",
+    rf"/identity/verification_reports/vr_{_S_ID}"))
+_S_LINE = "line_items[0][price_data]"
+_S_CHECKOUT = {
+    "payment": {"mode", f"{_S_LINE}[currency]", f"{_S_LINE}[unit_amount]", f"{_S_LINE}[product_data][name]",
+                "line_items[0][quantity]", "client_reference_id", "metadata[belong_ref]", "success_url", "cancel_url",
+                "payment_method_types[]", "adaptive_pricing[enabled]", "customer_creation"},
+    "subscription": {"mode", f"{_S_LINE}[currency]", f"{_S_LINE}[unit_amount]", f"{_S_LINE}[product_data][name]",
+                     f"{_S_LINE}[recurring][interval]", "line_items[0][quantity]", "client_reference_id",
+                     "metadata[belong_ref]", "success_url", "cancel_url", "payment_method_types[]",
+                     "adaptive_pricing[enabled]", "subscription_data[metadata][belong_ref]"}}
+_S_NAMES = {"payment": {"Belong ID check"}, "subscription": {"Belong Monthly"}}
+_S_IDENTITY = {"type", "options[document][require_matching_selfie]", "options[document][require_live_capture]",
+               "options[document][allowed_types][]", "client_reference_id", "metadata[belong_ref]", "return_url"}
+_S_DOCS = {"passport", "id_card", "driving_license"}
+_S_REF = re.compile(r"[0-9a-f]{32}")
+_S_PAGES = {"/", "/demo", "/pay/return"}
+_S_LABEL = re.compile(r"[A-Za-z0-9]{1,8}")
+_S_EMAIL = re.compile(r"[^\s@/?&=]+@[^\s@/?&=]+\.[A-Za-z]{2,}")
+_S_PHONE = re.compile(r"\+\d[\d\s().-]{6,}\d")
+_S_SECRET = re.compile(r"(?:sk|rk|pk)_(?:test|live)_|whsec_|Bearer\s")
+_S_MARKERS = re.compile(r"checkout\.stripe\.com|verify\.stripe\.com|\bcs_test_[A-Za-z0-9]+|\bvs_[A-Za-z0-9]{6,}|"
+                        r"\bvr_[A-Za-z0-9]{6,}|\bsub_[A-Za-z0-9]{6,}|\bcus_[A-Za-z0-9]{6,}|\bin_[A-Za-z0-9]{12,}|"
+                        r"\bevt_[A-Za-z0-9]{6,}|whsec_")
+_S_KINDS = {"fee", "monthly", "identity", "signup_fee"}
+_S_STATES = {"creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired", "canceled"}
+_S_COLUMNS = {"ref", "account_id", "browser_hash", "kind", "stripe_id", "customer_id", "covers", "amount_cents",
+              "currency", "state", "tries", "counted_vr", "age_band", "gender", "id_key", "redact_due", "redact_next",
+              "created_on", "done_on"}
+_S_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_S_DUE = {"redact", "redact_poll", "cancel", "delete_customer", "expire"}
+
+
+def _s_url_ok(url, hosts) -> bool:
+    from urllib.parse import parse_qsl, urlsplit
+    try:
+        parts = urlsplit(url)
+        parts.port
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or parts.hostname is None or "@" in parts.netloc:
+        return False
+    host = parts.hostname if ":" not in parts.hostname else f"[{parts.hostname}]"
+    if host not in hosts or parts.path not in _S_PAGES or parts.fragment:
+        return False
+    for k, v in parse_qsl(parts.query, keep_blank_values=True):
+        if not ((k == "pay" and _S_REF.fullmatch(v)) or (k == "cancel" and v == "1")
+                or (k == "phone" and _S_LABEL.fullmatch(v))):
+            return False
+    return True
+
+
+def stripe_sent_problems(stripe: dict, board) -> list:
+    """A19, over the Stripe client's own record of what it sent."""
+    out = []
+    hosts = set(stripe.get("hosts") or ())
+    numbers = list(stripe.get("numbers") or ())
+    amounts = {"payment": {100 * n["verification_fee_usd"] for n in numbers},
+               "subscription": {100 * n["monthly_price_usd"] for n in numbers}}
+    never = set()
+    db, lock = stripe.get("db"), stripe.get("lock")
+    if db is not None:
+        with lock:
+            for r in db.execute("SELECT id, first_name, username, email FROM accounts"):
+                never |= {x for x in r if isinstance(x, str) and len(x) >= 3}
+    for l in board.history() if hasattr(board, "history") else board.listings(include_withdrawn=True):
+        if l.intent_text and len(l.intent_text) >= 12:
+            never.add(l.intent_text)
+        for f in l.fields:
+            if f.key == "first_name":
+                never |= {v for v in f.strings() if len(v) >= 3}
+    never_words = [(w, re.compile(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", re.I)) for w in never]
+    for n, item in enumerate(stripe.get("sent") or ()):
+        if not (isinstance(item, (list, tuple)) and len(item) == 3):
+            out.append(f"Stripe request {n} isn't a method, a path and its form")
+            continue
+        method, path, pairs = item
+        if not isinstance(path, str) or not any(rx.fullmatch(path) for rx in _S_PATHS):
+            out.append(f"Stripe request {n} went to a path outside the fixed set")
+            continue
+        pairs = [(str(k), str(v)) for k, v in pairs]
+        form = {}
+        for k, v in pairs:
+            form.setdefault(k, []).append(v)
+        keys = set(form)
+        if path == "/checkout/sessions" and method == "POST":
+            mode = (form.get("mode") or [""])[0]
+            allowed = _S_CHECKOUT.get(mode)
+            if allowed is None or keys != allowed:
+                out.append(f"Stripe request {n}: a Checkout with form keys outside its mode's set")
+                continue
+            amount = (form[f"{_S_LINE}[unit_amount]"] or [""])[0]
+            refs = {form["client_reference_id"][0], form["metadata[belong_ref]"][0]} | \
+                ({form["subscription_data[metadata][belong_ref]"][0]} if mode == "subscription" else set())
+            ok = (form[f"{_S_LINE}[currency]"] == ["usd"] and amount.isdigit() and int(amount) in amounts[mode]
+                  and form[f"{_S_LINE}[product_data][name]"][0] in _S_NAMES[mode]
+                  and form["line_items[0][quantity]"] == ["1"] and form["payment_method_types[]"] == ["card"]
+                  and form["adaptive_pricing[enabled]"] == ["false"] and len(refs) == 1
+                  and all(_S_REF.fullmatch(r) for r in refs)
+                  and all(_s_url_ok(form[u][0], hosts) for u in ("success_url", "cancel_url"))
+                  and (mode != "payment" or form["customer_creation"] == ["if_required"])
+                  and (mode != "subscription" or form[f"{_S_LINE}[recurring][interval]"] == ["month"])
+                  and all(len(v) == 1 for k, v in form.items() if k != "payment_method_types[]"))
+            if not ok:
+                out.append(f"Stripe request {n}: a Checkout with a value outside its fixed shape or amount")
+        elif path == "/identity/verification_sessions" and method == "POST":
+            refs = set(form.get("client_reference_id", [])) | set(form.get("metadata[belong_ref]", []))
+            ok = (keys == _S_IDENTITY and form["type"] == ["document"]
+                  and form["options[document][require_matching_selfie]"] == ["true"]
+                  and form["options[document][require_live_capture]"] == ["true"]
+                  and set(form["options[document][allowed_types][]"]) <= _S_DOCS and len(refs) == 1
+                  and all(_S_REF.fullmatch(r) for r in refs) and _s_url_ok(form["return_url"][0], hosts))
+            if not ok:
+                out.append(f"Stripe request {n}: an ID check session with a value outside its fixed shape")
+        elif path.startswith("/identity/verification_reports/"):
+            if keys - {"expand[]"} or not set(form.get("expand[]", [])) <= {"document.dob", "document.sex",
+                                                                             "document.number"}:
+                out.append(f"Stripe request {n}: a report asked for more than three facts")
+        elif pairs:
+            out.append(f"Stripe request {n}: a form where none belongs")
+        for k, v in pairs:
+            text = f"{k}={v}"
+            if _S_SECRET.search(text):
+                out.append(f"Stripe request {n}: carries something shaped like a key or a secret")
+            if _S_EMAIL.search(v) or _S_PHONE.search(v):
+                out.append(f"Stripe request {n}: carries something shaped like an email address or a phone number")
+            for w, rx in never_words:
+                if rx.search(v):
+                    out.append(f"Stripe request {n}: carries a first name, a username, an account id or a listing's "
+                               "words")
+                    break
+    return out
+
+
+def stripe_kept_problems(stripe: dict) -> list:
+    """A20, over the account store (its own SQL) and everything that went out other than the one reply to a phone."""
+    out = []
+    db, lock = stripe.get("db"), stripe.get("lock")
+    if db is not None:
+        with lock:
+            cols = {r[1] for r in db.execute("PRAGMA table_info(payments)")}
+            rows = [dict(zip([d[0] for d in c.description], r)) for c in [db.execute("SELECT * FROM payments")]
+                    for r in c.fetchall()]
+            due = db.execute("SELECT stripe_id, action, next_on FROM stripe_due").fetchall()
+            holds = db.execute("SELECT id_key, until FROM id_holds").fetchall()
+            people = db.execute("SELECT verified, gender_stated, age_band, id_key FROM accounts").fetchall()
+        if cols != _S_COLUMNS:
+            out.append("the payments table doesn't hold exactly its columns")
+        for r in rows:
+            ref = r.get("ref") or "?"
+            label = f"payment row {ref[:6]}"
+            sid, cus, state, kind = r.get("stripe_id"), r.get("customer_id"), r.get("state"), r.get("kind")
+            if kind not in _S_KINDS or state not in _S_STATES or not _S_REF.fullmatch(str(ref)):
+                out.append(f"{label}: a kind, state or ref outside its set")
+                continue
+            if sid is not None and not (
+                    (str(sid).startswith("cs_test_") and state == "open") or
+                    (str(sid).startswith("sub_") and state == "live" and kind == "monthly") or
+                    (str(sid).startswith("vs_") and kind == "identity" and
+                     (state in ("open", "verified") or r.get("redact_due") in (1, 2)))):
+                out.append(f"{label}: holds a Stripe id its state doesn't need")
+            if cus is not None and not (str(cus).startswith("cus_") and kind in ("fee", "monthly", "signup_fee")):
+                out.append(f"{label}: holds a customer id it shouldn't")
+            if r.get("counted_vr") is not None and not str(r["counted_vr"]).startswith("vr_"):
+                out.append(f"{label}: a counted report that isn't a report id")
+            derived = [r.get("age_band"), r.get("gender"), r.get("id_key")]
+            if any(x is not None for x in derived):
+                if state != "verified" or kind != "identity":
+                    out.append(f"{label}: keeps an age band, gender or document hash past its verified state")
+                elif not (r.get("age_band") in AGE_BANDS and r.get("gender") in (*GENDERS, None)
+                          and _HEX64.fullmatch(str(r.get("id_key")))):
+                    out.append(f"{label}: a derived fact outside its shape")
+            for key in ("browser_hash", "covers"):
+                v = r.get(key)
+                if v is not None and not re.fullmatch(r"[0-9a-f]{32,64}", str(v)):
+                    out.append(f"{label}: {key} isn't a hash or a ref")
+            for key in ("created_on", "done_on", "redact_next"):
+                v = r.get(key)
+                if v is not None and not _S_DAY.fullmatch(str(v)):
+                    out.append(f"{label}: {key} isn't a day")
+            if r.get("currency") not in (None, "usd") or not (r.get("amount_cents") is None or
+                                                               type(r.get("amount_cents")) is int):
+                out.append(f"{label}: an amount outside its shape")
+            for v in r.values():
+                if isinstance(v, str) and (_S_EMAIL.search(v) or _S_PHONE.search(v) or " " in v):
+                    out.append(f"{label}: holds text shaped like a name, an email address or a phone number")
+                    break
+        for sid, action, day in due:
+            if action not in _S_DUE or not _S_DAY.fullmatch(str(day)) or \
+                    not re.fullmatch(r"(?:vs|sub|cus|cs_test)_[A-Za-z0-9]{1,200}", str(sid)):
+                out.append("stripe_due holds something other than a Stripe id, an action and a day")
+        for key, day in holds:
+            if not _HEX64.fullmatch(str(key)) or not _S_DAY.fullmatch(str(day)):
+                out.append("id_holds holds something other than a document hash and a day")
+        for verified, stated, band, key in people:
+            if stated not in (0, 1) or (stated == 1 and verified != 1) or band not in AGE_BANDS or \
+                    not (key is None or _HEX64.fullmatch(str(key))):
+                out.append("an account's gender_stated, age band or document hash is outside its shape")
+    for n, obj in enumerate(stripe.get("outputs") or ()):
+        for text in _strings(obj):
+            if _S_MARKERS.search(text):
+                out.append(f"output {n}: holds a Stripe address, object id or webhook secret")
+                break
+    return out

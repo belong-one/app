@@ -7,7 +7,7 @@ const GROUPS = [
             ["warn_at_percent", "Notice at this percent of the day's allowance"]]],
   ["Monthly", [["monthly_price_usd", "Price a month, in dollars"],
                ["monthly_tokens_per_day", "Tokens a day, a cap for extreme cases"]]],
-  ["Verification", [["verification_fee_usd", "ID check on Free, in dollars"]]],
+  ["Verification", [["verification_fee_usd", "ID check on Free, in dollars"], ["id_check_tries", "Failed tries per paid ID check"]]],
   ["Compute puzzle", [["pow_bits", "Difficulty, in leading zero bits"],
                       ["pow_minutes", "Minutes a puzzle can be used"]]],
   ["Text messages", [["sms_sends_per_number_per_day", "Codes sent to one number a day, whoever asks (more than one sign-up may ask for)"],
@@ -281,7 +281,7 @@ function drawPerson() {
   row("Plan", c.plan === "monthly" ? "Monthly" : "Free");
   row("Verified", c.verified ? "Yes" : "No", c.verified ? (c.verified_by === "staff" ? "by Belong staff" : "by the ID check") : "");
   row("Age band", c.age_band, c.facts);
-  row("Gender", GENDER_WORDS[c.gender] || c.gender, c.facts);
+  row("Gender", GENDER_WORDS[c.gender] || c.gender, c.gender_facts || c.facts);
   row("Tokens today", c.tokens_today.toLocaleString("en-US"), c.tokens_today_note);
   row("Daily allowance", (lim.own ?? lim.default).toLocaleString("en-US"), lim.own === null ? "Free's default" : "set by Belong");
   const card = el("div", "found");

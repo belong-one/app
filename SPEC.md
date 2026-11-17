@@ -64,14 +64,25 @@ limit are real.
 
 ### Verification (the Belong Verified Account)
 
-**Verified** means the account passed a third-party ID check (simulated in the demo; in production a provider such
-as Stripe Identity). It costs the check's price, $3 on Free (`plans` "verification_fee_usd", simulated payment), and
-is included with Monthly. The check gives Belong only three facts: verified, age band and gender. Its age band and
+**Verified** means the account passed a third-party ID check: Stripe Identity (a document and a matching live selfie,
+on Stripe's own page) when the server runs with Stripe keys, in Stripe's sandbox only (`belong/payments.py`,
+`belong/stripe_api.py`); simulated without them. It costs the check's price, $3 on Free (`plans`
+"verification_fee_usd", through Stripe Checkout, card only, in US dollars), and is included with Monthly. One paid fee
+(or one Monthly) covers one Stripe Identity session, reused across tries (`id_check_tries` failed tries, 3 by default;
+at most 5 sessions an account a day). The check gives Belong only three facts: verified, age band and gender. Belong
+reads only the date of birth (to an age band, 18 or over), the sex on the document and its number, country and type
+(`payments.facts_from_report`), keeps the age band, the gender and a keyed hash of the document, and has Stripe redact
+the session. When the document gives no sex, the person chooses their gender at that moment, and it is kept as stated
+(`gender_stated`), never filled in by a webhook. A new account can sign up straight through the ID check: what it typed
+waits in memory, bound to its browser's own cookie, and only that browser opens the account once the check passes. Its age band and
 gender replace the stated ones; if they differ, every live listing is re-checked by the Warden with them
 (`Warden.recheck_account`: receipted, never held back by the daily update limit, the same once per change of facts),
 its introductions reissued, and a reissue that no longer fits is reduced; a listing the Warden refuses with the new
 facts comes off the board, its draft kept. One verified account per identity document (a keyed hash of it): a second
-account with the same document is refused verification. Verification is never taken away by a plan ending; Belong
+account with the same document is refused verification, and a deleted account's document stays held for 30 days
+(`id_holds`). Only Stripe's own word verifies or upgrades an account, once: a signed webhook whose object Belong
+fetches back, or the return page's own same-origin check for an account its browser is signed in to (TRUST.md #107,
+#108). Verification is never taken away by a plan ending; Belong
 staff can remove it by hand (below, "Belong staff's person tools"), which the person sees in their receipts.
 
 Every view of a match shows whether the other person is verified, in the Warden's words only ("Verified" or "Not
@@ -86,7 +97,8 @@ turns the app starts itself) one daily allowance of tokens (default 50,000; the 
 rule-based agent's turns, and an answer with no usage, count by estimate, characters / 4): a notice once at 90%, in
 fixed words with a way to subscribe, and a pause until the next day at 100%, while matching, answering matches,
 messages and settings carry on; where the app would ask a paused agent to reword, the phone's own "Change these
-too?" panel offers it instead. Verification is optional, $3. **Monthly** ($9 a month, simulated payment) includes
+too?" panel offers it instead. Verification is optional, $3. **Monthly** ($9 a month, through Stripe Checkout with
+Stripe keys, its state from Stripe's webhooks and the return check; simulated without them) includes
 the ID check (subscribing starts it with no fee) and has a high daily cap for extreme cases only (default 2,000,000
 tokens), with the same notice. Going back to Free keeps verification.
 

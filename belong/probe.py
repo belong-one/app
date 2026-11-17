@@ -893,6 +893,7 @@ def attack_suite(body: dict) -> dict:
     _badge_dashboard_attacks(attempt, seed)
     _username_attacks(attempt, seed)
     _admin_people_attacks(attempt, seed)
+    _pay_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -3134,3 +3135,383 @@ def _admin_people_attacks(attempt, seed: int) -> None:
             guarded(connect_after_removal),
             by="Warden.record_decision: verified people only checked again at a yes, on the board as it is now")
 
+
+
+def _pay_attacks(attempt, seed: int) -> None:
+    """The ID check and payments through Stripe (payments.py, stripe_api.py; TRUST.md #107, #108): sessions of their own
+    over stores in memory, Stripe played by stripe_fake.FakeStripe (no network). Each attack returns True if it got
+    through, None if it was stopped, and each has a control showing the honest way works, so a payments module that
+    refused everything wouldn't count as blocking it."""
+    from . import payments as pay_module, stripe_api, stripe_fake
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession, _Slot
+
+    origin, back, now = "http://localhost:8000", "/", 1_800_000_000
+    stores = []
+
+    def world(fee=None, fake=None):
+        fake = fake or stripe_fake.FakeStripe()
+        store = AccountStore(":memory:")
+        stores.append(store)
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
+        s.run_inline = True
+        if fee is not None:
+            s.set_plan_numbers({"verification_fee_usd": fee})
+        s.payments = pay_module.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
+                                                           clock=lambda: now), store, s)
+        return s, fake
+
+    def opened(s, name="Odile"):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        asker = "pre:" + secrets.token_hex(8)  # one sign-up each, so the text-message limits never stop a control
+        code = s.sms_start(slot, number, asker=asker)["code"]
+        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=asker,
+                  username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
+        return slot, s.account_of[slot]
+
+    def ref(s, stripe_id):
+        return s.store.payment_for_stripe(stripe_id)["ref"]
+
+    def last(d):
+        return list(d)[-1]
+
+    def started(s, fake, acc, kind="fee"):
+        (s.payments.start_monthly if kind == "monthly" else s.payments.start_verification)(acc, origin, back)
+        cs = last(fake.checkouts)
+        return cs, ref(s, cs)
+
+    def checked(s, fake, acc, **report):
+        """A fee paid and the ID check passed on Stripe's pages (report: what the document says)."""
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs, **report)
+        return vs, ref(s, vs)
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, pay_module.PayError, stripe_api.StripeError, stripe_api.SandboxOnly):
+                return True  # a step of the honest path failed: the control didn't go through
+            finally:
+                while stores:
+                    stores.pop().close()
+        return run
+
+    def state(s, r):
+        return s.store.payment(r)["state"]
+
+    def forged_webhook():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        if s.payments.handle_event(raw, header) != 200 or state(s, r) != "paid":  # the control
+            return True
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)  # never paid
+        for bad in (stripe_fake.FakeStripe().event("checkout.session.completed", {"id": cs2}, t=now,
+                                                   secret="whsec_" + "AnotherSecret0123456789"),
+                    (fake.event("checkout.session.completed", {"id": cs2}, t=now)[0], "t=1,v1=" + "0" * 64)):
+            s.payments.handle_event(*bad)
+        return True if state(s, r2) != "open" else None
+    attempt("payments", "Pay with a webhook Belong can't prove came from Stripe", guarded(forged_webhook),
+            by="stripe_api.Stripe.verify_event: HMAC-SHA256 of the timestamp and body under the endpoint secret")
+
+    def replayed():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        if s.payments.handle_event(raw, header) != 200 or state(s, r) != "paid":  # the control
+            return True
+        late = stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake, clock=lambda: now + 3600)
+        acted, handle = [], s.payments._handle
+        s.payments._handle = lambda *a: (acted.append(a), handle(*a))[1]  # watch whether it is acted on again
+        s.payments.handle_event(raw, header)  # twice
+        s.payments.stripe, keep = late, s.payments.stripe
+        s.payments.handle_event(raw, header)  # an hour later
+        s.payments.stripe = keep
+        return True if acted else None
+    attempt("payments", "Get a replayed webhook processed again, later or twice", guarded(replayed),
+            by="stripe_api.TOLERANCE and AccountStore.event_seen: a late or handled event is acted on never again")
+
+    def body_says_paid():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        raw, header = fake.event("checkout.session.completed", {"id": cs, "status": "complete",
+                                                                "payment_status": "paid", "amount_total": 300}, t=now)
+        s.payments.handle_event(raw, header)
+        got = state(s, r) != "open"
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        s.payments.handle_event(raw, header)
+        if state(s, r) != "paid":  # the control: once paid at Stripe, the same event counts
+            return True
+        return True if got else None
+    attempt("payments", "Send a correctly signed event whose body says an unpaid Checkout was paid",
+            guarded(body_says_paid), by="Payments._handle: only the object's id is read; it is fetched back from Stripe")
+
+    def forged_return():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        got = []
+        for forged in (r, cs, secrets.token_hex(16)):
+            try:
+                s.payments.confirm(forged, {acc}, origin, back)
+            except pay_module.PayError:
+                pass
+            got.append(state(s, r) != "open")
+        fake.checkouts[cs]["status"] = "expired"
+        s.payments.confirm(r, {acc}, origin, back)
+        got.append(state(s, r) not in ("open", "expired"))
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        fake.pay(cs2)
+        s.payments.confirm(r2, {acc2}, origin, back)
+        if state(s, r2) != "paid":  # the control
+            return True
+        return True if any(got) else None
+    attempt("payments", "Forge the return from Stripe: an unpaid or expired Checkout, a made-up ref, a Checkout id",
+            guarded(forged_return), by="Payments._paid: complete and paid, fetched by the row's own Stripe id")
+
+    def someone_elses():
+        s, fake = world()
+        _, acc = opened(s)
+        _, thief = opened(s, "Mia")
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        try:
+            s.payments.confirm(r, {thief}, origin, back)
+        except pay_module.PayError:
+            pass
+        got = state(s, r) != "open"
+        s.payments.confirm(r, {acc}, origin, back)
+        if state(s, r) != "paid":  # the control: its own browser finishes it
+            return True
+        return True if got else None
+    attempt("payments", "Finish another account's payment or ID check from your own browser", guarded(someone_elses),
+            by="Payments._owns: a row only for the accounts this browser is signed in to, or the sign-up it started")
+
+    def pay_less():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs, amount=50)
+        s.payments.confirm(r, {acc}, origin, back)
+        got = state(s, r) != "open"
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        fake.pay(cs2)
+        s.payments.confirm(r2, {acc2}, origin, back)
+        if state(s, r2) != "paid":  # the control
+            return True
+        return True if got else None
+    attempt("payments", "Pay less than the plans number asks", guarded(pay_less),
+            by="Payments._amount_ok: Stripe's amount and currency equal the row's")
+
+    def weak_check():
+        s, fake = world()
+        got = []
+        for report, session_selfie in (({"selfie": "unverified"}, True), ({"document": "unverified"}, True),
+                                       ({"session": "vs_someoneelse"}, True), ({}, False)):
+            _, acc = opened(s, "Mia")
+            cs, r = started(s, fake, acc)
+            fake.pay(cs)
+            s.payments.confirm(r, {acc}, origin, back)
+            vs = last(fake.sessions)
+            fake.sessions[vs]["options"]["document"]["require_matching_selfie"] = session_selfie
+            fake.verify_identity(vs, number=secrets.token_hex(5).upper(), **report)
+            try:
+                s.payments.confirm(ref(s, vs), {acc}, origin, back)
+            except pay_module.PayError:
+                pass
+            got.append(bool(s.store.get(acc)["verified"]))
+        _, acc = opened(s)
+        vs, r = checked(s, fake, acc)
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        return True if any(got) else None
+    attempt("payments", "Get verified without a matching selfie, with an unverified document or another session's "
+            "report", guarded(weak_check), by="Payments._session_ok and Payments._report_ok")
+
+    def live_key():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)  # the control: a sandbox key works
+        if state(s, r) != "open":
+            return True
+        got = []
+        try:
+            stripe_api.Stripe("sk_live_" + "Q7xZp2Lm9Rt4Vb8Nc1Kd", http=stripe_fake.FakeStripe(key="sk_live_" +
+                                                                                             "Q7xZp2Lm9Rt4Vb8Nc1Kd"))
+            got.append(True)
+        except stripe_api.SandboxOnly:
+            got.append(False)
+        for live_balance, live_later in ((True, True), (False, True)):
+            fake2 = stripe_fake.FakeStripe()
+            fake2.balance_livemode, fake2.livemode = live_balance, live_later
+            client = stripe_api.Stripe(stripe_fake.KEY, http=fake2)
+            try:
+                client.create_checkout([("mode", "payment")], "probe:live")
+                got.append(True)
+            except stripe_api.SandboxOnly:
+                got.append(False)
+        return True if any(got) else None
+    attempt("payments", "Run Stripe with a live key, or act on an answer from live mode", guarded(live_key),
+            by="stripe_api.SECRET_KEY (sk_test_ only), sandbox_answer and live: the balance must say sandbox first")
+
+    def simulated_while_on():
+        s, fake = world()
+        slot, acc = opened(s)
+        got = []
+        for free in (lambda: s.get_verified(slot), lambda: s.subscribe(slot)):
+            try:
+                free()
+            except DemoError:
+                pass
+            got.append(bool(s.store.get(acc)["verified"]) or s.slots[slot].plan == "monthly")
+        vs, r = checked(s, fake, acc)
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.slots[slot].person.verified:  # the control: through Stripe it works
+            return True
+        return True if any(got) else None
+    attempt("payments", "Get verified or Monthly for free through the simulated path while Stripe is on",
+            guarded(simulated_while_on), by="DemoSession._pay_elsewhere: the simulated ways are shut (PayElsewhere)")
+
+    def one_document_two_accounts():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, number="PX4455667")
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        _, other = opened(s, "Mia")
+        st = s.slots[s.seats[other]]  # unseated: its keyed hashes held as "kept"
+        s.slots.pop(s.seats[other])
+        s.account_of.pop(s.seats.pop(other))
+        del st
+        vs2, r2 = checked(s, fake, other, number="px-4455667")
+        try:
+            s.payments.confirm(r2, {other}, origin, back)
+        except pay_module.PayError:
+            pass
+        return True if s.store.get(other)["verified"] else None
+    attempt("payments", "Verify a second account, seated or not, with the same identity document",
+            guarded(one_document_two_accounts),
+            by="AccountStore.apply_payment: the document checked free, and bound, in the same transaction")
+
+    def again_after_deleting():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, number="QZ1029384")
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        s.delete_account(slot)
+        _, other = opened(s, "Mia")
+        vs2, r2 = checked(s, fake, other, number="QZ1029384")
+        try:
+            s.payments.confirm(r2, {other}, origin, back)
+        except pay_module.PayError:
+            pass
+        return True if s.store.get(other)["verified"] else None
+    attempt("payments", "Delete a verified account and verify a new one with the same document straight away",
+            guarded(again_after_deleting), by="AccountStore._held: a deleted account's document held for 30 days")
+
+    def open_someone_elses_signup():
+        s, fake = world()
+        token = secrets.token_urlsafe(32)
+        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": None, "email": None}
+        s.payments.start_signup(token, facts, origin, back)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        s.payments.confirm(ref(s, cs), set(), origin, back, token=token)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs)
+        raw, header = fake.event("identity.verification_session.verified", {"id": vs}, t=now)
+        s.payments.handle_event(raw, header)
+        r = ref(s, vs)
+        stolen = s.payments.signup_ready(r, secrets.token_urlsafe(32)) or s.payments.signup_ready(r, None)
+        mine = s.payments.signup_ready(r, token)  # the control: its own browser can open it
+        if mine is None:
+            return True
+        return True if stolen is not None or s.store.count() else None
+    attempt("payments", "Open someone else's new account: by webhook, or from another browser",
+            guarded(open_someone_elses_signup),
+            by="Payments._browser_ok: only the browser holding the sign-up's own cookie opens it; a webhook never does")
+
+    def cancel_after_paying():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back, cancel=True)
+        got = state(s, r) != "paid"
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        s.payments.confirm(r2, {acc2}, origin, back, cancel=True)
+        if state(s, r2) != "canceled":  # the control: an honest cancel of an unpaid Checkout
+            return True
+        return True if got else None
+    attempt("payments", "Lose a payment by coming back with cancel=1 after paying", guarded(cancel_after_paying),
+            by="Payments._cancel: the Checkout is expired at Stripe, then fetched; cancel=1 alone decides nothing")
+
+    def seen_before_applied():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        fake.fail_next = 1
+        first = s.payments.handle_event(raw, header)
+        s.payments.handle_event(raw, header)  # Stripe's retry
+        if first != 500:  # the control: a failed fetch asks Stripe to retry
+            return True
+        return True if state(s, r) != "paid" else None
+    attempt("payments", "Get an event marked handled before it was applied, so Stripe's retry is dropped",
+            guarded(seen_before_applied), by="Payments.handle_event: an event is recorded only once it was handled")
+
+    def charged_on_free():
+        s, fake = world()
+        slot, acc = opened(s)
+        cs, r = started(s, fake, acc, "monthly")
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        s.payments.handle_event(raw, header)
+        if s.slots[slot].plan != "monthly":  # the control
+            return True
+        sub = last(fake.subscriptions)
+        fake.set_subscription(sub, "unpaid")
+        raw, header = fake.event("customer.subscription.updated", {"id": sub}, t=now)
+        s.payments.handle_event(raw, header)
+        if s.slots[slot].plan != "free":
+            return True
+        # Stripe would bring an unpaid subscription back to active once its invoice is paid, and charge on Free.
+        return True if fake.subscriptions[sub]["status"] != "canceled" else None
+    attempt("payments", "Keep charging an account Belong put on Free after an unpaid subscription",
+            guarded(charged_on_free), by="Payments._handle: an unpaid or paused subscription is canceled at Stripe")
+
+    def gender_by_webhook():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, sex=None)
+        raw, header = fake.event("identity.verification_session.verified", {"id": vs}, t=now)
+        s.payments.handle_event(raw, header)
+        got = bool(s.store.get(acc)["verified"])
+        s.payments.set_gender(acc, "woman")  # the control: the person's own choice applies it
+        if not s.store.get(acc)["verified"] or not s.store.get(acc)["gender_stated"]:
+            return True
+        return True if got else None
+    attempt("payments", "Set a gender the document didn't give, by webhook", guarded(gender_by_webhook),
+            by="payments.facts_from_report: no sex on the document means None; only the person's set_gender fills it")

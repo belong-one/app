@@ -57,13 +57,17 @@
   .invite-label { font: var(--text-body-s); font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
   .terms { font: var(--text-caption); color: var(--text-secondary); }
   .section-title { margin: var(--space-6) 0 0; }
-  /* Asking first (end a badge, remove by an invite), and a new code shown once: cream panels. */
-  .panel { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--surface-raised);
+  /* Asking first (end a badge, remove by an invite), a new invite, and a new code shown once: light gray panels (ink
+     thinned over the card, the owner's choice for this page instead of cream). */
+  :root { --badges-gray: color-mix(in srgb, var(--sf-ink-900) 5%, var(--surface-card)); }
+  .panel { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--badges-gray);
            border-radius: var(--radius-md); }
   .panel p { margin: 0; font: var(--text-body-s); color: var(--text-secondary); }
   .panel .heading-s { margin: 0 0 var(--space-1); color: var(--text-primary); }
   .code { font: var(--text-mono-m); color: var(--text-primary); letter-spacing: 0.04em; }
   .link { font: var(--text-mono-s); color: var(--text-primary); word-break: break-all; }
+  /* The page's other cream accents (a badge's status, a button's hover) take the same gray. */
+  .badge, .btn.secondary:hover, .btn.ghost:hover, .switch input:not(:checked) + .track { background: var(--badges-gray); }
   fieldset { border: 0; margin: 0; padding: 0; }
   legend { font: var(--text-label); color: var(--text-primary); padding: 0; margin-bottom: var(--space-2); }
   .choice { display: flex; gap: var(--space-2); align-items: center; font: var(--text-body-s); margin-top: var(--space-1); }
@@ -244,7 +248,7 @@ function draw() {
 const val = id => ($(id) ? $(id).value.trim() : "");
 async function create() {
   const body = {action: "create", name: val("c-name"), issuer_name: val("c-issuer"), description: val("c-desc"), ends_on: val("c-ends") || null};
-  if (!body.name || !body.issuer_name) return say("Give the badge a name and an issuer name.", true);
+  if (!body.name || !body.issuer_name || !body.description) return say("Give the badge a name, an issuer name and a description.", true);
   await act(body, out => { status = [`Created No. ${out.number}.`, false]; ["c-name", "c-issuer", "c-desc", "c-ends"].forEach(id => cleared.add(id)); });
 }
 async function saveEdit(number) {

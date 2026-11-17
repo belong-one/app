@@ -79,8 +79,7 @@ a connection ends after 90 days unused or a year. A connection is **known** only
 signing document (`clients.KNOWN_AIS`, from each company's own documentation; none listed yet) and every token request
 carries an assertion signed with that company's published key (`jws.verify`). Settings, Connected AIs lists the
 account's own connections, each with Disconnect. A live connection keeps an account reachable; one a token event leaves
-with no way in waits 30 days. The AI's tools come next: until then `/mcp` answers with an empty list. TRUST.md #1, #67,
-#110 to #115.
+with no way in waits 30 days. What the AI can do with a connection is §6.4. TRUST.md #1, #67, #107 to #118.
 
 ### Verification (the Belong Verified Account)
 
@@ -767,6 +766,51 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   (newest, waiting on you, youngest or oldest, nearest, most in common); opportunities by category, newest or age;
   hide opportunities or close matches; a compact match list; reset. The usual layout is the default; it changes only
   that person's phone, and sorting reads only what a match shows.
+
+### 6.4 Your own AI's tools (`belong/mcp.py`, `belong/connected.py`)
+
+- **The endpoint.** `POST https://NAME/mcp`, Streamable HTTP with plain JSON replies (no stream, no sessions), JSON-RPC
+  2.0, one message per request, in both of the protocol's eras: the modern one (`2026-07-28`, stateless:
+  `server/discover`, the version in `params._meta` and in `MCP-Protocol-Version`, the method in `Mcp-Method`, the tool
+  in `Mcp-Name`, all agreeing, else `-32020`; another version `-32022`) and the 2025 one (`initialize` negotiates
+  `2025-11-25`, `2025-06-18` or `2025-03-26`; no session id: the token is the identity). Every request but discovery
+  needs a bearer access token for this address, else `401` with the challenge that starts sign-in; an `Origin`, when
+  sent, must be the server's own. `GET` and `DELETE` answer `405`.
+- **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
+  (a full `update_listing` call through `agent_llm.build_draft`, the AI acting as their agent, the person's own words in
+  `person_message`), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
+  `matches`, `match`, `answer`, `compare` ("See what else you have in common", both opt-ins), `questions`,
+  `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
+  action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
+  `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
+  `insufficient_scope`. Not offered: Your info, the main agent, suggestions and opportunities, badges, username, email,
+  passkeys, log out, delete, Connected AIs, plans and the ID check.
+- **Only the phone's own view goes out.** The account comes only from the checked token (`mcp.account_of`). Ids are
+  read against that account's own view, so another account's read as missing. Each reply is a projection of
+  `phone_state(slot, effects=False)` (reading for a tool changes nothing on the phone) checked by
+  `Warden.exit_ai_reply`: the view must be the token's account's, and every value must be the view's own at the place
+  `AI_REPLY_SHAPES` maps it to (position and value), other people's words only under `other_shown`, `reason`,
+  `question` and `thread`, nothing shaped like a token. The person's own hidden details are included (their AI helped
+  write them); nobody else's ever. Refusals go through `exit_ai_error`: the tools' own words, never a text of the
+  shared list of details in use (a name in use another way gets the phone's wording, "Use another name"). leaks.py
+  audits every reply again (A20).
+- **Shown and hidden.** Hiding, and showing a detail that isn't sensitive, apply at once; each detail the AI makes shown
+  leaves a receipt and a line in the listing's chat. A sensitive detail is never shown by the AI: it waits on the
+  person's phone (a cream panel, "Show it" or "Not now", 30 minutes) and only their tap shows it (`confirm_shown`).
+- **Messages.** Allowed once connected. `Warden.exit_ai_text` refuses a message holding, word for word, one of the
+  person's own hidden values (4 characters or more, with a letter) or a value the AI made shown in the last day.
+  Characters a phone never shows (tag, zero-width, bidirectional) are taken out of messages and shown text, from the
+  AI and the phone alike.
+- **The compute puzzle, per new listing.** A connection that isn't known (§2, "Your own AI") solves a puzzle for each
+  listing it starts (`doors.pow`, its exit `Warden.exit_ai_puzzle`): the AI sends `challenge:counter`, or the person
+  opens `solve_url` (`/puzzle`, their own browser solves it) and the AI sends the challenge. Changing a listing needs
+  none; known AIs skip it.
+- **Limits.** Plans' allowances never apply to the person's own AI (it isn't Belong's model). Per account: 120 calls a
+  minute, 30 writes a minute, 60 saves and 60 answers an hour, 30 messages a minute, 6 withdrawals an hour; per listing:
+  6 starts and 6 pauses an hour, 12 saves of a live listing; per connection: 10 new listings a day.
+- **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
+  connector's own instructions and `account`'s note say so.
+- **Try it.** `python3 tools/mcp_try.py` against a local server, or the MCP Inspector (README).
 
 ### 6.3 Belong by email (simulated in the demo)
 

@@ -2166,7 +2166,7 @@ function profileCard(slot, p, l, c, top = "") {
           <div class="grow"><h2 class="hello-name">Hi, I'm <span class="drop">${esc(first)}</span>${rest.length ? " " + esc(rest.join(" ")) : ""}.</h2>
             ${p.age_band ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(p.age_band).replace("-", "–"))}</div>` : ""}</div></div>
         ${something && sentences.length ? `<p class="in-words">${sentences.map(sentence).join(" ")}</p>` : ""}
-      </div>${offersHtml(slot, l)}
+      </div>${showRequestsHtml(slot, l)}${offersHtml(slot, l)}
     </div>
     ${something ? `${facts.length ? `<div class="profile-details"><div class="facts">${facts.map(f => `<div class="fact-row"><span class="label tertiary">${esc(f.label)}</span>
           <span><button class="fact${on(f.key)}" data-key="${esc(f.key)}" onclick="openDetail('${slot}',this.dataset.key,event)" aria-label="Change ${esc(f.label.toLowerCase())}: ${esc(f.text)}">${esc(f.text)}</button></span></div>`).join("")}</div></div>` : ""}
@@ -2260,7 +2260,7 @@ function chatHtml(slot, l, c) {
   // (No "Profile updated" before there's a profile on screen.)
   return `<div class="chat-sheet${full ? " full" : ""}"${c.chatH && !full ? ` style="height: ${Math.round(c.chatH)}px"` : ""}>${head}
     <div class="chat-pane">
-      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`) + (full ? "" :
+      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : m.from === "me" && m.via ? `<p class="change-line">From ${esc(m.via)}</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`) + (full ? "" :
         m.draft_updated && l.unsaved && n === lastUpdate && canSave(c, l) ? `<div class="bubble-note">${badge("ai", "Profile updated")} <button class="btn sm" onclick="submit('${slot}')">Save changes</button></div>` :
          m.draft_updated ? `<div class="bubble-note">${badge("ai", "Profile updated")}${l.listed && n > liveAt ? ` <span class="caption secondary">Save changes to make it live</span>` : ""}</div>` : "")).join("")}${pending}
       ${holding ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
@@ -2625,6 +2625,22 @@ function offersHtml(slot, l) {
       <button class="btn secondary sm" data-key="${esc(o.key)}" onclick="answerOffers('${slot}',[this.dataset.key])" aria-label="Change ${esc(o.label.toLowerCase())} to ${esc(o.after)}">Change</button></div>`).join("")}
     <div class="row" style="margin-top: var(--space-2)">${offers.length > 1 ? `<button class="btn secondary sm" onclick="answerOffers('${slot}',null)">Change all</button>` : ""}
       <button class="btn ghost sm" onclick="answerOffers('${slot}',[])">Leave as is</button></div></div></div>`;
+}
+
+// A sensitive detail the person's own AI asked to show: only their tap here shows it (the server's confirm_shown, through
+// the editor's own confirmation). One line and one tap, cream, never coral.
+function showRequestsHtml(slot, l) {
+  const asked = l.show_requests || [];
+  if (!asked.length) return "";
+  return `<div class="offers-band">${asked.map(r => `<div class="offers" role="group" aria-label="Your AI asked to show ${esc(r.label.toLowerCase())}">
+    <div class="offer"><div class="grow body-s">Your AI asked to show ${esc(r.label.toLowerCase())}.</div>
+      <button class="btn secondary sm" data-key="${esc(r.key)}" onclick="confirmShown('${slot}',this.dataset.key,true)">Show it</button>
+      <button class="btn ghost sm" data-key="${esc(r.key)}" onclick="confirmShown('${slot}',this.dataset.key,false)">Not now</button></div></div>`).join("")}</div>`;
+}
+async function confirmShown(slot, key, yes) {
+  const l = curListing(slot);
+  if (!l) return;
+  await api("confirm_shown", { slot, listing_id: l.id, key, yes });
 }
 
 // No match yet: the one question Belong asks without an opt-in, because a yes is the opt-in to close matches (questions

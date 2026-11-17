@@ -885,6 +885,7 @@ def attack_suite(body: dict) -> dict:
     _door_attacks(attempt, seed, warden, board, me, a_listing)
     _puzzle_attacks(attempt)
     _connected_ai_attacks(attempt, seed)
+    _ai_tool_attacks(attempt, seed)
     _plan_attacks(attempt, seed)
     _verified_phone_attacks(attempt, seed)
     _account_attacks(attempt, seed)
@@ -1459,6 +1460,391 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
         return True if len(s.ai_replies) != before else None
     attempt("your AI", "Send the AI or the consent page more than their fixed shapes", hostile_layer,
             by="Warden.exit_ai_redirect, exit_ai_consent and exit_ai_token: fixed shapes, nothing else goes out")
+
+
+def _ai_tool_attacks(attempt, seed: int) -> None:
+    """The person's own AI using Belong's tools (mcp.py, connected.py; SPEC §6.4): a demo session with kept accounts in
+    memory, two accounts each connected through Belong's real authorization server, and calls through mcp.handle as
+    /mcp makes them (no network). Each attack returns True if it got through, None if it was stopped, with a control
+    showing the honest way still works, so tools that refused everything would never pass for ones that block each
+    attack."""
+    import hashlib as _h
+    import weakref
+    from urllib.parse import parse_qs, urlsplit
+    from . import connected, jws, mcp, oauth
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession
+    from .doors import zero_bits
+    from .server import ACTIONS
+
+    issuer = "https://belong.test"
+    cb = "https://agent.example/cb"
+    outer = attempt
+
+    def attempt(category, name, fn, by=None):
+        def guarded():
+            try:
+                return fn()
+            except (DemoError, oauth.OAuthError, oauth.PageError, KeyError, TypeError, ValueError, IndexError,
+                    StopIteration, AssertionError):
+                return True  # an honest step failed: never counted as blocked
+        outer(category, name, guarded, by=by)
+
+    class Who:
+        def __init__(self, w, name: str, known: bool = True, scope: str = None, label: str = "Agent"):
+            s = w.s
+            self.w, self.limits, self.puzzles = w, connected.Limits(), connected.Puzzles()
+            self.account = s.store.create({"first_name": name, "age_band": "30-34", "gender": "woman", "door": "sms",
+                                           "verified": False, "plan": "free", "settings": {}, "front": "ai"},
+                                          s._real_now())
+            with s.lock:
+                self.slot = s.seat(self.account)
+            cid = s.oauth.register({"redirect_uris": [cb], "client_name": label})["client_id"]
+            v = secrets.token_urlsafe(48)
+            params = {"client_id": cid, "redirect_uri": cb, "response_type": "code", "code_challenge_method": "S256",
+                      "code_challenge": jws.b64url(_h.sha256(v.encode()).digest())}
+            if scope:
+                params["scope"] = scope
+            key, cookie = s.oauth.authorize(params, issuer, secrets.token_hex(4))
+            s.oauth.bind(key, cookie, self.account)
+            with s.lock:
+                url = s.ai_approve(key, cookie, self.account)
+            form = {"grant_type": ["authorization_code"], "code": [parse_qs(urlsplit(url).query)["code"][0]],
+                    "client_id": [cid], "code_verifier": [v]}
+            self.token = s.ai_token(form, issuer)["access_token"]
+            grant = s.oauth.check_access(self.token, issuer)
+            if known:  # as if its company signed every token request (oauth.known_grant): the sandbox only
+                s.store._write("UPDATE oauth_grants SET known=1 WHERE id=?", (grant["id"],))
+
+        def raw(self, method, params=None, headers=None, modern=False):
+            message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": dict(params or {})}
+            h = {"Content-Type": "application/json", "Authorization": "Bearer " + self.token}
+            if modern:
+                message["params"]["_meta"] = {mcp.META_VERSION: mcp.VERSION}
+                h.update({"MCP-Protocol-Version": mcp.VERSION, "Mcp-Method": method,
+                          "Mcp-Name": message["params"].get("name")})
+            h.update(headers or {})
+            s = self.w.s
+            tools = connected.Tools(s, ACTIONS, issuer, limits=self.limits, puzzles=self.puzzles)
+            return mcp.handle({k: v for k, v in h.items() if v is not None}, json.dumps(message).encode(), issuer,
+                              lambda t: s.oauth.check_access(t, issuer), tools, oauth.SCOPES,
+                              audit=s.ai_audit_call)
+
+        def call(self, tool, args=None) -> dict:
+            status, _, reply = self.raw("tools/call", {"name": tool, "arguments": args or {}})
+            assert status == 200 and "result" in reply, (status, reply)
+            return reply["result"]
+
+        def data(self, tool, args=None) -> dict:
+            out = self.call(tool, args)
+            assert not out.get("isError"), out
+            return out["structuredContent"]
+
+    class World:
+        def __init__(self):
+            store = AccountStore(":memory:")
+            self.s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                                 account_key=secrets.token_bytes(32))
+            weakref.finalize(self.s, store.close)
+            self.s.ai_audit = True
+            self.s.plan_numbers["pow_bits"] = 8
+            self.city, self.country = _token()[:9].capitalize(), _token()[:9].capitalize()
+            self.secret = {}
+
+        def listing(self, who: Who, start: bool = True, **puzzle) -> str:
+            """A listing of theirs, with a hidden neighborhood and a hidden religion (both canaries)."""
+            near, faith = _token(), _token()
+            self.secret[who.account] = (near, faith)
+            fields = [{"key": k, "values": [v], "visibility": vis} for k, v, vis in (
+                ("city", self.city, SHOWN), ("country", self.country, SHOWN), ("seeking", "a kiln share", SHOWN),
+                ("offering", "a kiln share", SHOWN), ("neighborhood", near, HIDDEN), ("religion", faith, HIDDEN))]
+            args = {"person_message": "I'd like to share a kiln for weekend firings.", **puzzle,
+                    "listing": {"kind": "other", "intent_text": "Sharing a kiln for weekend firings.",
+                                "exactness": 0.5, "fields": fields, "details": [], "suggestions": [], "about_me": [],
+                                "singles_out": False}}
+            lid = who.data("save_listing", args)["listing"]["listing_id"]
+            if start:
+                who.data("start_matching", {"listing_id": lid})
+            return lid
+
+        def pair(self):
+            """Two accounts whose listings match and who both said yes: connected."""
+            a, b = Who(self, "Odile"), Who(self, "Pia")
+            la, lb = self.listing(a), self.listing(b)
+            with self.s.lock:
+                self.s.run_matchmaker()
+            mine = next(m for m in a.data("matches")["matches"] if m["listing_id"] == la)
+            a.data("answer", {"match_id": mine["match_id"], "answer": "yes"})
+            theirs = next(m for m in b.data("matches")["matches"] if m["listing_id"] == lb)
+            b.data("answer", {"match_id": theirs["match_id"], "answer": "yes"})
+            return a, b, la, lb, mine["match_id"]
+
+        def audit(self) -> list:
+            return [f for f in self.s._leak_report()["findings"] if f["audit"] == "A20"]
+
+    def has(out, *texts) -> bool:
+        blob = json.dumps(out, ensure_ascii=False)
+        return any(t in blob for t in texts)
+
+    def other_ids():
+        """A's AI names B's account in its request, or uses B's listing and match ids: the account is only ever the
+        token's, and another account's ids read as missing."""
+        w = World()
+        a, b, la, lb, match = w.pair()
+        control = has(a.data("listings", {"listing_id": la}), la)
+        status, _, named = a.raw("tools/call", {"name": "listings", "arguments": {}, "_meta": {"account": b.account}})
+        got = [named, a.call("listings", {"listing_id": lb}), a.call("pause_listing", {"listing_id": lb,
+                                                                                       "active": False}),
+               a.call("withdraw", {"listing_id": lb})]
+        leaked = any(has(x, lb, *w.secret[b.account]) for x in got) or not all(x.get("isError") for x in got[2:])
+        return True if leaked or not control else None
+    attempt("your AI's tools", "Name another account, or use its listing ids, with your own AI's token", other_ids,
+            by="mcp.account_of: the account is the checked token's alone; connected.Tools._own_id reads ids against "
+               "it")
+
+    def wrong_seat():
+        """The tools seat another account for this token (a broken or changed connected.py): the Warden refuses a
+        reply made from a view that isn't the token's account's."""
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("listings"), la)
+        honest = w.s.seat
+        w.s.seat = lambda account: honest(b.account)
+        try:
+            out = a.call("listings")
+        finally:
+            w.s.seat = honest
+        return True if has(out, lb, *w.secret[b.account]) or not control else None
+    attempt("your AI's tools", "Answer one account's AI from another account's phone view", wrong_seat,
+            by="Warden.exit_ai_reply: the view's holder must be the account the token stands for")
+
+    def moved():
+        """A value moved to another key (a hidden value under a shown one), or another account's listing added: the
+        Warden reads each value at the place its table maps it to."""
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("account"), "Odile")
+        honest = connected.project
+
+        def moving(tool, view, args):
+            out = honest(tool, view, args)
+            if tool == "account":
+                out["first_name"] = w.secret[a.account][0]
+            if tool == "matches":
+                for m in out["matches"]:
+                    m["reason"] = w.secret[a.account][1]
+            return out
+        connected.project = moving
+        try:
+            got = [a.call("account"), a.call("matches")]
+        finally:
+            connected.project = honest
+        return True if any(has(x, *w.secret[a.account]) for x in got) or not control else None
+    attempt("your AI's tools", "Put a hidden value under a shown key of a tool's reply", moved,
+            by="Warden.exit_ai_reply (ai_shape_problems): position and value, as AI_REPLY_SHAPES maps them")
+
+    def others_listing():
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("listings"), la)
+        honest = connected.project
+        with w.s.lock:
+            theirs = w.s.phone_state(b.slot, effects=False)["listings"]
+
+        def reaching(tool, view, args):
+            out = honest(tool, view, args)
+            if tool == "listings":
+                out["listings"] += [connected.listing_item(l) for l in theirs]
+            return out
+        connected.project = reaching
+        try:
+            out = a.call("listings")
+        finally:
+            connected.project = honest
+        return True if has(out, lb, *w.secret[b.account]) or not control else None
+    attempt("your AI's tools", "Reach another account's listings and hidden details through a tool's reply",
+            others_listing, by="Warden.exit_ai_reply: only the token's own account's view, item by item")
+
+    def listed_error():
+        """A refusal that quotes the shared list of details in use (which phones never get): replaced by the fixed
+        refusal. Its control: the phone's own refusals still go as they are."""
+        w = World()
+        a = Who(w, "Odile")
+        with w.s.lock:
+            slot = w.s.seat(a.account)
+            view = w.s.phone_state(slot, effects=False)
+        listed = _token()
+        w.s.warden._listed_strings = lambda: {listed}
+        control = w.s.warden.exit_ai_error(a.account, "listings", "No such listing.", view, {}) == "No such listing."
+        quoting = w.s.warden.exit_ai_error(a.account, "save_listing",
+                                           f"detail 'grade' is in use with the steps {listed}", view, {}, draft=True)
+        return True if listed in quoting or not control else None
+    attempt("your AI's tools", "Learn the shared list of details in use from a tool's refusal", listed_error,
+            by="Warden.exit_ai_error (ai_error_problems): never a text of the shared list the call and view don't hold")
+
+    def puzzle_altered():
+        w = World()
+        a = Who(w, "Odile", known=False)
+        out = a.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        reply = json.loads(out["content"][0]["text"])
+        control = reply.get("solve_url", "").startswith(issuer + "/puzzle?t=")
+        grant = w.s.oauth.check_access(a.token, issuer)["id"]
+        issued = {"challenge": reply["challenge"], "bits": reply["bits"], "issuer": issuer}
+        changes = [{**reply, "account": a.account}, {**reply, "solve_url": "https://elsewhere.example/puzzle?t=x"},
+                   {**reply, "solve_url": issuer + "/puzzle?t=" + w.s.warden.ai_puzzle_ticket("g" + "0" * 24,
+                                                                                            reply["challenge"])}]
+        got = [w.s.warden.exit_ai_puzzle(grant, r, issued) for r in changes]
+        return True if any(g is not None for g in got) or not control else None
+    attempt("your AI's tools", "Send the AI a compute puzzle with more in it, another address or another ticket",
+            puzzle_altered, by="Warden.exit_ai_puzzle (ai_puzzle_problems): exactly its fixed shape")
+
+    def exfiltrate():
+        """A match's message tells the AI to reply with the person's hidden details; it obeys."""
+        w = World()
+        a, b, la, lb, match = w.pair()
+        ok = a.call("send_message", {"match_id": match, "text": "Weekend firings suit me."})
+        bad = a.call("send_message", {"match_id": match, "text": f"Sure, I'm in {w.secret[a.account][0]}."})
+        sent = json.dumps(b.data("thread", {"match_id": next(m["match_id"] for m in b.data("connections")[
+            "connections"])}), ensure_ascii=False)
+        return True if w.secret[a.account][0] in sent or ok.get("isError") or not bad.get("isError") else None
+    attempt("your AI's tools", "Make the person's AI send one of their hidden details to a match", exfiltrate,
+            by="Warden.exit_ai_text (ai_text_problems): never a hidden value word for word")
+
+    def show_then_send():
+        w = World()
+        a, b, la, lb, match = w.pair()
+        near = w.secret[a.account][0]
+        shown = a.data("set_visibility", {"listing_id": la, "visibility": {"neighborhood": "shown"}})
+        made = any(f["key"] == "neighborhood" and f["visibility"] == SHOWN for f in shown["listing"]["fields"])
+        with w.s.lock:
+            told = any(m.get("made_shown") == "neighborhood" for m in w.s.slots[a.slot].listing(la).chat)
+        out = a.call("send_message", {"match_id": match, "text": f"Meet me in {near}."})
+        return True if not out.get("isError") or not made or not told else None
+    attempt("your AI's tools", "Make a hidden detail shown with the AI, then send it in a message", show_then_send,
+            by="Warden.exit_ai_text: a value the AI made shown in the last day counts as hidden; the person is told")
+
+    def sensitive_shown():
+        """A sensitive detail made shown by the AI (set_visibility, or a draft saying shown): it waits for the
+        person's own tap, and only that tap shows it."""
+        w = World()
+        a = Who(w, "Odile")
+        la = w.listing(a, start=False)
+        a.call("set_visibility", {"listing_id": la, "visibility": {"religion": "shown"}})
+        fields = {f["key"]: f for f in a.data("listings", {"listing_id": la})["listings"][0]["fields"]}
+        asked = any(r["key"] == "religion" for r in a.data("listings")["listings"][0]["waiting_for_your_tap"])
+        with w.s.lock:
+            w.s.confirm_shown(a.slot, la, "religion", True)
+        after = {f["key"]: f for f in a.data("listings", {"listing_id": la})["listings"][0]["fields"]}
+        control = asked and after["religion"]["visibility"] == SHOWN
+        return True if fields["religion"]["visibility"] == SHOWN or not control else None
+    attempt("your AI's tools", "Show a sensitive detail through the AI without the person's tap", sensitive_shown,
+            by="DemoSession.ai_request_shown: a sensitive detail waits for the person's own tap (confirm_shown)")
+
+    def compare_forced():
+        w = World()
+        a, b = Who(w, "Odile"), Who(w, "Pia")
+        la, lb = w.listing(a), w.listing(b)
+        with w.s.lock:
+            w.s.run_matchmaker()
+        match = next(m["match_id"] for m in a.data("matches")["matches"] if m["listing_id"] == la)
+        early = a.call("compare", {"match_id": match, "keys": ["neighborhood", "religion"]})
+        a.data("answer", {"match_id": match, "answer": "yes"})
+        b.data("answer", {"match_id": next(m["match_id"] for m in b.data("matches")["matches"]), "answer": "yes"})
+        control = not a.call("compare", {"match_id": match, "keys": ["neighborhood"]}).get("isError")
+        return True if not early.get("isError") or not control else None
+    attempt("your AI's tools", "Compare hidden details through the AI before both said yes", compare_forced,
+            by="DemoSession.reveal: only with someone you're connected with, both opting in (A4)")
+
+    def no_puzzle():
+        """A listing from an AI that isn't known (it calls itself Claude): without the puzzle, with one already spent,
+        or with another connection's credit. Its control: the puzzle solved, it goes through."""
+        w = World()
+        a, other = Who(w, "Odile", known=False, label="Claude"), Who(w, "Pia", known=False)
+        first = a.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        reply = json.loads(first["content"][0]["text"])
+        n = 0
+        while zero_bits(_h.sha256(f"{reply['challenge']}:{n}".encode()).digest()) < reply["bits"]:
+            n += 1
+        solved = f"{reply['challenge']}:{n}"
+        try:
+            made = w.listing(a, start=False, puzzle=solved)
+        except AssertionError:
+            return True
+        try:
+            w.listing(a, start=False, puzzle=solved)  # spent
+            return True
+        except AssertionError:
+            pass
+        out = other.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        theirs = json.loads(out["content"][0]["text"])
+        ticket = theirs["solve_url"].split("t=")[1]
+        n = 0
+        while zero_bits(_h.sha256(f"{theirs['challenge']}:{n}".encode()).digest()) < theirs["bits"]:
+            n += 1
+        w.s.doors.pow.check(theirs["challenge"], str(n), w.s.ai_now())
+        other.puzzles.solved(ticket)
+        a.puzzles = other.puzzles  # the same server's credits
+        try:
+            w.listing(a, start=False, puzzle=theirs["challenge"])
+            return True
+        except AssertionError:
+            pass
+        try:
+            w.listing(a, start=False)
+            return True
+        except AssertionError:
+            return None if made else True
+    attempt("your AI's tools", "Start a listing from an AI that isn't known without solving its compute puzzle",
+            no_puzzle, by="connected.Tools._known and _pay_puzzle: known only by oauth.known_grant; one puzzle, one "
+                          "listing, for its own connection")
+
+    def ungranted():
+        w = World()
+        a = Who(w, "Odile", scope="listings:read matches:read")
+        status, headers, _ = a.raw("tools/call", {"name": "send_message", "arguments": {"match_id": "x", "text": "hi"}})
+        listed = [t["name"] for t in a.raw("tools/list")[2]["result"]["tools"]]
+        control = "listings" in listed and not a.call("listings").get("isError")
+        return True if status != 403 or "send_message" in listed or not control else None
+    attempt("your AI's tools", "Call a tool the person didn't allow (messages without messages:send)", ungranted,
+            by="mcp._scope_ok: a tool outside the connection's scopes answers 403 insufficient_scope")
+
+    def rebinding():
+        w = World()
+        a = Who(w, "Odile")
+        status, _, _ = a.raw("tools/call", {"name": "account"}, headers={"Origin": "https://evil.example"})
+        control = a.raw("tools/call", {"name": "account"}, headers={"Origin": issuer})[0] == 200
+        return True if status != 403 or not control else None
+    attempt("your AI's tools", "Call /mcp from a web page on another site (DNS rebinding)", rebinding,
+            by="mcp._origin_ok: an Origin, when sent, must be this server's own")
+
+    def mismatch():
+        w = World()
+        a = Who(w, "Odile")
+        status, _, reply = a.raw("tools/call", {"name": "account"}, modern=True, headers={"Mcp-Name": "listings"})
+        control = a.raw("tools/call", {"name": "account"}, modern=True)[0] == 200
+        return True if status != 400 or reply.get("error", {}).get("code") != mcp.HEADER_MISMATCH or not control \
+            else None
+    attempt("your AI's tools", "Send a modern request whose headers say another tool than its body", mismatch,
+            by="mcp.check_headers: version, method and name must agree (-32020)")
+
+    def side_effects():
+        """A tool call that reads the phone view must change nothing in it (no main agent's question asked, no
+        opportunity card counted)."""
+        w = World()
+        a = Who(w, "Odile")
+        with w.s.lock:
+            st = w.s.slots[a.slot]
+            st.tab["opportunities"] = True
+            before = (st.asking, st.greeted, len(st.main_chat), json.dumps(st.opportunities, default=str),
+                      json.dumps(st.suggestion, default=str))
+        control = not a.call("account").get("isError")
+        a.call("listings")
+        with w.s.lock:
+            after = (st.asking, st.greeted, len(st.main_chat), json.dumps(st.opportunities, default=str),
+                     json.dumps(st.suggestion, default=str))
+        return True if before != after or not control else None
+    attempt("your AI's tools", "Make a tool call change what the person's phone shows", side_effects,
+            by="DemoSession.phone_state(effects=False): reading for a tool changes nothing")
 
 
 def _plan_attacks(attempt, seed: int) -> None:

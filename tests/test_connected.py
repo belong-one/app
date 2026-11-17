@@ -1,0 +1,445 @@
+"""The person's own AI's tools (connected.py through mcp.handle; SPEC §6.4; TRUST.md #107 to #109, #116 to #118): each
+tool against the phone's own action, the account only the token's, replies only the phone's own view (Warden.
+exit_ai_reply; leaks A20), refusals in the tools' own words, the per-listing compute puzzle, a sensitive detail shown
+only by the person's tap, messages checked for hidden values, rate limits, and nothing read for a tool changing the
+phone. An in-process MCP client (tests/mcp_helpers.py): no network."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from belong import connected, leaks, mcp
+from belong import warden as warden_module
+from belong.demo import DemoSession
+from belong.schema import strip_invisible
+from belong.server import ACTIONS
+from tests.mcp_helpers import Client, field, listing_args, new_session
+
+ROOT = Path(__file__).resolve().parent.parent / "belong"
+
+
+def kiln(city="Porto", hidden_near="Ribeira", faith="Quaker", puzzle=None, listing_id=None, more=()):
+    fields = [field("city", city), field("country", "Portugal"), field("seeking", "a kiln share"),
+              field("offering", "a kiln share"), field("neighborhood", hidden_near, visibility="hidden"),
+              field("religion", faith, visibility="hidden"), *more]
+    args = {"person_message": "I'd like to share a kiln for weekend firings.",
+            "listing": listing_args("Sharing a kiln for weekend firings.", fields=fields)}
+    if puzzle:
+        args["puzzle"] = puzzle
+    if listing_id:
+        args["listing_id"] = listing_id
+    return args
+
+
+def audit(s) -> list:
+    return [f for f in s._leak_report()["findings"] if f["audit"] == "A20"]
+
+
+class Pair(unittest.TestCase):
+    """Two accounts whose AIs (known, so no puzzle) list the same thing, matched and connected."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = new_session()
+        s = cls.s
+        cls.a, cls.b = Client(s, "Odile", known=True), Client(s, "Pia", known=True)
+        cls.la = cls.a.data("save_listing", kiln(hidden_near="Ribeira", faith="Quaker"))["listing"]["listing_id"]
+        cls.lb = cls.b.data("save_listing", kiln(hidden_near="Foz", faith="Shaker"))["listing"]["listing_id"]
+        cls.a.data("start_matching", {"listing_id": cls.la})
+        cls.b.data("start_matching", {"listing_id": cls.lb})
+        with s.lock:
+            s.run_matchmaker()
+        cls.ma = next(m["match_id"] for m in cls.a.data("matches")["matches"] if m["listing_id"] == cls.la
+                      and m["other_shown"].get("first_name") == "Pia")
+        cls.mb = next(m["match_id"] for m in cls.b.data("matches")["matches"] if m["listing_id"] == cls.lb
+                      and m["other_shown"].get("first_name") == "Odile")
+        cls.a.data("answer", {"match_id": cls.ma, "answer": "yes"})
+        cls.b.data("answer", {"match_id": cls.mb, "answer": "yes"})
+
+    def test_listings_carry_the_persons_own_hidden_values_and_matches_never_anyone_elses(self):
+        mine = self.a.data("listings", {"listing_id": self.la})["listings"][0]
+        hidden = {f["key"]: f["values"] for f in mine["fields"] if f["visibility"] == "hidden"}
+        self.assertEqual(hidden["neighborhood"], "Ribeira")
+        blob = json.dumps([self.a.data("matches"), self.a.data("match", {"match_id": self.ma}),
+                           self.a.data("connections")])
+        self.assertNotIn("Foz", blob)
+        self.assertNotIn("Shaker", blob)
+        self.assertEqual(audit(self.s), [])
+
+    def test_each_tool_is_the_phones_own_action(self):
+        with self.s.lock:
+            phone = self.s.phone_state(self.a.slot)
+        mine = next(l for l in phone["listings"] if l["id"] == self.la)
+        self.assertTrue(mine["listed"])
+        self.assertEqual(next(i for i in mine["intros"] if i["intro_id"] == self.ma)["status"], "connected")
+        self.assertEqual(self.a.data("account")["first_name"], "Odile")
+        self.assertIn("reset whenever Belong's server restarts", self.a.data("account")["note"])
+        self.assertTrue(self.a.data("receipts")["receipts"])
+        self.assertEqual(self.a.data("questions"), {"questions": []})
+
+    def test_another_accounts_ids_read_as_missing(self):
+        for tool, args, text in (("listings", {"listing_id": self.lb}, "No such listing."),
+                                 ("pause_listing", {"listing_id": self.lb, "active": False}, "No such listing."),
+                                 ("withdraw", {"listing_id": self.lb}, "No such listing."),
+                                 ("match", {"match_id": "i9999"}, "No such match."),
+                                 ("thread", {"match_id": "i9999"}, "No such match.")):
+            out = self.a.call(tool, args)
+            self.assertEqual((out["isError"], out["content"], "structuredContent" in out),
+                             (True, [{"type": "text", "text": text}], False), tool)
+        with self.s.lock:
+            self.assertIn(self.lb, self.s.board)
+
+    def test_messages_compare_and_reactions_through_the_phones_paths(self):
+        out = self.a.data("send_message", {"match_id": self.ma, "text": "Weekend firings​ suit me\U000E0041."})
+        self.assertEqual(out["match"]["thread"][-1]["text"], "Weekend firings suit me.")
+        refused = self.a.call("send_message", {"match_id": self.ma, "text": "I live in ribeira, come by."})
+        self.assertTrue(refused["isError"])
+        self.assertIn("something you keep hidden", refused["content"][0]["text"])
+        theirs = self.b.data("thread", {"match_id": self.mb})["match"]["thread"]
+        self.assertNotIn("ribeira", json.dumps(theirs).lower())
+        index = theirs[0]["index"]
+        self.assertEqual(self.b.data("react_to_message", {"match_id": self.mb, "index": index, "emoji": "👍"})[
+            "match"]["thread"][0]["reactions"], [{"emoji": "👍", "mine": True}])
+        self.assertTrue(self.b.call("react_to_message", {"match_id": self.mb, "index": index, "emoji": "x"})["isError"])
+        self.assertEqual(self.a.data("compare", {"match_id": self.ma, "keys": ["religion"]})["match"]["compared"], True)
+        self.assertEqual(audit(self.s), [])
+
+
+class Drafts(unittest.TestCase):
+    def setUp(self):
+        self.s = new_session()
+        self.a = Client(self.s, "Odile", known=True)
+
+    def test_build_draft_problems_change_nothing_and_are_worded_for_the_ai(self):
+        args = kiln()
+        args["listing"]["kind"] = "nonsense"
+        out = self.a.call("save_listing", args)
+        self.assertTrue(out["isError"])
+        self.assertIn("kind must be one of", out["content"][0]["text"])
+        with self.s.lock:
+            self.assertEqual(self.s.slots[self.a.slot].listings, [])
+
+    def test_a_name_on_the_shared_list_used_another_way_gets_the_phones_wording(self):
+        with self.s.lock:
+            listed = next(e for e in self.s.details_in_use()["details"] if e["compare"] == "same")
+        args = kiln()
+        args["listing"]["details"] = [{"name": listed["name"], "about": listed["about"], "compare": "steps",
+                                       "steps": ["little", "lots"], "values": ["little"], "visibility": "shown",
+                                       "required": True, "their_words": ""}]
+        out = self.a.call("save_listing", args)
+        self.assertEqual(out["content"][0]["text"], f"Use another name for the detail “{listed['name']}”: "
+                                                    "other people's agents use that name another way.")
+        self.assertNotIn("steps", out["content"][0]["text"])
+
+    def test_no_allowance_is_charged_and_the_listings_chat_says_what_the_ai_did(self):
+        lid = self.a.data("save_listing", kiln())["listing"]["listing_id"]
+        with self.s.lock:
+            st = self.s.slots[self.a.slot]
+            self.assertEqual(st.used, 0)
+            chat = st.listing(lid).chat
+        self.assertEqual(chat[-2], {"from": "me", "text": "I'd like to share a kiln for weekend firings.",
+                                    "via": "agent.example"})
+        self.assertEqual(chat[-1]["text"], "agent.example updated your listing.")
+
+    def test_a_sensitive_detail_waits_for_the_persons_tap_and_others_say_so(self):
+        args = kiln(more=[])
+        args["listing"]["fields"][-1]["visibility"] = "shown"  # religion asked shown in the draft itself
+        item = self.a.data("save_listing", args)["listing"]
+        self.assertEqual({f["key"]: f["visibility"] for f in item["fields"]}["religion"], "hidden")
+        self.assertEqual(item["waiting_for_your_tap"], [{"key": "religion", "label": "Religion"}])
+        lid = item["listing_id"]
+        out = self.a.call("set_visibility", {"listing_id": lid, "visibility": {"religion": "shown",
+                                                                                "neighborhood": "shown"}})
+        self.assertEqual(out["content"][-1]["text"], "Confirm on Belong.")
+        fields = {f["key"]: f["visibility"] for f in out["structuredContent"]["listing"]["fields"]}
+        self.assertEqual((fields["religion"], fields["neighborhood"]), ("hidden", "shown"))
+        with self.s.lock:
+            st = self.s.slots[self.a.slot]
+            self.assertTrue(any(r["check"] == "ai_made_shown" for r in st.receipts))
+            self.assertTrue(any(m.get("made_shown") == "neighborhood" for m in st.listing(lid).chat))
+            ACTIONS["confirm_shown"](self.s, {"slot": self.a.slot, "listing_id": lid, "key": "religion", "yes": True})
+        fields = {f["key"]: f["visibility"] for f in self.a.data("listings")["listings"][0]["fields"]}
+        self.assertEqual(fields["religion"], "shown")
+        # hiding always applies at once
+        self.a.data("set_visibility", {"listing_id": lid, "visibility": {"religion": "hidden"}})
+        fields = {f["key"]: f["visibility"] for f in self.a.data("listings")["listings"][0]["fields"]}
+        self.assertEqual(fields["religion"], "hidden")
+
+    def test_settings_and_listing_options_merge_with_what_the_view_shows(self):
+        self.assertEqual(self.a.data("settings", {"always_questions": True})["settings"],
+                         {"always_close": False, "always_questions": True, "always_verified": False})
+        self.assertEqual(self.a.data("settings", {"always_close": True})["settings"]["always_questions"], True)
+        lid = self.a.data("save_listing", kiln())["listing"]["listing_id"]
+        opts = self.a.data("set_listing_options", {"listing_id": lid, "close_matches": True})["listing"]["options"]
+        self.assertEqual(opts["notify_close"], True)
+        self.assertEqual(self.a.data("set_listing_options", {"listing_id": lid, "verified_only": True})[
+            "listing"]["options"]["notify_close"], True)
+
+    def test_start_pause_and_withdraw(self):
+        lid = self.a.data("save_listing", kiln())["listing"]["listing_id"]
+        self.assertTrue(self.a.data("start_matching", {"listing_id": lid})["listing"]["live"])
+        self.assertFalse(self.a.data("pause_listing", {"listing_id": lid, "active": False})["listing"]["active"])
+        self.assertEqual(self.a.data("withdraw", {"listing_id": lid}), {"withdrawn": True})
+        with self.s.lock:
+            self.assertNotIn(lid, self.s.board)
+
+    def test_changing_a_listing_never_needs_a_puzzle_and_a_known_ai_skips_it(self):
+        lid = self.a.data("save_listing", kiln())["listing"]["listing_id"]
+        unknown = Client(self.s, "Pia")
+        first = unknown.call("save_listing", kiln())
+        puzzle = json.loads(first["content"][0]["text"])
+        self.assertEqual(set(puzzle), {"text", "challenge", "bits", "solve_url"})
+        self.assertTrue(puzzle["solve_url"].startswith("https://belong.test/puzzle?t="))
+        theirs = unknown.data("save_listing", kiln(puzzle=unknown.solve(first)))["listing"]["listing_id"]
+        self.assertTrue(unknown.data("save_listing", kiln(listing_id=theirs, city="Braga"))["listing"])
+        self.assertTrue(self.a.data("save_listing", kiln(listing_id=lid, city="Braga"))["listing"])
+        self.assertEqual(audit(self.s), [])
+
+    def test_the_persons_browser_can_solve_it_for_that_connection_alone(self):
+        unknown, other = Client(self.s, "Pia"), Client(self.s, "Ines")
+        puzzle = json.loads(unknown.call("save_listing", kiln())["content"][0]["text"])
+        ticket = puzzle["solve_url"].split("t=")[1]
+        counter = unknown.solve({"content": [{"text": json.dumps(puzzle)}]}).rsplit(":", 1)[1]
+        self.assertEqual(unknown.puzzles.issued(ticket)[1], puzzle["challenge"])
+        self.s.doors.pow.check(puzzle["challenge"], counter, self.s.ai_now())
+        unknown.puzzles.solved(ticket)
+        other.puzzles = unknown.puzzles
+        self.assertTrue(other.call("save_listing", kiln(puzzle=puzzle["challenge"]))["isError"])
+        self.assertTrue(unknown.data("save_listing", kiln(puzzle=puzzle["challenge"]))["listing"])
+        self.assertTrue(unknown.call("save_listing", kiln(puzzle=puzzle["challenge"]))["isError"])  # used once
+
+    def test_new_listings_a_day_per_connection(self):
+        with mock.patch.dict(connected.Limits.WINDOWS, {"new": (2, 86400)}):
+            limits = connected.Limits()
+            self.a.limits = limits
+            self.a.data("save_listing", kiln())
+            self.a.data("save_listing", kiln(city="Braga"))
+            out = self.a.call("save_listing", kiln(city="Faro"))
+        self.assertEqual(out["content"][0]["text"], connected.TOO_MANY_NEW)
+
+
+class Rules(unittest.TestCase):
+    def test_rate_limits(self):
+        limits = connected.Limits(clock=lambda: 100.0)
+        self.assertTrue(all(limits.allow([("any", "a")]) for _ in range(120)))
+        self.assertFalse(limits.allow([("any", "a")]))
+        self.assertTrue(limits.allow([("any", "b")]))
+        later = connected.Limits(clock=iter([0.0] * 6 + [3601.0]).__next__)
+        self.assertTrue(all(later.allow([("start", "L1")]) for _ in range(6)))
+        self.assertTrue(later.allow([("start", "L1")]))
+
+    def test_descriptions_and_annotations(self):
+        for t in connected.TABLE:
+            self.assertEqual(set(t), {"name", "description", "inputSchema", "annotations", "scope"})
+            if t["name"] in connected.WRITES:
+                self.assertTrue(t["description"].endswith(connected.ASK) or connected.ASK in t["description"],
+                                t["name"])
+            else:
+                self.assertEqual(t["annotations"], {"readOnlyHint": True, "openWorldHint": False}, t["name"])
+        for name in ("answer", "send_message", "set_visibility", "compare"):
+            self.assertIn(connected.NEVER_BY_OTHERS, connected.BY_NAME[name]["description"])
+        for name in ("answer", "send_message", "compare", "start_matching", "answer_question", "react_to_message"):
+            self.assertTrue(connected.BY_NAME[name]["annotations"]["openWorldHint"], name)
+        self.assertNotIn("account:manage", {t["scope"] for t in connected.TABLE})
+        self.assertEqual(connected.BY_NAME["send_message"]["inputSchema"]["properties"]["text"]["maxLength"], 1000)
+
+    def test_the_tools_reach_the_session_only_through_the_phones_actions_and_a_few_named_methods(self):
+        """connected.py touches the session only as these names, and only the phone's own actions: reaching the board,
+        anyone's slots, the presenter's view or matching from it fails here."""
+        tree = ast.parse((ROOT / "connected.py").read_text())
+        allowed = {"lock", "seat", "phone_state", "warden", "doors", "oauth", "ai_save_listing", "ai_request_shown",
+                   "ai_recent_shown", "ai_now", "ai_blocked", "changes", "persist_accounts"}
+        used = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "s":
+                used.add(node.attr)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute) and \
+                    node.value.attr == "session":
+                used.add(node.attr)
+        self.assertLessEqual(used, allowed)
+        acts = {n.slice.value for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
+                and n.value.id == "act" and isinstance(n.slice, ast.Constant)}
+        self.assertEqual(acts, {"offers", "set_prefs", "submit", "set_active", "delete_listing", "decide", "reveal",
+                                "answer", "message", "react", "settings"})
+        self.assertLessEqual(acts, set(ACTIONS))
+
+    def test_other_peoples_words_sit_only_under_their_keys_in_the_wardens_table(self):
+        self.assertEqual(warden_module.ai_shape_keeps_others_in_place(), [])
+        self.assertEqual(set(warden_module.AI_REPLY_SHAPES), {t["name"] for t in connected.TABLE})
+        self.assertEqual(set(leaks._A20_SHAPES), {t["name"] for t in connected.TABLE})
+
+    def test_every_refusal_the_tools_can_give_is_one_the_warden_knows(self):
+        """Every refusal the actions the tools run can raise (demo.py) and every text of connected.py's own is in the
+        Warden's table and leaks.py's own copy, so a new one can't skip the check."""
+        methods = {"_signed_up", "_slot", "listing", "set_visibility", "answer_offers", "set_prefs", "_chosen_badge",
+                   "set_active", "delete_listing", "submit", "decide", "_listing_with_intro", "reveal",
+                   "answer_followup", "send_message", "react", "set_settings", "new_listing", "ai_save_listing",
+                   "ai_request_shown", "confirm_shown"}
+        tree = ast.parse((ROOT / "demo.py").read_text())
+        texts, templated = set(), 0
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            for fn in (f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in methods):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and \
+                            getattr(node.exc.func, "id", "") == "DemoError" and node.exc.args:
+                        arg = node.exc.args[0]
+                        if isinstance(arg, ast.Constant):
+                            texts.add(arg.value)
+                        else:
+                            templated += 1
+        texts |= {connected.TOO_MANY, connected.TOO_MANY_NEW, connected.NEEDS_PUZZLE, connected.BAD_ARGS,
+                  connected.NOT_SAFE, connected.CONFIRM, connected.HIDDEN_IN_TEXT, "This person deleted their account."}
+        from belong import doors
+        door_tree = ast.parse((ROOT / "doors.py").read_text())
+        pow_class = next(n for n in door_tree.body if isinstance(n, ast.ClassDef) and n.name == "ProofOfWork")
+        texts |= {n.exc.args[0].value for n in ast.walk(pow_class) if isinstance(n, ast.Raise)
+                  and isinstance(n.exc, ast.Call) and n.exc.args and isinstance(n.exc.args[0], ast.Constant)}
+        self.assertLessEqual(texts, set(warden_module.AI_ERROR_FIXED))
+        self.assertLessEqual(texts, leaks._A20_FIXED)
+        self.assertGreater(templated, 0)  # the templated ones: AI_ERROR_TEMPLATES (tested in Wardens below)
+
+    def test_invisible_characters_are_taken_out(self):
+        self.assertEqual(strip_invisible("a​b‮c\U000E0041d"), "abcd")
+        self.assertEqual(strip_invisible("\U0001F468‍\U0001F469"), "\U0001F468‍\U0001F469")
+        self.assertEqual(strip_invisible("x‍y"), "xy")
+
+
+class Wardens(unittest.TestCase):
+    """The Warden's checks on what a connected AI gets, each refusing what it should, and leaks A20 catching each again
+    without them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = new_session()
+        cls.a, cls.b = Client(cls.s, "Odile", known=True), Client(cls.s, "Pia", known=True)
+        cls.la = cls.a.data("save_listing", kiln())["listing"]["listing_id"]
+        cls.lb = cls.b.data("save_listing", kiln(hidden_near="Foz", faith="Shaker"))["listing"]["listing_id"]
+        with cls.s.lock:
+            cls.va = cls.s.phone_state(cls.a.slot, effects=False)
+            cls.vb = cls.s.phone_state(cls.b.slot, effects=False)
+
+    def test_a_reply_must_be_the_tokens_accounts_view_value_by_value(self):
+        w = self.s.warden
+        reply = connected.project("listings", self.va, {})
+        self.assertEqual(w.exit_ai_reply(self.a.account, "listings", self.va, reply), reply)
+        self.assertIsNone(w.exit_ai_reply(self.a.account, "listings", self.vb, connected.project("listings",
+                                                                                                  self.vb, {})))
+        moved = json.loads(json.dumps(reply))
+        moved["listings"][0]["title"] = "Ribeira"  # a hidden value under a shown key: in the view, but not there
+        self.assertIsNone(w.exit_ai_reply(self.a.account, "listings", self.va, moved))
+        added = json.loads(json.dumps(reply))
+        added["listings"] += connected.project("listings", self.vb, {})["listings"]
+        self.assertIsNone(w.exit_ai_reply(self.a.account, "listings", self.va, added))
+        reordered = {"listings": [dict(reply["listings"][0], fields=list(reversed(reply["listings"][0]["fields"])))]}
+        self.assertIsNone(w.exit_ai_reply(self.a.account, "listings", self.va, reordered))
+        shrunk = {"listings": [dict(reply["listings"][0], fields=reply["listings"][0]["fields"][:2])]}
+        self.assertEqual(w.exit_ai_reply(self.a.account, "listings", self.va, shrunk), shrunk)
+
+    def test_a_secret_shaped_text_drops_its_item(self):
+        view = json.loads(json.dumps(self.va))
+        view["receipts"].append({"seq": 10 ** 6, "check": "x", "token": "A" * 20 + "b" * 30})
+        reply = connected.project("receipts", view, {})
+        out = self.s.warden.exit_ai_reply(self.a.account, "receipts", view, reply)
+        self.assertEqual(len(out["receipts"]), len(reply["receipts"]) - 1)
+
+    def test_refusals_are_the_tools_own_words_and_never_the_shared_list(self):
+        w = self.s.warden
+        with mock.patch.object(warden_module.Warden, "_listed_strings", lambda self: {"zircon glaze"}):
+            self.assertEqual(w.exit_ai_error(self.a.account, "listings", "No such listing.", self.va, {}),
+                             "No such listing.")
+            self.assertEqual(w.exit_ai_error(self.a.account, "listings", "You have 3 things.", self.va, {}),
+                             warden_module.AI_BLOCKED)
+            self.assertEqual(w.exit_ai_error(self.a.account, "save_listing", "detail 'grade' uses zircon glaze",
+                                             self.va, {}, draft=True), warden_module.AI_BLOCKED)
+            self.assertEqual(w.exit_ai_error(self.a.account, "save_listing", "detail 'grade' uses zircon glaze",
+                                             self.va, {"listing": {"x": "zircon glaze"}}, draft=True),
+                             "detail 'grade' uses zircon glaze")
+            self.assertEqual(w.exit_ai_error(self.a.account, "listings", "You can have up to 6 listings.",
+                                             self.va, {}), "You can have up to 6 listings.")
+            self.assertEqual(w.exit_ai_error(self.b.account, "listings", "No such listing.", self.va, {}),
+                             warden_module.AI_BLOCKED)
+
+    def test_a_message_with_a_hidden_value_word_for_word_is_refused(self):
+        w = self.s.warden
+        self.assertIsNone(w.exit_ai_text(self.a.account, "Come to RIBEIRA tonight", self.va))
+        self.assertEqual(w.exit_ai_text(self.a.account, "Come to Ribeiras tonight", self.va),
+                         "Come to Ribeiras tonight")
+        self.assertIsNone(w.exit_ai_text(self.a.account, "It's in Lapa", self.va, ["Lapa"]))
+        self.assertEqual(w.exit_ai_text(self.a.account, "yes 42", self.va, ["yes", "42"]), "yes 42")
+
+    def test_the_puzzle_reply_is_exactly_its_shape(self):
+        w = self.s.warden
+        issued = {"challenge": "c1", "bits": 20, "issuer": "https://belong.test"}
+        good = {"text": warden_module.AI_PUZZLE_TEXT, "challenge": "c1", "bits": 20,
+                "solve_url": "https://belong.test/puzzle?t=" + w.ai_puzzle_ticket("g1", "c1")}
+        self.assertEqual(w.exit_ai_puzzle("g1", good, issued), good)
+        self.assertIsNone(w.exit_ai_puzzle("g2", good, issued))
+        self.assertIsNone(w.exit_ai_puzzle("g1", {**good, "more": 1}, issued))
+        self.assertIsNone(w.exit_ai_puzzle("g1", {**good, "bits": 8}, issued))
+
+    def test_a20_catches_a_reply_from_another_accounts_view_without_the_wardens_check(self):
+        """The rule removed (the Warden's holder check off, and the tools seating the wrong account): the reply goes
+        out, and the independent audit, which reads the view of the token's own account, finds it."""
+        s = new_session()
+        a, b = Client(s, "Odile", known=True), Client(s, "Pia", known=True)
+        b.data("save_listing", kiln(hidden_near="Foz"))
+
+        class WrongSeat:  # the tools' view of the session, seating the other account (the audit hook uses the real one)
+            def __getattr__(self, name):
+                return getattr(s, name)
+
+            def seat(self, account):
+                return s.seat(b.account)
+        tools = connected.Tools(WrongSeat(), ACTIONS, "https://belong.test", limits=connected.Limits())
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "listings", "arguments": {}}}
+        with mock.patch.object(warden_module, "ai_holder_ok", lambda view, account: True):
+            _, _, reply = mcp.handle({"Content-Type": "application/json", "Authorization": "Bearer " + a.token},
+                                     json.dumps(message).encode(), "https://belong.test",
+                                     lambda t: s.oauth.check_access(t, "https://belong.test"), tools, (),
+                                     audit=s.ai_audit_call)
+        self.assertIn("Foz", json.dumps(reply))
+        self.assertTrue(any("A20a" in f["detail"] for f in audit(s)))
+
+    def test_a20_catches_a_message_with_a_hidden_value_without_the_wardens_check(self):
+        s = new_session()
+        a, b = Client(s, "Odile", known=True), Client(s, "Pia", known=True)
+        la = a.data("save_listing", kiln())["listing"]["listing_id"]
+        lb = b.data("save_listing", kiln(hidden_near="Foz"))["listing"]["listing_id"]
+        a.data("start_matching", {"listing_id": la})
+        b.data("start_matching", {"listing_id": lb})
+        with s.lock:
+            s.run_matchmaker()
+        ma = next(m["match_id"] for m in a.data("matches")["matches"] if m["other_shown"].get("first_name") == "Pia")
+        mb = next(m["match_id"] for m in b.data("matches")["matches"]
+                  if m["other_shown"].get("first_name") == "Odile")
+        a.data("answer", {"match_id": ma, "answer": "yes"})
+        b.data("answer", {"match_id": mb, "answer": "yes"})
+        with mock.patch.object(warden_module, "ai_text_problems", lambda *x: []):
+            self.assertFalse(a.call("send_message", {"match_id": ma, "text": "See you in Ribeira."}).get("isError"))
+        self.assertTrue(any("A20e" in f["detail"] for f in audit(s)))
+
+
+class Effects(unittest.TestCase):
+    def test_reading_for_a_tool_changes_nothing_on_the_phone(self):
+        s = new_session()
+        a = Client(s, "Odile")
+        with s.lock:
+            st = s.slots[a.slot]
+            before = (st.asking, st.greeted, len(st.main_chat), st.opportunities[0], st.suggestion[0], len(st.info))
+        a.data("account")
+        a.data("listings")
+        with s.lock:
+            after = (st.asking, st.greeted, len(st.main_chat), st.opportunities[0], st.suggestion[0], len(st.info))
+            view = s.phone_state(a.slot, effects=False)
+        self.assertEqual(before, after)
+        self.assertEqual(view["holder"], a.account)
+        with s.lock:
+            self.assertNotIn("holder", s.phone_state(a.slot))
+
+
+if __name__ == "__main__":
+    unittest.main()

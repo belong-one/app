@@ -620,6 +620,29 @@ def text_problems(text, limit: int) -> list[str]:
     return out
 
 
+_BIDI_CONTROLS = frozenset("؜‎‏‪‫‬‭‮⁦⁧⁨⁩")
+
+
+def strip_invisible(text):
+    """Text as a phone shows it (TRUST.md #116): characters a phone never shows but an AI reads (format, private-use
+    and unassigned characters: tag characters, zero-width spaces, bidirectional controls) taken out, the joiner kept
+    only between two symbols (an emoji sequence). Anything that isn't text is returned as it is."""
+    if not isinstance(text, str):
+        return text
+    out = []
+    for i, c in enumerate(text):
+        if c == "‍":
+            before, after = (text[i - 1] if i else ""), (text[i + 1] if i + 1 < len(text) else "")
+            if before and after and unicodedata.category(before) in ("So", "Sk", "Mn") \
+                    and unicodedata.category(after) == "So":
+                out.append(c)
+            continue
+        if c in _BIDI_CONTROLS or unicodedata.category(c) in ("Cf", "Co", "Cn"):
+            continue
+        out.append(c)
+    return "".join(out)
+
+
 def _value_problems(text, limit: int) -> list[str]:
     """The rule for an open detail's value or step."""
     if not isinstance(text, str) or text != display_form(text):

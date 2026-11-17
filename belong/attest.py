@@ -62,6 +62,7 @@ ACCOUNT_FILES = [
     "oauth.py",  # the person's own AI: Belong as its authorization server (codes, tokens, renewal, known AIs)
     "jws.py",  # a known AI's signed client assertion, checked against its company's published keys
     "cimd.py",  # the one fetch Belong's server makes: an AI's own client document, under fixed rules
+    "mcp.py",  # the endpoint the person's own AI calls: the protocol, the bearer token, and the account it acts for
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
@@ -136,6 +137,13 @@ POLICY = {
                     "of every device and deleting the account end them all",
         "accounts": "a live connection keeps an account; one a token event leaves with no way in waits 30 days",
         "sign_up_caps": "accounts opened on an AI's sign-in page have caps of their own",
+        "tools": "exactly what the person's own phone can do for their own account, through the same actions; every "
+                 "reply the phone's own view of the account the token stands for, value by value where its table "
+                 "maps it (Warden.exit_ai_reply), every refusal one of the tools' own words and never the shared list "
+                 "(exit_ai_error), every message checked for the person's own hidden values word for word "
+                 "(exit_ai_text); a sensitive detail shown only by the person's own tap; a new listing from an AI "
+                 "that isn't known needs a compute puzzle (exit_ai_puzzle); rate limits per account, listing and "
+                 "connection, never plans' allowances; listings reset when the server restarts",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "

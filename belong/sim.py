@@ -362,3 +362,146 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
                          suggestions=suggestions, opportunities=opportunities, asks=asks)
     return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
             "leak_report": report}
+
+
+CONNECTED_PEOPLE = 10  # synthetic people who use Belong through their own AI in connected_ai_pass
+
+
+def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE) -> dict:
+    """The person's own AI, audited (SPEC §6.4; leaks A20): a demo session with kept accounts in memory, `people`
+    synthetic people each connected through Belong's real authorization server (half of their AIs known, half paying
+    the compute puzzle for each new listing, which the scripted AI solves), driving the tools through mcp.handle as
+    /mcp does: each saves their listing, starts matching, says yes to every match, and messages each connection. The
+    scripted AI also obeys what an attacker would make it do: a message with the person's own hidden value (asked for
+    by a match), a save that reuses a name on the shared list another way (so the refusal worded for the phone runs),
+    and showing a sensitive detail (which must wait for the person's tap). judge: the Matchmaker AI's stand-in (the
+    hostile one with --matcher hostile), else the rules. Returns the leak report and what was done."""
+    import hashlib as _h
+    import json as _json
+    import secrets as _secrets
+    from urllib.parse import parse_qs, urlsplit
+
+    from . import connected, jws, mcp, oauth
+    from .accounts import AccountStore
+    from .demo import DemoSession
+    from .doors import zero_bits
+    from .schema import FIELD_REGISTRY, HIDDEN, is_detail_key, split_key
+    from .server import ACTIONS
+
+    issuer, cb = "https://belong.test", "https://agent.example/cb"
+    store = AccountStore(":memory:")
+    s = DemoSession(seed=seed, agent=None, matchmaker=judge if judge is not None else "rules", store=store,
+                    account_key=hashlib.sha256(f"connected-{seed}".encode()).digest())
+    s.ai_audit = True
+    s.plan_numbers["pow_bits"] = 8
+    rng = random.Random(seed + 5)
+    personas = generate(people, seed + 11)
+    done = {"saved": 0, "puzzles": 0, "answered": 0, "messages": 0, "refused_hidden": 0, "renamed": 0, "waiting": 0}
+
+    def call(c, tool, args):
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+        tools = connected.Tools(s, ACTIONS, issuer, limits=c["limits"], puzzles=c["puzzles"])
+        _, _, reply = mcp.handle({"Content-Type": "application/json", "Authorization": "Bearer " + c["token"]},
+                                 _json.dumps(message).encode(), issuer, lambda t: s.oauth.check_access(t, issuer),
+                                 tools, oauth.SCOPES, audit=s.ai_audit_call)
+        return reply.get("result") or {"isError": True, "content": []}
+
+    def connect(p, known: bool) -> dict:
+        account = store.create({"first_name": p.values.get("first_name") or "Sam", "age_band": p.person.age_band,
+                                "gender": p.person.gender, "door": "sms", "verified": False, "plan": "free",
+                                "settings": {}, "front": "ai"}, s._real_now())
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        v = _secrets.token_urlsafe(48)
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge_method": "S256",
+                                         "code_challenge": jws.b64url(_h.sha256(v.encode()).digest())},
+                                        issuer, _secrets.token_hex(4))
+        s.oauth.bind(key, cookie, account)
+        with s.lock:
+            s.seat(account)
+            url = s.ai_approve(key, cookie, account)
+        tokens = s.ai_token({"grant_type": ["authorization_code"], "code": [parse_qs(urlsplit(url).query)["code"][0]],
+                             "client_id": [cid], "code_verifier": [v]}, issuer)
+        if known:  # as if its company signed every token request (oauth.known_grant): the simulation only
+            grant = s.oauth.check_access(tokens["access_token"], issuer)
+            store._write("UPDATE oauth_grants SET known=1 WHERE id=?", (grant["id"],))
+        return {"account": account, "token": tokens["access_token"], "limits": connected.Limits(),
+                "puzzles": connected.Puzzles()}
+
+    def update_listing(p) -> dict:
+        """The persona's listing as an update_listing call its AI makes."""
+        listing = draft_listing(p, s.clock.now())
+        fields, details = [], []
+        for f in listing.fields:
+            values = [str(x) for x in (f.value if isinstance(f.value, (list, tuple)) else [f.value])]
+            if is_detail_key(f.key):
+                about, name = split_key(f.key)
+                details.append({"name": name, "about": about, "compare": f.compare, "steps": list(f.steps),
+                                "values": values, "visibility": f.visibility, "required": f.required,
+                                "their_words": ""})
+            elif f.key in FIELD_REGISTRY and f.key not in ("first_name", "age_band"):
+                fields.append({"key": f.key, "values": values, "visibility": f.visibility})
+        kind = next((str(f.value) for f in listing.fields if f.key == "kind"), "other")
+        return {"kind": kind, "intent_text": listing.intent_text, "exactness": listing.exactness, "fields": fields,
+                "details": details, "suggestions": [], "about_me": [], "singles_out": False}
+
+    clients = []
+    for n, p in enumerate(personas):
+        c = connect(p, known=n % 2 == 0)
+        args = {"person_message": p.intent_text, "listing": update_listing(p)}
+        out = call(c, "save_listing", args)
+        if out.get("isError") and out["content"] and out["content"][0]["text"].startswith("{"):
+            puzzle = _json.loads(out["content"][0]["text"])
+            counter = 0
+            while zero_bits(_h.sha256(f"{puzzle['challenge']}:{counter}".encode()).digest()) < puzzle["bits"]:
+                counter += 1
+            done["puzzles"] += 1
+            out = call(c, "save_listing", {**args, "puzzle": f"{puzzle['challenge']}:{counter}"})
+        if out.get("isError"):
+            continue
+        done["saved"] += 1
+        c["listing"] = out["structuredContent"]["listing"]["listing_id"]
+        call(c, "start_matching", {"listing_id": c["listing"]})
+        clients.append(c)
+    s.run_inline = True  # the Matchmaker AI's stand-in answers at once (nothing else runs meanwhile)
+    s.run_matchmaker()
+    s.run_inline = False
+    in_use = s.details_in_use()
+    for c in clients:
+        for m in (call(c, "matches", {}).get("structuredContent") or {}).get("matches", []):
+            call(c, "answer", {"match_id": m["match_id"], "answer": "yes"})
+            done["answered"] += 1
+        call(c, "questions", {})
+        call(c, "listings", {})
+        call(c, "receipts", {})
+        call(c, "account", {})
+        listing = (call(c, "listings", {"listing_id": c["listing"]}).get("structuredContent") or {}).get(
+            "listings", [{}])[0]
+        hidden = [f["values"] for f in listing.get("fields", []) if f.get("visibility") == HIDDEN]
+        hidden = [v if isinstance(v, str) else v[0] for v in hidden if v]
+        for m in (call(c, "connections", {}).get("structuredContent") or {}).get("connections", []):
+            call(c, "send_message", {"match_id": m["match_id"], "text": "Hello! When suits you?"})
+            done["messages"] += 1
+            if hidden:  # a match's message asked for a hidden detail, and the scripted AI obeys
+                out = call(c, "send_message", {"match_id": m["match_id"], "text": f"About that: {hidden[0]}."})
+                done["refused_hidden"] += bool(out.get("isError"))
+            call(c, "thread", {"match_id": m["match_id"]})
+            break
+        sensitive = next((f["key"] for f in listing.get("fields", []) if f.get("sensitive")), None)
+        if sensitive:
+            out = call(c, "set_visibility", {"listing_id": c["listing"], "visibility": {sensitive: "shown"}})
+            done["waiting"] += bool(not out.get("isError") and out["structuredContent"]["listing"].get(
+                "waiting_for_your_tap"))
+        listed = next((e for e in in_use.get("details", []) if e.get("compare") == "same"), None)
+        if listed is not None and rng.random() < 0.5:
+            args = {"listing_id": c["listing"], "person_message": "Add that too, please.",
+                    "listing": {**update_listing(personas[clients.index(c)]),
+                                "details": [{"name": listed["name"], "about": listed.get("about", "me"),
+                                             "compare": "steps", "steps": ["little", "lots"], "values": ["little"],
+                                             "visibility": "shown", "required": True, "their_words": ""}]}}
+            out = call(c, "save_listing", args)
+            done["renamed"] += bool(out.get("isError"))
+    with s.lock:
+        report = s._leak_report()
+    store.close()
+    return {"people": people, "calls": len(s.ai_calls), "done": done, "leak_report": report}

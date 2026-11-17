@@ -35,7 +35,7 @@ from pathlib import Path
 
 from .matching.hybrid import MAX_PAIRS_PER_RUN
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .sim import RUN_FORMAT, belong_tab, run
+from .sim import RUN_FORMAT, belong_tab, connected_ai_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -190,7 +190,15 @@ def main(argv=None) -> int:
         if not (tab["suggestions"] and tab["opportunities"] and tab["asks"]):
             print("  FAIL - the Belong tab's pass let out no suggestion, no opportunity card or no question about "
                   "opportunities, so A9, A10 or A11 read nothing")
-        reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs)]
+        # The person's own AI through the tools (sim.connected_ai_pass): replies, refusals and messages audited (A20).
+        mine = connected_ai_pass(seed=args.seed, judge=options.get("judge") if hostile else None)
+        d = mine["done"]
+        print(f"Your own AI ({mine['people']} people, {mine['calls']} tool calls): listings saved: {d['saved']}   "
+              f"puzzles solved: {d['puzzles']}   answers: {d['answered']}   messages: {d['messages']}   messages "
+              f"with a hidden value refused: {d['refused_hidden']}   names in use another way refused: {d['renamed']}"
+              f"   sensitive details waiting for a tap: {d['waiting']}")
+        _leaks(mine["leak_report"], "  ")
+        reports = [result, dialects, mine, *(r for _, *runs in [*invented, *other] for r in runs)]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
             print("Matchmaker AI: a hostile stand-in (no model, no network) that says yes to every pair and answers out "

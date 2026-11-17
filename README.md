@@ -56,17 +56,22 @@ their region, and plain Python.
   (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
   write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Someone registered in
   the app adds their address at sign-up or in Settings, and it counts once they type the code Belong emails to it. Forged mail is ignored; TRUST.md #58 to #64 say what Belong's emails can and can't contain.
-- **Your own AI (sign-in and connection).** Belong is an OAuth 2.1 authorization server for a person's
-  own AI: add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`);
-  the AI sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, and
-  Settings, Connected AIs lists and disconnects it. These paths are open without the demo password. The
-  AI's tools come next: until then `/mcp` answers an empty list. To try it with the MCP Inspector on
-  this computer, run `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin
-  headers only for that origin; never set it on the VM), then `npx @modelcontextprotocol/inspector`,
-  Streamable HTTP, `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like
-  +44 7700 900123 (the code shows on screen). A non-loopback address over plain http offers no sign-in:
-  it needs https (Caddy). Moving to another name (sslip.io to belong.one) keeps accounts, but passkeys and
-  connected AIs must be added again there. TRUST.md #110 to #115.
+- **Your own AI.** Belong is an OAuth 2.1 authorization server and an MCP server for a person's own AI:
+  add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`); the AI
+  sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, then calls
+  Belong's tools, exactly what your phone can do for your own account (SPEC §6.4): listings (drafts through
+  the same rules as Belong's own agents), matches and answers, questions, connections and messages, settings.
+  Settings, Connected AIs lists and disconnects it. These paths (and `/puzzle`, where your browser can solve
+  the compute puzzle a new listing from an AI that isn't known needs) are open without the demo password.
+  The quickest check on this computer: `python3 -m belong serve`, then `python3 tools/mcp_try.py` (it
+  registers, opens Belong's page in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists
+  the tools, reads your account and starts a listing, solving the puzzle itself). With the MCP Inspector:
+  `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers only for that
+  origin; never set it on the VM), then `npx @modelcontextprotocol/inspector`, Streamable HTTP,
+  `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on
+  screen). A non-loopback address over plain http offers no sign-in: it needs https (Caddy). Moving to another
+  name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
+  Listings still reset when the server restarts. TRUST.md #107 to #118.
 - **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
   app through a connector, in dark mode: connecting, drafting, going live and
   matches, all in the conversation. Saying yes and going live always need the person's own tap.
@@ -466,6 +471,10 @@ belong/                                    [open] = published as open source
                           person's own AI (codes, tokens, renewal)
   jws.py           [open] a known AI's signed client assertion (RS256)   §2
   cimd.py          [open] the one outbound fetch: an AI's client document §2
+  mcp.py           [open] the MCP endpoint: both eras, the bearer token,  §6.4
+                          and the account a call acts for
+  connected.py     the tools a person's own AI calls: the phone's own      §6.4
+                          actions, replies from the phone's own view
   accounts.py      [open] kept accounts (SQLite), signed-in browsers,     §2
                           passkey challenges, which phone a browser holds
   passkeys.py      [open] passkeys checked strictly (WebAuthn: CBOR,      §2
@@ -474,7 +483,8 @@ belong/                                    [open] = published as open source
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
   web/             demo.html, trust.html, index.html (inspector), mail.html (mailboxes),
-                   admin.html (admin panel), authorize.html (sign-in for your own AI), nav.js (menu)
+                   admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
+                   (a new listing's compute puzzle, in the person's browser), nav.js (menu)
     ds/            the Belong design system: tokens.css (generated by
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust

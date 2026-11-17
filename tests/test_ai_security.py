@@ -441,7 +441,7 @@ class AHostileMatchmakerAIOnASyntheticBoard(unittest.TestCase):
         # and with it while the agent quotes every answer, then the dialects' week with nobody typing their musts with
         # their values, with the person's answers and by values alone, and the Belong tab's suggestions and opportunity
         # cards (sim.belong_tab): every one audited.
-        self.assertEqual(out.getvalue().count("Leak report: PASS"), 11)
+        self.assertEqual(out.getvalue().count("Leak report: PASS"), 12)  # with the person's own AI's pass
         self.assertRegex(out.getvalue(), r"Belong tab \(\d+ people\): suggestions: [1-9]\d*   opportunity cards: [1-9]")
         self.assertEqual(out.getvalue().count("Without the rule that a must comes from the person's own words"), 2)
         self.assertEqual(out.getvalue().count("their agent quoting the person's answer whatever it says"), 2)

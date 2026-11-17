@@ -144,9 +144,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, admin_people, attest, banned, cimd, oauth, passkeys, places, probe, usernames
+from . import accounts, admin_people, attest, banned, cimd, connected, mcp, oauth, passkeys, places, probe, usernames
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
+from .doors import DoorError
 from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -224,6 +225,8 @@ ACTIONS = {
     "prefill": lambda s, b: s.prefill(b.get("slot"), b.get("text"), b.get("listing_id")),
     "visibility": lambda s, b: s.set_visibility(b.get("slot"), b.get("listing_id"), b.get("visibility"),
                                                 b.get("confirmed")),
+    # The person's own tap for a sensitive detail their connected AI asked to show (DemoSession.ai_request_shown).
+    "confirm_shown": lambda s, b: s.confirm_shown(b.get("slot"), b.get("listing_id"), b.get("key"), b.get("yes")),
     "agent": lambda s, b: s.agent_message(b.get("slot"), b.get("text"), b.get("listing_id")),
     # Save draft, and a change kept on the profile (a detail sheet closed, the editor done): saved, then the person's
     # agent is told what changed so the rest of the profile can say the same (its turn runs off the lock), or the
@@ -854,7 +857,7 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
 OAUTH_OPEN = {"/mcp", "/mcp/", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
               "/.well-known/oauth-protected-resource/mcp/", "/.well-known/oauth-authorization-server",
               "/.well-known/openid-configuration", "/oauth/register", "/oauth/authorize", "/oauth/token",
-              "/oauth/revoke", "/authorize.js"}
+              "/oauth/revoke", "/authorize.js", "/puzzle", "/puzzle.js", "/puzzle/solve"}
 FLOW_STEPS = {"start", "username", "sms_start", "sign_up", "passkey/options", "passkey/finish", "continue", "approve",
               "deny"}
 FLOW_PER_MINUTE = 30  # steps a minute for one pending sign-in
@@ -864,11 +867,22 @@ NO_ACCOUNTS = "This server keeps no accounts, so no AI can connect to it."
 _flow_counts: dict = {}
 _flow_lock = threading.Lock()
 # Where the dev-only cross-origin headers may go (BELONG_MCP_ORIGINS; never set on the hosted server).
-CORS_PATHS = OAUTH_OPEN - {"/oauth/authorize", "/authorize.js"}
-# What /mcp says until the tools are there: a connection works, and there is nothing to call yet.
-MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
-MCP_INSTRUCTIONS = ("Belong finds people for what someone is looking for. This connection works, and Belong's tools "
-                    "for your own AI come next; meanwhile the person uses the Belong app.")
+CORS_PATHS = OAUTH_OPEN - {"/oauth/authorize", "/authorize.js", "/puzzle", "/puzzle.js", "/puzzle/solve"}
+MCP_BODY_MAX = 64 * 1024  # one JSON-RPC message to /mcp
+# The compute puzzle a new listing from an AI Belong doesn't know needs (connected.py), solved in the person's own
+# browser: open without the demo password (its ticket is the only key, and it buys only that one listing).
+PUZZLE_SOLVES_PER_MINUTE = 10  # per address
+_puzzle_counts: dict = {}
+
+
+_MCP_VERSION: list = []
+
+
+def _mcp_version() -> str:
+    """The version /mcp names itself by: the start of the published sign-in code's measurement (attest.py)."""
+    if not _MCP_VERSION:
+        _MCP_VERSION.append(attest.measurements()["accounts"][:12])
+    return _MCP_VERSION[0]
 
 
 def flow_cookie(key: str, secure: bool) -> str:
@@ -986,29 +1000,6 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
     if step == "deny":
         return {"redirect": session.ai_deny(key, cookie)}
     raise Refused(404, "No such step.")
-
-
-def mcp_answer(message) -> tuple:
-    """(status, reply or None) for one JSON-RPC message to /mcp from a connected AI, until the tools are there: the
-    2025 initialize, ping and an empty tool list; a notification gets 202 and nothing. Fixed words only: nothing about
-    anyone."""
-    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
-        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
-    if "id" not in message:
-        return 202, None
-    method, mid = message["method"], message["id"]
-    if method == "initialize":
-        asked = (message.get("params") or {}).get("protocolVersion") if isinstance(message.get("params"), dict) else None
-        result = {"protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
-                  "capabilities": {"tools": {"listChanged": False}},
-                  "serverInfo": {"name": "belong", "version": "0.1"}, "instructions": MCP_INSTRUCTIONS}
-    elif method == "ping":
-        result = {}
-    elif method == "tools/list":
-        result = {"tools": []}
-    else:
-        return 200, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
-    return 200, {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
 def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
@@ -1251,10 +1242,10 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/admin", "/oauth/authorize"}
+STRICT_SCRIPT_PAGES = {"/admin", "/oauth/authorize", "/puzzle"}
 # Belong's sign-in and consent page for an AI: never framed by anyone, itself included (a click on Connect must be the
 # person's own, on Belong's page).
-FRAMELESS_PAGES = {"/oauth/authorize"}
+FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle"}
 FRAMELESS_CSP = ADMIN_CSP.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
 
 
@@ -1674,6 +1665,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path in ("/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke"):
             return self._oauth_post(path)  # called by an AI's servers: no cookie is ever read here
+        if path == "/puzzle/solve":
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._puzzle_solve()
         if path.startswith("/oauth/flow/"):
             if self._cross_site():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -1898,6 +1893,10 @@ class _Handler(BaseHTTPRequestHandler):
         """The discovery documents (per address), Belong's sign-in and consent page, its script, and /mcp's 405."""
         if path == "/authorize.js":
             return self._send(200, (WEB / "authorize.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/puzzle.js":
+            return self._send(200, (WEB / "puzzle.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/puzzle":
+            return self._puzzle_page()
         if path in ("/mcp", "/mcp/"):
             self._extra_headers = [("Allow", "POST")]
             return self._json(405, {"error": "Use POST."})
@@ -2047,35 +2046,59 @@ class _Handler(BaseHTTPRequestHandler):
             return self._oauth_json(e.status, e.body())
 
     def _mcp_post(self, issuer: str):
-        """/mcp: an Origin, when sent, must be this server's own (or the dev-only BELONG_MCP_ORIGINS); a bearer access
-        token for this address is needed (else 401 with the challenge that starts sign-in); then mcp_answer."""
-        origin = self.headers.get("Origin")
-        allowed = {o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip()}
-        if origin is not None and origin.strip() != issuer and origin.strip() not in allowed:
-            return self._drop_body(403, {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Origin not allowed"}})
+        """/mcp (mcp.handle): the person's own AI calling Belong's tools (connected.Tools), with a bearer access token
+        for this address (else 401 with the challenge that starts sign-in). An Origin, when sent, must be this
+        server's own (or the dev-only BELONG_MCP_ORIGINS)."""
         length = self._body_length()
-        if length is None or length > MAX_BODY:
+        if length is None or length > MCP_BODY_MAX:
             return self._drop_body(413, {"jsonrpc": "2.0", "id": None,
                                          "error": {"code": -32600, "message": "Too large"}})
         raw = self.rfile.read(length) if length else b""
-        auth = self.headers.get("Authorization", "")
-        token = auth[7:].strip() if auth[:7].lower() == "bearer " else None
-        grant = SESSION.oauth.check_access(token, issuer) if token else None
-        if grant is None:
-            challenge = (f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp", '
-                         f'scope="{" ".join(oauth.SCOPES)}"' + (', error="invalid_token"' if token else ""))
-            self._extra_headers = [("WWW-Authenticate", challenge)]
-            return self._json(401, {"error": "Sign in to Belong from your AI."})
-        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
-            return self._json(415, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Send JSON"}})
-        try:
-            message = json.loads(raw)
-        except ValueError:
-            return self._json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
-        code, reply = mcp_answer(message)
+        allowed = tuple(o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip())
+        tools = connected.Tools(SESSION, ACTIONS, issuer)
+        status, headers, reply = mcp.handle(
+            self.headers, raw, issuer, lambda token: SESSION.oauth.check_access(token, issuer), tools, oauth.SCOPES,
+            allowed, audit=SESSION.ai_audit_call if SESSION.ai_audit else None, version=_mcp_version())
+        self._extra_headers = list(headers)
         if reply is None:
-            return self._send(code, b"", "application/json")
-        return self._json(code, reply)
+            return self._send(status, b"", "application/json")
+        return self._json(status, reply)
+
+    def _puzzle_page(self):
+        """GET /puzzle?t=<ticket>: the person's own browser solves the compute puzzle their AI was given for a new
+        listing (puzzle.js). The ticket is the only key; it names no account and buys only that one listing."""
+        ticket = self._query().get("t", "")
+        found = connected.PUZZLES.issued(ticket)
+        page = (WEB / "puzzle.html").read_text()
+        page = page.replace("{{ticket}}", html.escape(ticket if found else ""))
+        page = page.replace("{{challenge}}", html.escape(found[1] if found else ""))
+        page = page.replace("{{expired_hidden}}", "" if not found else " hidden")
+        page = page.replace("{{work_hidden}}", " hidden" if not found else "")
+        return self._send(200 if found else 404, page.encode(), "text/html; charset=utf-8")
+
+    def _puzzle_solve(self):
+        """POST /puzzle/solve {t, challenge, counter}: the person's browser's answer, checked and spent (doors.pow), and
+        one credit for that connection's next new listing. Capped per address."""
+        body = self._read_json()
+        if body is None:
+            return
+        now, peer = time.monotonic(), self._peer()
+        with _flow_lock:
+            times = [t for t in _puzzle_counts.get(peer, []) if now - t < 60]
+            if len(times) >= PUZZLE_SOLVES_PER_MINUTE:
+                return self._json(429, {"error": "Too many tries. Wait a minute, then try again."})
+            _puzzle_counts[peer] = times + [now]
+        ticket, challenge, counter = body.get("t"), body.get("challenge"), body.get("counter")
+        found = connected.PUZZLES.issued(ticket)
+        if found is None or found[1] != challenge:
+            return self._json(400, {"error": "This check has expired. Ask your AI to try again."})
+        with SESSION.lock:
+            try:
+                SESSION.doors.pow.check(challenge, counter, SESSION.ai_now())
+            except DoorError as e:
+                return self._json(400, {"error": str(e)})
+        connected.PUZZLES.solved(ticket)
+        return self._json(200, {"done": True})
 
     def _badges(self, phone, body) -> None:
         """The badge dashboard (GET with body None, else one action): for one of this browser's own account phones, its

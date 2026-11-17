@@ -87,7 +87,7 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
 from . import accounts, agent, banned, main_agent, persona_chat, plans, preferences, usage, usernames, your_info
-from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
+from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
 from .accounts import Challenges, KeyMismatch, StoreError, TooSoon, UsernameTaken
@@ -107,7 +107,7 @@ from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
-                     text_problems, vouching_problems)
+                     strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
 from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, account_problem, kept_labels
 
@@ -167,6 +167,17 @@ DEMO_BADGE = {"name": "Demo members", "issuer_name": "Demo issuer", "label": "Pr
 def _join(items: list) -> str:
     items = [str(i) for i in items]
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _without_invisible(x):
+    """Every text in a connected AI's arguments as a phone would show it (schema.strip_invisible)."""
+    if isinstance(x, str):
+        return strip_invisible(x)
+    if isinstance(x, dict):
+        return {k: _without_invisible(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_without_invisible(v) for v in x]
+    return x
 
 
 
@@ -373,6 +384,9 @@ class _Listing:
         # Made from an opportunity the person took (DemoSession.take_opportunity): the listing it was about, for its title
         # and so the same opportunity isn't offered again.
         self.from_opportunity = None
+        # Sensitive details the person's own AI asked to show (DemoSession.ai_request_shown): key -> until when the
+        # request waits for the person's own tap on their phone (confirm_shown). Never shown by the AI itself.
+        self.show_requests = {}
 
 
 def _current(attr):
@@ -447,6 +461,9 @@ class _Slot:
         # can name one that has since gone), the badges they chose to leave, and the notices of badges no longer held.
         self.badge_offer = None
         self.deleted = False
+        # Values the person's own AI made shown, with when (DemoSession._ai_made_shown): what its messages are checked
+        # against for a day (Warden.exit_ai_text). Theirs alone, in memory.
+        self.ai_shown = []
 
     def listing(self, listing_id=None) -> _Listing:
         listing_id = listing_id or self.current
@@ -521,6 +538,10 @@ class DemoSession:
         self.oauth = None
         self.hosts = None
         self.ai_replies = []
+        # The leak audit's record of a connected AI's tool calls and messages (leaks A20): kept only when ai_audit is
+        # set (tests and the simulation), never on the live server.
+        self.ai_audit = False
+        self.ai_calls = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -1842,6 +1863,173 @@ class DemoSession:
             raise DemoError("No such connection.")
         self._ai_told(account_id, "ai_disconnected", f"Disconnected {grant['label']}")
 
+    # -- the person's own AI acting for them (connected.py, mcp.py; SPEC §6.4; TRUST.md #107 to #109, #116) -----------
+    # What only a connected AI does goes here; everything else it does is the phone's own action (server.ACTIONS).
+
+    SHOW_REQUEST_SECONDS = 30 * 60  # a sensitive detail the AI asked to show waits this long for the person's tap
+    AI_SHOWN_SECONDS = 24 * 3600  # a value the AI made shown is checked in its messages this long (Warden.exit_ai_text)
+
+    def ai_now(self) -> str:
+        """Real time, as the doors and plans read it (the compute puzzle's expiry)."""
+        return self._real_now()
+
+    def _ai_made_shown(self, slot: str, st: _Slot, mine: _Listing, keys, label: str) -> None:
+        """Details the person's AI made shown: a receipt and a line in that listing's chat in the agent's color, and
+        their values remembered for a day, so the AI can't make a detail shown and then send it to someone
+        (Warden.exit_ai_text). Lock held."""
+        fields = {f["key"]: f for f in (mine.draft or {}).get("fields", [])}
+        for key in keys:
+            f = fields.get(key)
+            self.warden.record_ai("ai_made_shown", self._staff_ref(self.account_of.get(slot, st.person_id)))
+            st.receipts.append(self.warden.receipts[-1].to_dict())
+            name = f.get("label") if f and f.get("label") else agent.label_for(key)
+            now = time.time()
+            mine.chat.append({"from": "agent", "text": f"{label} made “{name}” shown.", "via": label,
+                              "made_shown": key, "made_shown_at": now})
+            value = f.get("value") if f else None
+            st.ai_shown = [(v, t) for v, t in st.ai_shown if now - t < self.AI_SHOWN_SECONDS]
+            st.ai_shown += [(v, now) for v in (value if isinstance(value, list) else [value]) if isinstance(v, str)]
+
+    def ai_recent_shown(self, slot: str) -> list:
+        """The values the person's AI made shown in the last day without their tap (Warden.exit_ai_text). Lock held."""
+        st = self._signed_up(slot)
+        now = time.time()
+        st.ai_shown = [(v, t) for v, t in st.ai_shown if now - t < self.AI_SHOWN_SECONDS]
+        return [v for v, _ in st.ai_shown]
+
+    def _show_requests(self, mine: _Listing) -> list:
+        now = time.time()
+        mine.show_requests = {k: t for k, t in mine.show_requests.items() if t > now}
+        fields = {f["key"]: f for f in (mine.draft or {}).get("fields", [])}
+        return [{"key": k, "label": (fields.get(k) or {}).get("label") or agent.label_for(k)}
+                for k in sorted(mine.show_requests) if k in fields]
+
+    def ai_request_shown(self, slot: str, listing_id, visibility, label: str) -> list:
+        """The person's AI sets details shown or hidden on a listing (the editor's path, set_visibility). Hiding, and
+        showing a detail that isn't sensitive, apply at once, and each detail it makes shown leaves a receipt and a
+        line in the listing's chat. A sensitive detail is never shown by the AI: it waits for the person's own tap on
+        their phone (confirm_shown), for 30 minutes. Returns the sensitive keys left waiting. Lock held."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id)
+        if not isinstance(visibility, dict) or not visibility:
+            raise DemoError("Nothing to change.")
+        fields = {f["key"]: f for f in (mine.draft or {}).get("fields", [])}
+        now_shown = {k for k, f in fields.items() if f.get("visibility") == SHOWN}
+        asked, waiting = {}, []
+        for key, vis in visibility.items():
+            spec = FIELD_REGISTRY.get(key) if isinstance(key, str) else None
+            if spec is not None and spec.sensitive and vis == SHOWN:
+                if key in fields and key not in now_shown:
+                    mine.show_requests[key] = time.time() + self.SHOW_REQUEST_SECONDS
+                    waiting.append(key)
+                continue
+            asked[key] = vis
+        if asked:
+            self.set_visibility(slot, mine.id, asked)
+        after = {f["key"] for f in (mine.draft or {}).get("fields", []) if f.get("visibility") == SHOWN}
+        made = sorted((after - now_shown) & set(asked))
+        if made:
+            self._ai_made_shown(slot, st, mine, made, label)
+        return waiting
+
+    def confirm_shown(self, slot: str, listing_id, key, yes) -> None:
+        """The person's own tap on their phone for a sensitive detail their AI asked to show: "Show it" shows it
+        through the editor's own confirmation (set_visibility with confirmed); "Not now" lets the request go. Lock
+        held."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id)
+        live = {r["key"] for r in self._show_requests(mine)}
+        if not isinstance(key, str) or key not in live:
+            raise DemoError("Nothing to change.")
+        del mine.show_requests[key]
+        if yes is True:
+            self.set_visibility(slot, mine.id, {key: SHOWN}, [key])
+
+    def _ai_list_problems(self, draft: dict) -> list:
+        """One name, one meaning for a connected AI's save, worded as the phone words it: an open detail whose name the
+        shared list holds in another sense gets "Use another name", never the list's own compare or steps (phones never
+        get the list, and the AI gets what the phone gets). Built only when the draft has an open detail."""
+        rows = [f for f in draft.get("fields", []) if is_detail_key(f.get("key", "")) and f.get("name")]
+        if not rows:
+            return []
+        listed = self.details_in_use()
+        return [f"Use another name for the detail “{r['name']}”: other people's agents use that name another "
+                "way." for r in rows if listed_name_problems([r], listed)]
+
+    def ai_save_listing(self, slot: str, listing_id, args, person_message, label: str, pay=None) -> dict:
+        """The person's AI saves a listing as their own agent: its update_listing call goes through build_draft, held to
+        every rule a model agent's save is (the person's own words in person_message count as theirs for the must rule;
+        a sensitive detail is never shown by it, only asked for: ai_request_shown). Without listing_id a new listing is
+        started, only once the save passes. No allowance is charged and nothing is held for a paused allowance: plans
+        don't limit the person's own AI. Returns {"listing_id", "problems"} (problems as the AI is told them; nothing
+        changed then). Lock held."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id) if listing_id else None
+        if mine is not None and mine.agent_busy:
+            raise DemoError("Your agent is still replying. Try again once it has.")
+        message = strip_invisible(person_message).strip() if isinstance(person_message, str) else ""
+        if not message:
+            raise DemoError("Say in a few words what the person asked for.")
+        if not isinstance(args, dict):
+            raise DemoError("That isn't a listing Belong can save.")
+        args = {**_without_invisible(args), "separate_listing": False}
+        current = ({**self._without_guesses(mine), "choices": dict(mine.choices)}
+                   if mine is not None and (mine.draft or mine.choices) else None)
+        said = {"listing": (self._said(mine) if mine is not None else []) + [message], "separate": [message],
+                "answers": self._answers(mine) if mine is not None else {}}
+        draft, problems, _ = build_draft(args, st.name, st.person.age_band, current, None, said=said,
+                                         gender=st.person.gender if st.person else "")
+        if not problems:
+            problems = self._ai_list_problems(draft)
+        if problems:
+            return {"listing_id": mine.id if mine is not None else None, "problems": problems}
+        if mine is None:
+            if pay is not None:
+                pay()  # a new listing from an AI Belong doesn't know: its compute puzzle (connected.py), only now
+            mine = st.listing(self.new_listing(slot))
+        before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+        mine.chat.append({"from": "me", "text": message, "via": label})
+        kept_ideally = draft.get(KEPT_IDEALLY, [])
+        draft = {k: v for k, v in draft.items() if k not in ("earlier", KEPT_IDEALLY)}
+        asked_shown = {f.get("key") for f in args.get("fields") or [] if isinstance(f, dict)
+                       and f.get("visibility") == SHOWN}
+        agent.carry_over(draft, self._without_guesses(mine), mine.choices)
+        agent.withhold_country(draft)
+        mine.draft = self._account(st, mine, draft)
+        mine.about_me += [x for x in draft.get("about_me", []) if x not in mine.about_me]
+        self._note_ideally(mine, kept_ideally, len(self._said(mine)))
+        mine.provisional, mine.offers = set(), []
+        fields = {f["key"]: f for f in mine.draft.get("fields", [])}
+        for key in sorted(asked_shown):
+            spec = FIELD_REGISTRY.get(key) if isinstance(key, str) else None
+            if spec is not None and spec.sensitive and key in fields and fields[key].get("visibility") != SHOWN:
+                mine.show_requests[key] = time.time() + self.SHOW_REQUEST_SECONDS
+        made = sorted(k for k, f in fields.items() if f.get("visibility") == SHOWN and (
+            before.get(k) == HIDDEN or (k not in before and FIELD_REGISTRY.get(k) is not None
+                                        and FIELD_REGISTRY[k].default == HIDDEN)))
+        mine.chat.append({"from": "agent", "text": f"{label} updated your listing.", "draft_updated": True,
+                          "via": label})
+        if made:
+            self._ai_made_shown(slot, st, mine, made, label)
+        return {"listing_id": mine.id, "problems": []}
+
+    def ai_audit_call(self, account_id: str, tool: str, args, result) -> None:
+        """mcp.handle's audit hook, for the leak audit only (leaks A20; set when ai_audit is, in tests and the
+        simulation, never on the live server): a connected AI's tool call and its result as it went, beside the
+        account's own phone view, built here (not by connected.py) from the account the checked token named."""
+        if not self.ai_audit:
+            return
+        with self.lock:
+            slot = self.seat(account_id)
+            view = self.phone_state(slot, effects=False) if slot is not None else None
+            self.ai_calls.append({"account": account_id, "tool": tool, "args": copy.deepcopy(args),
+                                  "result": copy.deepcopy(result), "view": copy.deepcopy(view), "at": time.time()})
+            del self.ai_calls[:-500]
+
+    def ai_blocked(self, slot: str, what: str) -> None:
+        """A connected AI's reply or message the Warden held back: a line in the presenter's log, counts only."""
+        self._event("blocked", "A reply to a connected AI was held back", what, slots=[slot] if slot else [])
+
     def _day_words(self, day: str = None) -> str:
         d = datetime.fromisoformat((day or self._real_now()).rstrip("Z"))
         return f"{d.day} {d.strftime('%b')}"
@@ -2980,6 +3168,7 @@ class DemoSession:
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Save your draft once it has.")
+        body = _without_invisible(body)  # shown text as a phone shows it (TRUST.md #116)
         if not mine.draft or not isinstance(body, dict) or not isinstance(body.get("fields"), list):
             raise DemoError("Nothing to save yet.")
         before = {f["key"]: f for f in mine.draft.get("fields", [])}
@@ -3386,6 +3575,7 @@ class DemoSession:
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Save your changes once it has.")
+        body = _without_invisible(body)  # shown text as a phone shows it (TRUST.md #116)
         if isinstance(body, dict) and isinstance(body.get("base"), dict) and mine.draft:
             body, _ = self._rebased(mine, body, body["base"], live=True)  # made on the draft as it now is
         listing = self._listing_from_json(st, mine, body)
@@ -3977,7 +4167,7 @@ class DemoSession:
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
             raise DemoError("You can message someone once you've both said yes.")
-        text = (text or "").strip()[:MESSAGE_MAX]
+        text = strip_invisible(text or "").strip()[:MESSAGE_MAX]
         if not text:
             raise DemoError("Write a message first.")
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -5080,6 +5270,8 @@ class DemoSession:
                 "offers": [{"key": o["key"], "label": agent.part_label(o["key"]),
                             "after": ", ".join(o["after"]) if isinstance(o["after"], list) else o["after"]}
                            for o in self._live_offers(mine)],
+                # Sensitive details their own AI asked to show, waiting for their tap (confirm_shown).
+                "show_requests": self._show_requests(mine),
                 "followups": [{"question_id": q["question_id"], "question_text": q["question_text"],
                                "answer": self._answer_type(q["question_id"])} for q in mine.followups]}
 
@@ -5114,19 +5306,25 @@ class DemoSession:
             return {"type": "age_range"}
         return {"type": "yes_no"}
 
-    def phone_state(self, slot: str) -> dict:
+    def phone_state(self, slot: str, effects: bool = True) -> dict:
         """Only what this person may know: their own listings, their own info, the one suggestion and the opportunity
-        cards the Warden let out for them alone."""
-        return self._phone_view(self._slot(slot), slot)
+        cards the Warden let out for them alone. effects=False: the view a connected AI's tool reads (connected.py), in
+        which nothing changes because it was read (no info gathered, no suggestion, opportunity card or main agent's
+        question worked out, so none is spent or counted), and which names the account it is of ("holder", never
+        sent on: Warden.exit_ai_reply checks it is the account the AI's token stands for)."""
+        st = self._slot(slot)
+        return self._phone_view(st, slot) if effects else self._phone_view(st, slot, False)
 
-    def _phone_view(self, st: _Slot, slot: str) -> dict:
+    def _phone_view(self, st: _Slot, slot: str, effects: bool = True) -> dict:
         if st.person is not None:
-            self._absorb_info(st)
+            if effects:
+                self._absorb_info(st)
             for mine in st.listings:  # a draft shows their gender as the ID check's (_account)
                 self._account(st, mine, mine.draft)
-        suggestion = self._suggestion(st)
-        cards = self._opportunities(st)
-        self._opportunity_ask(st)
+        suggestion = self._suggestion(st) if effects else None
+        cards = self._opportunities(st) if effects else []
+        if effects:
+            self._opportunity_ask(st)
         listings = [self._listing_state(l) for l in st.listings]
         for l in listings:  # in their own chosen order (preferences.sort_intros: shown fields only)
             l["intros"] = preferences.sort_intros(l["intros"], st.view["sort_matches"], self._my_place(l["id"]),
@@ -5176,7 +5374,8 @@ class DemoSession:
                 "chat": current["chat"], "draft": current["draft"], "entry": current["entry"],
                 "listed": current["listed"], "followups": current["followups"], "agent_busy": current["agent_busy"],
                 "hidden_keys": current["hidden_keys"],
-                "intros": [i for l in listings for i in l["intros"]]}
+                "intros": [i for l in listings for i in l["intros"]],
+                **({} if effects else {"holder": self.account_of.get(slot)})}
 
     def room_state(self) -> dict:
         """Presenter view, unfiltered (without kept accounts, the only view there is): presenter_view(None)."""
@@ -5297,7 +5496,8 @@ class DemoSession:
                              yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies, usernames=self._username_audit(),
-                             admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:])
+                             admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
+                             ai_calls=self.ai_calls)
         if current or not self.last_proposals:
             return report
         then = Marketboard()

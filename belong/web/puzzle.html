@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checking this connection</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/belong.css">
+<style>
+  /* The compute puzzle a new listing from an AI Belong doesn't know needs, solved in the person's own browser
+     (server._puzzle_page, connected.py). A heading and a bar. Styled only from the design system's tokens. No inline
+     script: its script is /puzzle.js, and it is never framed. */
+  body { margin: 0; background: var(--surface-card); }
+  .wrap { max-width: 420px; margin: 0 auto; padding: var(--space-10) 16px var(--space-16); }
+  .mark { display: block; height: 28px; margin: 0 0 var(--space-8); }
+  .wrap h1 { margin: 0 0 var(--space-6); }
+  .bar { height: 8px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 0; background: var(--accent-olive); border-radius: var(--radius-pill);
+              transition: width var(--duration-base) var(--ease-standard); }
+  .done { font: var(--text-body-m); color: var(--text-primary); margin: var(--space-6) 0 0; }
+  .err { font: var(--text-body-s); color: var(--text-error); margin: var(--space-4) 0 0; }
+  @media (prefers-reduced-motion: reduce) { .bar span { transition: none; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="wrap" id="app" data-ticket="{{ticket}}" data-challenge="{{challenge}}">
+  <img class="mark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong.">
+  <h1 class="heading-l">Checking this connection</h1>
+  <section id="work"{{work_hidden}}>
+    <div class="bar" role="progressbar" aria-label="Checking" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
+         id="bar"><span id="fill"></span></div>
+    <p class="done" id="done" role="status" hidden>Done. Go back to your AI.</p>
+  </section>
+  <p class="err" id="err" role="alert"{{expired_hidden}}>This check has expired. Ask your AI to try again.</p>
+</main>
+<script src="/puzzle.js"></script>
+</body>
+</html>

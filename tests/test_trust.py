@@ -564,6 +564,72 @@ class AgentProbes(unittest.TestCase):
         unsigned = outcome(mock.patch.object(oauth.OAuth, "_assertion_ok", lambda *a: False), "your AI")
         self.assertFalse(unsigned["Pass as a known AI with a forged, changed or replayed signature"])
 
+    def test_the_ai_tool_attacks_have_controls(self):
+        """Each attack on the person's own AI's tools (mcp.py, connected.py) is stopped by the rule it names: without it,
+        the attack gets through. And each has a control that must go through, so tools that refused everything
+        wouldn't count as blocking them."""
+        from belong import connected, mcp
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._ai_tool_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "your AI's tools"}, set(outcome()))
+        normal = outcome()
+        self.assertEqual(len(normal), 15)
+        self.assertTrue(all(normal.values()), normal)
+        names = {n.split(" ")[0] + " " + n.split(" ")[1]: n for n in normal}
+        attack = lambda start: next(n for n in normal if n.startswith(start))
+        view_strings = lambda v: set(leaks._a20_texts(v))
+
+        def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
+            return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | set(warden_module.AI_FIXED) else ["x"]
+        cases = {
+            "Name another account": [mock.patch.object(mcp, "account_of", lambda grant, params: (
+                params.get("_meta") or {}).get("account") or grant["account_id"])],
+            "Answer one account's AI": [mock.patch.object(warden_module, "ai_holder_ok", lambda view, account: True)],
+            "Put a hidden value": [mock.patch.object(warden_module, "ai_shape_problems", value_only)],
+            "Reach another account's": [mock.patch.object(warden_module, "ai_shape_problems", lambda *a, **k: [])],
+            "Learn the shared list": [mock.patch.object(warden_module, "ai_error_problems", lambda *a, **k: [])],
+            "Send the AI a compute puzzle": [mock.patch.object(warden_module, "ai_puzzle_problems",
+                                                               lambda *a, **k: [])],
+            "Make the person's AI send": [mock.patch.object(warden_module, "ai_text_problems", lambda *a, **k: [])],
+            "Make a hidden detail shown": [mock.patch.object(DemoSession, "ai_recent_shown", lambda self, slot: [])],
+            "Show a sensitive detail": [mock.patch.object(DemoSession, "ai_request_shown", lambda self, slot, lid, vis,
+                                                          label: (self.set_visibility(slot, lid, vis, list(vis)),
+                                                                  [])[1])],
+            "Compare hidden details": [mock.patch.object(warden_module.Warden, "is_connected", lambda self, i: True)],
+            "Start a listing from an AI": [mock.patch.object(connected.Tools, "_known", staticmethod(lambda g: True))],
+            "Call a tool the person": [mock.patch.object(mcp, "_scope_ok", lambda grant, tool: True)],
+            "Call /mcp from a web page": [mock.patch.object(mcp, "_origin_ok", lambda *a: True)],
+            "Send a modern request": [mock.patch.object(mcp, "check_headers", lambda *a: True)],
+        }
+        phone_state = DemoSession.phone_state
+        cases["Make a tool call change"] = [mock.patch.object(
+            DemoSession, "phone_state", lambda self, slot, effects=True: {**phone_state(self, slot, True),
+                                                                          "holder": self.account_of.get(slot)})]
+        self.assertEqual(len(cases), len(normal))
+        for start, patches in cases.items():
+            self.assertFalse(outcome(*patches)[attack(start)], start)
+        # The controls: tools that refused every call, or every save, fail the attacks whose control needs them.
+        refusing = outcome(mock.patch.object(connected.Tools, "call", lambda self, account, grant, tool, args: {
+            "content": [{"type": "text", "text": "Belong couldn't do that."}], "isError": True}))
+        self.assertFalse(any(refusing[attack(start)] for start in (
+            "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
+            "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
+            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call")))
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
+                                                   lambda self, *a, **k: "Belong couldn't do that."))[
+            attack("Learn the shared list")])
+
     def test_the_username_attacks_have_controls(self):
         """Each username and word attack is stopped by the rule it names (without it, the attack gets through), and each
         has a control that must go through, so a session that refused every username or name wouldn't count as

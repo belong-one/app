@@ -275,7 +275,8 @@ class Tokens(Flow):
         b, client_id, tokens = self.connect()
         self.assertEqual(tokens["token_type"], "Bearer")
         status, out, _ = self.mcp(tokens["access_token"])
-        self.assertEqual((status, out["result"]), (200, {"tools": []}))
+        self.assertEqual(status, 200)
+        self.assertEqual([t["name"] for t in out["result"]["tools"]][:3], ["account", "receipts", "listings"])
         status, out, _ = self.mcp(tokens["access_token"], {"jsonrpc": "2.0", "id": 2, "method": "initialize",
                                                            "params": {"protocolVersion": "2025-06-18"}})
         self.assertEqual(out["result"]["protocolVersion"], "2025-06-18")
@@ -422,3 +423,65 @@ class PasskeySignIn(Flow):
         key3, _ = self.start(other, self.register())
         status, out = other.post("/oauth/flow/passkey/finish", {"request": key3, **answer})
         self.assertEqual(status, 400, out)
+
+
+class ToolsOverHttp(Flow):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(server, "AI_LIMITS", accounts.Limits())  # the AI page's caps, fresh for this test
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def call(self, token, tool, args=None):
+        status, out, _ = self.mcp(token, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                          "params": {"name": tool, "arguments": args or {}}})
+        self.assertEqual(status, 200, out)
+        return out["result"]
+
+    def test_a_tool_over_http_and_the_puzzle_solved_in_the_persons_browser(self):
+        b, client_id, tokens = self.connect()
+        token = tokens["access_token"]
+        self.assertEqual(self.call(token, "account")["structuredContent"]["first_name"], "Ines")
+        self.session.plan_numbers["pow_bits"] = 8
+        args = {"person_message": "A kiln share for weekend firings, please.",
+                "listing": {"kind": "other", "intent_text": "Sharing a kiln for weekend firings.", "exactness": 0.5,
+                            "fields": [{"key": "city", "values": ["Porto"], "visibility": "shown"},
+                                       {"key": "country", "values": ["Portugal"], "visibility": "shown"},
+                                       {"key": "seeking", "values": ["a kiln share"], "visibility": "shown"},
+                                       {"key": "offering", "values": ["a kiln share"], "visibility": "shown"}],
+                            "details": [], "suggestions": [], "about_me": [], "singles_out": False}}
+        out = self.call(token, "save_listing", args)
+        self.assertTrue(out["isError"])
+        puzzle = json.loads(out["content"][0]["text"])
+        url = urlsplit(puzzle["solve_url"])
+        self.assertEqual(f"{url.scheme}://{url.netloc}", f"http://localhost:{self.port}")
+        browser = self.page()
+        status, page = browser.get(f"{url.path}?{url.query}")
+        self.assertEqual(status, 200)
+        self.assertEqual(browser.last_headers.get("X-Frame-Options"), "DENY")
+        self.assertIn("frame-ancestors 'none'", browser.last_headers["Content-Security-Policy"])
+        self.assertNotIn("<script>", page)
+        self.assertIn(f'data-challenge="{puzzle["challenge"]}"', page)
+        from belong.doors import zero_bits
+        import hashlib
+        n = 0
+        while zero_bits(hashlib.sha256(f"{puzzle['challenge']}:{n}".encode()).digest()) < puzzle["bits"]:
+            n += 1
+        ticket = url.query.split("t=")[1]
+        status, out = browser.post("/puzzle/solve", {"t": ticket, "challenge": puzzle["challenge"],
+                                                     "counter": str(n)}, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 403)
+        status, out = browser.post("/puzzle/solve", {"t": ticket, "challenge": puzzle["challenge"],
+                                                     "counter": str(n)})
+        self.assertEqual((status, out), (200, {"done": True}))
+        out = self.call(token, "save_listing", {**args, "puzzle": puzzle["challenge"]})
+        self.assertFalse(out.get("isError"), out)
+        listing_id = out["structuredContent"]["listing"]["listing_id"]
+        # The person's own phone sees it (the app is the backup for every front end).
+        with self.session.lock:
+            slot = self.session.seats[self.session.oauth.check_access(token, f"http://localhost:{self.port}")[
+                "account_id"]]
+            self.assertIn(listing_id, [l.id for l in self.session.slots[slot].listings])
+        status, page = self.page().get("/puzzle?t=nope")
+        self.assertEqual(status, 404)
+        self.assertIn("This check has expired", page)

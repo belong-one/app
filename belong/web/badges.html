@@ -237,7 +237,7 @@ function draw() {
       <div class="actions"><button class="btn" type="submit">Create badge</button></div>
       <p class="${error ? "err" : "ok"}" role="status" style="margin-top: var(--space-3)">${esc(text)}</p>
     </form>
-    <div class="stack">${data.badges.length ? data.badges.slice().reverse().map(badgeCard).join("") : `<div class="card"><p class="body-s secondary" style="margin:0">No badges yet. Create one, then make an invite for the people who should hold it.</p></div>`}</div></div>`;
+    <div class="stack">${data.badges.length ? data.badges.slice().reverse().map(badgeCard).join("") : `<div class="card"><p class="body-s" style="margin:0; text-align:center; color: var(--text-tertiary)">No badges yet.</p></div>`}</div></div>`;
   for (const [id, value] of Object.entries(typed)) if ($(id)) $(id).value = value;
 }
 

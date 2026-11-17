@@ -22,13 +22,13 @@ class Screens(unittest.TestCase):
 
 
 class SaysWhatIsSimulated(unittest.TestCase):
-    """The phone's forms keep saying to use made-up addresses and numbers with kept accounts (TRUST #82), and what
-    Belong keeps of a number: the sign-up form's email and phone number, and Settings' email."""
+    """The phone's forms keep saying to use made-up addresses and numbers with kept accounts (TRUST #82), in their
+    placeholders only (the owner's choice: no notes under the fields): the sign-up form's email and phone number, and
+    Settings' email."""
 
     def test_sign_up_and_settings_say_to_use_made_up_ones(self):
-        self.assertEqual(PAGE.count("Use a made-up address at example.com or ending in .test"), 2)
-        self.assertIn("Use a made-up number, like +44 7700 900123", PAGE)
-        self.assertIn("Belong keeps only a keyed hash of it, never the number", PAGE)
+        self.assertEqual(PAGE.count('placeholder="A made-up address, like sam@example.com"'), 2)
+        self.assertIn("A made-up number, like +44 7700 900123", PAGE)
 
 
 class TakeOverLink(unittest.TestCase):

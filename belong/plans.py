@@ -56,17 +56,41 @@ NOTICE = {
                         "Monthly keeps them going.",
     ("monthly", "paused"): "Your agents have used today's limit, so they're paused until tomorrow. Your listings keep "
                            "matching, and you can still answer matches, send messages and change settings.",
+    # A Free account whose own daily allowance Belong set to 0 (Belong staff's person tools, daily_tokens's own): no
+    # "until tomorrow", since tomorrow is the same, and no Monthly offer.
+    ("free", "held"): "Belong has paused your agents for now. Your listings keep matching, and you can still answer "
+                      "matches, send messages and change settings.",
 }
 
 
-def daily_tokens(numbers: dict, plan: str) -> int:
-    """How many tokens a day an account on this plan has for Belong's agents."""
+def daily_tokens(numbers: dict, plan: str, own=None) -> int:
+    """How many tokens a day an account on this plan has for Belong's agents. own: the account's own daily allowance,
+    set for it by Belong staff (None: the plan's number), which applies on Free only; Monthly keeps its own cap."""
+    if plan != "monthly" and own_applies(own):
+        return own
     return numbers["monthly_tokens_per_day" if plan == "monthly" else "free_tokens_per_day"]
 
 
-def warn_at(numbers: dict, plan: str) -> int:
+def own_applies(own) -> bool:
+    """Is this an account's own daily allowance (a whole number from 0 to the largest Free allowance)?"""
+    return isinstance(own, int) and not isinstance(own, bool) and 0 <= own <= NUMBERS["free_tokens_per_day"][2]
+
+
+def held(plan: str, own=None) -> bool:
+    """Is a Free account held at an own allowance of 0 (plans.NOTICE[("free", "held")])?"""
+    return plan != "monthly" and own_applies(own) and own == 0
+
+
+def warn_at(numbers: dict, plan: str, own=None) -> int:
     """The count at which the agent says, once that day, that it will stop soon."""
-    return -(-daily_tokens(numbers, plan) * numbers["warn_at_percent"] // 100)
+    return -(-daily_tokens(numbers, plan, own) * numbers["warn_at_percent"] // 100)
+
+
+def notice(plan: str, kind: str, own=None) -> str:
+    """The fixed words for a notice ("warn" or "paused"): a Free account held at 0 gets "held" for a pause."""
+    if kind == "paused" and held(plan, own):
+        return NOTICE[("free", "held")]
+    return NOTICE[(plan, kind)]
 
 
 class PlanError(ValueError):

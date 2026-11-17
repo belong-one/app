@@ -71,7 +71,8 @@ gender replace the stated ones; if they differ, every live listing is re-checked
 (`Warden.recheck_account`: receipted, never held back by the daily update limit, the same once per change of facts),
 its introductions reissued, and a reissue that no longer fits is reduced; a listing the Warden refuses with the new
 facts comes off the board, its draft kept. One verified account per identity document (a keyed hash of it): a second
-account with the same document is refused verification. Verification is never taken away, not by a plan ending.
+account with the same document is refused verification. Verification is never taken away by a plan ending; Belong
+staff can remove it by hand (below, "Belong staff's person tools"), which the person sees in their receipts.
 
 Every view of a match shows whether the other person is verified, in the Warden's words only ("Verified" or "Not
 verified", §7), and nobody can write "verified", "KYC", "ID checked" or the badge's words into anything shown, their
@@ -95,6 +96,36 @@ text-message limits) only within its fixed range, all checked or none changed; e
 hash-chained log with no content (`admin_setting`). It shows counts only: accounts by door, by plan, verified or
 not, never a name or a person. `python3 -m belong serve` keeps the numbers in `out/admin.json` (git-ignored); tests
 keep them in memory.
+
+**Belong staff's person tools** (`belong/admin_people.py`, the People card on `/admin`; TRUST.md #103 to #106) are on
+only with kept accounts and a password of their own, `BELONG_ADMIN_PASSWORD` (at least 16 characters, not the demo's
+password); never with the demo password alone or from a single-phone link. Staff signed in there (a session in the
+server's memory only: 30 minutes idle, 8 hours at most, at most 4 at once, all gone on a restart; failed sign-ins
+capped per address and across the server) can:
+- **search** by part of a username (2 to 20 letters, digits or _, case ignored, _ only ever itself): at most 20
+  usernames, and whether more match;
+- **open** one account by its exact username: one card with exactly its username, first name, door, plan, verified or
+  not and how (by the ID check or by Belong staff), age band and gender (stated or checked), today's token use (since
+  the server started) and its daily allowance (`Warden.exit_admin_person`). Never its listings, matches, hidden
+  details, badges, messages, connected AIs, phone number, email or account id;
+- **verify it by hand** (`DemoSession.staff_verify`): matches see the same "Verified" as after the ID check, inside
+  Belong it is kept as verified by Belong staff, and its stated age band and gender become checked unchanged; it goes
+  through the same path as the ID check (`_become_verified`: every live listing re-checked by the Warden,
+  introductions reissued). No phone or connected AI can ask for it: `get_verified` takes only the paid check or
+  Monthly's;
+- **remove verification** (`remove_verification`), by hand only, through the Warden (`Warden.verification_removed`):
+  matches see "Not verified" from then on, and a yes to a match between listings that ask for verified people only
+  counts only while that still holds. One the ID check gave needs an explicit confirmation; one opened through the ID
+  check itself can't lose it (the Warden lets such an account in only verified). The document stays bound to it;
+- **set its own daily allowance on Free** (`set_own_limit`), higher, lower or 0 (its agents paused, in their own fixed
+  words, `plans.NOTICE[("free", "held")]`), or back to Free's: kept on the account (never one of the facts a phone's
+  save writes), so it survives restarts; the 90% notice and the pause use it, and the person sees it on their Plan
+  screen. Monthly keeps its own cap, so subscribing lifts a 0.
+Verify, remove and set are each a receipt in the public log with no content, and the person's own receipts and main
+agent's chat say what Belong staff did and when (handed over at their next sign-in if no phone holds the account).
+Each search (its number of results only, never the text) and each open is a receipt too, but not on the person's
+phone. Searches are capped at 30 a minute and 300 an hour per session and 1,000 a day across all staff; opens at 120
+an hour per session and 300 a day; actions at 30 or 60 an hour. Every card and search reply is audited (leaks A18).
 
 **What the prices pay for:** $3 is what the ID check costs; Monthly pays for heavier use of Belong's agents, whose
 model calls cost money. Free's allowance keeps everyday use free.

@@ -9,8 +9,9 @@
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/belong.css">
 <style>
-  /* The admin panel (presenter only): the numbers behind plans and doors (belong/plans.py), and counts of accounts,
-     never a person. Styled only from the design system's tokens and components. */
+  /* The admin panel (presenter only): the numbers behind plans and doors (belong/plans.py), counts of accounts, and,
+     behind their own password, Belong staff's person tools (admin_people.py). Styled only from the design system's
+     tokens and components. */
   body { margin: 0; }
   .wrap { max-width: var(--content-max); margin: 0 auto; padding: var(--space-10) var(--page-margin, 24px) var(--space-16); }
   .intro { max-width: 720px; margin-bottom: var(--space-8); }
@@ -40,6 +41,18 @@
   .found .heading-s { margin: 0 0 var(--space-1); color: var(--text-primary); }
   .found p + p { margin-top: var(--space-2); }
   .found .row-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+  .people { margin-top: var(--space-6); }
+  .people-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-6); align-items: start; }
+  @media (max-width: 900px) { .people-grid { grid-template-columns: minmax(0, 1fr); } }
+  .people .lead { margin: 0 0 var(--space-4); color: var(--text-secondary); }
+  .results { list-style: none; padding: 0; margin: var(--space-3) 0 0; }
+  .results button { width: 100%; text-align: left; justify-content: flex-start; }
+  .person .counts dd { font: var(--text-body-s); }
+  .person .how { color: var(--text-secondary); }
+  .warn { margin: var(--space-3) 0 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+          background: var(--accent-warning-muted); color: var(--text-primary); font: var(--text-body-s); }
+  .limit-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-top: var(--space-1); }
+  .limit-row .input { width: 12em; }
 </style>
 </head>
 <body>
@@ -96,191 +109,35 @@
     </section>
     </div>
   </div>
+  <!-- Belong staff's person tools (admin_people.py; SPEC §2): only behind their own password (BELONG_ADMIN_PASSWORD),
+       and only the fields of one account's card. Everything from a person or the store is set as text. -->
+  <section class="card people" id="people" aria-labelledby="people-title">
+    <h2 class="heading-s" id="people-title">People</h2>
+    <p class="body-s lead">Find an account by its username to verify it by hand, remove its verification, or set its daily allowance on Free. You see only its username, first name, way in, plan, whether it's verified and how, age band, gender and today's token use. Never its listings, matches, hidden details, badges, messages, connected AIs, phone number or email. Every search, look and change is written to the receipt log.</p>
+    <p class="ok" id="people-off" hidden>Person tools are off on this server.</p>
+    <form id="staff-signin" novalidate hidden>
+      <label class="field-label" for="staff-password">Admin password</label>
+      <div class="find-row"><input class="input" id="staff-password" type="password" autocomplete="current-password">
+        <button class="btn secondary sm" type="submit">Sign in</button></div>
+    </form>
+    <div id="people-tools" hidden>
+      <div class="people-grid">
+        <div>
+          <form id="people-search" novalidate>
+            <label class="field-label" for="people-q">Part of a username</label>
+            <div class="find-row"><input class="input" id="people-q" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
+              <button class="btn secondary sm" type="submit">Search</button></div>
+          </form>
+          <ul class="results" id="people-results"></ul>
+          <p class="note" id="people-more" hidden>More match: type more.</p>
+          <button class="btn ghost sm" type="button" id="staff-signout" style="margin-top: var(--space-4)">Sign out of the person tools</button>
+        </div>
+        <div class="person" id="person"></div>
+      </div>
+    </div>
+    <p class="ok" id="people-status" role="status"></p>
+  </section>
 </main>
-<script>
-// Each number in belong/plans.py, under the heading it belongs to, with what it means. The server holds the ranges
-// and checks every change (plans.validated); the page only shows them.
-const GROUPS = [
-  ["Free", [["free_tokens_per_day", "Tokens a day for the agents"],
-            ["warn_at_percent", "Notice at this percent of the day's allowance"]]],
-  ["Monthly", [["monthly_price_usd", "Price a month, in dollars"],
-               ["monthly_tokens_per_day", "Tokens a day, a cap for extreme cases"]]],
-  ["Verification", [["verification_fee_usd", "ID check on Free, in dollars"]]],
-  ["Compute puzzle", [["pow_bits", "Difficulty, in leading zero bits"],
-                      ["pow_minutes", "Minutes a puzzle can be used"]]],
-  ["Text messages", [["sms_sends_per_number_per_day", "Codes sent to one number a day, whoever asks (more than one sign-up may ask for)"],
-                     ["sms_wrong_codes_per_number", "Wrong codes before a number's code is dropped"],
-                     ["sms_starts_per_account_per_day", "Codes one sign-up may ask for a day"],
-                     ["sms_wrong_codes_per_account_per_day", "Wrong codes one sign-up may type a day"],
-                     ["sms_code_minutes", "Minutes a code works"]]],
-  ["Signing in", [["session_days", "Days a browser stays signed in after its last visit"],
-                  ["session_max_days", "Days a sign-in lasts at most"],
-                  ["accounts_per_hour", "New accounts an hour"],
-                  ["accounts_max", "Accounts in all"]]],
-];
-const DOOR_LABELS = {known_client: "Registered AI client", proof_of_work: "Compute puzzle", sms: "Text message",
-                     id_check: "ID check at sign-up"};
-const PLAN_LABELS = {free: "Free", monthly: "Monthly"};
-const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const fmt = n => typeof n === "number" ? n.toLocaleString("en-US") : String(n);  // "fewer than 20" as it is
-let shown = {};
-
-// Belong staff's added words, masked: every value set as text, never as markup.
-const MODE_LABELS = {t: "whole word", s: "inside words"};
-const CAT_LABELS = {slur: "slur", abuse: "abuse", hate: "hate symbol or number"};
-function renderWords(rows) {
-  const list = $("words-list");
-  list.replaceChildren(...(rows || []).map(r => {
-    const li = document.createElement("li");
-    li.className = "find-row";
-    const text = document.createElement("span");
-    text.className = "body-s";
-    text.style.flex = "1";
-    text.textContent = `${r.first}…, ${r.letters} letters, ${MODE_LABELS[r.mode] || r.mode}, ${CAT_LABELS[r.cat] || r.cat}${r.added ? `, added ${r.added}` : ""}`;
-    const remove = document.createElement("button");
-    remove.className = "btn ghost sm";
-    remove.type = "button";
-    remove.textContent = "Remove";
-    remove.addEventListener("click", () => wordCall({remove: r.id}, "Removed."));
-    li.append(text, remove);
-    return li;
-  }));
-}
-function wordSay(text, error) {
-  $("words-status").className = error ? "err" : "ok";
-  $("words-status").textContent = text;
-}
-async function wordCall(body, done) {
-  const res = await fetch("/api/admin/banned", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) return wordSay(data.error || "Couldn't change the list.", true);
-  renderWords(data.banned_extra);
-  wordSay(done);
-}
-$("words-form").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const word = $("word").value.trim();
-  if (!word) return wordSay("Type a word first.", true);
-  await wordCall({add: word, mode: $("word-mode").value, category: $("word-cat").value}, "Added.");
-  $("word").value = "";
-});
-
-function render(state) {
-  renderWords(state.banned_extra);
-  shown = state.numbers;
-  $("groups").innerHTML = GROUPS.map(([title, rows], g) => `<section class="group" aria-labelledby="g-${g}">
-      <h2 class="heading-s" id="g-${g}">${esc(title)}</h2>
-      <div class="numbers">${rows.map(([name, label]) => {
-        const r = state.ranges[name];
-        return `<div class="number">
-          <label class="field-label" for="n-${name}">${esc(label)}</label>
-          <input class="input" id="n-${name}" name="${name}" type="number" inputmode="numeric" step="1"
-                 min="${r.min}" max="${r.max}" value="${state.numbers[name]}" aria-describedby="r-${name}">
-          <p class="range" id="r-${name}">From ${fmt(r.min)} to ${fmt(r.max)}. Default ${fmt(r.default)}.</p>
-        </div>`;
-      }).join("")}</div></section>`).join("");
-  const rows = (head, obj, labels) => `<dt class="head">${esc(head)}</dt>` +
-    Object.entries(obj).map(([k, n]) => `<dt>${esc(labels[k] || k)}</dt><dd>${esc(fmt(n))}</dd>`).join("");
-  const block = (title, c) => `<dt class="head">${esc(title)}</dt><dd></dd><dt>All accounts</dt><dd>${esc(fmt(c.accounts))}</dd>` +
-    rows("By way in", c.by_door, DOOR_LABELS) + rows("By plan", c.by_plan, PLAN_LABELS) +
-    `<dt class="head">Verification</dt><dt>Verified</dt><dd>${esc(fmt(c.verified))}</dd>` +
-    `<dt>Not verified</dt><dd>${esc(fmt(c.not_verified))}</dd>`;
-  // With kept accounts, those are counted from the database (each count under 20 said only as "fewer than 20"),
-  // and the simulated people and the connector's accounts, which nothing keeps, separately.
-  $("counts").innerHTML = state.stored
-    ? block("Kept accounts", state.stored) + block("Simulated people and the connector", state.counts)
-    : block("Accounts", state.counts);
-}
-
-function say(text, error) {
-  $("status").className = error ? "err" : "ok";
-  $("status").textContent = text;
-}
-
-async function load() {
-  const res = await fetch("/api/admin");
-  const data = await res.json();
-  if (!res.ok) return say(data.error || "Couldn't load the admin panel.", true);
-  render(data);
-}
-
-$("numbers-form").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const changes = {};
-  for (const input of $("groups").querySelectorAll("input")) {
-    const value = Number(input.value);
-    if (input.value.trim() === "" || !Number.isInteger(value)) {
-      input.focus();
-      return say("Each number must be a whole number.", true);
-    }
-    if (value !== shown[input.name]) changes[input.name] = value;
-  }
-  if (!Object.keys(changes).length) return say("Nothing changed.");
-  $("save").disabled = true;
-  try {
-    const res = await fetch("/api/admin", {method: "POST", headers: {"Content-Type": "application/json"},
-                                           body: JSON.stringify({numbers: changes})});
-    const data = await res.json();
-    // The server names a number by its key: say it as the page labels it.
-    const labels = Object.fromEntries(GROUPS.flatMap(([, rows]) => rows));
-    if (!res.ok) return say((data.error || "Couldn't save.").replace(/\b[a-z_]+_[a-z_]+\b/g, k => labels[k] ? `“${labels[k]}”` : k), true);
-    render(data);
-    say(data.changed.length === 1 ? "Saved 1 change." : `Saved ${data.changed.length} changes.`);
-  } finally {
-    $("save").disabled = false;
-  }
-});
-
-// Private badges: counts, and finding and revoking one by its number.
-const BADGE_LABELS = {live: "Live", ended: "Ended", revoked: "Revoked", holdings: "Holdings"};
-let found = null, asking = false;
-function badgeSay(text, error) {
-  $("badge-status").className = error ? "err" : "ok";
-  $("badge-status").textContent = text;
-}
-function renderBadges(data) {
-  $("badge-counts").innerHTML = Object.entries(data.badges).map(([k, n]) => `<dt>${esc(BADGE_LABELS[k] || k)}</dt><dd>${esc(fmt(n))}</dd>`).join("");
-  if (!found) { $("badge-found").innerHTML = ""; return; }
-  $("badge-found").innerHTML = `<div class="found"${asking ? ' role="alertdialog" aria-labelledby="revoke-title"' : ""}>
-    <p class="heading-s" id="revoke-title">${asking ? `Revoke ${esc(found.name)}?` : esc(found.name)}</p>
-    <p>No. ${esc(found.number)} · issued by ${esc(found.issuer_name)}${found.status === "seeded" ? " · the demo's seeded badge" : ""}</p>
-    ${asking ? "<p>It ends for every holder at once, and listings that ask for it stop matching. Holders keep their accounts. This can't be undone.</p>" : ""}
-    <div class="row-actions">${asking
-      ? `<button class="btn secondary sm" type="button" onclick="asking=false; loadBadges()">Cancel</button><button class="btn destructive sm" type="button" onclick="revokeBadge()">Revoke</button>`
-      : `<button class="btn secondary sm" type="button" onclick="asking=true; loadBadges()">Revoke</button>`}</div></div>`;
-}
-async function badgeCall(body) {
-  const res = await fetch("/api/admin/badges", body ? {method: "POST", headers: {"Content-Type": "application/json"},
-                                                         body: JSON.stringify(body)} : undefined);
-  const data = await res.json();
-  if (!res.ok) { badgeSay(data.error || "Couldn't reach the badges.", true); return null; }
-  return data;
-}
-async function loadBadges() {
-  const data = await badgeCall();
-  if (data) renderBadges(data);
-}
-$("badge-form").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const number = Number($("badge-number").value.trim());
-  if (!Number.isInteger(number) || number <= 0) return badgeSay("A badge's number is a whole number.", true);
-  const data = await badgeCall({find: number});
-  if (!data) return;
-  found = data.found; asking = false;
-  badgeSay(found ? "" : "No live badge has that number.", !found);
-  renderBadges(data);
-});
-async function revokeBadge() {
-  const data = await badgeCall({revoke: found.number, confirm: true});
-  if (!data) return;
-  badgeSay(data.revoked ? `Revoked No. ${found.number}.` : "That badge had already ended.");
-  found = null; asking = false;
-  renderBadges(data);
-}
-
-load();
-loadBadges();
-</script>
+<script src="/admin.js"></script>
 </body>
 </html>

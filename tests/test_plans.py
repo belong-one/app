@@ -418,8 +418,12 @@ class AdminServer(unittest.TestCase):
         self.assertIn('<script src="/nav.js"></script>', page)
         self.assertEqual(page.count('class="btn"'), 1)  # one primary button
         self.assertEqual(self.call("/admin")[0], 200)
+        script = self.server.FILES["/admin.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
+        self.assertIn('<script src="/admin.js"></script>', page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("onclick", page + script)
         for name in plans.NUMBERS:  # every number has its place on the page
-            self.assertIn(f'"{name}"', page)
+            self.assertIn(f'"{name}"', script)
 
     def test_it_needs_the_password_like_every_page(self):
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):

@@ -1242,7 +1242,7 @@ const SCREENS = {
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}</span></div>` : ""}
-          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${p.id_verified ? "From your ID check" : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
@@ -1332,7 +1332,7 @@ const SCREENS = {
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
             oninput="local['${slot}'].pname=this.value; $('save-name-${slot}').disabled = !this.value.trim() || this.value.trim() === S.phones['${slot}'].name"
             onkeydown="if(event.key==='Enter' && !composing(event) && !$('save-name-${slot}').disabled) saveProfile('${slot}')"></div>
-        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${p.id_verified ? "Your age band and gender come from your ID check and can't be changed."
+        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${p.id_verified ? (p.staff_verified ? "Belong staff checked your age band and gender, and they can't be changed." : "Your age band and gender come from your ID check and can't be changed.")
           : `Your age band and gender are as you gave them when you signed up, and can't be changed here. <button class="btn ghost sm" onclick="menuGo('${slot}','plan')">Get verified</button>`}</p>
         <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span>
           <button class="btn sm" id="save-name-${slot}" ${!(L.pname ?? p.name).trim() || (L.pname ?? p.name).trim() === p.name ? "disabled" : ""} onclick="saveProfile('${slot}')">Save</button></div></div>
@@ -1398,18 +1398,24 @@ const SCREENS = {
   plan(slot, p, L) {
     const u = p.usage || {}, monthly = p.plan === "monthly", pr = p.prices || {};
     const pct = u.allowance ? Math.min(100, Math.round(100 * (u.used || 0) / u.allowance)) : 0;
-    const today = u.paused ? "Your agents have used today's allowance, so they're paused until tomorrow. Your listings keep matching, and you can still answer matches, send messages and change settings."
+    // An allowance of their own, set for their account by Belong (Free only): said as such, and at 0 a pause with no
+    // "until tomorrow" (plans.NOTICE "held").
+    const own = !monthly && u.own_limit, held = own && u.allowance === 0;
+    const today = held ? "Belong has paused your agents for now. Your listings keep matching, and you can still answer matches, send messages and change settings."
+      : u.paused ? "Your agents have used today's allowance, so they're paused until tomorrow. Your listings keep matching, and you can still answer matches, send messages and change settings."
       : `Your agents have used ${pct}% of today's ${monthly ? "limit" : "allowance"}. It starts again tomorrow.`;
+    const ownLine = own ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Your daily allowance: ${Number(u.allowance).toLocaleString("en-US")} tokens, set for your account by Belong.</p>` : "";
     const fee = usd(pr.verification_usd), price = usd(pr.monthly_usd);
     return `<h2 class="heading-s page-title">Plan</h2>
       <div class="card md"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
         <p class="body-s secondary" style="margin: var(--space-2) 0 0">${p.id_verified
-          ? "You passed the ID check. Your age band and gender come from it, and your matches see that you're verified."
+          ? (p.staff_verified ? "Belong staff verified your account. Your age band and gender are checked, and your matches see that you're verified."
+            : "You passed the ID check. Your age band and gender come from it, and your matches see that you're verified.")
           : "You said your age and gender yourself, and your matches see that you're not verified. Some people match only verified people."}</p>
         ${p.id_verified ? "" : `<p class="caption secondary" style="margin: var(--space-2) 0 0">An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. They replace the ones you gave.</p>
           <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button></div>`}</div>
       <div class="card md" style="margin-top: var(--space-4)"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
-        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p></div>
+        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p>${ownLine}</div>
       <p class="eyebrow group-title">Plans</p>
       <div class="card md plan-card${monthly ? "" : " current"}"><div class="row"><span class="heading-s grow">Free</span>${monthly ? "" : badge("", "Your plan")}</div>
         <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents. Matching, matches and messages never stop.${p.id_verified ? "" : ` Get verified${fee ? ` for ${fee}` : ""} whenever you like.`}</p></div>

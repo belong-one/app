@@ -86,7 +86,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
-from . import agent, banned, main_agent, persona_chat, plans, preferences, usage, usernames, your_info
+from . import accounts, agent, banned, main_agent, persona_chat, plans, preferences, usage, usernames, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -395,6 +395,13 @@ class _Slot:
         # count, and the notices already given (plans.NOTICE: (day, plan, "warn" or "paused")). Their own; never on
         # the board.
         self.usage_day, self.used, self.noticed = None, 0, set()
+        # Their own daily allowance on Free, set for their account by Belong staff (AccountStore.set_daily_tokens;
+        # None: Free's own number). Kept in the store, never in the facts persist_accounts writes, so a save from the
+        # phone can never overwrite it.
+        self.own_tokens = None
+        # How the account was verified ("id_check" or "staff", None while not verified): on the account and its own
+        # phone alone, never on the person on the board, so matches see the same "Verified" either way.
+        self.verified_by = None
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
         self.receipts = []
@@ -661,6 +668,8 @@ class DemoSession:
         self._badge_of_token = {}  # board token -> badge number: only to show a person their own badges
         self._badge_tick_at = None  # when the badge tick last ran (real time); the daily update's day is the store's
         self.badge_replies = []  # every dashboard reply and accept screen's badge let out (leaks A16), the latest only
+        # Every card and search reply Belong staff's person tools let out (admin_people.py; leaks A18), the latest only.
+        self.admin_replies = getattr(self, "admin_replies", [])[-1000:]
         self._seed_badge(seed)
         for p in self.personas.values():
             self.warden.admit(p.person, draft_listing(p, self.clock.now()), self.board, history=True)
@@ -783,12 +792,13 @@ class DemoSession:
     def _paused(self, st: _Slot) -> bool:
         """Their agents have used today's allowance for their plan: no agent turn starts until the next day. Matching,
         answering matches, messages and settings never stop."""
-        return self._used_today(st) >= plans.daily_tokens(self.plan_numbers, st.plan)
+        return self._used_today(st) >= plans.daily_tokens(self.plan_numbers, st.plan, st.own_tokens)
 
     def _hold_if_paused(self, st: _Slot) -> None:
-        """Before an agent turn the person asks for: refused in the plan's fixed words while they're paused."""
+        """Before an agent turn the person asks for: refused in the plan's fixed words while they're paused (an own
+        allowance of 0 in its own words: plans.notice)."""
         if self._paused(st):
-            raise DemoError(plans.NOTICE[(st.plan, "paused")])
+            raise DemoError(plans.notice(st.plan, "paused", st.own_tokens))
 
     def _charge(self, st: _Slot, tokens: int, chat: list) -> None:
         """A turn's tokens onto their count (call with the lock held), and at most once a day each, in fixed words in
@@ -796,13 +806,13 @@ class DemoSession:
         stopped until tomorrow (plans.daily_tokens). On Free both offer Monthly."""
         before = self._used_today(st)
         st.used = before + max(0, int(tokens))
-        day, cap = st.usage_day, plans.daily_tokens(self.plan_numbers, st.plan)
-        for kind, reached in (("paused", st.used >= cap), ("warn", st.used >= plans.warn_at(self.plan_numbers, st.plan))):
+        day, cap = st.usage_day, plans.daily_tokens(self.plan_numbers, st.plan, st.own_tokens)
+        warn = plans.warn_at(self.plan_numbers, st.plan, st.own_tokens)
+        for kind, reached in (("paused", st.used >= cap), ("warn", st.used >= warn)):
             if not reached or (day, st.plan, kind) in st.noticed:
                 continue
             st.noticed |= {(day, st.plan, kind), (day, st.plan, "warn")}  # a pause says all the notice would
-            chat.append({"from": "agent", "text": plans.NOTICE[(st.plan, kind)], "plan_notice": kind,
-                         **({"subscribe": True} if st.plan == "free" else {})})
+            chat.append(self._plan_notice(st, kind))
             break
 
     def _tell_if_paused(self, st: _Slot) -> None:
@@ -815,16 +825,26 @@ class DemoSession:
         if (day, st.plan, "paused") in st.noticed:
             return
         st.noticed |= {(day, st.plan, "paused"), (day, st.plan, "warn")}
-        st.main_chat.append({"from": "agent", "text": plans.NOTICE[(st.plan, "paused")], "plan_notice": "paused",
-                             **({"subscribe": True} if st.plan == "free" else {})})
+        st.main_chat.append(self._plan_notice(st, "paused"))
+
+    @staticmethod
+    def _plan_notice(st: _Slot, kind: str) -> dict:
+        """A plan notice's chat entry, in fixed words (plans.notice): on Free it offers Monthly, except when Belong
+        holds the account's agents at an own allowance of 0 ("held"), which no plan's words would say truly."""
+        held = kind == "paused" and plans.held(st.plan, st.own_tokens)
+        return {"from": "agent", "text": plans.notice(st.plan, kind, st.own_tokens),
+                "plan_notice": "held" if held else kind,
+                **({"subscribe": True} if st.plan == "free" and not held else {})}
 
     def _usage_state(self, st: _Slot) -> dict:
         """Their own plan's numbers for their phone: what their agents used today, the allowance, and whether they're
-        paused. Never anyone else's."""
-        cap = plans.daily_tokens(self.plan_numbers, st.plan)
+        paused; own_limit: the allowance is their own, set for their account by Belong (Free only). Never anyone
+        else's."""
+        cap = plans.daily_tokens(self.plan_numbers, st.plan, st.own_tokens)
         used = self._used_today(st)
-        return {"used": used, "allowance": cap, "warn_at": plans.warn_at(self.plan_numbers, st.plan),
-                "paused": used >= cap, "day": st.usage_day}
+        return {"used": used, "allowance": cap, "warn_at": plans.warn_at(self.plan_numbers, st.plan, st.own_tokens),
+                "paused": used >= cap, "day": st.usage_day,
+                "own_limit": st.plan != "monthly" and plans.own_applies(st.own_tokens)}
 
     def subscribe(self, slot: str) -> None:
         """Monthly (simulated payment: nothing is charged), with the ID check included: an account not verified yet
@@ -1218,19 +1238,24 @@ class DemoSession:
                                  "stated them, unchecked:", email, door_key=key,
                            bind=lambda: self.doors.bind(door, key, st.person_id), username=username)
 
+    # The ways a phone (or a connected AI) may ask for verification: the paid ID check, or the one included with
+    # Monthly. Belong staff's verification by hand is no phone's to ask for (staff_verify: no phone action names it).
+    VERIFY_VIA = ("payment", "monthly")
+
     def get_verified(self, slot: str, via: str = "payment", document=None, age=None, gender=None) -> None:
         """The ID check for an unverified account (SPEC §2, simulated: no payment is taken and no document read): paid
-        for (plans "verification_fee_usd") or included with Monthly (via "monthly"). One verified account per identity
-        document (document: what the simulated check reads; a document of their own when None). The check's age band
-        and gender (age, gender: what the document says; theirs as stated when None) replace the stated ones, and
-        every live listing is re-checked by the Warden with them (Warden.recheck_account: receipted, never held back
-        by the daily update limit), its introductions reissued (a reissue that no longer fits is reduced). A listing
-        the Warden refuses with the new facts comes off the board, its draft kept on a new listing. Verification is
-        never taken away."""
+        for (plans "verification_fee_usd") or included with Monthly (via "monthly"); any other via is refused. One
+        verified account per identity document (document: what the simulated check reads; a document of their own when
+        None). The check's age band and gender (age, gender: what the document says; theirs as stated when None)
+        replace the stated ones, and every live listing is re-checked by the Warden with them (_become_verified).
+        Verification is never taken away by a plan ending; only Belong staff can remove it, by hand
+        (remove_verification)."""
         st = self._signed_up(slot)
+        if via not in self.VERIFY_VIA:
+            raise DemoError("That isn't a way to get verified.")
         if st.person.verified:
             raise DemoError("Your account is already verified.")
-        if via not in ("payment", "monthly") or (via == "monthly" and st.plan != "monthly"):
+        if via == "monthly" and st.plan != "monthly":
             raise DemoError("The ID check is included with Monthly; otherwise it's paid for.")
         band = st.person.age_band if age is None else self._stated(st.name, age, GENDERS[0])[1]
         gender = st.person.gender if gender is None else gender
@@ -1242,13 +1267,22 @@ class DemoSession:
             raise DemoError(str(e))
         self.doors.id_check.bind(key, st.person_id)
         st.id_key = key
+        fee = self.plan_numbers["verification_fee_usd"]
+        self._become_verified(slot, st, band, gender, "id_check", f"{st.name} verified their account",
+                              ("Included with Monthly." if via == "monthly" else f"Paid ${fee} (simulated).")
+                              + " The KYC provider saw the ID document. Belong received only these three facts:")
+
+    def _become_verified(self, slot: str, st: _Slot, band: str, gender: str, by: str, title: str, how: str) -> None:
+        """Every step that follows verification, the same whoever verified the account (the ID check, or Belong staff by
+        hand): the person verified with these facts, every draft brought in line, and every live listing re-checked by
+        the Warden (Warden.recheck_account: receipted, never held back by the daily update limit), its introductions
+        reissued (a reissue that no longer fits is reduced). A listing the Warden refuses with the new facts comes off
+        the board, its draft kept on a new listing. by: "id_check" or "staff", kept on the account alone (matches see
+        the same "Verified" either way)."""
         before = st.person
         st.person = replace(before, verified=True, age_band=band, gender=gender)
-        fee = self.plan_numbers["verification_fee_usd"]
-        self._event("in", f"{st.name} verified their account",
-                    ("Included with Monthly." if via == "monthly" else f"Paid ${fee} (simulated).")
-                    + " The KYC provider saw the ID document. Belong received only these three facts:",
-                    payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
+        st.verified_by = by
+        self._event("in", title, how, payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
         if (band, gender) != (before.age_band, before.gender):
             for mine in st.listings:
                 if mine.draft:
@@ -1279,6 +1313,173 @@ class DemoSession:
             raise DemoError(f"Your account is verified, but {len(refused)} live listing(s) no longer passed the "
                             "Warden's checks with your verified facts and came off the board: "
                             + "; ".join(refused[0].problems) + ".")
+
+    # -- Belong staff's person tools (admin_people.py, server.py's /api/admin/people/...; SPEC §2) ----------------------
+    # Reached only from those routes, behind their own admin password: no phone action and no connected AI names these
+    # methods. Each takes the account by its id (found from its exact username) and changes a seated account through its
+    # slot, so persist_accounts never writes back what it was. Lock held.
+
+    ADMIN_DOORS = {"sms": "Text message", "id_check": "ID check", "known_client": "Registered AI client",
+                   "proof_of_work": "Compute puzzle"}
+
+    def _staff_ref(self, account_id: str) -> str:
+        """The account as a receipt's commitment holds it: a keyed hash, so the public log never names it and an auditor
+        with the audit key can't confirm a username guess, only that the same account came up twice."""
+        return hmac.new(self._account_key, f"admin|{account_id}".encode(), hashlib.sha256).hexdigest()
+
+    def _staff_told(self, account_id: str, receipts: list, line: str) -> None:
+        """What Belong staff did, for the account's own phone: its receipts and a fixed line with the day in its main
+        chat, now if a phone holds it, else the next time it is seated (AccountStore.add_notice)."""
+        slot = self.seats.get(account_id)
+        st = self.slots.get(slot) if slot is not None else None
+        text = f"{line} on {self._day_words()}."
+        if st is not None and st.person is not None:
+            st.receipts += receipts
+            st.main_chat.append({"from": "agent", "text": text})
+            return
+        for r in receipts:
+            self.store.add_notice(account_id, r, text, self._real_now())
+
+    def _staff_account(self, account_id):
+        """(the slot holding it or None, its row): DemoError when there is no such kept account."""
+        if self.store is None:
+            raise DemoError("Person tools need kept accounts.")
+        row = self.store.get(account_id) if isinstance(account_id, str) else None
+        if row is None:
+            raise DemoError("No such account.")
+        slot = self.seats.get(account_id)
+        st = self.slots.get(slot) if slot is not None else None
+        return (st if st is not None and st.person is not None else None), row
+
+    def admin_person(self, account_id: str) -> dict:
+        """The one card Belong staff's person tools show of an account (Warden.exit_admin_person checks its shape before
+        it is sent): its username, first name, door, plan, verified or not and how, age band and gender (stated or
+        checked), today's token use (since the server started) and its daily allowance. Read from the slot when a phone
+        holds it (what persist would write), else from the row. Never its id, listings, matches, hidden details,
+        badges, messages, connected AIs, phone number, email, dates, settings or receipts."""
+        st, row = self._staff_account(account_id)
+        if st is not None:
+            facts = self.account_facts(st)
+            used, own = self._used_today(st), st.own_tokens
+        else:
+            facts = {k: row[k] for k in ("first_name", "door", "plan", "verified", "verified_by", "age_band", "gender")}
+            used, own = 0, row.get("daily_tokens")
+        verified = bool(facts["verified"])
+        free = plans.daily_tokens(self.plan_numbers, "free")
+        return {"username": row["username"], "first_name": facts["first_name"],
+                "door": self.ADMIN_DOORS.get(facts["door"], "Other"), "plan": facts["plan"], "verified": verified,
+                "verified_by": (facts.get("verified_by") or "id_check") if verified else None,
+                "age_band": facts["age_band"], "gender": facts["gender"], "facts": "checked" if verified else "stated",
+                "tokens_today": used, "tokens_today_note": "since the server last started",
+                "daily_limit": {"own": own if plans.own_applies(own) else None, "default": free,
+                                "applies": facts["plan"] != "monthly"}}
+
+    def staff_verify(self, account_id: str) -> str:
+        """Belong staff verify an account by hand. Matches see the same "Verified" as after the ID check; inside Belong
+        it is kept as verified by Belong staff, and the person's own receipts and main chat say so. Their age band and
+        gender stay as they stated them and become checked. No document and no fee: one account per document is
+        untouched. A seated account goes through _become_verified, the same Warden-checked path as the ID check (every
+        live listing re-checked, introductions reissued, the badge dashboard open to it); one no phone holds changes in
+        the store alone (it has nothing on the board). Returns what happened, in words for the admin panel."""
+        st, row = self._staff_account(account_id)
+        verified = st.person.verified if st is not None else bool(row["verified"])
+        if verified:
+            by = (st.verified_by if st is not None else row.get("verified_by")) or "id_check"
+            raise DemoError("Already verified (by Belong staff)." if by == "staff" else
+                            "Already verified (by the ID check).")
+        start = len(self.warden.receipts)
+        self.warden.record_staff("verified_by_staff", self._staff_ref(account_id))
+        receipts = [r.to_dict() for r in self.warden.receipts[start:]]
+        said = "Verified."
+        if st is not None:
+            slot = self.seats[account_id]
+            try:
+                self._become_verified(slot, st, st.person.age_band, st.person.gender, "staff",
+                                      "An account was verified by Belong staff",
+                                      "By hand, with no document: its stated facts become checked.")
+            except DemoError:  # verified all the same; a listing the Warden refused came off the board
+                said = "Verified. A live listing no longer passed the Warden's checks and came off the board."
+            self.persist_accounts()
+        else:
+            self.store.set_verification(account_id, True, "staff")
+        self._staff_told(account_id, receipts, "Belong staff verified your account")
+        return said
+
+    @staticmethod
+    def unverify_problem(door, by, id_check_confirmed) -> str:
+        """Why a verification may not be removed ("" when it may): never one of an account opened through the ID check
+        itself, and one the ID check gave only with an explicit confirmation. A fixed rule."""
+        if door == ID_CHECK:
+            return ("This account was opened through the ID check, so its verification can't be removed. Set its daily "
+                    "allowance to 0 instead.")
+        if by != "staff" and id_check_confirmed is not True:
+            return ("This account passed the ID check. Removing it can't be undone by Belong; they would need to pay "
+                    "for the check again. Confirm to remove it.")
+        return ""
+
+    def remove_verification(self, account_id: str, id_check_confirmed: bool = False) -> str:
+        """Belong staff remove an account's verification, by hand only. One verified by the ID check needs an explicit
+        confirmation (id_check_confirmed), and one opened through the ID check itself can't lose it (its door is the
+        check: the Warden lets such an account in only verified, so removing it would take every listing off the board
+        by a side effect). The document stays bound to the account. A seated account goes through the Warden
+        (Warden.verification_removed: a receipt, and the person on the board as they are now); its introductions are
+        reissued with "Not verified" (a verified-people-only match can no longer connect: the yes re-checks it). One no
+        phone holds changes in the store alone. The person's own receipts and main chat say so."""
+        st, row = self._staff_account(account_id)
+        person = st.person if st is not None else None
+        verified = person.verified if st is not None else bool(row["verified"])
+        door = person.door if st is not None else row["door"]
+        by = ((st.verified_by if st is not None else row.get("verified_by")) or "id_check") if verified else None
+        if not verified:
+            raise DemoError("This account isn't verified.")
+        problem = self.unverify_problem(door, by, id_check_confirmed)
+        if problem:
+            raise DemoError(problem)
+        start = len(self.warden.receipts)
+        if st is not None:
+            slot = self.seats[account_id]
+            st.person = replace(person, verified=False)
+            st.verified_by = None
+            self.warden.verification_removed(st.person, self.board, self._staff_ref(account_id))
+            receipts = [r.to_dict() for r in self.warden.receipts[start:]]
+            for mine in st.listings:
+                if mine.id in self.board:
+                    self._refresh_intros(mine.id)
+            self._event("in", "An account's verification was removed by Belong staff",
+                        "By hand. Its matches now see that it's not verified.",
+                        receipts=receipts, slots=[slot])
+            self.persist_accounts()
+        else:
+            self.warden.record_staff("verification_removed_by_staff", self._staff_ref(account_id))
+            receipts = [r.to_dict() for r in self.warden.receipts[start:]]
+            self.store.set_verification(account_id, False, None)
+        self._staff_told(account_id, receipts[-1:], "Belong staff removed your account's verification")
+        return "Verification removed."
+
+    def set_own_limit(self, account_id: str, tokens) -> str:
+        """Belong staff set an account's own daily allowance on Free (a whole number from 0, which pauses its agents in
+        their own fixed words, to Free's largest), or None for Free's own number again. Kept in the store (never one of
+        the facts a phone's save writes), on the slot when a phone holds it, and applied at once (_tell_if_paused). A
+        Monthly account keeps its own cap; the allowance waits for it on Free. The person sees it on their Plan screen,
+        in their receipts and their main chat."""
+        if tokens is not None and not plans.own_applies(tokens):
+            high = plans.NUMBERS["free_tokens_per_day"][2]
+            raise DemoError(f"A daily allowance is a whole number from 0 to {high:,}, or Free's own.")
+        st, row = self._staff_account(account_id)
+        before = st.own_tokens if st is not None else row.get("daily_tokens")
+        if before == tokens:
+            return "Nothing changed."
+        self.store.set_daily_tokens(account_id, tokens)
+        start = len(self.warden.receipts)
+        self.warden.record_staff("daily_limit_set_by_staff", self._staff_ref(account_id),
+                                 {"from": before, "to": tokens})
+        receipts = [r.to_dict() for r in self.warden.receipts[start:]]
+        self._staff_told(account_id, receipts, "Belong set your daily allowance" if tokens is not None
+                         else "Belong set your daily allowance back to Free's")
+        if st is not None:
+            st.own_tokens = tokens
+            self._tell_if_paused(st)
+        return "Saved." if tokens is not None else "Back to the Free default."
 
     def _relist(self, st: _Slot, mine: _Listing) -> None:
         """A listing taken off the board (its id is never used again: warden.listing_id_problem): its draft and chat on
@@ -1350,7 +1551,9 @@ class DemoSession:
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
                              **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS}},
                 "email": mail["address"] if confirmed else None, "email_on": confirmed and mail.get("on") is True,
-                "email_updates": confirmed and mail.get("updates") is True, "front": st.front}
+                "email_updates": confirmed and mail.get("updates") is True, "front": st.front,
+                "verified_by": (st.verified_by if st.verified_by in accounts.VERIFIED_BY else "id_check")
+                if person.verified else None}
 
     def account_facts(self, st: _Slot) -> dict:
         """What a kept account holds, as it is on its phone now (accounts.FACTS)."""
@@ -1373,6 +1576,8 @@ class DemoSession:
                            held=self._held_of(account_id))  # as the last batch left them
         st.name, st.plan, st.front = row["first_name"], row["plan"], row["front"]
         st.door_key, st.id_key = row["door_key"], row["id_key"]
+        st.verified_by = row.get("verified_by") if row["verified"] else None
+        st.own_tokens = row.get("daily_tokens")  # Belong staff's own allowance for it on Free, or None
         kept = row["settings"] or {}
         st.settings = {k: kept.get(k) is True for k in SETTINGS}
         st.tab = {k: kept.get(f"tab_{k}", v) is True for k, v in TAB_SETTINGS.items()}
@@ -1385,6 +1590,11 @@ class DemoSession:
             self.mail._link(row["email"], sid)
             self.mail._told(sid)["main"] = len(st.main_chat)
         st.persisted = self.account_facts(st)
+        # What Belong staff did while no phone held it (staff_verify, remove_verification, set_own_limit): its
+        # receipts and the lines for its main chat, for its own phone alone.
+        for receipt, line in self.store.take_notices(account_id):
+            st.receipts.append(receipt)
+            st.main_chat.append({"from": "agent", "text": line})
         self._event("in", "Signed in", "A kept account, back on a phone: its facts and settings, no listings.",
                     slots=[sid])
         return sid
@@ -4937,7 +5147,8 @@ class DemoSession:
                              held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
                              yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
-                             badge_replies=self.badge_replies, usernames=self._username_audit())
+                             badge_replies=self.badge_replies, usernames=self._username_audit(),
+                             admin_replies=self.admin_replies[-1000:])
         if current or not self.last_proposals:
             return report
         then = Marketboard()

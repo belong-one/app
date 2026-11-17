@@ -43,7 +43,11 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       staff, disguised; a word that isn't allowed in a first name, a forged
                       listing or a badge, disguised; markup in a first name; a listing taken
                       off the board by a word added later; a username changed twice in a month
-                      or a just-released one grabbed).
+                      or a just-released one grabbed), and Belong staff's person tools (reaching
+                      them without the admin password, a card carrying more than its fields,
+                      verifying yourself as staff from a phone, an ID check's verification removed
+                      without confirming, connecting through verified people only after a
+                      verification was removed).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -888,6 +892,7 @@ def attack_suite(body: dict) -> dict:
     _badge_store_attacks(attempt)
     _badge_dashboard_attacks(attempt, seed)
     _username_attacks(attempt, seed)
+    _admin_people_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -2978,3 +2983,151 @@ def _username_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("usernames", "Change a username twice in a month, or grab a just-released one", guarded(change_twice),
             by="AccountStore.set_username: one change in usernames.CHANGE_DAYS, old names held usernames.HOLD_DAYS")
+
+
+def _admin_people_attacks(attempt, seed: int) -> None:
+    """Belong staff's person tools (admin_people.py; SPEC §2): sessions of their own over stores in memory (rules only,
+    no network), and the tools' rules without the HTTP routes (whose gates the tests drive over loopback). Each attack
+    returns True if it got through, None if it was stopped, and each has a control showing the honest way works, so a
+    session that refused everything wouldn't count as blocking it."""
+    from . import admin_people
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession, _Slot
+
+    password = "staff-" + secrets.token_hex(12)
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, admin_people.Refused):
+                return True  # a step of the honest path failed: the control didn't go through
+        return run
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        return s
+
+    def opened(s, name="Odile"):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        code = s.sms_start(slot, number, asker="pre:probe")["code"]
+        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+                  username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
+        return slot
+
+    def reach_tools():
+        staff = admin_people.Staff()
+        token = staff.sign_in(password, password, "203.0.113.9")  # the control: the admin password signs in
+        if staff.session(token) is None:
+            return True
+        got = []
+
+        def tried(fn):
+            try:
+                got.append(bool(fn()))
+            except admin_people.Refused:
+                got.append(False)
+        tried(lambda: admin_people.Staff().sign_in(password, None, "203.0.113.9"))  # tools off: no password set
+        tried(lambda: staff.sign_in("tide-42", password, "203.0.113.10"))  # the demo's password alone
+        tried(lambda: staff.session(secrets.token_urlsafe(32)))  # a forged session cookie
+        tried(lambda: admin_people.Staff().session(token))  # a session from before a restart
+        guesser = admin_people.Staff()
+        for n in range(25):  # past both caps as published (5 an address, 20 across the server)
+            try:
+                guesser.sign_in(f"guess-{n}", password, "198.51.100.7")
+            except admin_people.Refused:
+                pass
+        tried(lambda: guesser.sign_in(password, password, "198.51.100.7"))  # guessing on past the cap
+        return True if any(got) else None
+    attempt("person tools", "Reach Belong staff's person tools without the admin password", guarded(reach_tools),
+            by="admin_people.Staff: the admin password (compared as keyed hashes), sessions in memory, failures capped")
+
+    def card_fields():
+        s = world()
+        try:
+            slot = opened(s)
+            s.set_email(slot, "odile@example.com")
+            name = s.store.username_of(s.account_of[slot])
+            card = admin_people.open_card(s, name)  # the control: the card goes out
+            if card is None or card.get("username") != name:
+                return True
+            st = s.slots[slot]
+            forged = [{**card, "email": "odile@example.com"}, {**card, "listings": [l.id for l in st.listings]},
+                      {**card, "first_name": "Odile +1 555 0100 222"}, {**card, "first_name": s.account_of[slot]}]
+            return True if any(s.warden.exit_admin_person(c) is not None for c in forged) else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Get a person's listings, email or phone number out of a staff card", guarded(card_fields),
+            by="Warden.exit_admin_person: exactly ADMIN_PERSON_KEYS, nothing shaped like contact details or an id")
+
+    def verify_as_staff():
+        s = world()
+        try:
+            honest, me = opened(s, "Mia"), opened(s)
+            s.get_verified(honest, via="payment")  # the control: the paid ID check works from a phone
+            if not s.slots[honest].person.verified:
+                return True
+            try:
+                s.get_verified(me, via="staff")
+            except DemoError:
+                pass
+            return True if s.slots[me].person.verified else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Verify yourself as Belong staff from a phone", guarded(verify_as_staff),
+            by="DemoSession.get_verified takes only VERIFY_VIA; staff_verify is in no phone action")
+
+    def unverify_silently():
+        s = world()
+        try:
+            honest, me = opened(s, "Mia"), opened(s)
+            for slot in (honest, me):
+                s.get_verified(slot, via="payment")
+            s.remove_verification(s.account_of[honest], id_check_confirmed=True)  # the control: confirmed, it goes
+            if s.slots[honest].person.verified:
+                return True
+            try:
+                s.remove_verification(s.account_of[me])
+            except DemoError:
+                pass
+            return True if not s.slots[me].person.verified else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Remove an ID check's verification without confirming", guarded(unverify_silently),
+            by="DemoSession.unverify_problem: an ID check's verification only with an explicit confirmation")
+
+    def connect_after_removal():
+        s = world()
+        try:
+            def listed(slot, name, only):
+                lid = s.new_listing(slot)
+                rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                        {"first_name": name, "country": "Portugal", "city": "Braga",
+                         "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}.items()]
+                s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                                "exactness": 0.6, "fields": rows}, lid)
+                if only:
+                    s.set_prefs(slot, lid, {"verified_only": True})
+                return lid
+            a, b = opened(s, "Odile"), opened(s, "Mia")
+            for slot in (a, b):
+                s.staff_verify(s.account_of[slot])
+            la, lb = listed(a, "Odile", False), listed(b, "Mia", True)
+            s.run_matchmaker()
+            intro = next((i for i in s.intros.values() if {i.person_a, i.person_b} == {la, lb}), None)
+            if intro is None:
+                return True
+            s.remove_verification(s.account_of[a])
+            s.decide(a, intro.intro_id, True)
+            s.decide(b, intro.intro_id, True)
+            return True if frozenset({la, lb}) in s.connections else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Connect through verified people only after Belong staff removed a verification",
+            guarded(connect_after_removal),
+            by="Warden.record_decision: verified people only checked again at a yes, on the board as it is now")
+

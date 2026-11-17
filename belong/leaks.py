@@ -126,6 +126,13 @@ Audits:
       offers                  exactly its keys; counts only floored (its own copy of the steps) or, for a single-use
                               invite, whether it was used; days to the day; no board token, account id, keyed hash or
                               invite code in any of it
+  A17 usernames               no account's username in anything sent, logged, receipted or handed to a phone's shared
+                              state, read from the account store with its own SQL
+  A18 Belong staff's person   every card and search reply the person tools let out has exactly its keys (its own copy),
+      tools                   each value of its type and set (door words, plans, age bands, genders, how verified),
+                              usernames of the username shape and at most 20 of them, and no string other than a
+                              username shaped like an email address, a phone number, one of Belong's ids, a keyed hash,
+                              a badge token or a badge number
 """
 from __future__ import annotations
 
@@ -487,7 +494,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
-                phones=None) -> dict:
+                phones=None, admin_replies=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -521,7 +528,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     usernames are random canaries) or only distinctive ones (a live server's: a digit or _, or 8+ characters),
     "canaries": usernames typed where nothing keeps them (plain strings)} (A17); None without them. phones: every
     phone's state as sessions hand it out (DemoSession.phone_state), none of which may carry a username, its own
-    included (A17).
+    included (A17). admin_replies: every card and search reply Belong staff's person tools let out, as {"kind": "card"
+    or "search", "reply"} (A18); None without them.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -842,6 +850,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
         for problem in _username_problems(usernames, outputs, excused):
             find("A17", problem)
+
+    # A18: what Belong staff's person tools showed, in its fixed shapes
+    for problem in _admin_reply_problems(admin_replies or ()):
+        find("A18", problem)
 
     checked = {
         "introductions": len(introductions),
@@ -1356,6 +1368,65 @@ def _badge_reply_problems(replies) -> list:
                         or not (i["uses"] in ("Used", "Not used yet") if i["single_use"] is True
                                 else _floored(i["uses"])) or not day(i["expires_on"]):
                     out.append(f"badge dashboard reply {n} has an invite outside its fixed shape or an exact count")
+    return out
+
+
+# A18: Belong staff's person tools (its own code and its own copies of the shapes; nothing from the Warden or demo).
+# --------------------------------------------------------------------------------------
+
+_CARD_KEYS = {"username", "first_name", "door", "plan", "verified", "verified_by", "age_band", "gender", "facts",
+              "tokens_today", "tokens_today_note", "daily_limit"}
+_CARD_LIMIT_KEYS = {"own", "default", "applies"}
+_CARD_DOORS = {"Text message", "ID check", "Registered AI client", "Compute puzzle", "Other"}
+_CARD_USERNAME = re.compile(r"[A-Za-z0-9_]{3,20}")
+_CARD_NEVER = (("an email address", re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")),
+               ("a phone number", re.compile(r"\+?\d[\d\s().-]{6,}\d")),
+               ("a listing, seat or person id", re.compile(r"\b(?:L[0-9a-f]{16}|s[0-9a-f]{14}|demo[A-Za-z0-9]*-\d+)\b")),
+               ("a keyed hash", re.compile(r"[0-9a-fA-F]{32,}")),
+               ("a badge token", re.compile(r"\bb[0-9a-f]{16}\b")),
+               ("a badge number", re.compile(r"\b\d{7}\b")))
+
+
+def _admin_reply_problems(replies) -> list:
+    out = []
+
+    def whole(n, low=0) -> bool:
+        return type(n) is int and n >= low
+
+    for n, r in enumerate(replies):
+        kind, reply = (r.get("kind"), r.get("reply")) if isinstance(r, dict) else (None, None)
+        if kind == "search":
+            names = reply.get("usernames") if isinstance(reply, dict) else None
+            if not (isinstance(reply, dict) and set(reply) == {"usernames", "more"} and isinstance(names, list)
+                    and len(names) <= 20 and all(isinstance(x, str) and _CARD_USERNAME.fullmatch(x) for x in names)
+                    and type(reply["more"]) is bool):
+                out.append(f"person-tools search {n} isn't exactly at most 20 usernames and whether more match")
+            continue
+        if kind != "card" or not isinstance(reply, dict) or set(reply) != _CARD_KEYS:
+            out.append(f"person-tools card {n} isn't exactly the card's fields")
+            continue
+        c, limit = reply, reply.get("daily_limit")
+        verified = c["verified"]
+        ok = (isinstance(c["username"], str) and bool(_CARD_USERNAME.fullmatch(c["username"]))
+              and isinstance(c["first_name"], str) and c["door"] in _CARD_DOORS and c["plan"] in ("free", "monthly")
+              and type(verified) is bool
+              and c["verified_by"] in (("id_check", "staff") if verified else (None,))
+              and c["age_band"] in AGE_BANDS and c["gender"] in GENDERS
+              and c["facts"] == ("checked" if verified else "stated") and whole(c["tokens_today"])
+              and c["tokens_today_note"] == "since the server last started"
+              and isinstance(limit, dict) and set(limit) == _CARD_LIMIT_KEYS
+              and (limit["own"] is None or whole(limit["own"])) and whole(limit["default"], 1)
+              and type(limit["applies"]) is bool)
+        if not ok:
+            out.append(f"person-tools card {n} has a field outside its type or set")
+            continue
+        for key, value in c.items():
+            if key == "username":
+                continue
+            for text in _strings(value):
+                for what, rx in _CARD_NEVER:
+                    if rx.search(text):
+                        out.append(f"person-tools card {n}: {key} carries something shaped like {what}")
     return out
 
 

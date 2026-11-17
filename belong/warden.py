@@ -1701,6 +1701,77 @@ def first_name_problem(person: Person, listing: Listing, board: Marketboard) -> 
         return FIRST_NAME_NOT_ALLOWED
     return None
 
+# --------------------------------------------------------------------------------------
+# Belong staff's person tools (SPEC §2; admin_people.py): the one card of an account they may see, in its fixed shape.
+# --------------------------------------------------------------------------------------
+
+ADMIN_PERSON_KEYS = frozenset({"username", "first_name", "door", "plan", "verified", "verified_by", "age_band",
+                               "gender", "facts", "tokens_today", "tokens_today_note", "daily_limit"})
+ADMIN_LIMIT_KEYS = frozenset({"own", "default", "applies"})
+ADMIN_DOOR_WORDS = ("Text message", "ID check", "Registered AI client", "Compute puzzle", "Other")
+ADMIN_SEARCH_MAX = 20
+_ADMIN_USERNAME = re.compile(r"[A-Za-z0-9_]{3,20}")
+# What no string on a card may be shaped like, whatever field it is in: an email address, a phone number, one of
+# Belong's ids or keyed hashes.
+_ADMIN_FORBIDDEN = (re.compile(r"[^\s@]+@[^\s@]+"), re.compile(r"\+?\d[\d\s().-]{6,}\d"), re.compile(r"[0-9a-f]{32,}"),
+                    re.compile(r"\b(?:L|s)[0-9a-f]{14,16}\b"), re.compile(r"\bdemo[A-Za-z0-9]+-\d+\b"))
+
+
+def _admin_whole(n, low: int = 0) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and n >= low
+
+
+def admin_person_problems(card) -> list:
+    """Why a person-tools card isn't in its fixed shape ([] when it is). A fixed rule (Warden.exit_admin_person)."""
+    if not isinstance(card, dict) or set(card) != ADMIN_PERSON_KEYS:
+        return ["not exactly the card's fields"]
+    out = []
+    if not (isinstance(card["username"], str) and _ADMIN_USERNAME.fullmatch(card["username"])):
+        out.append("username")
+    if not (isinstance(card["first_name"], str) and 0 < len(card["first_name"]) <= 60):
+        out.append("first_name")
+    else:
+        out += ["first_name shaped like contact details or an id"
+                for rx in _ADMIN_FORBIDDEN if rx.search(card["first_name"])][:1]
+    if card["door"] not in ADMIN_DOOR_WORDS:
+        out.append("door")
+    if card["plan"] not in ("free", "monthly"):
+        out.append("plan")
+    if card["verified"] is not True and card["verified"] is not False:
+        out.append("verified")
+    if card["verified_by"] not in ((("id_check", "staff")) if card["verified"] is True else (None,)):
+        out.append("verified_by")
+    if card["age_band"] not in AGE_BANDS:
+        out.append("age_band")
+    if card["gender"] not in GENDERS:
+        out.append("gender")
+    if card["facts"] != ("checked" if card["verified"] is True else "stated"):
+        out.append("facts")
+    if not _admin_whole(card["tokens_today"]):
+        out.append("tokens_today")
+    if card["tokens_today_note"] != "since the server last started":
+        out.append("tokens_today_note")
+    limit = card["daily_limit"]
+    if not (isinstance(limit, dict) and set(limit) == ADMIN_LIMIT_KEYS and (limit["own"] is None or
+            _admin_whole(limit["own"])) and _admin_whole(limit["default"], 1) and
+            (limit["applies"] is True or limit["applies"] is False)):
+        out.append("daily_limit")
+    return out
+
+
+def admin_search_problems(reply) -> list:
+    """Why a person-tools search reply isn't in its fixed shape ([] when it is)."""
+    if not isinstance(reply, dict) or set(reply) != {"usernames", "more"}:
+        return ["not exactly usernames and more"]
+    names = reply["usernames"]
+    if not (isinstance(names, list) and len(names) <= ADMIN_SEARCH_MAX and
+            all(isinstance(n, str) and _ADMIN_USERNAME.fullmatch(n) for n in names)):
+        return ["usernames"]
+    if reply["more"] is not True and reply["more"] is not False:
+        return ["more"]
+    return []
+
+
 class Warden:
     def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
                  updates_per_day: int = 5, max_intent_chars: int = 500, k_crowd: int = K_CROWD):
@@ -1769,6 +1840,50 @@ class Warden:
         "admin_banned_word", only the action and a hash of the encoded entry inside the commitment, never the word."""
         self._receipt("admin_banned_word", True, {"action": action,
                                                    "entry": hashlib.sha256(entry.encode()).hexdigest()})
+
+    # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming who used them (there
+    # is one shared admin password) and never the account itself, only a keyed hash of it inside the commitment.
+    STAFF_RECEIPTS = ("admin_people_search", "admin_people_open", "verified_by_staff", "verification_removed_by_staff",
+                      "daily_limit_set_by_staff")
+
+    def record_staff(self, check: str, account_ref=None, more=None) -> None:
+        """A receipt for one of Belong staff's person-tool actions (STAFF_RECEIPTS): a search (its number of results
+        only, never what was typed), an account opened, verified or its verification removed, or its daily allowance
+        set (from and to). account_ref: the keyed hash of the account (DemoSession._staff_ref), only inside the
+        commitment."""
+        if check not in self.STAFF_RECEIPTS:
+            raise ValueError("not a person-tool receipt")
+        self._receipt(check, True, {"account": account_ref, **(more or {})})
+
+    def verification_removed(self, person: Person, board: Marketboard, account_ref: str) -> bool:
+        """Belong staff removed this person's verification by hand (DemoSession.remove_verification): a receipt
+        "verification_removed_by_staff", then the person on the board as the board has them with only that changed
+        (Marketboard.set_person, as a badge batch does, so the audit reads each person as of every change), if they are
+        on it. Nothing else about them changes: their age band and gender stay, so no listing changes and none needs a
+        re-check; every exit that pairs two people reads Person.verified from the board from then on. Refused (False,
+        nothing changed) unless the person is a Person who is no longer verified."""
+        if not isinstance(person, Person) or person.verified is not False:
+            return False
+        self._receipt("verification_removed_by_staff", True, {"account": account_ref})
+        if board.has_person(person.id):
+            board.set_person(replace(board.person_of(person.id), verified=False))
+        return True
+
+    def exit_admin_person(self, card):
+        """The one card Belong staff's person tools show of an account (DemoSession.admin_person): a copy if it has
+        exactly its fixed shape (admin_person_problems: exactly ADMIN_PERSON_KEYS, each value of its type and set, no
+        email address, phone number, id or keyed hash anywhere), else None and nothing is sent. Its receipt is the
+        open's (record_staff)."""
+        if admin_person_problems(card):
+            return None
+        return json.loads(json.dumps(card))
+
+    def exit_admin_search(self, reply):
+        """A person-tools search's reply: a copy if it is exactly {"usernames": at most ADMIN_SEARCH_MAX usernames,
+        "more": a plain true or false}, else None."""
+        if admin_search_problems(reply):
+            return None
+        return json.loads(json.dumps(reply))
 
     def exit_badge_offer(self, offer):
         """The accept screen's badge, for the phone that typed or opened the code (SPEC §2, "Badges"): a copy of it if
@@ -2260,8 +2375,10 @@ class Warden:
         says yes, and then only if verified people only still holds both ways on the board as it is now
         (verified_only_met: either listing may have turned it on since the match went out, and the yes is when the
         match first reaches the listing that did), so the recipient's yes needs the board. Its receipt is the same
-        whether the match goes on or not (answer_receipt): the outcome is only in the commitment. Returns whether
-        the introduction reaches the other person now (True for any other decision)."""
+        whether the match goes on or not (answer_receipt): the outcome is only in the commitment. A yes to a match
+        through holders only, or between listings either of which asks for verified people only, counts only while
+        that still holds on the board now (held_answer_receipt). Returns whether the introduction reaches the other
+        person now (True for any other decision)."""
         intro = self._intros[intro_id]
         if person_id not in (intro.person_a, intro.person_b):
             raise ValueError("only the two people in an introduction can answer it")
@@ -2271,12 +2388,20 @@ class Warden:
         if passing and not isinstance(board, Marketboard):
             raise ValueError("a close match's yes is checked against the board")
         held = bool(intro.held_pair) and yes is True
-        if held and not passing:
+        # Verified people only, again at a yes to an introduction (Belong staff can remove a verification by hand,
+        # DemoSession.remove_verification, after the match went out): a yes counts only while it still holds both
+        # ways on the board as it is now. The same public receipt as holders only's, whatever the Warden found.
+        verified = yes is True and not passing and isinstance(board, Marketboard) \
+            and intro.person_a in board and intro.person_b in board \
+            and (board.listing(intro.person_a).verified_only or board.listing(intro.person_b).verified_only)
+        if (held or verified) and not passing:
             # Through holders only: a yes counts only while both people still hold every badge the match was first
             # issued under (never a requirement added since). The same public receipt either way.
             if not isinstance(board, Marketboard):
                 raise ValueError("a yes to a match through holders only is checked against the board")
-            ok = self._still_held(intro, board)
+            ok = self._still_held(intro, board) and (not verified or verified_only_met(
+                board.listing(intro.person_a), board.person(intro.person_a), board.listing(intro.person_b),
+                board.person(intro.person_b)))
             check, result = held_answer_receipt(ok)
             self._receipt(check, result, {"intro": intro_id, "counted": ok})
             self._decisions.setdefault(intro_id, {})[person_id] = True if ok else None

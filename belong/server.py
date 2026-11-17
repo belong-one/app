@@ -74,6 +74,21 @@ password can open the panel (TRUST.md, limit 34):
   POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
                                         at once (admin_badges_post); holders keep their accounts
 
+Belong staff's person tools (admin_people.py; TRUST.md #103 to #106): only with kept accounts and BELONG_ADMIN_PASSWORD
+set (at least 16 characters, not the demo's password), else every route below answers 404. Each is a POST with a JSON
+body (a username or search never goes in a URL), needs the demo's password like every page, never ?phone= (403), and
+comes from Belong's own pages by Sec-Fetch-Site or Origin, one of which must be there (403). All but signin need a
+live staff session (its cookie, __Host-belong_admin over https, else belong_admin; the session in memory only):
+  POST /api/admin/signin                {password}: a staff session (failures capped per address and across the server;
+                                        at most 4 sessions, one more refused)
+  POST /api/admin/signout               that session ends
+  POST /api/admin/people/search         {q}: {"usernames": at most 20 containing it, "more"}
+  POST /api/admin/people/open           {username}: {"card": the account's one card (Warden.exit_admin_person)}
+  POST /api/admin/people/verify         {username, confirm: true}: verified by hand (DemoSession.staff_verify)
+  POST /api/admin/people/unverify       {username, confirm: true, id_check_confirmed?: true}: its verification removed
+  POST /api/admin/people/limit          {username, tokens: whole number or null}: its own daily allowance on Free
+  Each a receipt with no content; searches, opens and actions capped per session, searches and opens per day.
+
 The badge dashboard (SPEC §2, "Badges"; kept accounts only, else 503), each for one of this browser's own account
 phones (?phone=<label> or {phone}), through accounts.resolve_phone (401 without its session); the account must be
 Verified and reachable by a passkey or a confirmed email address (403 with what to do):
@@ -110,7 +125,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, attest, banned, passkeys, places, probe, usernames
+from . import accounts, admin_people, attest, banned, passkeys, places, probe, usernames
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
@@ -128,6 +143,7 @@ FILES = {
     "/inspector": (WEB / "index.html", "text/html; charset=utf-8"),
     "/mail": (WEB / "mail.html", "text/html; charset=utf-8"),
     "/admin": (WEB / "admin.html", "text/html; charset=utf-8"),
+    "/admin.js": (WEB / "admin.js", "text/javascript; charset=utf-8"),
     "/badges": (WEB / "badges.html", "text/html; charset=utf-8"),
     "/nav.js": (WEB / "nav.js", "text/javascript; charset=utf-8"),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
@@ -240,6 +256,62 @@ ACTIONS = {
     "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
+# Belong staff's person tools: their sign-in sessions and counts, in memory only (admin_people.Staff).
+STAFF = admin_people.Staff()
+ADMIN_PEOPLE_POSTS = {"/api/admin/signin", "/api/admin/signout", "/api/admin/people/search", "/api/admin/people/open",
+                      "/api/admin/people/verify", "/api/admin/people/unverify", "/api/admin/people/limit"}
+
+
+def admin_cookie(secure: bool) -> str:
+    """The staff session's cookie: __Host- prefixed over https (Path=/, Secure, no Domain), plain on http loopback."""
+    return "__Host-belong_admin" if secure else "belong_admin"
+
+
+def person_tools_on(session: DemoSession) -> bool:
+    """Whether Belong staff's person tools are on: kept accounts, and an admin password that may be used."""
+    return session.store is not None and admin_people.configured() is not None
+
+
+def admin_people_post(session: DemoSession, path: str, body: dict, token, peer: str) -> tuple:
+    """One person-tools request, already past the demo's password, the Host, ?phone= and the origin checks: (status,
+    reply, the new session token or "" to clear it or None to leave it). Refused for anything else."""
+    password = admin_people.configured()
+    if session.store is None or password is None:
+        raise admin_people.Refused(404, admin_people.OFF)
+    if path == "/api/admin/signin":
+        return 200, {"signed_in": True}, STAFF.sign_in(body.get("password"), password, peer)
+    if path == "/api/admin/signout":
+        STAFF.sign_out(token)
+        return 200, {"signed_in": False}, ""
+    sid = STAFF.session(token)
+    if sid is None:
+        raise admin_people.Refused(401, admin_people.SIGN_IN)
+    name = path.rsplit("/", 1)[1]
+    STAFF.allow(sid, {"unverify": "verify"}.get(name, name))
+    with session.lock:
+        if name == "search":
+            return 200, admin_people.search(session, body.get("q")), None
+        if name == "open":
+            return 200, {"card": admin_people.open_card(session, body.get("username"))}, None
+        account_id = admin_people.account_of(session, body.get("username"))
+        try:
+            if name in ("verify", "unverify") and body.get("confirm") is not True:
+                raise DemoError("Confirm first.")
+            if name == "verify":
+                said = session.staff_verify(account_id)
+            elif name == "unverify":
+                said = session.remove_verification(account_id, body.get("id_check_confirmed") is True)
+            else:
+                tokens = body.get("tokens")
+                if isinstance(tokens, bool) or not (tokens is None or isinstance(tokens, int)):
+                    raise DemoError("A daily allowance is a whole number, or Free's own.")
+                said = session.set_own_limit(account_id, tokens)
+        except DemoError as e:
+            raise admin_people.Refused(400, str(e))
+        session.changes += 1
+        session.persist_accounts()
+        return 200, {"said": said, "card": admin_people.open_card(session, body.get("username"), receipt=False)}, None
+
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 
@@ -454,6 +526,11 @@ class Browser:
             out["username_needed"] = name is None
             out["username_next_change"] = username_next_change(self.store.username_changed_on(phone.account),
                                                                self.now())
+            # Whether Belong staff verified the account by hand, for its own phone alone: matches see the same
+            # "Verified" either way, and phone_state (which other replies carry) never says how.
+            st = self.session.slots.get(phone.slot)
+            out["staff_verified"] = bool(st is not None and st.person is not None and st.person.verified
+                                         and st.verified_by == "staff")
             signin["passkeys"] = [{"id": k["credential_id"], "label": k["label"], "added": k["created_on"],
                                    "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
             signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
@@ -965,6 +1042,10 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+# The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
+# drawn by mistake as markup could never run with it.
+ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
+STRICT_SCRIPT_PAGES = {"/admin"}
 
 
 def _password() -> str:
@@ -1075,7 +1156,39 @@ class _Handler(BaseHTTPRequestHandler):
             return origin.strip() != self._origin()
         jar = parse_cookies(self.headers.get("Cookie", ""))
         return any(n.startswith(("belong_a_", "__Host-belong_a_", "belong_pre", "__Host-belong_pre", "belong_t_",
-                                 "__Host-belong_t_")) for n in jar)
+                                 "__Host-belong_t_", "belong_admin", "__Host-belong_admin")) for n in jar)
+
+    def _same_origin(self) -> bool:
+        """Stricter than _cross_site, for Belong staff's person tools: Sec-Fetch-Site (same-origin) or Origin (this
+        server's own) must be there and say so; a request with neither is refused, cookie or not."""
+        fetch_site = self.headers.get("Sec-Fetch-Site")
+        if fetch_site is not None:
+            return fetch_site.strip().lower() == "same-origin"
+        origin = self.headers.get("Origin")
+        return origin is not None and origin.strip() == self._origin()
+
+    def _admin_people(self, path: str):
+        """Belong staff's person tools (admin_people_post), behind every check the other admin routes have, a stricter
+        origin check, and their own password and session."""
+        body = self._read_json()
+        if body is None:
+            return
+        if self._query().get("phone") is not None:
+            return self._json(403, {"error": "The admin panel is for the presenter only."})
+        if not self._same_origin():
+            return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+        secure = self._secure()
+        name = admin_cookie(secure)
+        token = parse_cookies(self.headers.get("Cookie", "")).get(name)
+        try:
+            code, out, new = admin_people_post(SESSION, path, body, token, self._peer())
+        except admin_people.Refused as e:
+            return self._json(e.code, {"error": str(e)})
+        if new is not None:
+            life = admin_people.SESSION_MAX if new else 0
+            self._extra_cookies = [f"{name}={new}; Path=/; Max-Age={life}; HttpOnly; SameSite=Strict"
+                                   + ("; Secure" if secure else "")]
+        return self._json(code, out)
 
     def _browser(self, session: DemoSession) -> Browser:
         """This request's browser (kept accounts), whose cookies go out with the reply."""
@@ -1165,11 +1278,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
+        strict = self.path.split("?")[0] in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
-            self.send_header(header, value)
+            self.send_header(header, ADMIN_CSP if strict and header == "Content-Security-Policy" else value)
         who = getattr(self, "_who", None)
         for cookie in (who.cookies if who is not None else ()):
             self.send_header("Set-Cookie", cookie)
+        for cookie in getattr(self, "_extra_cookies", ()):
+            self.send_header("Set-Cookie", cookie)
+        self._extra_cookies = []
         self.end_headers()
         self.wfile.write(body)
 
@@ -1223,7 +1340,13 @@ class _Handler(BaseHTTPRequestHandler):
         if path in ("/api/admin", "/api/admin/badges"):
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
-            return self._json(200, admin_state() if path == "/api/admin" else admin_badges())
+            if path == "/api/admin":
+                # Whether Belong staff's person tools are on here, and whether this browser holds a live staff session.
+                token = parse_cookies(self.headers.get("Cookie", "")).get(admin_cookie(self._secure()))
+                on = person_tools_on(SESSION)
+                return self._json(200, {**admin_state(), "people": {
+                    "on": on, "signed_in": on and STAFF.session(token) is not None}})
+            return self._json(200, admin_badges())
         if path == "/api/badges":
             return self._badges(self._query().get("phone"), None)
         if path == "/api/demo":
@@ -1331,6 +1454,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
+        if path in ADMIN_PEOPLE_POSTS:
+            return self._admin_people(path)
         if path in ("/api/admin", "/api/admin/badges", "/api/admin/banned"):
             length = self._body_length()
             if length is None:
@@ -1812,6 +1937,9 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     where = f"http://localhost:{port}" if host == "127.0.0.1" else f"{host}:{port}"
     lock = "   password required" if os.environ.get("BELONG_PASSWORD") else ""
     print(f"Demo at {where}   inspector at {where}/inspector{lock}   (Ctrl+C to stop)", flush=True)
+    off = admin_people.why_off() if SESSION.store is not None else "accounts aren't kept"
+    print("Belong staff's person tools: " + (f"off ({off})" if off else "on, behind BELONG_ADMIN_PASSWORD"),
+          flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

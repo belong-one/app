@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .banned import extra_digest
+from .warden import ADMIN_PERSON_KEYS
 from .schema import (K_CROWD, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_MIN_AGE_DAYS, LIST_PHRASE_WORDS,
                      LIST_UNSPACED_CHARS, LIST_VALUE_WORDS, MAX_LISTINGS_PER_OWNER)
 
@@ -57,6 +58,7 @@ ACCOUNT_FILES = [
     "passkeys.py",
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
     "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
+    "admin_people.py",  # Belong staff's person tools: their own password, sessions and caps
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
@@ -102,6 +104,17 @@ POLICY = {
         "seen_by": "the account's own phone only (and Belong staff's person tools, behind their own password)",
         "availability_check": "available or not available only; rate-limited per address (IPv6 by /64) and browser",
         "change": "at most once in 30 days; an old name held back for 30 days, as a keyed hash",
+    },
+    # Belong staff's person tools (admin_people.py; SPEC §2): what staff with the admin password can see and do.
+    "person_tools": {
+        "access": "a password of their own (BELONG_ADMIN_PASSWORD), never the demo's alone or a single-phone link; "
+                  "sessions in memory only; failed sign-ins capped",
+        "search": "part of a username, at most 20 usernames shown; 1,000 searches a day across all staff",
+        "card_fields": sorted(ADMIN_PERSON_KEYS),
+        "opens_per_day": 300,
+        "actions": "verify by hand, remove verification, set a Free account's own daily allowance; each a receipt, "
+                   "and the person's own receipts and chat say so",
+        "never": "listings, matches, hidden details, badges, messages, connected AIs, phone number, email, account id",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "

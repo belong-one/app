@@ -71,7 +71,13 @@ their region, and plain Python.
   simulated: nothing is charged. TRUST.md #73 and #74. Its Private badges card shows badge counts and lets Belong
   find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
   the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown
-  masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100.
+  masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100. Its People card
+  is Belong staff's person tools, on only with kept accounts and `BELONG_ADMIN_PASSWORD` set (at least 16
+  characters, not the demo's password; put it in `.env`): staff sign in with it, search by part of a username, open
+  one account's card (username, first name, door, plan, verified and how, age band, gender, today's tokens, daily
+  allowance; never listings, matches, hidden details, badges, messages, phone number or email), verify it by hand or
+  remove its verification, and set its own daily allowance on Free. Every search, open and change is a receipt; the
+  person's own receipts and chat say what staff did. TRUST.md #103 to #106.
 - **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
   sign-up with a live "Available" / "Not available" check, shown only on the person's own phone (Settings and the top
   menu), changeable once every 30 days, and usable to pick the account when signing in with a passkey. Accounts made

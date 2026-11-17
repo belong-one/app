@@ -548,6 +548,54 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(names_shut[markup])
         self.assertFalse(names_shut[words])
 
+    def test_the_admin_people_attacks_have_controls(self):
+        """Each person-tools attack is stopped by the rule it names (without it, the attack gets through), and each has
+        a control that must go through, so tools that refused everything wouldn't count as blocking them."""
+        from belong import admin_people
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._admin_people_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "person tools"}, set(outcome()))
+        reach = "Reach Belong staff's person tools without the admin password"
+        card = "Get a person's listings, email or phone number out of a staff card"
+        staff = "Verify yourself as Belong staff from a phone"
+        silent = "Remove an ID check's verification without confirming"
+        connect = "Connect through verified people only after Belong staff removed a verification"
+        normal = outcome()
+        self.assertEqual(set(normal), {reach, card, staff, silent, connect})
+        self.assertTrue(all(normal.values()), normal)
+        # The rules removed: any password signs in, or guessing never stops.
+        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "password_ok", lambda self, g, p: True))[reach])
+        self.assertFalse(outcome(mock.patch.object(admin_people, "FAILS_PER_ADDRESS", 10 ** 6),
+                                 mock.patch.object(admin_people, "FAILS_ALL", 10 ** 6))[reach])
+        self.assertFalse(outcome(mock.patch.object(warden_module, "admin_person_problems", lambda card: []))[card])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "VERIFY_VIA", ("payment", "monthly", "staff")))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
+                                                   staticmethod(lambda door, by, confirmed: "")))[silent])
+        self.assertFalse(outcome(mock.patch.object(warden_module, "verified_only_met",
+                                                   lambda a, ap, b, bp: True))[connect])
+        # The controls: tools that refused every sign-in, every card, every paid ID check or every removal fail them.
+        def shut(*a, **k):
+            raise admin_people.Refused(403, "shut")
+        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "sign_in", shut))[reach])
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_admin_person",
+                                                   lambda self, c: None))[card])
+        def no_check(self, slot, via="payment", **kw):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", no_check))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
+                                                   staticmethod(lambda door, by, confirmed: "shut")))[silent])
+
     def test_the_plan_attacks_have_controls(self):
         """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
         an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;

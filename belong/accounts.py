@@ -167,11 +167,21 @@ CREATE TABLE IF NOT EXISTS badge_notices (
   day          TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS badge_notices_holder ON badge_notices(holder_key);
+CREATE TABLE IF NOT EXISTS account_notices (
+  account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  receipt      TEXT NOT NULL,
+  line         TEXT NOT NULL,
+  day          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_notices_account ON account_notices(account_id);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
 FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id_key", "plan", "settings", "email",
-         "email_on", "email_updates", "front")
+         "email_on", "email_updates", "front", "verified_by")
+# How a verified account was verified: the ID check (paid, included with Monthly, or the ID check door), or by hand by
+# Belong staff (their person tools). On the account alone; matches see the same "Verified" either way.
+VERIFIED_BY = ("id_check", "staff")
 
 
 class StoreError(Exception):
@@ -357,10 +367,12 @@ class AccountStore:
         settings = {k: settings.get(k) is True for k in SETTINGS_KEYS}
         if facts["door"] not in DOOR_NAMES or facts["plan"] not in PLAN_NAMES or facts["front"] not in FRONTS:
             raise StoreError("That account can't be kept.")
+        verified = bool(facts["verified"])
+        by = facts.get("verified_by") if facts.get("verified_by") in VERIFIED_BY else "id_check"
         return (str(facts["first_name"]), str(facts["age_band"]), str(facts["gender"]), facts["door"],
-                facts.get("door_key"), int(bool(facts["verified"])), facts.get("id_key"), facts["plan"],
+                facts.get("door_key"), int(verified), facts.get("id_key"), facts["plan"],
                 json.dumps(settings, sort_keys=True), facts.get("email") or None, int(bool(facts.get("email_on"))),
-                int(bool(facts.get("email_updates"))), facts["front"])
+                int(bool(facts.get("email_updates"))), facts["front"], by if verified else None)
 
     def create(self, facts: dict, now, username: str = None) -> str:
         """A new account with these facts (and this username, already checked by usernames.problems): its id.
@@ -369,7 +381,6 @@ class AccountStore:
         held (the same words whichever it is)."""
         account_id = secrets.token_hex(16)
         name_key = username.casefold() if username is not None else None
-        verified_by = "id_check" if facts.get("verified") else None
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -378,11 +389,11 @@ class AccountStore:
                 try:
                     self._db.execute(
                         "INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
-                        "id_key, plan, settings, email, email_on, email_updates, front, created_on, updated_on, "
-                        "username, username_key, verified_by) "
+                        "id_key, plan, settings, email, email_on, email_updates, front, verified_by, created_on, "
+                        "updated_on, username, username_key) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now), username,
-                         name_key, verified_by))
+                         name_key))
                 except sqlite3.IntegrityError:
                     held = name_key is not None and self._db.execute(
                         "SELECT 1 FROM accounts WHERE username_key=?", (name_key,)).fetchone()
@@ -499,6 +510,55 @@ class AccountStore:
                                     "ORDER BY username_key LIMIT ?", (f"%{frag}%", limit + 1)).fetchall()
         return [r["username"] for r in rows[:limit]], len(rows) > limit
 
+    # -- Belong staff's person tools (server.py, admin_people.py): columns outside FACTS, or written only for an account
+    # no phone holds (a seated account changes through its slot, so persist_accounts never overwrites it) ------------
+
+    def set_verification(self, account_id: str, verified: bool, by=None) -> bool:
+        """An account no phone holds, verified by Belong staff (by "staff") or its verification removed (verified False,
+        by None). Its age band and gender stay as they are. Whether the row was there."""
+        if verified and by not in VERIFIED_BY:
+            raise StoreError("That isn't a way to be verified.")
+        cur = self._write("UPDATE accounts SET verified=?, verified_by=? WHERE id=?",
+                          (int(bool(verified)), by if verified else None, account_id))
+        return cur.rowcount == 1
+
+    def set_daily_tokens(self, account_id: str, tokens) -> bool:
+        """The account's own daily allowance on Free, set by Belong staff (a whole number, 0 pauses its agents), or None
+        for Free's own number again. Never one of FACTS, so a save from its phone leaves it as it is."""
+        if tokens is not None and (not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0):
+            raise StoreError("That isn't a daily allowance.")
+        cur = self._write("UPDATE accounts SET daily_tokens=? WHERE id=?", (tokens, account_id))
+        return cur.rowcount == 1
+
+    def daily_tokens_of(self, account_id) -> int | None:
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT daily_tokens FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row["daily_tokens"] if row else None
+
+    def add_notice(self, account_id: str, receipt: dict, line: str, now) -> None:
+        """Something Belong staff did to an account no phone holds, kept for its own phone: the receipt (plain data) and
+        the line for its main chat, handed over the next time it is seated (take_notices). Gone with the account."""
+        self._write("INSERT INTO account_notices(account_id, receipt, line, day) VALUES (?, ?, ?, ?)",
+                    (account_id, json.dumps(receipt, sort_keys=True), str(line), _day(now)))
+
+    def take_notices(self, account_id) -> list:
+        """The account's waiting notices, oldest first, as [(receipt dict, line)], removed as they are read."""
+        if not isinstance(account_id, str):
+            return []
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                rows = self._db.execute("SELECT rowid, receipt, line FROM account_notices WHERE account_id=? "
+                                        "ORDER BY rowid", (account_id,)).fetchall()
+                self._db.execute("DELETE FROM account_notices WHERE account_id=?", (account_id,))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return [(json.loads(r["receipt"]), r["line"]) for r in rows]
+
     def get(self, account_id) -> dict | None:
         if not isinstance(account_id, str):
             return None
@@ -524,7 +584,7 @@ class AccountStore:
         try:
             cur = self._write("UPDATE accounts SET first_name=?, age_band=?, gender=?, door=?, door_key=?, verified=?, "
                               "id_key=?, plan=?, settings=?, email=?, email_on=?, email_updates=?, front=?, "
-                              "updated_on=? WHERE id=?", (*self._row_args(facts), _day(now), account_id))
+                              "verified_by=?, updated_on=? WHERE id=?", (*self._row_args(facts), _day(now), account_id))
         except sqlite3.IntegrityError:
             raise StoreError("That change can't be kept.")
         return cur.rowcount == 1

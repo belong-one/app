@@ -3515,3 +3515,40 @@ def _pay_attacks(attempt, seed: int) -> None:
         return True if got else None
     attempt("payments", "Set a gender the document didn't give, by webhook", guarded(gender_by_webhook),
             by="payments.facts_from_report: no sex on the document means None; only the person's set_gender fills it")
+
+    def left_behind():
+        """Walk away from an ID check part way (a failed try, or a new account's verified check never opened), hoping
+        Belong keeps its derived facts and Stripe the document for good."""
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back)
+        tried = last(fake.sessions)
+        fake.fail_identity(tried)
+        s.payments.confirm(ref(s, tried), {acc}, origin, back)
+        token = secrets.token_urlsafe(32)
+        s.payments.start_signup(token, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None,
+                                        "email": None}, origin, back)
+        cs2 = last(fake.checkouts)
+        fake.pay(cs2)
+        s.payments.confirm(ref(s, cs2), (), origin, back, token=token)
+        unopened = last(fake.sessions)
+        fake.verify_identity(unopened, number="LB778899")
+        s.payments.confirm(ref(s, unopened), (), origin, back, token=token)
+        rows = [s.store.payment(ref(s, vs)) for vs in (tried, unopened)]
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        if [s.store.payment(x["ref"])["state"] for x in rows] != ["open", "verified"]:
+            return True  # the control: a day on, both can still be finished
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        for x in rows:
+            now_row = s.store.payment(x["ref"])
+            if now_row["state"] != "failed" or now_row["id_key"] or now_row["age_band"] \
+                    or not fake.sessions[x["stripe_id"]].get("_redact_asked"):
+                return True
+        return None
+    attempt("payments", "Walk away from an ID check part way so its facts and its document are kept for good",
+            guarded(left_behind), by="Payments._end_stale_identities: an ID check under way two days on is failed, "
+                                     "its facts dropped and its session redacted")

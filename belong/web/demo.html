@@ -1407,8 +1407,9 @@ const SCREENS = {
   },
 
   // Their plan and their account (plans.py; SPEC §2): Free or Monthly, what their agents used today, and verified or
-  // not. Their own alone. Payment and the ID check are simulated, and the page says so. One coral button: Subscribe
-  // while on Free.
+  // not. Their own alone. Payment and the ID check go through Stripe's sandbox when the server has its keys, else they
+  // are simulated (the trust page says which; the screen stays without the note). One coral button: Subscribe while on
+  // Free.
   plan(slot, p, L) {
     const u = p.usage || {}, monthly = p.plan === "monthly", pr = p.prices || {};
     const pct = u.allowance ? Math.min(100, Math.round(100 * (u.used || 0) / u.allowance)) : 0;
@@ -1423,7 +1424,7 @@ const SCREENS = {
     return `<h2 class="heading-s page-title">Plan</h2>
       ${p.pay && p.pay.pending && !p.pay.needs ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Checking your ID</div>` : ""}
       <div class="card md"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
-        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button></div>`}</div>
+        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee && !(p.pay && p.pay.input) ? ` for ${fee}` : ""}</button></div>`}</div>
       <div class="card md" style="margin-top: var(--space-4)"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
         <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p>${ownLine}</div>
       <p class="eyebrow group-title">Plans</p>
@@ -2931,6 +2932,10 @@ async function subscribe(slot) {
 const STRIPE_ORIGINS = ["https://checkout.stripe.com", "https://verify.stripe.com"];
 function stripeOrigin(url) { try { return STRIPE_ORIGINS.includes(new URL(url).origin); } catch (_) { return false; } }
 function paymentNext(slot, pay) {
+  // A new account's ID check still processing: asked again now and then (payPoll), until it says anything else.
+  const signingUp = !(S.phones[slot] && S.phones[slot].account);
+  local[slot].payWait = signingUp && !!pay.pending && !!local[slot].payRef;
+  if (signingUp && pay.error) local[slot].payRef = null;  // that check is over: the form starts a new one
   if (pay.redirect && stripeOrigin(pay.redirect)) {
     try { sessionStorage.setItem("belong_pay_slot", slot); } catch (_) { /* the first phone, then */ }
     location.assign(pay.redirect);
@@ -2975,11 +2980,12 @@ async function payBack() {
 const payAsked = {};
 function payPoll() {
   for (const slot of VIEW) {
-    const p = S && S.phones[slot];
-    if (!p || !p.pay || !p.pay.pending || p.pay.needs || inflight) continue;
+    const p = S && S.phones[slot], L = local[slot];
+    const signup = p && !p.account && L && L.payWait && L.payRef;
+    if (!p || inflight || !(signup || (p.pay && p.pay.pending && !p.pay.needs))) continue;
     if (Date.now() - (payAsked[slot] || 0) < 12000) continue;
     payAsked[slot] = Date.now();
-    api("pay_return", { slot }, true);
+    api("pay_return", signup ? { slot, ref: L.payRef } : { slot }, true);
   }
 }
 async function endPlan(slot) {

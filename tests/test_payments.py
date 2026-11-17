@@ -184,8 +184,11 @@ class Tries(unittest.TestCase):
         pay_fee(s, fake, acc)
         vs = last(fake.sessions)
         ref = ref_of(s, vs)
-        # Abandoned: no error, no try; the same session with a fresh address.
-        first = s.payments.confirm(ref, {acc}, ORIGIN, BACK)["redirect"]
+        # Abandoned: no error, no try. Back on Belong nothing sends them away (the phone offers Get verified); Get
+        # verified takes them to the same session with a fresh address.
+        self.assertEqual(s.payments.confirm(ref, {acc}, ORIGIN, BACK), {})
+        self.assertEqual(s.payments.phone_pay(acc), {"input": True})
+        first = s.payments.start_verification(acc, ORIGIN, BACK)["redirect"]
         again = s.payments.start_verification(acc, ORIGIN, BACK)["redirect"]
         self.assertNotEqual(first, again)
         self.assertEqual(len(fake.sessions), 1)
@@ -245,6 +248,144 @@ class Tries(unittest.TestCase):
         self.assertEqual(len(fake.sessions), 1)
 
 
+class UnderWay(unittest.TestCase):
+    """An ID check under way never waits for good (payments.ID_CHECK_DAYS, TRUST.md #107): failed, its derived facts gone
+    and its session redacted, whoever left it; and a failed try can be tried again without a page sending anyone away."""
+
+    def ended(self, s, fake, ref, vs):
+        row = s.store.payment(ref)
+        self.assertEqual(row["state"], "failed")
+        self.assertEqual((row["age_band"], row["gender"], row["id_key"]), (None, None, None))
+        self.assertTrue(fake.sessions[vs]["_redact_asked"])
+        self.assertEqual(audit(s), [])
+
+    def test_a_failed_try_left_behind_is_ended_and_redacted(self):
+        s, fake = world()
+        _, acc = opened(s)
+        pay_fee(s, fake, acc)
+        vs = last(fake.sessions)
+        ref = ref_of(s, vs)
+        fake.fail_identity(vs)
+        raw, header = fake.event("identity.verification_session.requires_input", {"id": vs}, t=1_800_000_000)
+        self.assertEqual(s.payments.handle_event(raw, header), 200)
+        self.assertEqual(s.store.payment(ref)["tries"], 1)
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        self.assertEqual(s.store.payment(ref)["state"], "open")  # a day later it can still be finished
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        self.ended(s, fake, ref, vs)
+
+    def test_a_new_accounts_verified_check_never_opened_is_ended(self):
+        s, fake = world()
+        tok = "tok" * 10
+        s.payments.start_signup(tok, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None,
+                                      "email": None}, ORIGIN, BACK)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        s.payments.confirm(ref_of(s, cs), (), ORIGIN, BACK, token=tok)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs)
+        ref = ref_of(s, vs)
+        self.assertEqual(s.payments.confirm(ref, (), ORIGIN, BACK, token=tok), {"signup": True})
+        self.assertIsNotNone(s.store.payment(ref)["id_key"])
+        s.wall.advance(days=2)
+        s.payments.sweep()
+        self.ended(s, fake, ref, vs)
+        self.assertIsNone(s.payments.signup_ready(ref, tok))
+
+    def test_a_gender_never_chosen_is_ended(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        pay_fee(s, fake, acc)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs, sex="unknown")
+        ref = ref_of(s, vs)
+        self.assertEqual(s.payments.confirm(ref, {acc}, ORIGIN, BACK), {"needs": "gender"})
+        s.wall.advance(days=2)
+        s.payments.sweep()
+        self.ended(s, fake, ref, vs)
+        self.assertFalse(s.store.get(acc)["verified"])
+        self.assertIsNone(s.phone_state(slot)["pay"])
+
+    def test_a_verified_session_found_at_the_end_still_applies(self):
+        s, fake = world()
+        _, acc = opened(s)
+        pay_fee(s, fake, acc)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs)
+        s.wall.advance(days=2)
+        s.payments.sweep()
+        self.assertEqual(s.store.payment(ref_of(s, vs))["state"], "applied")
+        self.assertTrue(s.store.get(acc)["verified"])
+
+    def test_the_audit_finds_a_check_nothing_ended(self):
+        s, fake = world()
+        _, acc = opened(s)
+        pay_fee(s, fake, acc)
+        s.payments._end_stale_identities = lambda now: None  # the rule taken out
+        s.wall.advance(days=4)
+        s.payments.sweep()
+        self.assertTrue(any("still under way" in p for p in audit(s)), audit(s))
+
+    def test_a_failed_try_can_be_tried_again(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        pay_fee(s, fake, acc)
+        vs = last(fake.sessions)
+        ref = ref_of(s, vs)
+        fake.fail_identity(vs)
+        self.assertEqual(s.payments.confirm(ref, {acc}, ORIGIN, BACK)["error"], payments.CHECK_FAILED)
+        self.assertEqual(s.phone_state(slot)["pay"], {"input": True})  # the phone offers Get verified again
+        again = s.payments.start_verification(acc, ORIGIN, BACK)
+        self.assertTrue(again["redirect"].startswith("https://verify.stripe.com/"), again)
+        old = payments.PENDING_CHECK_EVERY
+        payments.PENDING_CHECK_EVERY = 0
+        try:
+            self.assertEqual(s.payments.confirm_pending(acc), {})  # the background check says nothing again
+        finally:
+            payments.PENDING_CHECK_EVERY = old
+        fake.verify_identity(vs, number="QQ445566")
+        self.assertEqual(s.payments.confirm(ref, {acc}, ORIGIN, BACK), {"done": "verified"})
+
+    def test_the_background_check_never_sends_anyone_to_stripe(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        pay_fee(s, fake, acc)  # sent to Stripe's ID page, then back without finishing
+        old = payments.PENDING_CHECK_EVERY
+        payments.PENDING_CHECK_EVERY = 0
+        try:
+            self.assertEqual(s.payments.confirm_pending(acc), {})
+        finally:
+            payments.PENDING_CHECK_EVERY = old
+        self.assertEqual(s.phone_state(slot)["pay"], {"input": True})
+
+    def test_the_sweep_after_a_reply_runs_off_the_request(self):
+        import threading
+        s, fake = world()
+        s.run_inline = False
+        _, acc = opened(s)
+        ran = []
+        done = threading.Event()
+        s.payments.sweep = lambda: (ran.append(threading.current_thread()), done.set())
+        pay_fee(s, fake, acc)
+        self.assertTrue(done.wait(5))
+        self.assertIsNot(ran[0], threading.current_thread())
+
+    def test_a_checkout_is_expired_only_once_a_day_old(self):
+        s, fake = world()
+        _, acc = opened(s)
+        s.payments.start_monthly(acc, ORIGIN, BACK)
+        cs = last(fake.checkouts)
+        ref = ref_of(s, cs)
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        self.assertEqual(s.store.payment(ref)["state"], "open")
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        self.assertEqual(s.store.payment(ref)["state"], "expired")
+
+
 class Gender(unittest.TestCase):
     def test_unknown_sex_asks_and_marks_stated(self):
         s, fake = world()
@@ -297,6 +438,49 @@ class Gender(unittest.TestCase):
             s.payments.set_gender(acc, "robot")
         s.payments.set_gender(acc, "woman")
         self.assertTrue(s.store.get(acc)["verified"])
+
+
+class AfterRemoval(unittest.TestCase):
+    """Belong staff removing a verification the ID check gave leaves nothing of it behind (TRUST.md #107)."""
+
+    def stated(self, s, fake, acc):
+        pay_fee(s, fake, acc)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs, sex="unknown")
+        s.payments.confirm(ref_of(s, vs), {acc}, ORIGIN, BACK)
+        s.payments.set_gender(acc, "nonbinary")
+        self.assertTrue(s.store.get(acc)["gender_stated"])
+
+    def test_a_stated_gender_goes_with_the_verification(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        self.stated(s, fake, acc)
+        s.remove_verification(acc, id_check_confirmed=True)
+        self.assertEqual(s.store.get(acc)["gender_stated"], 0)
+        self.assertFalse(s.phone_state(slot)["gender_stated"])
+        self.assertEqual(audit(s), [])
+        self.assertTrue(s._leak_report()["ok"], s._leak_report()["findings"])
+        # And for an account no phone holds.
+        s2, fake2 = world()
+        slot2, acc2 = opened(s2, "Mia")
+        self.stated(s2, fake2, acc2)
+        s2.store.set_verification(acc2, False, None)
+        self.assertEqual(s2.store.get(acc2)["gender_stated"], 0)
+
+    def test_monthly_whose_check_was_used_asks_for_the_fee(self):
+        s, fake = world()
+        _, acc = opened(s)
+        s.payments.start_monthly(acc, ORIGIN, BACK)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        s.payments.confirm(ref_of(s, cs), {acc}, ORIGIN, BACK)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs)
+        self.assertEqual(s.payments.confirm(ref_of(s, vs), {acc}, ORIGIN, BACK), {"done": "verified"})
+        s.remove_verification(acc, id_check_confirmed=True)
+        r = s.payments.start_verification(acc, ORIGIN, BACK)
+        self.assertTrue(r.get("redirect", "").startswith("https://checkout.stripe.com/"), r)
+        self.assertFalse(s.store.get(acc)["verified"])
 
 
 class Documents(unittest.TestCase):

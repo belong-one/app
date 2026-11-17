@@ -1572,6 +1572,8 @@ class DemoSession:
             slot = self.seats[account_id]
             st.person = replace(person, verified=False)
             st.verified_by = None
+            st.gender_stated = False  # kept as stated only while verified by the ID check (accounts.set_verification)
+            self.store.set_verification(account_id, False, None)
             self.warden.verification_removed(st.person, self.board, self._staff_ref(account_id))
             receipts = [r.to_dict() for r in self.warden.receipts[start:]]
             for mine in st.listings:
@@ -5310,14 +5312,14 @@ class DemoSession:
 
     def stripe_audit(self, hosts=None):
         """What the audit's Stripe checks read (leaks A19, A20): the Stripe client's own record of what it sent, every
-        set of plans numbers in force since, the server's host names, the account store (its own SQL) and what else went
-        out (the presenter's log, the receipts, every phone's state). None without Stripe."""
+        set of plans numbers in force since, the server's host names, the account store (its own SQL), today's real date
+        and what else went out (the presenter's log, the receipts, every phone's state). None without Stripe."""
         if self.payments is None or self.store is None:
             return None
         if hosts is None:  # the running server's names (server.setup_stripe hands them over), else loopback's
             hosts = self.stripe_hosts() if callable(self.stripe_hosts) else {"localhost", "127.0.0.1", "[::1]"}
         return {"sent": list(self.payments.stripe.sent), "numbers": self.plan_numbers_seen + [dict(self.plan_numbers)],
-                "hosts": set(hosts), "db": self.store._db, "lock": self.store._lock,
+                "hosts": set(hosts), "db": self.store._db, "lock": self.store._lock, "today": self._real_now()[:10],
                 "outputs": [self.events, [r.to_dict() for r in self.warden.receipts],
                             [self._phone_view(st, slot) for slot, st in self.slots.items()]]}
 

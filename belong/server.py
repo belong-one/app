@@ -1863,7 +1863,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return fail(401, "Sign in first.")
         try:
             if name == "verify" and isinstance(body.get("pay_ref"), str):
-                reply = {"signup": True}  # its typed facts again, after a restart lost them (opened below)
+                # Its typed facts again (after a restart lost them, or while its ID check was still processing): its own
+                # identity row checked with Stripe first, then opened below once verified.
+                reply = pay.confirm(body["pay_ref"], (), origin, back, token=token)
             elif name == "verify":
                 reply = pay.start_signup(token, typed, origin, back)
             elif name == "get_verified":
@@ -1918,6 +1920,8 @@ class _Handler(BaseHTTPRequestHandler):
         gender, stated = row["gender"], False
         if gender is None:
             if chosen is None:
+                if typed is not None:  # typed again: held (in memory, for this browser) until the gender is chosen
+                    pay.pending.hold(row["covers"], payments.browser_hash(token), typed)
                 return {"needs": "gender"}
             gender, stated = chosen, True
         if who.resolve(label).kind != "anonymous":

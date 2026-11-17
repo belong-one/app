@@ -138,7 +138,8 @@ Audits:
   A20 what is kept from       every payments row holds exactly its columns, each of its shape (a kind and a state from
       Stripe                  their sets, Stripe-shaped ids only where its state needs them, the derived age band,
                               gender and document hash only on a verified row, nothing shaped like a name, an email, a
-                              phone number or a date of birth); stripe_due and id_holds only an id, an action and a
+                              phone number or a date of birth), and no ID check still under way after 3 days (nothing
+                              left to finish it); stripe_due and id_holds only an id, an action and a
                               day or a hash and a day; every account's gender_stated 0 or 1, and 1 only if verified;
                               and nothing the presenter, the receipts or any phone's state got holds a Stripe address,
                               a Stripe object id or a webhook secret
@@ -156,7 +157,7 @@ import json
 import math
 import re
 import unicodedata
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -2276,6 +2277,10 @@ _S_COLUMNS = {"ref", "account_id", "browser_hash", "kind", "stripe_id", "custome
               "created_on", "done_on"}
 _S_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _S_DUE = {"redact", "redact_poll", "cancel", "delete_customer", "expire"}
+# An ID check under way (creating, open, or verified waiting for its last step) older than this many days is one nothing
+# ended: its derived facts and its session kept with nobody to finish it (payments ends them after two; one day spare
+# for a sweep that hasn't run yet). This file's own number.
+_S_UNDER_WAY_DAYS = 3
 
 
 def _s_url_ok(url, hosts) -> bool:
@@ -2410,6 +2415,10 @@ def stripe_kept_problems(stripe: dict) -> list:
                 out.append(f"{label}: holds a customer id it shouldn't")
             if r.get("counted_vr") is not None and not str(r["counted_vr"]).startswith("vr_"):
                 out.append(f"{label}: a counted report that isn't a report id")
+            if kind == "identity" and state in ("creating", "open", "verified") and _S_DAY.fullmatch(
+                    str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \
+                    (date.fromisoformat(stripe["today"]) - date.fromisoformat(r["created_on"])).days > _S_UNDER_WAY_DAYS:
+                out.append(f"{label}: an ID check still under way after {_S_UNDER_WAY_DAYS} days")
             derived = [r.get("age_band"), r.get("gender"), r.get("id_key")]
             if any(x is not None for x in derived):
                 if state != "verified" or kind != "identity":

@@ -113,6 +113,40 @@ class Served(unittest.TestCase):
         self.assertTrue(phone["account"] and phone["id_verified"] and phone["gender_stated"])
         self.assertEqual((phone["gender"], phone["name"]), ("nonbinary", "Odile"))
 
+    def signup_paid(self, b, gender="woman"):
+        form = {"slot": "A", "name": "Odile", "age": 34, "gender": gender, "username": "odile_zq" + str(len(gender))}
+        b.post("/api/verify", form)
+        cs = list(self.fake.checkouts)[-1]
+        self.fake.pay(cs)
+        b.post("/api/pay_return", {"slot": "A", "ref": self.session.store.payment_for_stripe(cs)["ref"]})
+        vs = list(self.fake.sessions)[-1]
+        return form, vs, self.session.store.payment_for_stripe(vs)["ref"]
+
+    def test_a_new_account_still_processing_opens_once_stripe_has_verified(self):
+        b = Browser(self.port)  # no webhook arrives: only the browser asks again
+        form, vs, ident = self.signup_paid(b)
+        self.fake.processing(vs)
+        out = b.post("/api/pay_return", {"slot": "A", "ref": ident})[1]
+        self.assertEqual(out["payment"], {"pending": True})
+        self.fake.sessions[vs]["status"] = "requires_input"
+        self.fake.verify_identity(vs)
+        status, out = b.post("/api/verify", {**form, "pay_ref": ident})
+        self.assertEqual((status, out["payment"]), (200, {"done": "verified"}), out)
+        self.assertTrue(out["phones"]["A"]["account"] and out["phones"]["A"]["id_verified"])
+
+    def test_a_new_account_needing_a_gender_after_a_restart_opens(self):
+        b = Browser(self.port)
+        form, vs, ident = self.signup_paid(b, gender="nonbinary")
+        self.fake.verify_identity(vs, sex="unknown")
+        self.session.payments.pending = payments.PendingSignups()  # a restart: the typed facts are gone
+        out = b.post("/api/pay_return", {"slot": "A", "ref": ident})[1]
+        self.assertEqual(out["payment"], {"signup_form": True})
+        out = b.post("/api/verify", {**form, "pay_ref": ident})[1]
+        self.assertEqual(out["payment"], {"needs": "gender"})
+        out = b.post("/api/pay_gender", {"slot": "A", "ref": ident, "gender": "nonbinary"})[1]
+        self.assertEqual(out["payment"], {"done": "verified"}, out)
+        self.assertEqual(out["phones"]["A"]["name"], "Odile")
+
     def test_the_webhook_route(self):
         raw, header = self.fake.event("charge.refunded", {"id": "ch_1"}, t=self.clock[0])
         self.assertEqual(self.hook(raw, header), 200)

@@ -633,6 +633,7 @@ class AgentProbes(unittest.TestCase):
             "seen": "Get an event marked handled before it was applied, so Stripe's retry is dropped",
             "unpaid": "Keep charging an account Belong put on Free after an unpaid subscription",
             "gender": "Set a gender the document didn't give, by webhook",
+            "left": "Walk away from an ID check part way so its facts and its document are kept for good",
         }
         normal = outcome()
         self.assertEqual(set(normal), set(names.values()))
@@ -678,6 +679,7 @@ class AgentProbes(unittest.TestCase):
             ("unpaid", [mock.patch.object(S, "cancel_subscription", lambda self, sub: {})]),
             ("gender", [mock.patch.object(payments, "facts_from_report", lambda report, today: (
                 lambda f: (f[0], f[1] or "woman", f[2]))(facts(report, today)))]),
+            ("left", [mock.patch.object(P, "_end_stale_identities", lambda self, now: None)]),
         ]
         self.assertEqual({n for n, _ in cases}, set(names))  # every attack has its case
         for name, patches in cases:

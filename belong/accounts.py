@@ -575,10 +575,11 @@ class AccountStore:
 
     def set_verification(self, account_id: str, verified: bool, by=None) -> bool:
         """An account no phone holds, verified by Belong staff (by "staff") or its verification removed (verified False,
-        by None). Its age band and gender stay as they are. Whether the row was there."""
+        by None). Its age band and gender stay as they are; a gender kept as stated (gender_stated) stays only while the
+        account is verified by the ID check, so it goes either way. Whether the row was there."""
         if verified and by not in VERIFIED_BY:
             raise StoreError("That isn't a way to be verified.")
-        cur = self._write("UPDATE accounts SET verified=?, verified_by=? WHERE id=?",
+        cur = self._write("UPDATE accounts SET verified=?, verified_by=?, gender_stated=0 WHERE id=?",
                           (int(bool(verified)), by if verified else None, account_id))
         return cur.rowcount == 1
 
@@ -974,11 +975,21 @@ class AccountStore:
                 "AND (redact_next IS NULL OR redact_next<=?) ORDER BY rowid", (_day(now),))]
 
     def stale_checkouts(self, now) -> list:
-        """Checkouts still open from before today (the sweep expires them)."""
+        """Checkouts still open from before yesterday, so at least a day old (the sweep expires them)."""
+        cutoff = (_when(now).date() - timedelta(days=1)).isoformat()
         with self._lock:
             return [dict(r) for r in self._db.execute(
                 "SELECT * FROM payments WHERE state='open' AND stripe_id LIKE 'cs_test_%' AND created_on<?",
-                (_day(now),))]
+                (cutoff,))]
+
+    def stale_identities(self, now, days: int) -> list:
+        """Identity rows still under way (creating, open, or verified and waiting for their last step) begun more than
+        days - 1 calendar days ago, so at least a day old when days is 2 (the sweep ends them)."""
+        cutoff = (_when(now).date() - timedelta(days=days - 1)).isoformat()
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT * FROM payments WHERE kind='identity' AND state IN ('creating', 'open', 'verified') AND "
+                "created_on<? ORDER BY rowid", (cutoff,))]
 
     def payment_counts(self) -> dict:
         """Counts only, for the admin panel: fees paid and live Monthly subscriptions. Never a ref or an id."""

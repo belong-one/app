@@ -5,7 +5,8 @@ A state machine over the account store's `payments` rows (accounts.py), one way,
   fee         creating -> open -> paid -> spent            (open -> expired / canceled; a $0 fee starts paid)
   monthly     creating -> open -> live -> ended            (open -> expired / canceled)
   signup_fee  creating -> open -> paid -> spent            (a new account's own fee, bound to its browser)
-  identity    creating -> open -> verified -> applied      (or -> failed; every end state is due for redaction)
+  identity    creating -> open -> verified -> applied      (or -> failed, also once ID_CHECK_DAYS old and still under
+                                                           way; every end state is due for redaction)
 
 What Stripe is sent: a random ref (32 hex characters, made for one payment), the amount from plans.py, Belong's return
 addresses, and for the ID check: a document with a matching live selfie. Never an account id, a username, a first name,
@@ -47,6 +48,11 @@ PENDING_CHECK_EVERY = 10  # seconds between two return checks without a ref, per
 PENDING_SECONDS = 24 * 3600  # how long a new account's typed facts wait in memory for its ID check
 PENDING_CAP = 1000
 REDACT_POLL_DAYS = 1
+# An ID check under way (open at Stripe, or verified and waiting for its last step: a new account opened from its own
+# browser, or a gender its document didn't give) ends after this many days whatever happened: failed, its derived facts
+# gone and its session redacted. Two calendar days: always past a new account's sign-up cookie and its typed facts in
+# memory (a day each), so nothing can finish it any more.
+ID_CHECK_DAYS = 2
 _REF = re.compile(r"[0-9a-f]{32}")
 _DOC_NUMBER = re.compile(r"[A-Z0-9]{3,32}")
 _COUNTRY = re.compile(r"[A-Z]{2}")
@@ -174,6 +180,8 @@ class Payments:
         self._checked = {}  # account id -> when its last return check without a ref ran (monotonic)
         self._checked_lock = threading.Lock()
         self.webhook_failures = 0  # a counter only, never a body
+        self._sweeping = threading.Lock()  # one sweep at a time
+        self._input = set()  # refs of ID checks Stripe last said wait for the person (memory only, asked again)
 
     # -- small helpers -------------------------------------------------------------------------------------------------
 
@@ -242,11 +250,11 @@ class Payments:
             raise PayError(ALREADY)
         open_row = self.store.open_identity_for(account_id)
         if open_row is not None:
-            return self._identity_state(open_row, person=True)
+            return self._identity_state(open_row, "go")
         for p in reversed(self.store.payments_of(account_id)):
             if (p["kind"] == "monthly" and p["state"] == "live") or (p["kind"] == "fee" and p["state"] == "paid"):
                 ident = self.store.identity_for(p["ref"])
-                if ident is None or ident["state"] not in ("failed", "canceled", "expired"):
+                if ident is None or ident["state"] not in ("failed", "canceled", "expired", "applied"):
                     return self._identity_for_cover(p, origin, back)
         fee = self._numbers()["verification_fee_usd"]
         if fee == 0:
@@ -328,11 +336,17 @@ class Payments:
             if stripe_url(vs.get("url"), VERIFY_HOSTS):
                 return {"redirect": vs["url"]}
             row = self.store.payment(ref)
-        return self._identity_state(row, person=True)
+        return self._identity_state(row, "go")
 
-    def _identity_state(self, row: dict, person: bool, event_id=None) -> dict:
-        """Read the identity row's session back from Stripe and act on it (the return page and the webhook alike)."""
+    def _identity_state(self, row: dict, how: str, event_id=None) -> dict:
+        """Read the identity row's session back from Stripe and act on it, the same for every caller. Only what the
+        reply says next differs, by how it was asked: "go" (the person asked to verify: a session waiting for them sends
+        them back to Stripe's page), "back" (Stripe's return page: a failed try is said once, nothing sends them away),
+        "poll" (the phone's background check: never an address, never a refusal said again) and "hook" (a webhook or
+        the sweep: nothing for a person)."""
         if row["state"] == "verified":
+            if row["account_id"] is None:
+                return {"signup": True}  # a new account's: only its browser opens it (and asks for a gender it needs)
             return {"needs": "gender"} if row["gender"] is None else self._finish_verified(row, event_id)
         if row["state"] != "open":
             return self._final(row)
@@ -340,6 +354,10 @@ class Payments:
         if not self._session_ok(vs, row):
             raise PayError(NOTHING)
         status = vs.get("status")
+        if status == "requires_input":
+            self._input.add(row["ref"])
+        else:
+            self._input.discard(row["ref"])
         if status == "processing":
             return {"pending": True}
         if status == "canceled":
@@ -357,9 +375,9 @@ class Payments:
                 if tries is not None and tries >= cap:
                     self._fail(row, TRIES_USED)
                     return {"error": TRIES_USED}
-                if person and stripe_url(vs.get("url"), VERIFY_HOSTS):
+                if how == "back":
                     return {"error": CHECK_FAILED, "retry": True}
-            if person and stripe_url(vs.get("url"), VERIFY_HOSTS):
+            if how == "go" and stripe_url(vs.get("url"), VERIFY_HOSTS):
                 return {"redirect": vs["url"]}
             return {}
         if status != "verified":
@@ -389,9 +407,7 @@ class Payments:
             self.store.advance(row["ref"], "open", "verified", self._now(), age_band=band, gender=gender,
                                id_key=id_key)
             row = self.store.payment(row["ref"])
-            if row["account_id"] is None:
-                return {"needs": "gender"} if gender is None else {"signup": True}
-            return {"needs": "gender"}
+            return {"signup": True} if row["account_id"] is None else {"needs": "gender"}
         return self._apply_identity(row, "open", {"age_band": band, "gender": gender, "gender_stated": False,
                                                   "id_key": id_key}, event_id)
 
@@ -428,6 +444,7 @@ class Payments:
 
     def _fail(self, row: dict, why) -> None:
         """An identity row that can't verify anyone (final): failed, due for redaction, and its fee spent."""
+        self._input.discard(row["ref"])
         self.store.advance(row["ref"], row["state"], "failed", self._now())
         cover = self.store.payment(row["covers"]) if row["covers"] else None
         if cover is not None and cover["state"] == "paid":
@@ -464,10 +481,7 @@ class Payments:
         if row is None or not self._owns(row, account_ids, token):
             raise PayError(NOTHING)
         reply = self._confirm_row(row, cancel, True, origin=origin, back=back)
-        try:
-            self.sweep()
-        except Exception:  # the sweep tries again later; the person's reply doesn't wait on it
-            pass
+        self.sweep_later()  # the person's reply doesn't wait on it
         return reply
 
     @classmethod
@@ -494,12 +508,12 @@ class Payments:
             if now - self._checked.get(account_id, -1e9) < PENDING_CHECK_EVERY:
                 return {"pending": True} if row["state"] == "open" else {"needs": "gender"}
             self._checked[account_id] = now
-        return self._identity_state(row, person=True)
+        return self._identity_state(row, "poll")
 
     def _confirm_row(self, row: dict, cancel: bool, person: bool, event_id=None, origin: str = "",
                      back: str = "/") -> dict:
         if row["kind"] == "identity":
-            return self._identity_state(row, person, event_id)
+            return self._identity_state(row, "back" if person else "hook", event_id)
         if row["state"] == "open":
             if cancel and not self._cancel(row):
                 return {"done": "canceled"}
@@ -614,10 +628,7 @@ class Payments:
         except (StripeError, PayError):
             return 500
         self.store.record_event(evt, self._now())
-        try:
-            self.sweep()
-        except Exception:
-            pass
+        self.sweep_later()  # Stripe's 200 doesn't wait on it
         return 200
 
     def _handle(self, kind: str, obj_id: str, evt: str) -> None:
@@ -667,15 +678,50 @@ class Payments:
                 self.store.set_payment(row["ref"], redact_next=None)
                 return
             if row["state"] == "open":
-                self._identity_state(row, person=False, event_id=evt)
+                self._identity_state(row, "hook", event_id=evt)
 
     # -- the sweep: Stripe work owed, off every lock --------------------------------------------------------------------
 
+    def sweep_later(self) -> None:
+        """The sweep after a reply, on a thread of its own (inline when the session runs work inline: tests)."""
+        def run():
+            try:
+                self.sweep()
+            except Exception:  # tried again on the next sweep
+                pass
+        if getattr(self.session, "run_inline", False):
+            run()
+        else:
+            threading.Thread(target=run, daemon=True).start()
+
     def sweep(self) -> None:
-        """Redactions asked for and checked, subscriptions canceled and customers deleted for deleted accounts, stale
-        Checkouts expired. Each item at most once a day when Stripe can't be reached or hasn't finished."""
+        """ID checks past ID_CHECK_DAYS ended, redactions asked for and checked, subscriptions canceled and customers
+        deleted for deleted accounts, stale Checkouts expired. Each item at most once a day when Stripe can't be reached
+        or hasn't finished. One sweep at a time: one already running makes this one a no-op."""
+        if not self._sweeping.acquire(blocking=False):
+            return
+        try:
+            self._sweep()
+        finally:
+            self._sweeping.release()
+
+    def _end_stale_identities(self, now) -> None:
+        """Each ID check still under way ID_CHECK_DAYS after it began: asked of Stripe once more (a verified session of
+        an existing account still applies), then, if still under way, failed: its derived facts gone, due for redaction."""
+        for row in self.store.stale_identities(now, ID_CHECK_DAYS):
+            if row["state"] == "open" and row["stripe_id"]:
+                try:
+                    self._identity_state(row, "hook")
+                except (StripeError, PayError):
+                    pass
+            row = self.store.payment(row["ref"])
+            if row is not None and row["state"] in ("creating", "open", "verified"):
+                self._fail(row, None)
+
+    def _sweep(self) -> None:
         now, today = self._now(), self._today()
         tomorrow = date.fromordinal(today.toordinal() + REDACT_POLL_DAYS).isoformat()
+        self._end_stale_identities(now)
         for row in self.store.redactions_due(now):
             vs = row["stripe_id"]
             try:
@@ -738,10 +784,13 @@ class Payments:
 
     def phone_pay(self, account_id) -> dict | None:
         """phone_state's "pay": {pending: true} while the account's ID check is under way, with needs "gender" while it
-        waits for the person's choice. Never a ref, an id or an address."""
+        waits for the person's choice, or {input: true} when Stripe last said it waits for them (Get verified takes them
+        back to it). Never a ref, an id or an address."""
         row = self.store.open_identity_for(account_id) if account_id else None
         if row is None:
             return None
         if row["state"] == "verified" and row["gender"] is None:
             return {"pending": True, "needs": "gender"}
+        if row["state"] == "open" and row["ref"] in self._input:
+            return {"input": True}
         return {"pending": True}

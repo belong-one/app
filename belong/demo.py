@@ -91,6 +91,7 @@ from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, Agent
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
 from .accounts import Challenges, KeyMismatch, StoreError
+from .badges import BadgeBook, BadgeError, token as badge_token
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .leaks import leak_report
@@ -311,6 +312,9 @@ class _Listing:
         # All off unless the person turns them on: with the gear, a yes to "Want to include close matches?" (close
         # matches only), or their account settings (DemoSession.new_listing, _close_by_setting).
         self.prefs = {k: False for k in PREFS}
+        # Holders only (SPEC §5): the number of one of the person's own badges this listing requires, or None. Their own
+        # listing state; the board carries only the badge's opaque token (Listing.holders_only).
+        self.badge = None
         # The listing's choices were set on it (set_prefs): its own from then on, never reset by the account settings.
         self.own_prefs = False
         self.asked = set()  # (question_id, about) already answered: never asked again
@@ -474,6 +478,7 @@ class DemoSession:
         # Passkey challenges and fresh confirmations (accounts.Challenges): in memory only, kept across resets (they
         # are bound to browsers and sessions, not to seats).
         self.challenges = Challenges()
+        self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -616,6 +621,14 @@ class DemoSession:
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
         self.board = Marketboard()
+        # Private badges (badges.py): kept in the account store with it (in memory without one, gone on a reset), and
+        # their tokens on the board made with a key of this board's own, never stored.
+        if getattr(self, "badges", None) is not None:
+            self.badges.close()
+        self.badges = BadgeBook(self.store, self._account_key if self.store is not None else None)
+        self._badge_key = secrets.token_bytes(32)
+        self._badge_of_token = {}  # board token -> badge number: only to show a person their own badges
+        self._badge_tick_at, self._badge_daily_on = None, None  # when the badge batches last ran (real time)
         for p in self.personas.values():
             self.warden.admit(p.person, draft_listing(p, self.clock.now()), self.board, history=True)
         self.events = []
@@ -702,8 +715,9 @@ class DemoSession:
         verified people only (verified_only_met), since even its refusal would tell someone who isn't verified that a
         listing for verified people only was paired with theirs, which they must never learn exists. The public log
         and the presenter keep them, with no content, as for the other side of a close match."""
-        if any(r.get("check") == "verified_only_met" and r.get("result") == "fail" for r in receipts):
-            return []
+        if any(r.get("check") in ("verified_only_met", "holders_only_met") and r.get("result") == "fail"
+               for r in receipts):
+            return []  # and the same for holders only: a non-holder never learns a holders-only listing exists
         return receipts
 
     def _slot(self, slot: str) -> _Slot:
@@ -1209,6 +1223,7 @@ class DemoSession:
         st.last_n = n
         again = _Listing(st.slot, n, self._listing_id(st, n))
         again.draft, again.chat, again.prefs, again.own_prefs = mine.draft, mine.chat, mine.prefs, mine.own_prefs
+        again.badge = mine.badge  # never dropped: that would open the listing to everyone without asking
         again.has_profile = mine.has_profile
         again.entry = None
         st.listings[st.listings.index(mine)] = again
@@ -1234,6 +1249,7 @@ class DemoSession:
         if not store.check_key(key):
             raise KeyMismatch("The account key doesn't match this database.")
         self.store = store
+        self._account_key = key
         self.doors = Doors(secrets.token_bytes(32), self.plan_numbers, stable=key)
         for _, door, door_key, id_key in store.all_keys():
             self.doors.restore(door, door_key, id_key, "kept")
@@ -1288,7 +1304,8 @@ class DemoSession:
         sid = self.new_slot_id()
         st = _Slot(sid)
         st.person = Person(id=st.person_id, verified=bool(row["verified"]), age_band=row["age_band"],
-                           created_at=self.clock.now(), gender=row["gender"], door=row["door"])
+                           created_at=self.clock.now(), gender=row["gender"], door=row["door"],
+                           held=self._held_of(account_id))  # as the last batch left them
         st.name, st.plan, st.front = row["first_name"], row["plan"], row["front"]
         st.door_key, st.id_key = row["door_key"], row["id_key"]
         kept = row["settings"] or {}
@@ -1354,6 +1371,7 @@ class DemoSession:
         if st.taken_over:
             raise DemoError("A simulated person's account can't be deleted.")
         account_id = self.account_of.get(slot)
+        self._forget_badges(self._badge_account(slot, st))
         if self.store is not None and account_id is not None:
             self.store.delete(account_id)
         start = len(self.warden.receipts)
@@ -1388,6 +1406,7 @@ class DemoSession:
         if slot is not None and slot in self.slots:
             return self.delete_account(slot)
         row = self.store.get(account_id)
+        self._forget_badges(account_id)
         self.store.delete(account_id)
         self.challenges.forget(account_id=account_id)
         if row is not None:
@@ -1655,9 +1674,11 @@ class DemoSession:
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         chosen = self._clean_prefs(prefs, mine.prefs)
+        badge = self._chosen_badge(st, mine, prefs)
         if mine.id in self.board:
             current = self.board.listing(mine.id)
-            updated = replace(current, updated_at=self.clock.now(), version=current.version + 1, **chosen)
+            updated = replace(current, updated_at=self.clock.now(), version=current.version + 1,
+                              holders_only=self._token_of(badge), **chosen)
             start = len(self.warden.receipts) if start is None else start
             result = self.warden.admit(st.person, updated, self.board)
             if result.accepted:
@@ -1672,8 +1693,165 @@ class DemoSession:
                         receipts=self._receipts_since(start, slot), slots=[slot])
             if not result.accepted:  # the phone keeps showing what the Warden holds
                 raise DemoError("Your notification choices couldn't be changed: " + self._refusal(result))
-        mine.prefs, mine.own_prefs = chosen, True
+        mine.prefs, mine.own_prefs, mine.badge = chosen, True, badge
         self._drop_moot_questions(mine)
+
+    # -- private badges (badges.py; SPEC §2, "Badges", §5 holders only) -------------------------------------------------
+
+    def _badge_account(self, slot: str, st: _Slot = None):
+        """Who a phone's person is to the badge book: their kept account's id, or without a store "s|" and their person
+        id. None for a simulated person taken over (their badges are the simulation's)."""
+        st = st or self.slots.get(slot)
+        if st is None or st.taken_over:
+            return None
+        return self.account_of.get(slot) or f"s|{st.person_id}"
+
+    def _token_of(self, number) -> str:
+        """The board token of a badge number for this board ("" for none), remembered so a person's own phone can name
+        their own badges."""
+        if number is None:
+            return ""
+        t = badge_token(self._badge_key, number)
+        self._badge_of_token[t] = number
+        return t
+
+    def _held_of(self, account) -> tuple:
+        """Person.held for an account: its badges that count for matching, as sorted (token, since_day) pairs."""
+        if account is None:
+            return ()
+        return tuple(sorted((self._token_of(n), day) for n, day in self.badges.held_by(account)))
+
+    def _chosen_badge(self, st: _Slot, mine: _Listing, prefs):
+        """The badge a listing requires after this change of its choices: prefs["holders_only"] a number of one of the
+        person's own badges that counts now (else refused), None for anyone, or, not sent, what it was. An unchanged
+        requirement they no longer hold is kept (it matches no one until they hold it again)."""
+        if not isinstance(prefs, dict) or "holders_only" not in prefs:
+            return mine.badge
+        number = prefs["holders_only"]
+        if number is None:
+            return None
+        if number == mine.badge:
+            return number
+        held = {n for n, _ in self.badges.held_by(self._badge_account(st.slot, st))} \
+            if self._badge_account(st.slot, st) is not None else set()
+        tokens = st.person.held_tokens() if st.person is not None else frozenset()
+        if not isinstance(number, int) or isinstance(number, bool) or number not in held \
+                or self._token_of(number) not in tokens:
+            raise DemoError("You don't hold that badge.")
+        return number
+
+    def _badge_holder(self, slot: str) -> tuple:
+        """(the phone's slot state, its account to the badge book) for an action of a holder's own."""
+        st = self._signed_up(slot)
+        account = self._badge_account(slot, st)
+        if account is None:
+            raise DemoError("A simulated person's badges can't be changed.")
+        if st.front == "email":
+            raise DemoError("Badges need Belong's app for now.")
+        return st, account
+
+    def badge_preview(self, slot: str, code) -> dict:
+        """What the accept screen shows for an invite code (badges.BadgeBook.preview), for this phone alone."""
+        st, account = self._badge_holder(slot)
+        try:
+            return self.badges.preview(code, account, self._real_now())
+        except BadgeError as e:
+            raise DemoError(str(e))
+
+    def badge_accept(self, slot: str, code) -> int:
+        """Accept the badge an invite code offers: it counts for this person's listings from the next batch (within
+        badges.TICK_MINUTES), never at once. Its number."""
+        st, account = self._badge_holder(slot)
+        try:
+            return self.badges.accept(code, account, self._real_now())
+        except BadgeError as e:
+            raise DemoError(str(e))
+
+    def badge_leave(self, slot: str, number) -> None:
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.leave(number, account)
+        except BadgeError as e:
+            raise DemoError(str(e))
+
+    def badge_confirm(self, slot: str, number) -> None:
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.confirm(number, account)
+        except BadgeError as e:
+            raise DemoError(str(e))
+
+    def badges_of(self, slot: str) -> list:
+        """This phone's own badges (badges.BadgeBook.holdings_of), for its own phone only."""
+        st = self._signed_up(slot)
+        account = self._badge_account(slot, st)
+        return self.badges.holdings_of(account) if account is not None else []
+
+    def revoke_badge(self, number) -> bool:
+        """Belong removes a whole badge (the admin panel): at once, then a batch puts every holder's record right on
+        the board. Whether there was one. Holders keep their accounts."""
+        done = self.badges.revoke(number, self._real_now())
+        if done:
+            self._apply_held()
+        return done
+
+    def badge_batches(self, force: bool = False) -> bool:
+        """The badge batches, when due by real time (badges.BadgeBook.tick_due, daily_due): every TICK_MINUTES the
+        holders' own changes, once a day the issuers' (then the count snapshot); then each changed person's record goes
+        to the board through the Warden (_apply_held). force: run the tick now (tests). Whether one ran. Lock held."""
+        now = self._real_now()
+        ran = False
+        if self.badges.daily_due(self._badge_daily_on, now):
+            self.badges.daily(now)
+            self._badge_daily_on = now[:10]
+            ran = True
+        if force or ran or self.badges.tick_due(self._badge_tick_at, now):
+            self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
+            self._badge_tick_at = now
+            ran = True
+        if ran:
+            self._apply_held()
+        return ran
+
+    def run_badge_daily(self) -> None:
+        """The daily update now, whatever the hour (tests and the presenter's demo), then a batch."""
+        now = self._real_now()
+        self.badges.daily(now)
+        self._badge_daily_on = now[:10]
+        self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
+        self._badge_tick_at = now
+        self._apply_held()
+
+    def _apply_held(self) -> None:
+        """One batch: every seated person whose badges as the book has them now differ from their record gets the new
+        record, on their phone's person and, through the Warden's one check (Warden.held_changed), on the board. Exactly
+        one held_changed receipt whatever changed; each changed person's phone gets it among their receipts (their own
+        part), and nobody else's. No presenter line: nothing about who holds what is logged."""
+        changed = []
+        for slot, st in list(self.slots.items()):
+            account = self._badge_account(slot, st)
+            if st.person is None or account is None:
+                continue
+            held = self._held_of(account)
+            if held != st.person.held:
+                st.person = replace(st.person, held=held)
+                changed.append((slot, st))
+        start = len(self.warden.receipts)
+        self.warden.held_changed([st.person for _, st in changed], self.board)
+        receipts = [r.to_dict() for r in self.warden.receipts[start:]]
+        for _, st in changed:
+            st.receipts += receipts
+
+    def _forget_badges(self, account) -> None:
+        """An account is deleted: its holdings go at once, and every badge it issued ends (each keeps only its number);
+        a batch then puts every holder's record right on the board."""
+        if account is None:
+            return
+        held = self.badges.forget_holder(account)
+        ended = self.badges.end_all_of(account, self._real_now())
+        if ended:
+            self._apply_held()
+        return held
 
     @staticmethod
     def _refusal(result) -> str:
@@ -2644,7 +2822,7 @@ class DemoSession:
                        exactness=exactness, fields=tuple(fields), updated_at=self.clock.now(),
                        version=version, confirmed_shown=tuple(confirmed), owner_id=st.person_id,
                        notify_close=mine.prefs["notify_close"], notify_questions=mine.prefs["notify_questions"],
-                       verified_only=mine.prefs["verified_only"],
+                       verified_only=mine.prefs["verified_only"], holders_only=self._token_of(mine.badge),
                        active=self.board.listing(mine.id).active if mine.id in self.board else True)
 
     # -- 4. the Matchmaker runs ---------------------------------------------------
@@ -3094,7 +3272,7 @@ class DemoSession:
             return
         other = intro.person_b if intro.person_a == listing_id else intro.person_a
         self._event("blocked", f"Close match not passed on to {self._name(other)}",
-                    "Failed: verified_only_met. The other listing is for verified people only now, so it is never "
+                    "A Warden check at the yes didn't pass (verified people only, or holders only), so it is never "
                     "told.", receipts=receipts, slots=slots)
 
     # -- 6. mutual reveal ----------------------------------------------------------
@@ -4461,7 +4639,9 @@ class DemoSession:
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
                              asks=self.outputs["asks"], email=self.mail.audit_input(),
-                             close_passed=dict(self.close_passed))
+                             close_passed=dict(self.close_passed),
+                             held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
+                             held_store=self._held_store(), presenter=self.events)
         if current or not self.last_proposals:
             return report
         then = Marketboard()
@@ -4470,6 +4650,16 @@ class DemoSession:
         run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
+
+    def _held_store(self):
+        """What the audit's board-against-store check of badges reads (leaks A15), or None while the badge book has no
+        store yet (then nobody holds a badge)."""
+        if self.badges._store is None:
+            return None
+        people = {st.person_id: self._badge_account(slot, st) for slot, st in self.slots.items()
+                  if st.person is not None and self._badge_account(slot, st) is not None}
+        return {"db": self.badges.store._db, "lock": self.badges.store._lock, "key": self.badges._key,
+                "token_key": self._badge_key, "people": people}
 
     def _judge_sent(self) -> tuple:
         """For the leak audit (A8), with the Matchmaker AI: (every request its judge was sent, from the Matchmaker's

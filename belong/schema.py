@@ -363,6 +363,22 @@ class Person:
     # How the account was opened: one of DOORS, or ID_CHECK. Read only by the Warden's entry check
     # (Warden.account_problem); never on a listing, never in an output, never in a request to the Matchmaker AI.
     door: str = ID_CHECK
+    # The private badges they hold now and that count for matching (SPEC §2, "Badges"): sorted (token, since_day) pairs,
+    # each token an opaque HELD_TOKEN that stands for one badge on this board alone (never its name, number or
+    # issuer), since_day the day the holding went live. An account fact like verified, put on the board only by the
+    # Warden in fixed batches (Warden.held_changed); read only by holders only (Listing.holders_only): never on a
+    # listing, never shown, never in an output or a request to the Matchmaker AI.
+    held: tuple = ()
+
+    def held_tokens(self) -> frozenset:
+        """The tokens of the badges they hold now (Person.held without its days)."""
+        return frozenset(t for t, _ in self.held if isinstance(t, str)) if isinstance(self.held, tuple) else frozenset()
+
+
+# A board token of a private badge (badges.token): "b" and 16 hex characters, opaque, the same for every holder of one
+# badge on one board. HELD_MAX: the most badges one person's record carries.
+HELD_TOKEN = re.compile(r"b[0-9a-f]{16}")
+HELD_MAX = 50
 
 
 @dataclass(frozen=True)
@@ -427,6 +443,12 @@ class Listing:
     # A fixed hard rule both ways (each side's choice met by the other person), in matching and at every Warden exit
     # that pairs two people (introductions, close matches, "also offer" questions, opportunity cards).
     verified_only: bool = False
+    # Holders only (SPEC §5): "" or the one HELD_TOKEN of a private badge its person holds; then it meets only people
+    # who hold that badge too, and only while its person still does. Private like verified_only: never a field, never
+    # shown, never in a view or a request to the Matchmaker AI. A fixed hard rule both ways in matching
+    # (matcher.held_ok) and at every Warden exit that pairs two people (Warden.holders_only_met), with a crowd of
+    # settled holders who could meet it before it meets anyone new.
+    holders_only: str = ""
     # The approximate centre (latitude, longitude) of the city it shows, read in the country it shows, or () when
     # either is hidden or the world city list doesn't know that city there. Never what an agent writes: the Warden
     # puts it on every listing it admits (places.placed), and matching reads it as plain data (narrow.within_reach).

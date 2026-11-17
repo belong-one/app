@@ -51,8 +51,8 @@ from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     TRAVEL, DOORS, ID_CHECK, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
-                     field_to_json, is_detail_key, is_reason_ref, meeting_format, meets, mentions_sensitive,
+                     TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
+                     field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive,
                      name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
 
 _SEAL = object()  # private to this module; see tests/test_isolation.py
@@ -75,9 +75,14 @@ class Introduction(_Sealed):
     """
 
     def __init__(self, seal, intro_id: str, person_a: str, person_b: str, a_view: dict, b_view: dict,
-                 one_way_to: str = "", sent_at: str = "", board_change: int = 0):
+                 one_way_to: str = "", sent_at: str = "", board_change: int = 0, held_pair: tuple = ()):
         super().__init__(seal)
         self.intro_id, self.person_a, self.person_b = intro_id, person_a, person_b
+        # Holders only (SPEC §5): the badge tokens either listing required when it was first issued (sorted, often
+        # none), carried unchanged by every reissue. The yes is checked against these alone (Warden.record_decision), so
+        # a requirement added later, or a badge lost, never changes what anyone sees. Never in to_dict, a view, a phone,
+        # an email or run.json: the session reads it only to tell its own two people they both hold the badge.
+        self.held_pair = tuple(held_pair)
         # When it was first sent: the independent audit counts each listing's introductions per day.
         self.sent_at = sent_at
         # The board change it was first sent at: the independent audit reads both listings and both people as they were
@@ -280,7 +285,7 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_pe
                "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
                "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
-               "close_match_answered")
+               "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
 
 
 class Clock:
@@ -1294,10 +1299,17 @@ def only_turns_off(listing: Listing, board: Marketboard, owner: str) -> bool:
     if not all(isinstance(getattr(listing, k), bool) for k in SWITCHES + NARROWING):
         return False
     same = {k: getattr(live, k) for k in SWITCHES + NARROWING}
-    if replace(listing, updated_at=live.updated_at, version=live.version, **same) != live:
+    if replace(listing, updated_at=live.updated_at, version=live.version, holders_only=live.holders_only,
+               **same) != live:
         return False  # something else changed
     turned = [k for k in SWITCHES if getattr(live, k) is True and getattr(listing, k) is False]
     turned += [k for k in NARROWING if getattr(live, k) is False and getattr(listing, k) is True]
+    # Holders only, its own clause: turned on (from none to a badge, which entry checks they hold) narrows who the
+    # listing meets; any other change of it (another badge, or off) is an ordinary update.
+    if listing.holders_only != live.holders_only:
+        if not (live.holders_only == "" and isinstance(listing.holders_only, str) and listing.holders_only):
+            return False
+        turned.append("holders_only")
     return bool(turned) and all(k in turned or getattr(listing, k) == getattr(live, k) for k in SWITCHES + NARROWING)
 
 
@@ -1357,6 +1369,140 @@ def verified_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
         return isinstance(person, Person) and person.verified is True
     return all(listing.verified_only is False or (listing.verified_only is True and verified(other))
                for listing, other in ((a, b_person), (b, a_person)))
+
+
+# --------------------------------------------------------------------------------------
+# Holders only (SPEC §5): a listing that asks for a private badge, matched only between people who hold it.
+# --------------------------------------------------------------------------------------
+
+def held_shape_problems(person) -> list:
+    """Person.held as entry takes it: a tuple of at most HELD_MAX (token, day) pairs, each token a HELD_TOKEN, each day
+    a date to the day, sorted, no token twice. A fixed rule (the listing_schema receipt, Warden.held_changed)."""
+    held = getattr(person, "held", None)
+    if not isinstance(held, tuple) or len(held) > HELD_MAX:
+        return ["the account's badges are not a short list"]
+    tokens = []
+    for entry in held:
+        if not (isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[0], str)
+                and HELD_TOKEN.fullmatch(entry[0]) and isinstance(entry[1], str) and _DAY.fullmatch(entry[1])):
+            return ["one of the account's badges isn't a badge token and a day"]
+        tokens.append(entry[0])
+    if tokens != sorted(set(tokens)):
+        return ["the account's badges must be sorted, each once"]
+    return []
+
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def held_required_problem(person, listing: Listing, board: Marketboard) -> str:
+    """Holders only at entry: "" or one HELD_TOKEN; and a requirement that is new or changed (against the live version
+    of this listing) only for a badge the person holds now, on their record as the Warden last put it (Person.held). An
+    unchanged requirement they no longer hold is accepted: matching rules the listing out until they hold it again, so
+    losing a badge never blocks any other edit. "" when fine. Part of the listing_schema receipt, so no receipt of its
+    own tells the public log that a listing asks for a badge."""
+    token = listing.holders_only
+    if not isinstance(token, str) or (token and not HELD_TOKEN.fullmatch(token)):
+        return "holders only must be a badge token or nothing"
+    if not token:
+        return ""
+    live = board.listing(listing.person_id) if listing.person_id in board else None
+    if live is not None and live.owner == listing.owner and live.holders_only == token:
+        return ""
+    return "" if isinstance(person, Person) and token in person.held_tokens() else \
+        "you don't hold the badge this listing requires"
+
+
+def holders_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
+    """Holders only (SPEC §5), both ways, on holding alone: a listing that asks for a badge (Listing.holders_only, an
+    opaque token) is paired only while its own person holds it and with someone who holds it too, each read from the
+    board (Person.held, never the Matchmaker's word). A fixed rule at every exit that pairs two people and at the yes."""
+    def holds(person, token) -> bool:
+        return isinstance(person, Person) and token in person.held_tokens()
+    for listing, own, other in ((a, a_person, b_person), (b, b_person, a_person)):
+        token = listing.holders_only
+        if not isinstance(token, str):
+            return False
+        if token and not (holds(own, token) and holds(other, token)):
+            return False
+    return True
+
+
+def held_settled(person, token: str, cutoff: str) -> bool:
+    """Has this person held this badge since the cutoff day or earlier (Person.held's days)?"""
+    held = getattr(person, "held", ())
+    return isinstance(held, tuple) and any(isinstance(e, tuple) and len(e) == 2 and e[0] == token
+                                           and isinstance(e[1], str) and e[1] <= cutoff for e in held)
+
+
+def could_meet(x: Listing, y: Listing) -> bool:
+    """The Warden's own fixed rule for whether two listings could meet at all, from what both show (stricter than
+    matching's, never looser, so the crowd below is never larger than the people who could be reached): the same
+    shown kind, and either both shown formats allow meeting online, or both in person in one shown country, in the same
+    shown city or with known centres within both people's shown travel distance."""
+    xs, ys = x.shown(), y.shown()
+    kind = xs.get("kind")
+    if not isinstance(kind, str) or kind != ys.get("kind"):
+        return False
+    online = ("Online", "In person or online")
+    fx, fy = xs.get("format"), ys.get("format")
+    if fx in online and fy in online:
+        return True
+    if "Online" in (fx, fy):
+        return False
+    places = [xs.get("city"), xs.get("country"), ys.get("city"), ys.get("country")]
+    if not all(isinstance(p, str) for p in places) or canonical(places[1]) != canonical(places[3]):
+        return False
+    if canonical(places[0]) == canonical(places[2]):
+        return True
+    if not (x.centre and y.centre):
+        return False
+    reach = min(TRAVEL.get(xs.get("travel"), 0), TRAVEL.get(ys.get("travel"), 0))
+    return km_apart(x.centre, y.centre) <= reach
+
+
+def held_crowd(listing: Listing, pair: tuple, board: Marketboard, today: str, k_crowd: int) -> bool:
+    """The holder floor of a holders-only listing (SPEC §5): it meets someone new only while at least k_crowd other
+    people, besides the two being paired (pair: their person ids), each hold its badge and have since at least
+    LIST_MIN_AGE_DAYS before today, and each have an active listing that could meet it (could_meet). Counted in people,
+    from the board alone. So a badge of a few holders, or one holder in a town, is never a way to reach one member."""
+    token = listing.holders_only
+    if not token:
+        return True
+    cutoff = (_parse(today[:10] + "T00:00:00") - timedelta(days=LIST_MIN_AGE_DAYS)).date().isoformat()
+    others = set()
+    for other in board.listings():
+        if not other.active or other.owner in pair or other.owner in others or other.person_id == listing.person_id:
+            continue
+        if held_settled(board.person(other.person_id), token, cutoff) and could_meet(listing, other):
+            others.add(other.owner)
+            if len(others) >= k_crowd:
+                return True
+    return False
+
+
+def held_batch_receipt(done: list) -> tuple:
+    """The public receipt of a batch of badge changes (Warden.held_changed): one, the same whatever changed, so the log
+    never tells when anyone accepted or left a badge."""
+    return "held_changed", True
+
+
+def feeds_lists(listing: Listing) -> bool:
+    """Does this listing count for what everyone's agents read, the shared list and the Demand: not when it asks for a
+    badge (holders only), so a non-holder never learns what a community wants or names."""
+    return not listing.holders_only
+
+
+def _held_pair(a: Listing, b: Listing) -> tuple:
+    """The badge tokens either listing requires, sorted: what an introduction is first issued under."""
+    return tuple(sorted({t for t in (a.holders_only, b.holders_only) if isinstance(t, str) and t}))
+
+
+def held_answer_receipt(passed: bool) -> tuple:
+    """The public receipt of a yes to a match made through holders only (record_decision): the same whatever the Warden
+    found, so the log never tells whether either person still holds the badge. Whether the yes counted is inside its
+    commitment."""
+    return "answer_checked", True
 
 
 def _badge(person) -> str:
@@ -1461,6 +1607,11 @@ class Warden:
         to which number and to what. Not a check, and nothing about anyone."""
         self._receipt("admin_setting", True, {"name": name, "from": old, "to": new})
 
+    def record_revoke(self, number: int) -> None:
+        """Belong removed a whole private badge from the admin panel: a receipt "admin_badge_revoked" in the log, its
+        number only inside the commitment. Nothing about anyone who held it."""
+        self._receipt("admin_badge_revoked", True, {"badge": number})
+
     # -- ENTRY -----------------------------------------------------------------
 
     def admit(self, person: Person, listing: Listing, board: Marketboard, history: bool = False) -> EntryResult:
@@ -1495,6 +1646,8 @@ class Warden:
         account = account_problem(person)
         check("account", not account, account)
         schema_problems = self._schema_problems(person, listing)
+        held = held_required_problem(person, listing, board)  # holders only: a badge they hold, when new or changed
+        schema_problems += [held] if held else []
         check("listing_schema", not schema_problems, "; ".join(schema_problems))
         # A listing id is one listing's for good (listing_id_problem): never another person's, never back once
         # deleted, so an introduction is only ever reissued from the listing it was sent to.
@@ -1549,6 +1702,7 @@ class Warden:
             out.append("exactness must be between 0 and 1")
         if not isinstance(listing.verified_only, bool):
             out.append("verified people only must be a plain true or false")
+        out += held_shape_problems(person)
         kind = getattr(listing.get("kind"), "value", None)
         seen = set()
         for f in listing.fields:
@@ -1611,6 +1765,40 @@ class Warden:
         log[key] = recent
         return len(recent) <= limit
 
+    # -- holders only ------------------------------------------------------------
+
+    def _held_met(self, a: Listing, a_person, b: Listing, b_person, board: Marketboard, subject) -> bool:
+        """Holders only at an exit that pairs two people for the first time (an introduction or close match, an "also
+        offer" question, an opportunity card): holding both ways (holders_only_met) and, for each side that asks for a
+        badge, its holder floor (held_crowd), read from the board as it is now. One receipt, holders_only_met."""
+        ok = holders_only_met(a, a_person, b, b_person)
+        if ok and (a.holders_only or b.holders_only):
+            pair = (getattr(a_person, "id", a.owner), getattr(b_person, "id", b.owner))
+            ok = all(held_crowd(x, pair, board, self.clock.now(), self.k_crowd)
+                     for x in (a, b) if x.holders_only)
+        return self._receipt("holders_only_met", ok, subject)
+
+    def held_changed(self, people, board: Marketboard) -> list:
+        """A batch of badge changes (SPEC §2, "Badges"): the people whose badges changed since the last batch, each with
+        their record as it is now. Each is put on the board (Marketboard.set_person) only if they have a live listing on
+        it, their record is the board's in every fact but their badges, and their badges are well formed (held_shape_problems);
+        nobody else is. Exactly one receipt per batch, held_changed, whatever happened (even nothing), so the public log
+        says only that a batch ran, never when anyone accepted or left a badge; its commitment is over one leaf per
+        person. The ids of the people put on the board."""
+        done, leaves = [], []
+        for person in people if isinstance(people, (list, tuple)) else ():
+            ok = isinstance(person, Person) and board.has_person(person.id) and not held_shape_problems(person) \
+                and replace(board.person_of(person.id), held=person.held) == person \
+                and any(l.owner == person.id for l in board.listings())  # someone with a live listing
+            if ok:
+                board.set_person(person)
+                done.append(person.id)
+            leaves.append(hashlib.sha256(json.dumps([getattr(person, "id", ""), list(getattr(person, "held", ())),
+                                                     ok], default=str).encode()).hexdigest())
+        check, result = held_batch_receipt(done)
+        self._receipt(check, result, {"leaves": sorted(leaves)})
+        return done
+
     # -- EXIT: introductions ---------------------------------------------------
 
     def exit_introduction(self, proposal: Proposal, board: Marketboard):
@@ -1647,6 +1835,9 @@ class Warden:
         a_person, b_person = board.person(a_id), board.person(b_id)
         if not self._receipt("verified_only_met", verified_only_met(a, a_person, b, b_person), subject):
             return None
+        # Holders only, both ways, and the holder floor: this is its first issue.
+        if not self._held_met(a, a_person, b, b_person, board, subject):
+            return None
         # A person can have several listings; they are never introduced to themselves.
         if not self._receipt("proposal_distinct_people", a.owner != b.owner, subject):
             return None
@@ -1678,7 +1869,7 @@ class Warden:
         a_view, b_view = views
 
         intro = Introduction(_SEAL, f"i{self._next_intro:04d}", a_id, b_id, a_view, b_view, one_way_to=close,
-                             sent_at=self.clock.now(), board_change=board.changes)
+                             sent_at=self.clock.now(), board_change=board.changes, held_pair=_held_pair(a, b))
         self._next_intro += 1
         self._intros[intro.intro_id] = intro
         self._intro_owners[intro.intro_id] = (a.owner, b.owner)
@@ -1794,8 +1985,8 @@ class Warden:
 
     def _reissued(self, old: Introduction, views) -> Introduction:
         intro = Introduction(_SEAL, old.intro_id, old.person_a, old.person_b, views[0], views[1],
-                             one_way_to=old.one_way_to, sent_at=old.sent_at,
-                             board_change=old.board_change)  # a refresh, not a new approach
+                             one_way_to=old.one_way_to, sent_at=old.sent_at, board_change=old.board_change,
+                             held_pair=old.held_pair)  # a refresh, not a new approach; judged by its first issue
         self._intros[old.intro_id] = intro
         return intro
 
@@ -1852,6 +2043,8 @@ class Warden:
         met = verified_only_met(me, board.person(me.person_id), them, board.person(them.person_id))
         if not self._receipt("verified_only_met", met, subject):
             return None
+        if not self._held_met(me, board.person(me.person_id), them, board.person(them.person_id), board, subject):
+            return None
         shown_them = them.shown()
         seeking, offering = shown_them.get("seeking"), shown_them.get("offering")
         ok = all(isinstance(x, str) and bool(x.strip()) for x in (seeking, offering))
@@ -1901,17 +2094,40 @@ class Warden:
         passing = intro.one_way_to and person_id == intro.one_way_to and yes is True and intro_id not in self._passed_on
         if passing and not isinstance(board, Marketboard):
             raise ValueError("a close match's yes is checked against the board")
+        held = bool(intro.held_pair) and yes is True
+        if held and not passing:
+            # Through holders only: a yes counts only while both people still hold every badge the match was first
+            # issued under (never a requirement added since). The same public receipt either way.
+            if not isinstance(board, Marketboard):
+                raise ValueError("a yes to a match through holders only is checked against the board")
+            ok = self._still_held(intro, board)
+            check, result = held_answer_receipt(ok)
+            self._receipt(check, result, {"intro": intro_id, "counted": ok})
+            self._decisions.setdefault(intro_id, {})[person_id] = True if ok else None
+            return True
         self._decisions.setdefault(intro_id, {})[person_id] = yes
         if not passing:
             return True
         a_id, b_id = intro.person_a, intro.person_b
         ok = a_id in board and b_id in board and verified_only_met(
-            board.listing(a_id), board.person(a_id), board.listing(b_id), board.person(b_id))
+            board.listing(a_id), board.person(a_id), board.listing(b_id), board.person(b_id)) \
+            and self._still_held(intro, board)
         check, result = answer_receipt(ok)
         self._receipt(check, result, {"intro": intro_id, "passed_on": ok})
         if ok:
             self._passed_on[intro_id] = board.changes
         return ok
+
+    @staticmethod
+    def _still_held(intro: Introduction, board: Marketboard) -> bool:
+        """Do both people in this introduction hold, now, every badge it was first issued under (held_pair)?"""
+        a_id, b_id = intro.person_a, intro.person_b
+        if not intro.held_pair:
+            return True
+        if a_id not in board or b_id not in board:
+            return False
+        tokens = set(intro.held_pair)
+        return all(isinstance(p, Person) and tokens <= p.held_tokens() for p in (board.person(a_id), board.person(b_id)))
 
     def passed_on(self, intro_id: str):
         """The board change a close match was passed on to its other person at, or None while it hasn't been."""
@@ -2117,6 +2333,8 @@ class Warden:
         other_person = board.person(other_id)
         if not self._receipt("verified_only_met", verified_only_met(candidate, person, other, other_person), subject):
             return None
+        if not self._held_met(candidate, person, other, other_person, board, subject):
+            return None
         if not self._receipt("opportunity_open", _opens_opportunities(other) and _opens_opportunities(candidate),
                              subject):
             return None
@@ -2313,8 +2531,8 @@ def _list_items(listings: list, now: datetime, k_crowd: int) -> dict:
         people.setdefault(item, {}).setdefault(owner, set()).add(form)
 
     for l in listings:
-        if not l.active or not _unchanged_since(l.updated_at, cutoff):
-            continue
+        if not l.active or not feeds_lists(l) or not _unchanged_since(l.updated_at, cutoff):
+            continue  # a holders-only listing feeds nothing anyone else reads: who a community is stays its own
         shown = l.shown_fields()
         for f in shown.values():
             if f.sensitive:
@@ -2392,8 +2610,8 @@ def _demand_items(listings: list, now: datetime, k_crowd: int) -> list:
     cutoff = now - timedelta(days=LIST_MIN_AGE_DAYS)
     people: dict = {}  # (seeking, city, country), canonical -> {owner: the forms they write it in}
     for l in listings:
-        if not l.active or not _unchanged_since(l.updated_at, cutoff):
-            continue
+        if not l.active or not feeds_lists(l) or not _unchanged_since(l.updated_at, cutoff):
+            continue  # nor a holders-only listing: a non-holder never learns what a community wants
         shown = _demand_shown(l)
         kind, seeking = shown.get("kind"), shown.get("seeking")
         city, country = shown.get("city"), shown.get("country")
@@ -2605,7 +2823,10 @@ class _Watched:
         self.ids = set()
         watched = {}  # form -> "name", "id" or "hidden" (a name or id wins: it may never stand anywhere)
         for v in board.history():
-            for i in (v.person_id, v.owner, board.person(v.person_id).id):
+            # Any listing or person id, and any badge token (Person.held, Listing.holders_only): never a word of a
+            # request, however it is written.
+            tokens = [t for t in (v.holders_only, *board.person(v.person_id).held_tokens()) if isinstance(t, str) and t]
+            for i in (v.person_id, v.owner, board.person(v.person_id).id, *tokens):
                 self.ids.add(canonical(i))
                 for form in _forms_of(i):
                     watched[form] = "id"

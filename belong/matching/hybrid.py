@@ -63,7 +63,7 @@ from .intent import ParsedIntent
 from .marketboard import Marketboard
 from .matcher import (CLOSE_EXACTNESS, WIDE_NET_STEPS, OfflineMatcher, Reading, _dating_met, asks_first,
                       detail_refs,
-                      reason_fields, shown_threshold, understood, verified_ok)
+                      reason_fields, shown_threshold, understood, verified_ok, held_ok)
 from .narrow import ONLINE, ShownView, how_they_meet
 
 # A direction's verdict: what one listing wants, the other gives ("match"), nearly gives ("close"), or not ("no").
@@ -487,7 +487,8 @@ class LLMMatcher:
         l, v, p = run.listings, run.views, run.parsed
         # Verified people only is kept out of the pairs already (OfflineMatcher.read); asked again here, so a pair it
         # rules out could never reach the judge however it got here.
-        if how_they_meet(p[a], v[a], p[b], v[b]) is None or not verified_ok(l, run.verified, a, b):
+        if how_they_meet(p[a], v[a], p[b], v[b]) is None or not verified_ok(l, run.verified, a, b) \
+                or not held_ok(l, run.holds, a, b):  # holders only, the same way
             return False, False, False, False
         ea, eb = hard_met(p[a], v[a], p[b], v[b]), hard_met(p[b], v[b], p[a], v[a])
         wa = ea or (l[a].notify_close and eb and hard_met(p[a], _wide(l[a]), p[b], v[b]))

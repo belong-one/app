@@ -68,6 +68,9 @@ password can open the panel (TRUST.md, limit 34):
   POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
                                         each change a receipt in the log, and kept in out/admin.json (git-ignored) by
                                         the running server only
+  GET  /api/admin/badges                private badges: counts only, floored (admin_badges)
+  POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
+                                        at once (admin_badges_post); holders keep their accounts
 
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
@@ -747,6 +750,32 @@ def admin_post(body: dict) -> dict:
     return {**admin_state(), "changed": changed}
 
 
+def admin_badges() -> dict:
+    """Private badges, for the admin panel: counts only (badges by status, holdings in all), each under COUNT_FLOOR said
+    only as "fewer than 20". Never a badge's holders."""
+    with SESSION.lock:
+        return {"badges": floored(SESSION.badges.counts())}
+
+
+def admin_badges_post(body: dict) -> dict:
+    """{"find": number}: whether a badge with that number is live, and its name and issuer name (what anyone it was
+    offered to saw), so Belong can act on a report; {"revoke": number, "confirm": true}: Belong removes the whole badge
+    at once (holders keep their accounts), with an admin_badge_revoked receipt whose commitment alone holds the
+    number."""
+    number = body.get("revoke", body.get("find"))
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise DemoError("Give a badge's number.")
+    with SESSION.lock:
+        if "revoke" in body:
+            if body.get("confirm") is not True:
+                raise DemoError("Confirm first: the badge ends for every holder at once.")
+            done = SESSION.revoke_badge(number)
+            if done:
+                SESSION.warden.record_revoke(number)
+            return {"badges": floored(SESSION.badges.counts()), "revoked": done}
+        return {"badges": floored(SESSION.badges.counts()), "found": SESSION.badges.find(number)}
+
+
 # -- The hosted demo's password (BELONG_PASSWORD) ------------------------------------------------
 
 COOKIE = "belong_session"
@@ -1022,10 +1051,10 @@ class _Handler(BaseHTTPRequestHandler):
                 if not mail_address(q.get("address")):
                     return self._json(400, {"error": "Give an email address."})
                 return self._json(200, mailbox(SESSION, q["address"], who))
-        if path == "/api/admin":
+        if path in ("/api/admin", "/api/admin/badges"):
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
-            return self._json(200, admin_state())
+            return self._json(200, admin_state() if path == "/api/admin" else admin_badges())
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
@@ -1130,7 +1159,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
-        if path == "/api/admin":
+        if path in ("/api/admin", "/api/admin/badges"):
             length = self._body_length()
             if length is None:
                 return self._json(400, {"error": "Bad request: Content-Length"})
@@ -1146,9 +1175,9 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {"error": "Bad request."})
             try:
-                return self._json(200, admin_post(body))
+                return self._json(200, admin_post(body) if path == "/api/admin" else admin_badges_post(body))
             except DemoError as e:
-                return self._json(400, {"error": str(e), **admin_state()})
+                return self._json(400, {"error": str(e), **(admin_state() if path == "/api/admin" else {})})
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
             if name not in MAIL_POSTS:
@@ -1477,6 +1506,7 @@ def _match_if_due(session: DemoSession) -> None:
     button. It runs when an open page checks in (they poll every few seconds), so nothing runs while
     nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
     its last run sent something, plus once a minute anyway. Call with the session's lock held."""
+    session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
     now, last = time.monotonic(), _last_match.get(id(session))
     if last is not None:
         changed = last["more"] or _activity(session) != last["seen"]

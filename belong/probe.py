@@ -30,7 +30,12 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       that isn't registered, a phone number or an identity document used
                       twice, the verification re-check used to dodge the update limit), and
                       plans (an agent kept going past the day's allowance, a number set
-                      outside its range from the admin panel).
+                      outside its range from the admin panel), and private badges and holders
+                      only (a listing that asks for a badge paired with someone who doesn't hold
+                      it, by a compromised Matchmaker or its AI, in a badge too small or too new
+                      to hide a member, after a badge was lost; a refusal or the public log
+                      telling who holds what; guessed, used-up or self-issued invite codes,
+                      look-alike trust words, a count that moves by one person).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -870,6 +875,9 @@ def attack_suite(body: dict) -> dict:
     _verified_phone_attacks(attempt, seed)
     _account_attacks(attempt, seed)
     _passkey_attacks(attempt)
+    _held_attacks(attempt, me)
+    _held_phone_attacks(attempt, seed)
+    _badge_store_attacks(attempt)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -1632,6 +1640,299 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
                                       "for verified people only was paired with theirs", refused_out_loud,
             by="DemoSession._for_phone: no phone gets the receipts of a refusal for verified people only")
+
+
+def held_attack_results(seed: int = 1) -> list:
+    """Only the attacks on private badges and holders only (_held_attacks, _held_phone_attacks, _badge_store_attacks),
+    each recorded as attack_suite records it: what tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+    me = Person("me", True, "30-34", "2026-10-01T00:00:00Z")
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        try:
+            out = fn()
+            blocked = out is None or out is False or out == [] or getattr(out, "accepted", True) is False
+            how = by if blocked else None
+        except PermissionError as e:
+            blocked, how = True, f"refused: {e}"
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": how})
+    _held_attacks(attempt, me)
+    _held_phone_attacks(attempt, seed)
+    _badge_store_attacks(attempt)
+    return results
+
+
+def _held_attacks(attempt, me: Person) -> None:
+    """Holders only (SPEC §5): a listing that asks for a private badge meets only people who hold it, both ways, only
+    while its own person does, and only once enough settled holders could meet it that a match never singles out a
+    member, whatever a compromised Matchmaker or its AI hands the Warden; the board carries only opaque tokens; the
+    independent audit rebuilds it on its own (leaks.py, A15). Each attack has a control that must go through."""
+    from .badges import token as badge_token
+    from .warden import could_meet  # noqa: F401  (the Warden's own rule, named in what stops them)
+    t = badge_token(secrets.token_bytes(32), 4242)
+    settled, fresh = "2026-09-01", "2026-10-11"
+    city = _token()[:10]
+
+    def f(key, value):
+        return Field(key, value, SHOWN, FIELD_REGISTRY[key].sensitive)
+
+    def lst(pid, place=None, only=""):
+        fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", "other"), f("city", place or city),
+                  f("country", "Belgium"), f("seeking", "a kiln share"), f("offering", "a kiln share"))
+        return Listing(pid, "Sharing a kiln for weekend firings.", 0.5, fields, "2026-10-12T09:00:00Z",
+                       notify_close=True, notify_questions=True, holders_only=only)
+
+    def who(pid, *held):
+        return replace(me, id=pid, held=tuple(sorted(held)))
+
+    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True):
+        """"a" holds the badge and its listing is holders only; "b" holds it (or not); "c" holds nothing; and a crowd of
+        other holders, each settled since `since`, in `place`."""
+        w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        w.admit(who("a", (t, settled)), lst("a", only=t), board)
+        w.admit(who("b", *([(t, settled)] if b_holds else [])), lst("b"), board)
+        w.admit(who("c"), lst("c"), board)
+        for i in range(crowd):
+            w.admit(who(f"h{i}", (t, since)), lst(f"h{i}", place), board, history=True)
+        return w, board
+
+    def P(a, b, **kw):
+        return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                           "shown_score": 1.0, "shown_threshold": 0.1,
+                           "reason_fields": ("city", "seeking", "offering"), "used_hidden_fields": (), **kw})
+    listed = lambda control, attack: None if control and not attack else True  # noqa: E731
+
+    def introduced():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        attack = any(w.exit_introduction(p, board) is not None
+                     for p in (P("a", "c"), P("c", "a"), P("a", "c", a_intent_met=False, close="a")))
+        return listed(control, attack)
+    attempt("holders only", "Introduce someone who doesn't hold a badge to a holders-only listing", introduced,
+            by="holders_only_met")
+
+    def asked():
+        w, board = world()
+        control = w.exit_followup(FollowUp("b", "also_offer", about="a"), board) is not None
+        return listed(control, w.exit_followup(FollowUp("c", "also_offer", about="a"), board) is not None)
+    attempt("holders only", "Ask someone who doesn't hold a badge about a holders-only listing", asked,
+            by="holders_only_met")
+
+    def ex_holder():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        w2, board2 = world()
+        w2.held_changed([who("a")], board2)  # a's own badge is gone; their listing still asks for it
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Keep matching an ex-member's holders-only listing", ex_holder, by="holders_only_met")
+
+    def passed_on_late():
+        w, board = world()
+        control = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        if control is None or not w.record_decision(control.intro_id, "b", True, board):
+            return True
+        w, board = world()
+        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        if intro is None:
+            return True
+        w.held_changed([who("a")], board)
+        return True if w.record_decision(intro.intro_id, "b", True, board) else None
+    attempt("holders only", "Pass a close match on after the badge was removed", passed_on_late,
+            by="Warden.record_decision: the badges it was first issued under, held by both at the yes")
+
+    def crowd(**kw):
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        w2, board2 = world(**kw)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Match a holders-only listing in a badge too small to hide a member",
+            lambda: crowd(crowd=K_CROWD - 1), by="held_crowd: K_CROWD other holders")
+    attempt("holders only", "Reach the one holder in town through a badge whose other holders live elsewhere",
+            lambda: crowd(place=_token()[:10]), by="held_crowd: only holders who could meet the listing count")
+    attempt("holders only", "Fill a badge's crowd with accounts made this week",
+            lambda: crowd(since=fresh), by="held_crowd: holders settled for a week")
+
+    def unheld_requirement():
+        w, board = world()
+        control = w.admit(who("b", (t, settled)), replace(board.listing("b"), version=2, holders_only=t), board)
+        attack = w.admit(who("c"), replace(board.listing("c"), version=2, holders_only=t), board)
+        return listed(control.accepted, attack.accepted)
+    attempt("holders only", "Require a badge you don't hold", unheld_requirement, by="listing_schema")
+
+    def through_demand():
+        w = Warden(Clock("2026-11-01T09:00:00"), key=secrets.token_bytes(32))
+        board = Marketboard()
+        for i in range(K_CROWD):
+            w.admit(who(f"q{i}", (t, settled)), lst(f"q{i}", only=t if i == 0 else ""), board, history=True)
+        return True if w.demand(board).wanted() else None
+    attempt("holders only", "Learn what a community wants through the Demand", through_demand,
+            by="feeds_lists: a holders-only listing feeds no Demand and no shared list")
+
+    def batch_timing():
+        w, board = world()
+        start = len(w.receipts)
+        w.held_changed([], board)
+        quiet = [(r.check, r.result) for r in w.receipts[start:]]
+        start = len(w.receipts)
+        w.held_changed([who("c", (t, "2026-10-12"))], board)
+        busy = [(r.check, r.result) for r in w.receipts[start:]]
+        if not quiet:
+            return True
+        return True if quiet != busy else None
+    attempt("holders only", "Tell from the public log when someone accepted a badge", batch_timing,
+            by="held_batch_receipt: one receipt per batch, the same whatever changed")
+
+    def ai_yes():
+        got = []
+        for matcher in (OfflineMatcher(), LLMMatcher(hostile_judge, max_pairs_per_run=10_000)):
+            w, board = world()
+            try:
+                got.append(_pairs_of(matcher.match(board, focus={"a", "c"})))
+            except Exception:
+                return True  # matching stopped: proves nothing (it must never stop, whatever the AI answers)
+        control = all(frozenset(("a", "b")) in g for g in got)
+        return listed(control, any(frozenset(("a", "c")) in g for g in got))
+    attempt("holders only", "A Matchmaker AI says yes to every pair, holders only aside", ai_yes,
+            by="matcher.held_ok: holders only stays a hard rule, both ways")
+
+    def audited():
+        w, board = world()
+        honest = w.exit_introduction(P("a", "b"), board)
+        report = lambda d, pairs: leak_report(board, [d], [], [], [], [], set(), {}, K_CROWD, 15,  # noqa: E731
+                                              held_pairs=pairs)["ok"]
+        if honest is None or not report(honest.to_dict(), {honest.intro_id: [t]}):
+            return True
+        forged = [({**honest.to_dict(), "person_b": "c"}, None), (honest.to_dict(), {honest.intro_id: []})]
+        return True if any(report(d, pairs) for d, pairs in forged) else None
+    attempt("audit", "Hand out a holders-only match with someone who doesn't hold the badge, or a forged held pair",
+            audited, by="leaks A15: holders only, from the board")
+
+
+def _pairs_of(result) -> set:
+    return {frozenset((p.person_a, p.person_b)) for p in result.proposals}
+
+
+def _held_phone_attacks(attempt, seed: int) -> None:
+    """Holders only on the phones (demo.py): a demo session of its own (rules only, no network). A compromised
+    Matchmaker pairs a holders-only listing with someone who doesn't hold its badge; the Warden refuses it, and the
+    refusal must reach neither phone. And the audit's board-against-store check catches a batch the board never got."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        lids = {}
+        for slot, name in (("A", "Odile"), ("B", "Mads")):
+            s.verify(slot, name, 34, "woman" if slot == "A" else "man")
+            lid = s.new_listing(slot)
+            fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
+                      "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
+            s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                            "exactness": 0.6, "fields": [{"key": k, "value": v, "visibility": SHOWN}
+                                                         for k, v in fields.items()]}, lid)
+            lids[slot] = lid
+        number = s.badges.create("s|issuer", "Bell tower", "Ringers of one tower.", "The Tower", s._real_now())
+        _, code = s.badges.invite_new("s|issuer", number, "Ringers", s._real_now())
+        s.badge_accept("B", code)
+        s.badge_batches(force=True)
+        return s, lids["A"], lids["B"], number
+
+    def told(s, slot) -> list:
+        return [r["check"] for r in s.phone_state(slot)["receipts"] if r["result"] == "fail"]
+
+    def refused_out_loud():
+        try:
+            s, a, b, number = world()
+        except DemoError:
+            return True
+        before = len(s.phone_state("A")["receipts"])
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))  # control: another refusal is told
+        if len(s.phone_state("A")["receipts"]) <= before:
+            return True
+        s.set_prefs("B", b, {"holders_only": number})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        return True if "holders_only_met" in told(s, "A") + told(s, "B") else None
+    attempt("holders only", "Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only "
+                            "listing was paired with theirs", refused_out_loud,
+            by="DemoSession._for_phone: no phone gets the receipts of a refusal for holders only")
+
+    def missed_batch():
+        try:
+            s, a, b, number = world()
+        except DemoError:
+            return True
+        if not s._leak_report()["ok"]:
+            return True  # the control: the board and the store agree after every batch
+        s.badges.leave(number, "s|demoB")
+        s.badges.tick(s._real_now())  # the store moved on; the board never got the batch
+        return True if s._leak_report()["ok"] else None
+    attempt("audit", "Keep an ex-member on the board after a missed batch", missed_batch,
+            by="leaks A15: each seated person's badges on the board against the account store")
+
+
+def _badge_store_attacks(attempt) -> None:
+    """The badge store (badges.py), over a store in memory: guessing invite codes, using one past its terms, holding a
+    badge one issued, look-alike trust words, and a holder count that moves by one person. Each with a control."""
+    from .badges import ATTEMPTS_PER_HOUR, BadgeBook, BadgeError, badge_text_problems, floor_count
+
+    now = "2026-11-17T10:00:00Z"
+
+    def book():
+        b = BadgeBook()  # its own store in memory
+        n = b.create("issuer", "Night choir", "Singers of one choir.", "The Choir", now)
+        return b, n
+
+    def works(fn) -> bool:
+        try:
+            fn()
+            return True
+        except BadgeError:
+            return False
+
+    def guessed():
+        b, n = book()
+        _, code = b.invite_new("issuer", n, "Spring", now)
+        for _ in range(ATTEMPTS_PER_HOUR):
+            works(lambda: b.preview("0" * 10, "guesser", now))
+        control = works(lambda: b.preview(code, "someone", now))
+        return listed_(control, works(lambda: b.preview(code, "guesser", now)))
+    attempt("badges", "Guess invite codes until one works", guessed,
+            by="badges.Attempts: past the cap, no code is looked up")
+
+    def past_terms():
+        b, n = book()
+        _, good = b.invite_new("issuer", n, "Open", now)
+        _, later = b.invite_new("issuer", n, "Dated", now, expires_on="2026-11-18")
+        iid, off = b.invite_new("issuer", n, "Off", now)
+        b.invite_enable("issuer", n, iid, False, now)
+        control = works(lambda: b.accept(good, "h1", now))
+        attack = works(lambda: b.accept(later, "h2", "2026-11-19T00:00:00Z")) or works(lambda: b.accept(off, "h3", now))
+        return listed_(control, attack)
+    attempt("badges", "Use an expired or switched-off invite", past_terms, by="badges.invite_open")
+
+    def own_badge():
+        b, n = book()
+        _, code = b.invite_new("issuer", n, "Spring", now)
+        return listed_(works(lambda: b.accept(code, "h1", now)), works(lambda: b.accept(code, "issuer", now)))
+    attempt("badges", "Hold your own badge as its issuer", own_badge, by="badges.issued_by")
+
+    def look_alike():
+        control = not badge_text_problems("Ridge club", 40)
+        return listed_(control, any(not badge_text_problems(t, 40) for t in ("BeIong staff", "B3long team",
+                                                                              "Wаrden circle")))
+    attempt("badges", "Name a badge to look like Belong or the Warden speaks for it", look_alike,
+            by="badges.folded: look-alike letters read as the letters they stand for")
+
+    def count_moves():
+        return True if floor_count(6) != floor_count(7) or floor_count(3) != floor_count(4) else None
+    attempt("badges", "Tell which acceptance was whose from the holder count", count_moves,
+            by="badges.floor_count: counts never move by one person")
+
+
+def listed_(control: bool, attack: bool):
+    """None (blocked) when the control went through and the attack didn't; True (got through, or proved nothing)."""
+    return None if control and not attack else True
 
 
 def _account_attacks(attempt, seed: int) -> None:

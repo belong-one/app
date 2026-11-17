@@ -543,6 +543,61 @@ class AgentProbes(unittest.TestCase):
             return [(p, FollowUp(p, "also_offer", about=b if p == a else a)) for p in (b, a)]
         self.assertNotIn(close, blocked(mock.patch.object(hybrid.LLMMatcher, "_offers", ungated)))
 
+    def test_holders_only_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """Private badges and holders only (probe._held_attacks, _held_phone_attacks, _badge_store_attacks): every one
+        blocked, each by the rule it names, and each gets through once that rule is taken out (their controls still go
+        through, so a rule that refused everything wouldn't count)."""
+        from belong import badges
+        from belong.matching import hybrid as hybrid_module
+        results = probe.held_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        names = {r["attack"] for r in results}
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        cases = {
+            ("Introduce someone who doesn't hold a badge to a holders-only listing",
+             "Ask someone who doesn't hold a badge about a holders-only listing",
+             "Keep matching an ex-member's holders-only listing"): [
+                mock.patch.object(warden_module, "holders_only_met", lambda *a: True)],
+            ("Pass a close match on after the badge was removed",): [
+                mock.patch.object(warden_module.Warden, "_still_held", staticmethod(lambda intro, board: True))],
+            ("Match a holders-only listing in a badge too small to hide a member",): [
+                mock.patch.object(warden_module, "held_crowd", lambda *a: True)],
+            ("Reach the one holder in town through a badge whose other holders live elsewhere",): [
+                mock.patch.object(warden_module, "could_meet", lambda x, y: True)],
+            ("Fill a badge's crowd with accounts made this week",): [
+                mock.patch.object(warden_module, "held_settled", lambda p, t, cutoff: t in p.held_tokens())],
+            ("Require a badge you don't hold",): [
+                mock.patch.object(warden_module, "held_required_problem", lambda *a: "")],
+            ("Learn what a community wants through the Demand",): [
+                mock.patch.object(warden_module, "feeds_lists", lambda listing: True)],
+            ("Tell from the public log when someone accepted a badge",): [
+                mock.patch.object(warden_module, "held_batch_receipt", lambda done: ("held_changed", bool(done)))],
+            ("A Matchmaker AI says yes to every pair, holders only aside",): [
+                mock.patch.object(matcher, "held_ok", lambda *a: True),
+                mock.patch.object(hybrid_module, "held_ok", lambda *a: True)],
+            ("Hand out a holders-only match with someone who doesn't hold the badge, or a forged held pair",): [
+                mock.patch.object(leaks, "_held_problems", lambda *a: [])],
+            ("Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only listing was "
+             "paired with theirs",): [
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+            ("Keep an ex-member on the board after a missed batch",): [
+                mock.patch.object(leaks, "_held_store_problems", lambda *a: [])],
+            ("Guess invite codes until one works",): [mock.patch.object(badges.Attempts, "allow", lambda *a: True)],
+            ("Use an expired or switched-off invite",): [mock.patch.object(badges, "invite_open", lambda i, d: True)],
+            ("Hold your own badge as its issuer",): [mock.patch.object(badges, "issued_by", lambda *a: False)],
+            ("Name a badge to look like Belong or the Warden speaks for it",): [
+                mock.patch.object(badges, "folded", lambda t: t.casefold())],
+            ("Tell which acceptance was whose from the holder count",): [mock.patch.object(badges, "floor_count", str)],
+        }
+        self.assertEqual({n for attacks in cases for n in attacks}, names)  # every attack has its case
+        for attacks, patches in cases.items():
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.held_attack_results(1)}
+            for name in attacks:
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
     def test_a_listing_hiding_a_common_detail_is_no_false_alarm(self):
         """A hidden name or value many other people show isn't found in what is sent about them."""
         _, _, _, board = probe._sandbox(4)

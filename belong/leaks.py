@@ -110,10 +110,23 @@ Audits:
                               view of a match carries the badge (schema.BADGE) for the person it shows, in its exact
                               words, saying only what that person's record on the board said from then until now ("Verified"
                               only for someone verified), with no badge only on a view emptied of everything
+  A15 holders only            no introduction, close match, "also offer" question, opportunity card or main agent's
+                              question paired a listing that asks for a badge (Listing.holders_only) with someone who
+                              didn't hold it, or while its own person didn't, read from the board as it was at the
+                              change it went out (and for a close match again where it reached its other person); none
+                              went out for the first time while fewer than K other people, besides the two, had held
+                              that badge for a week and had an active listing that could meet it (its own copies of the
+                              settle week and of the kind and place rule); an introduction's held pair is exactly what
+                              its two listings asked for when it first went out; no shared-list or Demand entry counted a
+                              holders-only listing (A7 and A9 leave them out); no badge token stands in anything sent,
+                              asked of the Matchmaker AI or logged for the presenter; and each person seated on a phone
+                              holds on the board exactly the badges the account store says count for them, read with its
+                              own SQL and its own keyed hashes
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 import re
@@ -466,7 +479,8 @@ def _where_untrue(reason, mine, theirs) -> list:
 def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None) -> dict:
+                wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
+                held_pairs=None, held_store=None, presenter=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -488,7 +502,11 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     not including, which (None: still)), "domain" (Belong's), "limited_per_day", "own_words" (person id -> what they
     typed themselves), "threads" (intro id -> [{"from", "text", "by_email"}]), "yes" ([intro id, listing id] decisions
     that were yes)}; None without it. close_passed: {intro id: the board change a close match reached its other
-    person at, after its recipient's yes} (audit A14); None without it.
+    person at, after its recipient's yes} (audit A14); None without it. held_pairs: {intro id: the badge tokens it was
+    first issued under} (audit A15); None without it. held_store: {"db": the account store's sqlite3 connection, "lock":
+    its lock, "key": the account key its keyed hashes use, "token_key": the board's token key, "people": {person id:
+    account}} for the board-against-store check (A15); None without it. presenter: what was logged for the presenter,
+    searched for badge tokens (A15).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -776,6 +794,14 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd):
             find("A13", problem)
 
+    # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
+    sent = [introductions, followups, reveals, list(details_lists), list(suggestions), list(opportunities), list(asks),
+            (email or {}).get("mails", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
+            list(wire_requests), presenter or []]
+    for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
+                                  k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store):
+        find("A15", problem)
+
     checked = {
         "introductions": len(introductions),
         "views": 2 * len(introductions),
@@ -907,8 +933,8 @@ def _recount(listings: list, built_at, k_crowd: int) -> dict:
     tally = {}  # (section, canonical identity) -> {person: {the ways they write it}}
     for l in listings:
         updated = _when(l.updated_at)
-        if not l.active or updated is None or updated > oldest_allowed:
-            continue
+        if not l.active or updated is None or updated > oldest_allowed or getattr(l, "holders_only", "") != "":
+            continue  # a holders-only listing never counts for anything anyone else reads (A15)
         found = []
         for f in l.fields:
             if f.visibility != SHOWN or f.sensitive:
@@ -1192,6 +1218,229 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
     return out
 
 
+# A15: holders only (its own code; nothing from the Warden, the badge book or the Matchmaker).
+# --------------------------------------------------------------------------------------
+
+_ONLINE = ("Online", "In person or online")  # the shown formats that allow meeting online (its own copy)
+_REACH_KM = {"Same city": 0, "Up to 30 km": 30, "Up to 100 km": 100}  # how far each travel choice reaches (its own)
+
+
+def _held_then(board, listing_id: str, change) -> frozenset:
+    """The badge tokens this listing's person held at that board change (now, with no change), from the board's own
+    record of each person's versions."""
+    try:
+        person = board.person(listing_id) if change is None else board.person_as_of(listing_id, change)
+    except KeyError:
+        return frozenset()
+    held = getattr(person, "held", ())
+    if not isinstance(held, tuple):
+        return frozenset()
+    return frozenset(e[0] for e in held if isinstance(e, tuple) and len(e) == 2 and isinstance(e[0], str))
+
+
+def _held_since_then(board, listing_id: str, change, token: str, cutoff: str) -> bool:
+    try:
+        person = board.person(listing_id) if change is None else board.person_as_of(listing_id, change)
+    except KeyError:
+        return False
+    held = getattr(person, "held", ())
+    return isinstance(held, tuple) and any(isinstance(e, tuple) and len(e) == 2 and e[0] == token
+                                           and isinstance(e[1], str) and e[1] <= cutoff for e in held)
+
+
+def _holders_allowed(a, a_held: frozenset, b, b_held: frozenset) -> bool:
+    """Holders only, both ways: a listing that asks for a badge (anything but "") only while its person holds it and
+    with someone who holds it too."""
+    for listing, own, other in ((a, a_held, b_held), (b, b_held, a_held)):
+        token = getattr(listing, "holders_only", "")
+        if token != "" and not (isinstance(token, str) and token in own and token in other):
+            return False
+    return True
+
+
+def _might_meet(x, y) -> bool:
+    """Its own copy of the rule for whether two listings could meet at all: the same shown kind, and both shown formats
+    online, or in person in one shown country, the same shown city or centres within both shown travel distances."""
+    def shown(listing, key):
+        f = listing.get(key)
+        return f.value if f is not None and f.visibility == SHOWN else None
+    kind = shown(x, "kind")
+    if not isinstance(kind, str) or kind != shown(y, "kind"):
+        return False
+    fx, fy = shown(x, "format"), shown(y, "format")
+    if fx in _ONLINE and fy in _ONLINE:
+        return True
+    if "Online" in (fx, fy):
+        return False
+    cx, nx, cy, ny = shown(x, "city"), shown(x, "country"), shown(y, "city"), shown(y, "country")
+    if not all(isinstance(p, str) for p in (cx, nx, cy, ny)) or canonical(nx) != canonical(ny):
+        return False
+    if canonical(cx) == canonical(cy):
+        return True
+    if not (x.centre and y.centre):
+        return False
+    return km_apart(x.centre, y.centre) <= min(_REACH_KM.get(shown(x, "travel"), 0), _REACH_KM.get(shown(y, "travel"), 0))
+
+
+def _crowd_then(board, x, pair: set, change, day: str, k_crowd: int) -> bool:
+    """Were there K other people (not the two in pair) at that change who had held x's badge since a week before that
+    day, each with an active listing that could meet x?"""
+    token = getattr(x, "holders_only", "")
+    if not token:
+        return True
+    when = _when(day + "T00:00:00") if isinstance(day, str) else None
+    if when is None:
+        return False
+    cutoff = (when - timedelta(days=LIST_MIN_AGE_DAYS)).date().isoformat()
+    people = set()
+    for l in (board.as_of(change) if change is not None else board.listings()):
+        if not l.active or l.owner in pair or l.person_id == x.person_id or l.owner in people:
+            continue
+        if _held_since_then(board, l.person_id, change, token, cutoff) and _might_meet(x, l):
+            people.add(l.owner)
+    return len(people) >= k_crowd
+
+
+def _earliest_day(board, change) -> str:
+    """A day no later than when something went out at that change: the latest time any listing then on the board was
+    accepted (so the settle week is read as strictly as it can be when the output says no time of its own)."""
+    then = board.as_of(change) if change is not None else board.listings()
+    times = [str(l.updated_at) for l in then if isinstance(l.updated_at, str)]
+    return max(times)[:10] if times else ""
+
+
+def _held_problems(board, introductions: list, followups: list, opportunities, asks, close_passed, held_pairs,
+                   k_crowd: int, sent: str, held_store) -> list:
+    out = []
+    every = {l.person_id: l for l in board.listings(include_withdrawn=True)}
+    versions = {(v.person_id, v.version): v for v in board.history()}
+
+    def live_at(change) -> dict:
+        return {l.person_id: l for l in board.as_of(change)} if change is not None else every
+
+    for intro in introductions:
+        change = _change_of(intro)
+        live = live_at(change)
+        pa, pb, iid = intro.get("person_a"), intro.get("person_b"), intro.get("intro_id")
+        a, b = live.get(pa), live.get(pb)
+        if a is None or b is None:
+            continue  # A14 reports it
+        asked = sorted({t for t in (a.holders_only, b.holders_only) if t})
+        if not _holders_allowed(a, _held_then(board, pa, change), b, _held_then(board, pb, change)):
+            out.append(f"{iid}: a holders-only listing met someone who didn't hold its badge, or while its own "
+                       f"person didn't")
+        elif asked and not all(_crowd_then(board, x, {a.owner, b.owner}, change, str(intro.get("sent_at") or "")[:10],
+                                           k_crowd) for x in (a, b) if x.holders_only):
+            out.append(f"{iid}: a holders-only listing met someone new with fewer than {k_crowd} other settled holders "
+                       f"who could meet it")
+        pair = asked
+        if held_pairs is not None:
+            pair = held_pairs.get(iid, [])
+            if sorted(pair) != asked:
+                out.append(f"{iid}: its held pair isn't what its two listings asked for when it first went out")
+        passed = (close_passed or {}).get(iid) if intro.get("one_way_to") else None
+        if isinstance(passed, int) and not isinstance(passed, bool) and pair and not all(
+                set(pair) <= _held_then(board, p, passed) for p in (pa, pb)):
+            out.append(f"{iid}: a close match through holders only reached its other person after a badge was lost")
+
+    for fu in followups:
+        if not isinstance(fu, dict) or fu.get("question_id") != "also_offer":
+            continue
+        change = _change_of(fu)
+        live = live_at(change)
+        asked = live.get(fu.get("person_id"))
+        if asked is None:
+            continue
+        sources = [l for l in live.values() if l.notify_close and l.owner != asked.owner
+                   and _shown(l, "seeking") == fu.get("offer_add") and _shown(l, "offering") == fu.get("seek_add")
+                   and (_shown(l, "pay") or "") == fu.get("pay")
+                   and fu.get("phrase") in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]
+        mine = _held_then(board, asked.person_id, change)
+        day = _earliest_day(board, change)
+        if sources and not any(
+                _holders_allowed(asked, mine, l, _held_then(board, l.person_id, change))
+                and all(_crowd_then(board, x, {asked.owner, l.owner}, change, day, k_crowd)
+                        for x in (asked, l) if x.holders_only) for l in sources):
+            out.append(f"question to {fu.get('person_id')}: it quotes a listing that holders only keeps from them, or "
+                       f"they keep from it")
+
+    for op in opportunities or ():
+        if not isinstance(op, dict):
+            continue
+        change = _change_of(op)
+        theirs = versions.get((op.get("about"), op.get("version")))
+        own = next((v.person_id for v in board.history() if v.owner == op.get("person_id")), None)
+        if theirs is None or not theirs.holders_only:
+            continue
+        token = theirs.holders_only
+        label = f"opportunity for {op.get('person_id')} about {op.get('about')}"
+        if own is None or token not in _held_then(board, own, change) \
+                or token not in _held_then(board, theirs.person_id, change):
+            out.append(f"{label}: a holders-only listing, on the card of someone who didn't hold its badge")
+        elif not _crowd_then(board, theirs, {op.get("person_id"), theirs.owner}, change,
+                             _earliest_day(board, change), k_crowd):
+            out.append(f"{label}: a holders-only listing shown with fewer than {k_crowd} other settled holders")
+
+    for ask in asks or ():
+        if not isinstance(ask, dict) or not isinstance(ask.get("backing"), list):
+            continue  # A14 reports it
+        change = _change_of({"board_change": ask.get("asked_at")})
+        own = next((v.person_id for v in board.history() if v.owner == ask.get("person_id")), None)
+        mine = _held_then(board, own, change) if own is not None and change is not None else frozenset()
+        for entry in ask["backing"]:
+            theirs = versions.get(tuple(entry)) if isinstance(entry, list) and len(entry) == 2 else None
+            if theirs is not None and theirs.holders_only and theirs.holders_only not in mine:
+                out.append(f"question to {ask.get('person_id')}: behind it is a holders-only listing whose badge they "
+                           f"didn't hold")
+
+    tokens = {l.holders_only for l in board.history() if isinstance(l.holders_only, str) and l.holders_only}
+    for l in board.history():
+        tokens |= _held_then(board, l.person_id, None)
+    found = sorted(t for t in tokens if t in sent)
+    if found:
+        out.append(f"a badge token stands in what was sent, asked of the Matchmaker AI or logged ({len(found)})")
+
+    if held_store is not None:
+        out += _held_store_problems(board, held_store)
+    return out
+
+
+def _held_store_problems(board, store: dict) -> list:
+    """Each seated person's badges on the board against the account store, as of the last batch: a holding counts once
+    it went live (a day on it) and until the batch that deletes it (being left or removed still counts until then), only
+    of a badge live or seeded. Its own SQL, its own keyed hashes."""
+    out = []
+    db, key, token_key = store.get("db"), store.get("key"), store.get("token_key")
+    if db is None or not isinstance(key, bytes) or not isinstance(token_key, bytes):
+        return ["the badge store wasn't handed over for the check"]
+    lock = store.get("lock")
+    with lock if lock is not None else _NoLock():
+        badges = [r[0] for r in db.execute("SELECT number FROM badges WHERE status IN ('live', 'seeded')")]
+        for person_id, account in (store.get("people") or {}).items():
+            want = set()
+            for n in badges:
+                hk = hmac.new(key, f"holder|{n}|{account}".encode(), hashlib.sha256).hexdigest()
+                row = db.execute("SELECT state, held_on, version FROM badge_holdings WHERE badge=? AND holder_key=?",
+                                 (n, hk)).fetchone()
+                if row is not None and row[0] in ("live", "removing", "leaving") and row[1]:
+                    want.add("b" + hmac.new(token_key, f"badge|{n}".encode(), hashlib.sha256).hexdigest()[:16])
+            if not board.has_person(person_id) or not any(l.owner == person_id for l in board.listings()):
+                continue  # only someone with a live listing is read by matching
+            held = board.person_of(person_id).held
+            have = {e[0] for e in held if isinstance(e, tuple) and e} if isinstance(held, tuple) else set()
+            if have != want:
+                out.append(f"{person_id}: their badges on the board aren't the ones the account store says count")
+    return out
+
+
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 # A9: suggestions, recounted here from the board (its own code; nothing from the Warden).
 # --------------------------------------------------------------------------------------
 
@@ -1217,8 +1466,8 @@ def _suggestion_problems(sg, board, k_crowd: int) -> list:
     people = set()
     for l in board.as_of(sg["board_change"]):
         updated = _when(l.updated_at)
-        if not l.active or updated is None or updated > oldest_allowed:
-            continue
+        if not l.active or updated is None or updated > oldest_allowed or getattr(l, "holders_only", "") != "":
+            continue  # nor here (A15): what a community wants is never Demand
         kind, seeking = l.get("kind"), l.get("seeking")
         if kind is None or kind.visibility != SHOWN or kind.value == "dating" or seeking is None \
                 or seeking.visibility != SHOWN or seeking.sensitive:

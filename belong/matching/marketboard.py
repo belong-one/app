@@ -55,6 +55,25 @@ class Marketboard:
         self._versions.setdefault(listing.person_id, []).append(listing)
         self._events.setdefault(listing.person_id, []).append((self.changes, listing))
 
+    def set_person(self, person: Person) -> bool:
+        """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
+        batches of badge changes: Warden.held_changed). Kept like put() keeps them, a new change number, so the audit
+        reads each person as they were at every change (person_as_of). Whether they are on the board at all."""
+        if person.id not in self._persons:
+            return False
+        self.changes += 1
+        if self._persons[person.id] != person:
+            self._persons[person.id] = person
+            self._person_events.setdefault(person.id, []).append((self.changes, person))
+        return True
+
+    def has_person(self, person_id: str) -> bool:
+        return person_id in self._persons
+
+    def person_of(self, person_id: str) -> Person:
+        """A person's account facts as they are on the board now, by their own id."""
+        return self._persons[person_id]
+
     def listing(self, listing_id: str) -> Listing:
         return self._listings[listing_id] if listing_id in self._listings else self._withdrawn[listing_id]
 

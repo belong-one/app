@@ -13,6 +13,8 @@ the files 0600):
              last visit plus session_days, and never more than session_max_days after signing in.
   passkeys   only what checking a passkey needs: its id, public key, algorithm, counter, dates, and the person's own
              name for it. Never anything about the device.
+  badges, badge_invites, badge_holdings
+             private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
@@ -102,6 +104,45 @@ CREATE TABLE IF NOT EXISTS passkeys (
   last_used_on  TEXT
 );
 CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account_id);
+CREATE TABLE IF NOT EXISTS badges (
+  number       INTEGER PRIMARY KEY,
+  issuer_key   TEXT,
+  name         TEXT NOT NULL,
+  description  TEXT NOT NULL,
+  issuer_name  TEXT NOT NULL,
+  version      INTEGER NOT NULL DEFAULT 1,
+  edits_month  TEXT,
+  edits        INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL,
+  created_on   TEXT NOT NULL,
+  ends_on      TEXT,
+  ended_on     TEXT,
+  holders_text TEXT,
+  counts_day   TEXT
+);
+CREATE INDEX IF NOT EXISTS badges_issuer ON badges(issuer_key);
+CREATE TABLE IF NOT EXISTS badge_invites (
+  id           TEXT PRIMARY KEY,
+  badge        INTEGER NOT NULL REFERENCES badges(number) ON DELETE CASCADE,
+  label        TEXT NOT NULL,
+  code_hash    TEXT NOT NULL UNIQUE,
+  use_limit    INTEGER,
+  uses         INTEGER NOT NULL DEFAULT 0,
+  expires_on   TEXT,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  created_on   TEXT NOT NULL,
+  uses_text    TEXT
+);
+CREATE TABLE IF NOT EXISTS badge_holdings (
+  badge        INTEGER NOT NULL REFERENCES badges(number) ON DELETE CASCADE,
+  holder_key   TEXT NOT NULL,
+  invite       TEXT REFERENCES badge_invites(id) ON DELETE SET NULL,
+  state        TEXT NOT NULL,
+  version      INTEGER NOT NULL,
+  held_on      TEXT,
+  PRIMARY KEY (badge, holder_key)
+);
+CREATE INDEX IF NOT EXISTS badge_holdings_invite ON badge_holdings(invite);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
@@ -229,8 +270,10 @@ class AccountStore:
             row = self._db.execute("SELECT value FROM meta WHERE key='key_check'").fetchone()
             if row is not None and hmac.compare_digest(row["value"], key_check(key)):
                 return True
-            keyed = self._db.execute("SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL "
-                                     "LIMIT 1").fetchone()
+            keyed = self._db.execute(
+                "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
+                "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
+                "SELECT 1 FROM badge_holdings LIMIT 1").fetchone()
             if row is not None and keyed is not None:
                 return False
             self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))

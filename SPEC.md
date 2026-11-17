@@ -146,6 +146,26 @@ the connector's test phone) none of this shows and Log out only leaves the phone
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.
 
+### Badges (`belong/badges.py`)
+
+A **private badge** is something an organisation, group or developer issues and a person holds: it says what they are,
+and a listing can ask for it (holders only, §5). Built so far: the store, invites, the batches and holders only; the
+badge dashboard and the phone's screens for badges are still to come (the product: site content, BADGES.md). A badge has a random 7-digit number
+(never reused: a deleted badge keeps a number-only row), a name (at most 40 characters), a description (200) and the
+organisation name its issuer typed (60; never the issuer's own first name), all held to the rules for what people write
+and to none of Belong's, the Warden's or the ID check's words however spelled (`badge_text_problems`, `folded`). They
+live in the account store's database: the issuer only as a keyed hash of its account id, invite codes only as keyed
+hashes, holdings only as a keyed hash of the badge number and the account id (so one person's badges can't be joined
+to each other from a copy of the database), and only the latest floored holder count (`floor_count`: "Fewer than 5",
+then steps of 5, 10, 100). An issuer reaches only its own badges and can't hold one. Invites: 10 symbols of Crockford
+base32, optionally single use, with a use limit or an expiry day, switchable off and replaceable; every failure reads
+"That code doesn't work." and is capped (`Attempts`). Holding changes are batched (`BadgeBook.tick` every 15 minutes:
+accepts, leaves, confirmations of new wording; `daily` at 04:00 UTC: an issuer's removals by invite, ends and end days,
+edits pausing older holdings until confirmed, then the count snapshot); Belong's revoke and an issuer's account deletion
+apply at once; deleting a holder's account deletes its holdings. The board never carries a badge: each session makes an
+opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
+by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #96.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |
@@ -204,6 +224,10 @@ a new listing's choice starts. A listing with it on is matched only with people 
 (§5), and it is private like the notification choices: never shown, never in a view or a request to the Matchmaker AI.
 Every view of a match carries the Warden's badge, "Verified" or "Not verified" (TRUST.md #71, #72).
 
+**Holders only** (`holders_only`) is a listing's own choice too: "" (anyone) or one of its person's own private badges
+(§2, "Badges"), as that badge's opaque board token. It is private in the same way, and asking for a badge needs holding
+it (TRUST.md #89 to #92).
+
 ## 4. Data model (v0.1)
 
 ```text
@@ -225,6 +249,7 @@ Listing                      # several per person (at most 5 live), versioned
   confirmed_shown: [key]     # sensitive built-ins the person chose to show
   notify_close, notify_questions: bool   # close matches, questions: off by default (§3)
   verified_only: bool        # matched only with verified people: off by default, private (§3, §5)
+  holders_only: str          # "" or one private badge's opaque token: matched only with its holders (§5)
   updated_at
 
 Field
@@ -332,6 +357,13 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   listing whose person is verified (`Person.verified`, read from the board), for introductions, close matches,
   "also offer" questions and opportunities alike. Matching never decides, judges, asks about or proposes a pair it
   rules out (`matcher.verified_ok`), and the Warden checks it again at every exit (§7).
+- **Holders only.** The same kind of hard rule, both ways: a listing with `holders_only` is paired only while its own
+  person holds that badge and with someone who holds it too (`Person.held`, read from the board; `matcher.held_ok`).
+  At an exit that pairs two people for the first time the Warden also needs a crowd: at least *k* = 20 other people,
+  besides the two, who have held the badge for a week and have an active listing that could meet it (`held_crowd`,
+  `could_meet`). An introduction is judged by the requirement it was first issued under (`Introduction.held_pair`):
+  reissues ignore badges, and a yes counts (a close match is passed on) only while both still hold every badge in it.
+  Holders-only listings feed neither the shared list nor the Demand.
 - **Where.** In person, two cities are in reach when the distance between their centres (`Listing.centre`,
   from the world city list, each read in the country its listing shows) is within both people's `travel`;
   a distance needs both to show the same country, and a city with no centre only meets a city of the same
@@ -707,6 +739,9 @@ Exit:
 - Verified people only holds both ways (each person read from the board), at every exit that pairs two
   people: introductions, close matches, "also offer" questions, opportunity cards.
 - Each view carries the badge for the person it shows, "Verified" or "Not verified", as the board says.
+- Holders only holds both ways, each person's badges read from the board, at every exit that pairs two people, with
+  its crowd at first issue (`holders_only_met`); asking for a badge needs holding it (part of `listing_schema`); a
+  batch of badge changes changes only people's badges (`held_changed`).
 - A hidden field the Matchmaker says it used is hidden by one of the two, shared, and had by *k*
   other people (§6).
 - Reason text references only reason_fields; no hidden values appear (string check), nor a hidden

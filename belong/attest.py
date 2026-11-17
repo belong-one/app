@@ -53,6 +53,7 @@ MATCHMAKER_FILES = [
 ACCOUNT_FILES = [
     "accounts.py",
     "passkeys.py",
+    "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
@@ -74,6 +75,11 @@ POLICY = {
     "listing_updates_per_day": 5,
     "listings_per_person": MAX_LISTINGS_PER_OWNER,
     "output_types": ["Introduction", "FollowUpOut", "Reveal", "DetailsInUse", "Receipt"],
+    # Holders only (SPEC §5; badges.py, Warden.holders_only_met): what a listing that asks for a private badge needs.
+    "holders_only_crowd": K_CROWD,
+    "holders_only_settle_days": LIST_MIN_AGE_DAYS,
+    "badge_board_data": "opaque tokens only",
+    "badge_tick_minutes": 15,
     # Who may enter (doors.py, clients.py; Warden.account_problem): an account through a door, verified or not.
     "accounts": {
         "doors": ["a registered AI client (clients.py), known by its id and where its sign-in returns, never by its "

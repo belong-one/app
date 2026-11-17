@@ -31,7 +31,9 @@ How OfflineMatcher decides, in order:
      written by the person's agent. What two different words mean is the judge's (hybrid.py).
      And verified people only (Listing.verified_only, SPEC §5), a fixed hard rule both ways: a listing that asks for it
      is paired only with listings whose person's account passed the ID check (board.person: plain Person data), so no
-     pair it rules out is decided, judged, asked about or proposed (verified_ok, read once per run).
+     pair it rules out is decided, judged, asked about or proposed (verified_ok, read once per run). Holders only
+     (Listing.holders_only) the same way: a listing that asks for a badge meets only people who hold it, while its own
+     person does (held_ok, on opaque tokens, never a badge's name or number).
   4. Never the only reason: the pair needs at least one reason shown by both (where they can
      meet, the open details they have in common as schema.detail_reasons works them out, their
      phrases), and a shown-only score above the threshold.
@@ -539,6 +541,21 @@ class Reading:
     common: frozenset = frozenset()  # words too common on the board to say what two listings share (common_words)
     # Listing id -> whether its person's account passed the ID check (Person.verified), for verified_ok.
     verified: dict = field(default_factory=dict)
+    # Listing id -> the tokens of the badges its person holds now (Person.held), for held_ok.
+    holds: dict = field(default_factory=dict)
+
+
+def held_ok(listings: dict, holds: dict, a: str, b: str) -> bool:
+    """Holders only (SPEC §5), both ways: a listing that asks for a badge (Listing.holders_only, an opaque token) pairs
+    only while its own person holds it and with a listing whose person holds it too (holds: listing id -> the tokens
+    its person holds, plain data from the board). Either side's requirement unmet, and the pair is never decided,
+    judged, asked about or proposed. A fixed rule; the Warden checks it again at every exit, with the crowd of settled
+    holders a holders-only listing needs before it meets anyone new."""
+    for x, y in ((a, b), (b, a)):
+        token = listings[x].holders_only
+        if token and not (token in holds.get(x, ()) and token in holds.get(y, ())):
+            return False
+    return True
 
 
 def verified_ok(listings: dict, verified: dict, a: str, b: str) -> bool:
@@ -638,10 +655,13 @@ class OfflineMatcher:
         # A person's own listings are never paired with each other, and a listing for verified people only is paired
         # only with verified people (verified_ok, both ways).
         verified = {pid: board.person(pid).verified is True for pid in listings}
+        # Holders only, both ways (held_ok): each listing's person's badge tokens, plain data from the board.
+        holds = {pid: board.person(pid).held_tokens() for pid in listings}
         pairs = {tuple(sorted((a, b))) for a, cands in lists.items() for b in cands
-                 if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)}
+                 if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)
+                 and held_ok(listings, holds, a, b)}
         return Reading(listings, views, parsed, followups, lists, index, sorted(pairs), board.value_counts(),
-                       common_words(views.values()), verified)
+                       common_words(views.values()), verified, holds)
 
     def decide(self, run: "Reading", a: str, b: str) -> tuple:
         """Steps 3 to 5 for one shortlisted pair (a < b): (its Proposal or None, the "also offer" questions it

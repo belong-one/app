@@ -23,6 +23,7 @@ const GROUPS = [
 const DOOR_LABELS = {known_client: "Registered AI client", proof_of_work: "Compute puzzle", sms: "Text message",
                      id_check: "ID check at sign-up"};
 const PLAN_LABELS = {free: "Free", monthly: "Monthly"};
+const ID_CHECK_DOOR = "ID check";  // a person card's door for an account opened through the ID check (DemoSession.ADMIN_DOORS)
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fmt = n => typeof n === "number" ? n.toLocaleString("en-US") : String(n);  // "fewer than 20" as it is
@@ -292,6 +293,9 @@ function drawPerson() {
     v.type = "button";
     v.addEventListener("click", () => act("/api/admin/people/verify", {confirm: true}, "Verified."));
     actions.append(v);
+  } else if (c.door === ID_CHECK_DOOR) {
+    // opened through the ID check itself: the server never removes it (DemoSession.unverify_problem), so no button
+    actions.append(el("p", "range", "Opened through the ID check, so its verification can't be removed. Set its daily allowance to 0 instead."));
   } else if (!removing) {
     const r = el("button", "btn secondary sm", "Remove verification");
     r.type = "button";

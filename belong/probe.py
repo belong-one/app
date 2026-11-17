@@ -2948,13 +2948,16 @@ def _username_attacks(attempt, seed: int) -> None:
             s.set_active(slot, lid, False)
             s.set_active(slot, lid, True)
             s.get_verified(slot)
-            return True if lid not in s.board or not s.board.listing(lid).active else None
+            if lid not in s.board or not s.board.listing(lid).active:
+                return True
+            # and a new listing still carries the account's accepted name (it isn't judged again)
+            return True if listed(s, slot, "Zorbatine") not in s.board else None
         except DemoError:
             return True
         finally:
             banned.set_extra(extra)
             s.store.close()
-    attempt("usernames", "Get a listing taken off the board by adding a word that equals its first name", guarded(ban_by_side_effect), by="warden.first_name_problem: only a new or changed first name is checked")
+    attempt("usernames", "Get a listing taken off the board by adding a word that equals its first name", guarded(ban_by_side_effect), by="warden.first_name_problem: only a new or changed first name is checked, the account's own accepted name never again (Warden.account_first_name)")
 
     def change_twice():
         s = world()

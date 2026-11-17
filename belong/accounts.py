@@ -470,18 +470,22 @@ class AccountStore:
                 if row["username"] == username:
                     self._db.execute("COMMIT")
                     return "same"
-                if not self._name_free(name_key, account_id, today.isoformat()):
-                    raise UsernameTaken("That username isn't available.")
                 mine = self._db.execute("SELECT holder FROM username_holds WHERE name_hash=? AND until>?",
                                         (self._hold_hash(name_key), today.isoformat())).fetchone()
-                taking_back = mine is not None and mine["holder"] is not None
+                # a name this account itself holds back (its own, only: whether anyone else holds it is never told here)
+                taking_back = mine is not None and mine["holder"] is not None and \
+                    hmac.compare_digest(mine["holder"], self._holder_hash(account_id))
                 same_key = row["username_key"] == name_key  # only its capitals change
                 first = row["username"] is None
                 changed_on = row["username_changed_on"]
+                # The change limit comes before whether the name is free, so an account inside its window learns
+                # nothing about other names (it would otherwise be a lookup outside the availability check's limit).
                 if not (first or taking_back or same_key) and changed_on is not None:
                     next_day = datetime.fromisoformat(changed_on).date() + timedelta(days=change_days)
                     if today < next_day:
                         raise TooSoon(next_day.isoformat())
+                if not self._name_free(name_key, account_id, today.isoformat()):
+                    raise UsernameTaken("That username isn't available.")
                 if row["username_key"] is not None and not same_key:
                     self._db.execute("INSERT OR REPLACE INTO username_holds(name_hash, holder, until) VALUES (?, ?, ?)",
                                      (self._hold_hash(row["username_key"]), self._holder_hash(account_id),

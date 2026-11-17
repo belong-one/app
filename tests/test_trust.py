@@ -527,7 +527,7 @@ class AgentProbes(unittest.TestCase):
                                  mock.patch.object(badges_module, "banned_problems", none),
                                  mock.patch.object(usernames, "banned_problems", none))[words])
         self.assertFalse(outcome(mock.patch.object(demo_module, "text_problems", lambda text, limit: []))[markup])
-        every = lambda person, listing, board: warden_module.FIRST_NAME_NOT_ALLOWED if any(
+        every = lambda person, listing, board, kept=None: warden_module.FIRST_NAME_NOT_ALLOWED if any(
             banned.problems(v, "first_name") for f in listing.fields if f.key == "first_name" for v in f.strings()) \
             else None
         self.assertFalse(outcome(mock.patch.object(warden_module, "first_name_problem", every))[side])

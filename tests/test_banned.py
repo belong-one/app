@@ -60,6 +60,25 @@ class Reading(unittest.TestCase):
             missed += [(n, i) for i, t in enumerate(tests) if not banned.matches(t, (e.cat,))]
         self.assertEqual(missed, [], "list lines (and which disguise) not caught")
 
+    def test_doubled_letters_plurals_and_numbers_after_are_caught(self):
+        # a whole-token entry with one letter doubled, in its plural, or with digits after it; skipped only where that
+        # reading is itself an allowed token (an ordinary word of the sample)
+        _, allowed = banned._list()
+        missed = []
+        for n, e in entries():
+            w = e.form
+            if e.mode != "t" or not w.isascii() or not w.isalnum():
+                continue
+            tests = [w[:i] + c + w[i:] for i, c in enumerate(w) if c.isalpha()]
+            tests += [w + "s", w + "s_1", w.upper() + "S", w + "99", w + "_7"]
+            for i, t in enumerate(tests):
+                if any(r & allowed for r, _, _ in banned.Forms(t).tokens):
+                    continue
+                if not banned.problems(t, "username") or (i >= len(tests) - 5 and not banned.problems(
+                        t.split("_")[0], "first_name")):
+                    missed.append((n, i))
+        self.assertEqual(missed, [], "list lines (and which variant) not caught")
+
     def test_a_short_entry_isnt_found_inside_a_longer_word(self):
         found = [n for n, e in entries() if e.mode == "t"
                  for wrap in ("q{}q", "un{}ed", "{}xyz") if banned.matches(wrap.format(e.form), (e.cat,))]
@@ -205,6 +224,31 @@ class Uses(unittest.TestCase):
         self.s.verify(slot, "Zorbatine", 34, "woman")  # signing in again with the same name
         self.assertIn(lid, self.s.board)
         self.assertIsNotNone(mine)
+
+    def test_a_word_added_later_never_keeps_an_accepted_name_off_the_board(self):
+        # A first listing, and one after the account is seated again (it comes back with no listings), carry the
+        # account's accepted first name without its being judged again.
+        slot = open_sms(self.s, "Zorbatine")
+        banned.set_extra([{"id": "x1", "mode": "t", "cat": "slur", "e": banned.encode("zorbatine"), "added": "d"}])
+        lid = self.listing(slot, "Zorbatine")
+        self.assertIn(lid, self.s.board)
+        aid = self.s.account_of[slot]
+        st = self.s.slots.pop(slot)
+        self.s.warden.withdraw(st.person, lid, self.s.board)
+        del self.s.seats[aid], self.s.account_of[slot]
+        again = self.s.seat(aid)
+        self.assertIn(self.listing(again, "Zorbatine"), self.s.board)
+        # a name the account doesn't hold is still judged on a new listing
+        other = open_sms(self.s, "Odile")
+        lid = self.listing(other, "Odile")
+        current = self.s.board.listing(lid)
+        person = self.s.slots[other].person
+        self.s.warden.withdraw(person, lid, self.s.board)
+        fields = tuple(replace(f, value="Zorbatine") if f.key == "first_name" else f for f in current.fields)
+        result = self.s.warden.admit(person, replace(current, fields=fields, version=current.version + 1),
+                                     self.s.board)
+        self.assertFalse(result.accepted)
+        self.assertIn("first_name: that name isn't allowed", " ".join(result.problems))
 
     def test_a_changed_first_name_is_refused_at_the_warden(self):
         slot = open_sms(self.s, "Odile")

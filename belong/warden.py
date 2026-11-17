@@ -1683,12 +1683,14 @@ def only_account_facts(person: Person, listing: Listing, board: Marketboard, bef
 FIRST_NAME_NOT_ALLOWED = "first_name: that name isn't allowed"
 
 
-def first_name_problem(person: Person, listing: Listing, board: Marketboard) -> str | None:
+def first_name_problem(person: Person, listing: Listing, board: Marketboard, kept=None) -> str | None:
     """A shown first name holding a word that isn't allowed (banned_problems, "first_name"), checked only when it is new
     or changed: against that listing's last accepted version on the board, or, for a new listing, against the first
-    name of every live listing of the same person. So adding a word to the list never takes a listing off the board by
-    side effect (an unchanged name is never judged again; recheck_account never changes it), and the problem names the
-    field, never the name."""
+    name of every live listing of the same person, and against the first name their account holds (kept: whether a
+    name is one already accepted for this person, Warden.account_first_name), so a first listing, or one after a
+    sign-in, carries the account's name without its being judged again. So adding a word to the list never takes a
+    listing off the board, or keeps a person off it, by side effect (an unchanged name is never judged again;
+    recheck_account never changes it), and the problem names the field, never the name."""
     names = [s for f in listing.fields if f.key == "first_name" for s in f.strings()]
     if not names:
         return None
@@ -1697,7 +1699,7 @@ def first_name_problem(person: Person, listing: Listing, board: Marketboard) -> 
     else:
         before = {s for l in board.listings() if l.owner == person.id for f in l.fields if f.key == "first_name"
                   for s in f.strings()}
-    if any(banned_problems(n, "first_name") for n in names if n not in before):
+    if any(banned_problems(n, "first_name") for n in names if n not in before and not (kept and kept(n))):
         return FIRST_NAME_NOT_ALLOWED
     return None
 
@@ -1788,6 +1790,8 @@ class Warden:
         self._demand = None  # today's Demand, once built (suggestions)
         self._kept_places: dict[str, list] = {}  # live listing id -> the listed places it was last accepted with
         self._accepted_for: dict[str, Person] = {}  # listing id -> the person it was last accepted for (recheck_account)
+        # person id -> keyed hashes of the first names their account holds (account_first_name), never the names
+        self._account_names: dict[str, set] = {}
         self._approaches: dict[str, list[str]] = {}
         # Each person's opportunity cards: listing id -> when it was first shown to them (exit_opportunity), so one
         # person sees at most OPPORTUNITIES_PER_DAY different listings a day, and each counts once against that
@@ -1843,8 +1847,32 @@ class Warden:
 
     # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming who used them (there
     # is one shared admin password) and never the account itself, only a keyed hash of it inside the commitment.
-    STAFF_RECEIPTS = ("admin_people_search", "admin_people_open", "verified_by_staff", "verification_removed_by_staff",
+    def _name_mac(self, person_id: str, name: str) -> str:
+        return hmac.new(self._key, f"first_name|{person_id}|{name}".encode(), hashlib.sha256).hexdigest()
+
+    def account_first_name(self, person_id: str, name, kept: bool = False) -> bool:
+        """The first name this person's account holds: first_name_problem doesn't judge it again on a new listing, so a
+        word added to the list later never keeps them off the board (TRUST #100). A name set just now (sign-up or a
+        change) is judged here first, as on a listing, and not held if a word isn't allowed; one kept from before (a
+        kept account seated again: accepted when it was set) is held as it is. Only a keyed hash is held, in memory; a
+        name on a listing still has to equal it exactly. Whether it is held."""
+        if not (isinstance(person_id, str) and isinstance(name, str) and name):
+            return False
+        if not kept and banned_problems(name, "first_name"):
+            return False
+        self._account_names.setdefault(person_id, set()).add(self._name_mac(person_id, name))
+        return True
+
+    STAFF_RECEIPTS = ("admin_people_search", "admin_people_open", "verification_removed_by_staff",
                       "daily_limit_set_by_staff")
+
+    def record_verified(self, account_ref, by: str) -> None:
+        """An account became verified: one receipt "account_verified", the same whoever verified it (the ID check, or
+        Belong staff by hand), with how ("id_check" or "staff") and the account's keyed hash only inside the commitment.
+        The public log then shows the same trace either way, as matches see the same "Verified" (TRUST #104)."""
+        if by not in ("id_check", "staff"):
+            raise ValueError("not a way to be verified")
+        self._receipt("account_verified", True, {"account": account_ref, "by": by})
 
     def record_staff(self, check: str, account_ref=None, more=None) -> None:
         """A receipt for one of Belong staff's person-tool actions (STAFF_RECEIPTS): a search (its number of results
@@ -1937,7 +1965,8 @@ class Warden:
         schema_problems = self._schema_problems(person, listing)
         held = held_required_problem(person, listing, board)  # holders only: a badge they hold, when new or changed
         schema_problems += [held] if held else []
-        name = first_name_problem(person, listing, board)  # a word that isn't allowed, in a new or changed first name
+        name = first_name_problem(person, listing, board,  # a word that isn't allowed, in a new or changed first name
+                                  kept=lambda n: self._name_mac(person.id, n) in self._account_names.get(person.id, ()))
         schema_problems += [name] if name else []
         check("listing_schema", not schema_problems, "; ".join(schema_problems))
         # A listing id is one listing's for good (listing_id_problem): never another person's, never back once

@@ -384,6 +384,9 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None)
             with session.lock:
                 who.may_open_account()
                 owners = who.mail_owners()
+                if body.get("username") is not None and isinstance(body.get("token"), str) and not CHECKS.allow(
+                        who.peer, "t:" + hashlib.sha256(body["token"].encode()).hexdigest()):
+                    raise Refused(429, usernames.Checks.REFUSED)
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
                                    body.get("number"), body.get("code"), owners, username=body.get("username"))
         with session.lock:
@@ -417,6 +420,10 @@ EXPIRED = "That passkey request has expired or was already used. Try again."
 UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
 # The availability check's rate limit, shared with the username sign-in (usernames.Checks; addresses in memory only).
 CHECKS = usernames.Checks()
+# Every action that can look a typed username up in the store (and so tell a taken name from a free one, by its refusal
+# or by getting further) shares that rate limit, whatever else it then checks: the sign-ups (the phone's and the email
+# sign-up link's) and the change in Settings.
+USERNAME_ACTIONS = {"sign_up", "verify", "set_username"}
 
 
 def username_next_change(changed_on, now) -> str | None:
@@ -1518,6 +1525,8 @@ class _Handler(BaseHTTPRequestHandler):
                 out = mail_post(SESSION, name, body, self._query().get("phone"), who)
             except (DemoError, MailError) as e:
                 return self._json(400, {"error": str(e)})
+            except Refused as e:
+                return self._json(e.code, {"error": str(e)})
             with SESSION.lock:
                 SESSION.changes += 1
                 SESSION.persist_accounts()
@@ -1739,6 +1748,11 @@ class _Handler(BaseHTTPRequestHandler):
             found = who.resolve(body.get("slot"))
             if found.kind == "none":
                 return fail(404, "No such phone.")
+            if name in USERNAME_ACTIONS and body.get("username") is not None and found.kind in ("anonymous", "account"):
+                browser = ("s:" + accounts.token_hash(found.token)) if found.kind == "account" else \
+                    "p:" + hashlib.sha256(who.pre().encode()).hexdigest()
+                if not CHECKS.allow(who.peer, browser):
+                    return fail(429, usernames.Checks.REFUSED)
             if found.kind == "anonymous":
                 if name not in ANONYMOUS:
                     return fail(401, "Sign in first.")

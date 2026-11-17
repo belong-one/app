@@ -125,13 +125,29 @@ def _stripped(name: str) -> str:
     return _read(re.sub(r"^[0-9_]+|[0-9_]+$", "", name))
 
 
+def _brand_inside(toks: list, brand: list) -> bool:
+    """A brand word anywhere inside one token (x_be1ong_x, BelongHQ, Matchmakers), or spelled by two or more tokens
+    side by side that lie wholly inside it (Bel_ong, Be_long_HQ). Never across the boundary of two words that carry
+    more than it (Isabel_Ong, Howard_Enfield): the same rule as the word check, which never matches across two words."""
+    words = [singled(b) for b in brand]
+    for i in range(len(toks)):
+        if any(w in singled(toks[i]) for w in words):
+            return True
+        for j in range(i + 2, len(toks) + 1):
+            joined = singled("".join(toks[i:j]))
+            if joined in words:
+                return True
+            if not any(w.startswith(joined) for w in words):
+                break
+    return False
+
+
 def reserved(name: str) -> bool:
     """Whether this name would pass for Belong or its staff."""
     toks = [t.strip("0123456789") or t for t in _tokens(name)]
-    glued = singled(_read(name.replace("_", "")))
     brand = [_read(w) for w in RESERVED_BRAND]
     role = [_read(w) for w in RESERVED_ROLE]
-    if any(singled(b) in glued for b in brand):
+    if _brand_inside(toks, brand):
         return True
     if any(_stretch_of(t, w) for t in toks for w in brand + role):
         return True

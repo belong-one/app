@@ -13,7 +13,9 @@ an ethnicity, a religion, a disability) are never entries, reclaimed ones includ
 How a text is read (fold, forms): case, widths and accents folded; look-alike letters of other scripts read as Latin;
 inside a token that has a letter, digits and symbols that stand for letters read as those letters (0 o, 3 e, 4 a, 5 s,
 7 t, 8 b, @ a, $ s); 1, ! and | stand for i or l (a short entry is tried with each, a long one with i and l read as
-one letter); runs of three or more of one character read as two; letters spaced out with _ or spaces are joined. A
+one letter); runs of three or more of one character read as two, and a whole-token entry is also caught with any of its
+letters doubled or stretched (runs of one letter read as one on both sides), in its plural (s, es), and with digits
+added at a token's end; letters spaced out with _ or spaces are joined. A
 token made only of digits stays a number. Short entries match whole tokens only (so they are never found inside an
 ordinary word); long ones match inside one word, never across two.
 
@@ -122,6 +124,8 @@ class Forms:
         for word in raw.split():
             for tok in _TOKEN.findall(word):
                 subs = [tok] + [s for s in _CAMEL.findall(tok) if s != tok and _TOKEN.fullmatch(s)]
+                # and the token with digits on its end taken off (a number added after a word, or before it)
+                subs += [s for s in {tok.rstrip("0123456789"), tok.lstrip("0123456789")} if s and s != tok]
                 for s in subs:
                     self._add(base(s))
                 pieces.append(base(tok))
@@ -256,14 +260,41 @@ def extra_digest() -> dict:
     return {"count": len(encoded), "digest": hashlib.sha256("\n".join(encoded).encode()).hexdigest()}
 
 
+def _bare(reading: str) -> list:
+    """A token's reading, and the same with a plural ending (s, es) taken off: a whole-token entry is caught in its
+    plural too."""
+    out = [reading]
+    for end in ("es", "s"):
+        if reading.endswith(end) and len(reading) - len(end) >= 2:
+            out.append(reading[:-len(end)])
+    return out
+
+
+def _runs(text: str) -> list:
+    out = []
+    for c in text:
+        if out and out[-1][0] == c:
+            out[-1][1] += 1
+        else:
+            out.append([c, 1])
+    return out
+
+
+def _stretched(reading: str, form: str) -> bool:
+    """Whether a reading is this form with some of its letters doubled or stretched (each run as long or longer, the
+    same letters in the same order), or the form itself."""
+    a, b = _runs(reading), _runs(form)
+    return len(a) == len(b) and all(x[0] == y[0] and x[1] >= y[1] for x, y in zip(a, b))
+
+
 def _token_hit(e: _Entry, readings: set, merged_reading: str, had_run: bool) -> bool:
+    """Whether a token is this whole-token entry: as written, with any of its letters doubled or stretched, or in its
+    plural."""
     if _letters(e.form) < SHORT:
-        if e.form in readings:
-            return True
-        return had_run and any(singled(r) == e.singled for r in readings)
-    if merged_reading == e.merged:
-        return True
-    return had_run and singled(merged_reading) == e.singled_merged
+        # a token's runs of three or more are read as two, so when it had one, the entry is read the same way
+        form = shortened(e.form) if had_run else e.form
+        return any(_stretched(b, form) for r in readings for b in _bare(r))
+    return any(_stretched(b, e.merged) for b in _bare(merged_reading))
 
 
 def matches(text, categories=CATEGORIES, entries=None, allowed=None) -> bool:

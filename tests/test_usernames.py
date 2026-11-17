@@ -81,12 +81,14 @@ class Rules(unittest.TestCase):
                    "matchmaker_1", "superfoundry", "admin", "admin1", "Adm1n_", "aadmin", "Root_Beer", "r00t",
                    "moderat0r", "support", "SUPPORT_", "staff", "kyc", "noreply", "sysadmin_x", "support_team",
                    "safety_team", "belong_billing", "verified_mod", "trust", "team", "help", "_api_", "info2", "test",
-                   "anonymous", "S_U_P_P_O_R_T"]
+                   "anonymous", "S_U_P_P_O_R_T", "Bel_ong", "Be_long_HQ", "War_Den", "Match_Maker_7", "BeLong",
+                   "Super_Foundry", "Mark_Ward_En"]  # the last: two words that spell a brand word alone, as Bel_ong
         for name in refused:
             self.assertEqual(usernames.problems(name), [usernames.NOT_AVAILABLE], name)
         passed = ["systematic_sam", "adminton", "DreamTeam", "LegalEagle", "TrustFund", "team_rocket", "help_me_find",
                   "capital_info", "api_lover", "Robin_22", "rot_fan", "Scott", "Anna_B", "modern_mo", "rooted_tree",
-                  "supportive_sam"]
+                  "supportive_sam", "Isabel_Ong", "AnnabelOng", "Rosabel_Ong", "Mabel_Onga", "Howard_Enfield",
+                  "HowardEnright", "Edward_Enns", "Steward_Eng", "Abel_Onwu"]
         for name in passed:
             self.assertEqual(usernames.problems(name), [], name)
 
@@ -142,6 +144,17 @@ class Store(unittest.TestCase):
         self.assertEqual(self.store.set_username(a, "oldname", "2026-11-20T00:00:00Z", 30, 30), "taken_back")
         self.assertFalse(self.store.username_free("newname", "2026-12-19T00:00:00Z"))  # held from the 20 Nov change
         self.assertTrue(self.store.username_free("newname", "2026-12-20T00:00:00Z"))
+
+    def test_inside_the_window_every_other_name_reads_too_soon(self):
+        # the change limit comes before the lookup, so a taken, a held-back and a free name all read the same
+        a, b, c = self.make("aname"), self.make("taken_one", 2), self.make("was_held", 3)
+        self.store.set_username(c, "now_else", NOW, 30, 30)  # was_held is held back for c
+        self.store.set_username(a, "changed_once", NOW, 30, 30)
+        for name in ("taken_one", "was_held", "free_one"):
+            with self.assertRaises(TooSoon, msg=name):
+                self.store.set_username(a, name, "2026-11-20T00:00:00Z", 30, 30)
+        # its own held-back name is still its own to take back
+        self.assertEqual(self.store.set_username(a, "aname", "2026-11-20T00:00:00Z", 30, 30), "taken_back")
 
     def test_hold_is_a_keyed_hash(self):
         a = self.make("Secretive_9")
@@ -356,6 +369,40 @@ class OverHTTP(Served):
                 self.check(b, {"slot": "A", "username": "free_name"})
             out = self.check(b, {"slot": "A", "username": "free_name"}, 429)
             self.assertEqual(out["error"], usernames.Checks.REFUSED)
+
+    def test_every_action_that_looks_a_username_up_shares_the_limit(self):
+        # a sign-up whose door proof fails, or a change refused, still tells a taken name from a free one: each counts
+        b = self.browser()
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            for _ in range(usernames.Checks.PER_BROWSER):
+                code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "age": 34,
+                                                    "gender": "woman", "proof": {"challenge": "x", "counter": 1},
+                                                    "username": "free_name"})
+                self.assertEqual(code, 400, out)
+            code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "age": 34,
+                                                "gender": "woman", "proof": {"challenge": "x", "counter": 1},
+                                                "username": "free_name"})
+            self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
+            code, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "age": 34, "gender": "woman",
+                                               "username": "free_name"})
+            self.assertEqual(code, 429, out)
+        a = self.browser()
+        a.sign_up("A")
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            for i in range(usernames.Checks.PER_BROWSER):
+                a.post("/api/set_username", {"slot": "A", "username": f"pick_{i}"})
+            code, out = a.post("/api/set_username", {"slot": "A", "username": "pick_x"})
+            self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
+        m = self.browser()
+        address = "maud@example.com"
+        m.post("/api/mail/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
+                                  "auth": "pass"})
+        token = server.SESSION.mail.pending[address]["token"]
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
+                code, out = m.post("/api/mail/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman",
+                                                        "username": "free_name"})
+            self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
 
     def test_set_username_from_another_browser_is_refused(self):
         a, thief = self.browser(), self.browser()

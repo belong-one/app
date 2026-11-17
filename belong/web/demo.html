@@ -1171,8 +1171,10 @@ const SCREENS = {
             const stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
             return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" data-gender="${v}" onclick="pickGender('${slot}','${v}')">${label}</button>`;
           }).join("")}</div></div>
-        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value"></div>
-        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="${p.signin && p.signin.made_up_only ? "A made-up number, like +44 7700 900123" : "Starting with + and your country code"}" oninput="local['${slot}'].form.number=this.value"></div>
+        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value">
+          <p class="caption secondary" style="margin: var(--space-1) 0 0">To use Belong by email too. Belong emails you a code to type in Settings.${p.signin && p.signin.made_up_only ? " Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen." : ""}</p></div>
+        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="${p.signin && p.signin.made_up_only ? "A made-up number, like +44 7700 900123" : "Starting with + and your country code"}" oninput="local['${slot}'].form.number=this.value">
+          <p class="caption secondary" style="margin: var(--space-1) 0 0">${p.signin && p.signin.made_up_only ? "Use a made-up number, like +44 7700 900123 or +1 202 555 0123: this demo shows the code on screen. " : ""}Belong texts you a code. One account per number. Belong keeps only a keyed hash of it, never the number, and never shows it to anyone.</p></div>
         ${sent ? `<div class="sms-demo" role="status"><p class="label" style="margin:0">${esc(sent.note)}</p><p class="body-s" style="margin: var(--space-1) 0 0">Your code is <span class="sms-code">${esc(sent.code)}</span></p></div>
           <div class="form-row"><label class="field-label" for="code-${slot}">The code Belong texted you</label>
             <div class="row"><input class="input" id="code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(L.form.code ?? "")}" oninput="local['${slot}'].form.code=this.value">
@@ -1642,7 +1644,7 @@ function emailSettings(slot, p, L) {
         <div><label class="field-label" for="email-add-${slot}">Email address</label>
           <div class="row"><input class="input" id="email-add-${slot}" type="email" autocomplete="email" value="${esc(typed.address ?? "")}" oninput="(local['${slot}'].emailTyped ||= {}).address=this.value">
           <button class="btn secondary sm" onclick="addEmail('${slot}')">Add</button></div></div>
-        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.</p></div>`;
+        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.${p.signin && p.signin.made_up_only ? " Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen." : ""}</p></div>`;
   }
   if (!e.confirmed) {
     return `<div class="card md stack">

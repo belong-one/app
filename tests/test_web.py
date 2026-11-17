@@ -21,6 +21,16 @@ class Screens(unittest.TestCase):
         self.assertEqual(opened - defined, set(), "screens the page opens but doesn't define")
 
 
+class SaysWhatIsSimulated(unittest.TestCase):
+    """The phone's forms keep saying to use made-up addresses and numbers with kept accounts (TRUST #82), and what
+    Belong keeps of a number: the sign-up form's email and phone number, and Settings' email."""
+
+    def test_sign_up_and_settings_say_to_use_made_up_ones(self):
+        self.assertEqual(PAGE.count("Use a made-up address at example.com or ending in .test"), 2)
+        self.assertIn("Use a made-up number, like +44 7700 900123", PAGE)
+        self.assertIn("Belong keeps only a keyed hash of it, never the number", PAGE)
+
+
 class TakeOverLink(unittest.TestCase):
     """The inspector's "Take over" reaches a real action, and the phone page opens any phone the demo makes."""
 

@@ -259,7 +259,7 @@ class Tools(unittest.TestCase):
         aid = self.s.account_of[a]
         self.assertEqual(self.s.staff_verify(aid), "Verified.")
         checks = [(r.check, r.result) for r in self.s.warden.receipts[start:]]
-        self.assertIn(("verified_by_staff", "pass"), checks)
+        self.assertIn(("account_verified", "pass"), checks)
         self.assertIn(("update_rate_limit", "pass"), checks)  # re-checked past the daily update limit
         self.assertEqual(view_of_a()["verified"], "Verified")  # the same badge as after the ID check
         self.assertEqual(self.s.slots[a].verified_by, "staff")
@@ -267,7 +267,7 @@ class Tools(unittest.TestCase):
         self.assertNotIn("verified_by", json.dumps([vars(p) for p in [self.s.board.person_of(self.s.slots[a].person_id)]]))
         self.assertEqual(self.s.slots[a].main_chat[-1]["text"], f"Belong staff verified your account on "
                                                                 f"{self.s._day_words()}.")
-        self.assertEqual(self.s.slots[a].receipts[-1]["check"], "verified_by_staff")
+        self.assertIn("account_verified", [r["check"] for r in self.s.slots[a].receipts])
         self.assertEqual(self.s.slots[a].person.age_band, "30-34")  # stated facts become checked, unchanged
         with self.assertRaises(DemoError):
             self.s.staff_verify(aid)  # already verified (by Belong staff)
@@ -279,6 +279,25 @@ class Tools(unittest.TestCase):
         self.assertIn("removed your account's verification", self.s.slots[a].main_chat[-1]["text"])
         self.assertIsNone(self.s.store.get(aid)["verified_by"])
         self.assertTrue(self.s._leak_report()["ok"], self.s._leak_report()["findings"])
+
+    def test_the_public_log_shows_the_same_trace_either_way(self):
+        # Verified by hand or by the ID check: the same receipts in the same order, how only inside a commitment.
+        def trace(by_staff):
+            s = session()
+            a, b = opened(s, "Odile"), opened(s, "Mia")
+            listed(s, a, "Odile")
+            listed(s, b, "Mia")
+            s.run_matchmaker()
+            start = len(s.warden.receipts)
+            if by_staff:
+                s.staff_verify(s.account_of[a])
+            else:
+                s.get_verified(a, "payment")
+            out = [(r.check, r.result) for r in s.warden.receipts[start:]]
+            s.store.close()
+            return out
+        self.assertEqual(trace(True), trace(False))
+        self.assertIn(("account_verified", "pass"), trace(True))
 
     def test_unverify_breaks_a_verified_only_connection_at_the_yes(self):
         a, b = opened(self.s, "Odile"), opened(self.s, "Mia")
@@ -324,7 +343,7 @@ class Tools(unittest.TestCase):
         self.assertEqual((row["verified"], row["verified_by"], row["daily_tokens"]), (1, "staff", 12_000))
         slot = self.s.seat(aid)
         st = self.s.slots[slot]
-        self.assertEqual([r["check"] for r in st.receipts], ["verified_by_staff", "daily_limit_set_by_staff"])
+        self.assertEqual([r["check"] for r in st.receipts], ["account_verified", "daily_limit_set_by_staff"])
         self.assertIn("Belong staff verified your account", st.main_chat[-2]["text"])
         self.assertEqual((st.person.verified, st.verified_by, st.own_tokens), (True, "staff", 12_000))
         self.assertEqual(self.s.store.take_notices(aid), [])  # handed over once
@@ -528,7 +547,7 @@ class Served(unittest.TestCase):
         self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[0], 401)
         self.assertTrue(self.session._leak_report()["ok"])
         checks = [r.check for r in self.session.warden.receipts]
-        for c in ("admin_people_search", "admin_people_open", "verified_by_staff", "daily_limit_set_by_staff",
+        for c in ("admin_people_search", "admin_people_open", "account_verified", "daily_limit_set_by_staff",
                   "verification_removed_by_staff"):
             self.assertIn(c, checks)
         self.assertNotIn("ile_", json.dumps([r.to_dict() for r in self.session.warden.receipts]).lower())
@@ -551,6 +570,14 @@ class Served(unittest.TestCase):
         csp = b.last_headers.get("Content-Security-Policy", "")
         self.assertIn("script-src 'self';", csp)
         self.assertNotIn("unsafe-inline'; style", csp.split("script-src")[1][:30])
+
+    def test_no_remove_button_for_an_account_opened_through_the_id_check(self):
+        # the server never removes that verification (unverify_problem), so the card offers no button for it
+        script = (ROOT / "belong" / "web" / "admin.js").read_text()
+        door = re.search(r'const ID_CHECK_DOOR = "([^"]+)"', script).group(1)
+        self.assertEqual(door, DemoSession.ADMIN_DOORS["id_check"])
+        self.assertIn("} else if (c.door === ID_CHECK_DOOR) {", script)
+        self.assertLess(script.index("c.door === ID_CHECK_DOOR"), script.index('"Remove verification")'))
 
     def test_the_person_tools_are_rate_limited(self):
         b = self.staff()

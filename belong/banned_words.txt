@@ -1,5 +1,13 @@
 # Words that aren't allowed (banned.py reads this file; tools/banned_list.py changes it). Each line:
 # <mode> <category> <encoded>, or a <encoded> for an allowed token. Encoded so it doesn't sit in clear: see banned.py.
+# Allowed tokens: ordinary words that read as an entry with a letter doubled or in its plural.
+a BQoAAwcQVUcQ
+a DwoCCAELU08eCw==
+a EgoAAw8EUQ==
+a EAQcHws=
+a EAQcHwcJXQ==
+a EAQcHwcUTg==
+a FQocHA==
 t slur DAwLCAsV
 t slur DAwLCA8=
 s slur DAwLCA8d

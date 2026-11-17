@@ -1130,6 +1130,7 @@ class DemoSession:
         st.door_key, st.id_key = door_key, id_key
         st.person = person
         st.name = name
+        self.warden.account_first_name(person.id, name)  # accepted just now (_name_holds)
         self._event("in", title, how,
                     payload={"verified": person.verified, "age_band": person.age_band, "gender": person.gender},
                     slots=[slot])
@@ -1282,6 +1283,10 @@ class DemoSession:
         before = st.person
         st.person = replace(before, verified=True, age_band=band, gender=gender)
         st.verified_by = by
+        # one receipt, the same for both ways (how only inside its commitment), so the public log can't tell them apart
+        account_id = self.account_of.get(slot)
+        self.warden.record_verified(self._staff_ref(account_id) if account_id else None, by)
+        st.receipts += [self.warden.receipts[-1].to_dict()]
         self._event("in", title, how, payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
         if (band, gender) != (before.age_band, before.gender):
             for mine in st.listings:
@@ -1387,10 +1392,8 @@ class DemoSession:
             by = (st.verified_by if st is not None else row.get("verified_by")) or "id_check"
             raise DemoError("Already verified (by Belong staff)." if by == "staff" else
                             "Already verified (by the ID check).")
-        start = len(self.warden.receipts)
-        self.warden.record_staff("verified_by_staff", self._staff_ref(account_id))
-        receipts = [r.to_dict() for r in self.warden.receipts[start:]]
         said = "Verified."
+        receipts = []  # a seated account's receipt is handed to its phone by _become_verified
         if st is not None:
             slot = self.seats[account_id]
             try:
@@ -1401,6 +1404,8 @@ class DemoSession:
                 said = "Verified. A live listing no longer passed the Warden's checks and came off the board."
             self.persist_accounts()
         else:
+            self.warden.record_verified(self._staff_ref(account_id), "staff")
+            receipts = [self.warden.receipts[-1].to_dict()]
             self.store.set_verification(account_id, True, "staff")
         self._staff_told(account_id, receipts, "Belong staff verified your account")
         return said
@@ -1575,6 +1580,7 @@ class DemoSession:
                            created_at=self.clock.now(), gender=row["gender"], door=row["door"],
                            held=self._held_of(account_id))  # as the last batch left them
         st.name, st.plan, st.front = row["first_name"], row["plan"], row["front"]
+        self.warden.account_first_name(st.person.id, st.name, kept=True)  # accepted when it was set: not judged again
         st.door_key, st.id_key = row["door_key"], row["id_key"]
         st.verified_by = row.get("verified_by") if row["verified"] else None
         st.own_tokens = row.get("daily_tokens")  # Belong staff's own allowance for it on Free, or None
@@ -1726,7 +1732,9 @@ class DemoSession:
             raise DemoError("Usernames need kept accounts, which this server doesn't keep.")
         if not isinstance(username, str):
             raise DemoError(usernames.SHAPE)
-        self._username_ok(username, account_id)
+        problems = usernames.problems(username)  # whether it is free: the store, after the change limit
+        if problems:
+            raise DemoError(problems[0])
         try:
             how = self.store.set_username(account_id, username, self._real_now(), usernames.CHANGE_DAYS,
                                           usernames.HOLD_DAYS)
@@ -1827,6 +1835,7 @@ class DemoSession:
         if name != st.name:
             self._name_holds(name)
         st.name = name
+        self.warden.account_first_name(st.person.id, name)
         refused = []
         for mine in st.listings:
             if mine.draft:

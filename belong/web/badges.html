@@ -230,8 +230,8 @@ function draw() {
   $("app").innerHTML = `<div class="layout">
     <form class="card" id="create" novalidate onsubmit="event.preventDefault(); create()">
       <h2 class="heading-s" style="margin-top:0">New badge</h2>
-      <div class="form-row">${tipLabel("c-name", "Name", "Names aren't unique: its number tells it apart.")}<input class="input" id="c-name" maxlength="40" placeholder="Oakwood Member" aria-describedby="c-name-hint"></div>
-      <div class="form-row">${tipLabel("c-issuer", "Issuer name", "Shown when someone accepts it, such as your club or company. Never your own name.")}<input class="input" id="c-issuer" maxlength="60" placeholder="Oakwood Community Center" aria-describedby="c-issuer-hint"></div>
+      <div class="form-row">${tipLabel("c-name", "Name", "Names aren't unique: its number tells it apart.")}<input class="input" id="c-name" maxlength="40" placeholder="e.g. Oakwood Member" aria-describedby="c-name-hint"></div>
+      <div class="form-row">${tipLabel("c-issuer", "Issuer name", "Shown when someone accepts it, such as your club or company. Never your own name.")}<input class="input" id="c-issuer" maxlength="60" placeholder="e.g. Oakwood Community Center" aria-describedby="c-issuer-hint"></div>
       <div class="form-row">${tipLabel("c-desc", "Description", "A sentence or two shown when someone accepts it.")}<textarea class="textarea" id="c-desc" maxlength="200" rows="3" aria-describedby="c-desc-hint"></textarea></div>
       <div class="form-row"><label class="field-label" for="c-ends">Ends on (optional)</label><input class="input" id="c-ends" type="date"></div>
       <div class="actions"><button class="btn" type="submit">Create badge</button></div>

@@ -569,6 +569,8 @@ function renderLayer() {
           `<button aria-pressed="${(L.popup.door || "chatgpt") === v}" class="${(L.popup.door || "chatgpt") === v ? "on" : ""}" data-door="${v}" onclick="L.popup.door='${v}'; renderLayer(); document.querySelector('[data-door=${v}]')?.focus()">${label}</button>`).join("")}</div>
         <p class="fine" style="margin-top: 6px">${other ? "Belong doesn't know this client, so it solves a compute puzzle first: a few seconds of real work in this browser, which makes opening many accounts costly."
           : "ChatGPT is a registered AI client, so it opens your account directly. One account per ChatGPT user."}</p>
+        <label class="f" for="pu">Username</label><input class="i" id="pu" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(L.form.username || "")}" oninput="L.form.username=this.value; checkUsername(this.value)">
+        <p class="fine" id="pu-status" role="status" style="margin-top: 4px">This mockup checks it but doesn't keep your username. 3 to 20 letters, digits or _.</p>
         <label class="f" for="pn">First name</label><input class="i" id="pn" value="${esc(L.form.name || "")}" oninput="L.form.name=this.value">
         <label class="f" for="pa">Age</label><input class="i" id="pa" type="number" value="${esc(L.form.age || "")}" oninput="L.form.age=this.value">
         <span class="f" id="pg">Gender</span><div class="seg" role="group" aria-labelledby="pg">${[["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]].map(([v, label]) =>
@@ -640,7 +642,7 @@ async function solvePuzzle(challenge, bits, progress = () => {}) {
 }
 // An unverified account through the door the client has: the registered client's, or a solved compute puzzle.
 async function signUp() {
-  const facts = { name: L.form.name, age: L.form.age, gender: L.form.gender };
+  const facts = { name: L.form.name, age: L.form.age, gender: L.form.gender, username: (L.form.username || "").trim() || null };
   if (L.popup.door !== "other") {
     if (!await api("client_sign_in", { client_id: DEMO_CLIENT }) || !L.reply.door) return false;
     return api("sign_up", { ...facts, door: "known_client", proof: { client_id: DEMO_CLIENT, redirect_uri: DEMO_REDIRECT, token: L.reply.door.token } });
@@ -651,6 +653,22 @@ async function signUp() {
   const counter = await solvePuzzle(challenge, bits, n => { L.popup.work.tries = n; renderLayer(); });
   L.popup.work.done = true; renderLayer();
   return api("sign_up", { ...facts, door: "proof_of_work", proof: { challenge, counter } });
+}
+// The username while it's typed: the server says only "available" or "not available", at most every 400 ms. The
+// connector's mockup checks it and keeps it nowhere (its one session is shared by every visitor).
+let unameTimer = null;
+function checkUsername(value) {
+  const say = text => { const el = $("pu-status"); if (el) el.textContent = text; };
+  clearTimeout(unameTimer);
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(value)) return say("3 to 20 letters, digits or _.");
+  unameTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/username/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat: true, username: value }) });
+      const d = await r.json();
+      if ((L.form.username || "") !== value) return;
+      say(d.error ? d.error : d.username === "available" ? "Available" : "Not available");
+    } catch (_) { /* the sign-up checks again */ }
+  }, 400);
 }
 async function popupDone() {
   if (!await signUp()) { Object.assign(L.popup, { step: 0, work: null }); return renderLayer(); }

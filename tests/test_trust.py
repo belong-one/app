@@ -477,6 +477,77 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "recheck_account", lambda *a: (
             warden_module.EntryResult(False, ["update_rate_limit"]))))[recheck])
 
+    def test_the_username_attacks_have_controls(self):
+        """Each username and word attack is stopped by the rule it names (without it, the attack gets through), and each
+        has a control that must go through, so a session that refused every username or name wouldn't count as
+        blocking them."""
+        from belong import banned, usernames
+
+        def outcome(*patches):  # the username attacks alone, so a patch that shuts names can't stop the others
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == [] or getattr(out, "accepted", True) is False
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._username_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "usernames"}, set(outcome()))
+        read = "Read another account's username from a match, the presenter, an email or the log"
+        apart = "Tell a taken username from a banned, reserved or held one through the check"
+        signin = "Learn a username exists, or its passkeys, through the username sign-in"
+        staff = "Take a username that poses as Belong or its staff, disguised"
+        words = "Put a word that isn't allowed in a first name, a forged listing or a badge, disguised"
+        markup = "Run script on the admin panel through a first name"
+        side = "Get a listing taken off the board by adding a word that equals its first name"
+        twice = "Change a username twice in a month, or grab a just-released one"
+        normal = outcome()
+        self.assertEqual(set(normal), {read, apart, signin, staff, words, markup, side, twice})
+        self.assertTrue(all(normal.values()), normal)
+        phone_view = DemoSession._phone_view
+
+        def with_username(self, st, slot):  # the rule removed: a session's phone state carries the username
+            account = self.account_of.get(slot)
+            return {**phone_view(self, st, slot), "username": self.store.username_of(account) if account else None}
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_phone_view", with_username))[read])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "username_answer",
+                                                   lambda self, name, account_id=None: str(name)))[apart])
+        options = accounts.signin_options
+        self.assertFalse(outcome(mock.patch.object(accounts, "signin_options", lambda c: {
+            **options(c), "allowCredentials": [] if c.account_id in (None, accounts.NO_ACCOUNT) else [{"id": "k"}]}))[signin])
+        self.assertFalse(outcome(mock.patch.object(usernames, "RESERVED_BRAND", ()),
+                                 mock.patch.object(usernames, "RESERVED_ROLE", ()))[staff])
+        from belong import badges as badges_module
+        none = lambda text, kind: []
+        self.assertFalse(outcome(mock.patch.object(banned, "problems", none),
+                                 mock.patch.object(warden_module, "banned_problems", none),
+                                 mock.patch.object(badges_module, "banned_problems", none),
+                                 mock.patch.object(usernames, "banned_problems", none))[words])
+        self.assertFalse(outcome(mock.patch.object(demo_module, "text_problems", lambda text, limit: []))[markup])
+        every = lambda person, listing, board: warden_module.FIRST_NAME_NOT_ALLOWED if any(
+            banned.problems(v, "first_name") for f in listing.fields if f.key == "first_name" for v in f.strings()) \
+            else None
+        self.assertFalse(outcome(mock.patch.object(warden_module, "first_name_problem", every))[side])
+        self.assertFalse(outcome(mock.patch.object(usernames, "CHANGE_DAYS", 0),
+                                 mock.patch.object(usernames, "HOLD_DAYS", 0))[twice])
+        # The controls: a session that refused every username change, or answered every name "not available", or
+        # refused every first name, fails them.
+        def refuse(self, slot, username):
+            raise DemoError("shut")
+        shut = outcome(mock.patch.object(DemoSession, "set_username", refuse))
+        self.assertFalse(shut[staff])
+        self.assertFalse(shut[twice])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "username_answer",
+                                                   lambda self, name, account_id=None: "not_available"))[apart])
+        def no_names(name):
+            raise DemoError("shut")
+        names_shut = outcome(mock.patch.object(DemoSession, "_name_holds", staticmethod(no_names)))
+        self.assertFalse(names_shut[markup])
+        self.assertFalse(names_shut[words])
+
     def test_the_plan_attacks_have_controls(self):
         """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
         an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;

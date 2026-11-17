@@ -146,6 +146,42 @@ the connector's test phone) none of this shows and Log out only leaves the phone
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.
 
+### Usernames (`belong/usernames.py`)
+
+Every kept account has a **username**: letters A-Z and a-z, digits and _, 3 to 20 characters, capitals kept as typed,
+unique ignoring case (the account store's `username_key`, a unique index). It is chosen at sign-up on every door (the
+app's text message and ID check, and Belong by email's sign-up link), checked before the door's proof is used: its
+shape, then one sentence ("That username isn't available.") for a name in use or held back, a reserved name (Belong's
+names and staff roles, read through look-alikes, digits for letters, spaced and doubled letters), a shape of one of
+Belong's ids or a run of 7 or more digits, or a word that isn't allowed. While it is typed the page asks
+`/api/username/check` (bound to one of the browser's phones, a live sign-up link or the connector's sign-up), which
+answers only "available", "not_available" or "invalid" (the shape), rate-limited per address (IPv6 by /64) and
+browser. **Only the person sees it**: it is read from the store only for the account's own phone
+(`server.Browser.phone_view`: `username`, `username_needed`, `username_next_change`), never kept in a session's state,
+a listing, the board, a receipt, an email, the presenter's log or anything sent to an agent or the Matchmaker's AI.
+Settings shows it with "Change": at most one change every 30 days (the first pick isn't one); the old name is held
+back 30 days for that account alone to take back (a take-back isn't a change), and a deleted account's for nobody, as
+keyed hashes (`username_holds`). A change is written in the main chat. A kept account made before usernames opens on
+"Choose your username" each time until it saves one. Signing in can name the username ("Use your username"): the
+passkey options are the same as without it (no credential hint), and only a passkey of that account signs in; never a
+password. Store-less sessions (tests, the connector's mockup) check a username and keep none. Simulated people have
+none. TRUST.md #98, #99, #101, #102.
+
+### Words that aren't allowed (`belong/banned.py`)
+
+One published list (`banned_words.txt`, encoded so it doesn't sit in clear) of slurs, sexual and violent abuse words and
+hate numbers, read by one normalizer: case, accents, other scripts' look-alike letters, digits and symbols for letters,
+runs of a letter; short entries match only a whole word (with 1, ! and | tried as i and l), long ones inside a word but
+never across two, numbers only as a whole run of digits. Usernames and first names are checked for all three kinds;
+badge names, descriptions and issuer names for slurs and hate numbers only. First names are checked when new or changed
+(sign-up, a rename: also plain words, no markup), and the Warden refuses a listing whose first name is new or changed
+and holds such a word; an unchanged name is never judged again, so adding a word never takes a listing off the board.
+The refusal never repeats the text. Belong staff add words from the admin panel (`/api/admin/banned`), never one that
+would refuse a word, a name or two adjacent words of the ordinary sample (`ordinary_words.txt`, and the full English
+word list in `tests/data/`); additions are kept with the admin numbers (`out/admin.json`), shown masked, receipted
+(`admin_banned_word`, no word), and their count and digest are published in the policy (`banned_extra`). Words people
+use for themselves or their community are never entries. TRUST.md #100.
+
 ### Badges (`belong/badges.py`)
 
 A **private badge** is something an organisation, group or developer issues and a person holds: it says what they are,

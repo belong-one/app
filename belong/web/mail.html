@@ -406,6 +406,8 @@ function idcheckHtml() {
       <div class="segmented" role="radiogroup" aria-label="How to sign up">
         <button type="button" role="radio" aria-checked="${sms}" class="${sms ? "on" : ""}" data-way="sms">Text message</button>
         <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>
+      <div><label class="field-label" for="id-username">Username</label><input class="input" id="id-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(t.username || "")}" required>
+        <p class="note" id="id-username-status" role="status" style="margin-top: var(--space-1)">Only you see it, in the app. 3 to 20 letters, digits or _.</p></div>
       <div><label class="field-label" for="id-name">First name</label><input class="input" id="id-name" autocomplete="off" maxlength="30" value="${esc(t.name || "")}" required></div>
       <div class="row">
         <div style="flex: 1 1 100px"><label class="field-label" for="id-age">Age</label><input class="input" id="id-age" type="number" min="18" max="99" value="${esc(t.age || "")}" required></div>
@@ -423,7 +425,7 @@ function idcheckHtml() {
 }
 // What's typed on the sign-up page so far, kept across its redraws.
 function keepSignup() {
-  for (const [k, id] of [["name", "id-name"], ["age", "id-age"], ["gender", "id-gender"], ["number", "id-number"]]) {
+  for (const [k, id] of [["username", "id-username"], ["name", "id-name"], ["age", "id-age"], ["gender", "id-gender"], ["number", "id-number"]]) {
     const el = $(id); if (el) signupTyped[k] = el.value;
   }
 }
@@ -519,6 +521,25 @@ document.addEventListener("click", async ev => {
   }
 });
 
+// The username while it's typed on the sign-up link's page: the server says only "available" or "not available"
+// (taken, held back and not allowed read the same), bound to this sign-up link, at most every 400 ms.
+let unameTimer = null;
+document.addEventListener("input", ev => {
+  if (ev.target.id !== "id-username") return;
+  const value = ev.target.value, say = text => { const el = $("id-username-status"); if (el) el.textContent = text; };
+  signupTyped.username = value;
+  clearTimeout(unameTimer);
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(value)) return say("3 to 20 letters, digits or _.");
+  const token = idcheck;
+  unameTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/username/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, username: value }) });
+      const d = await r.json();
+      if (signupTyped.username !== value) return;
+      say(d.error ? d.error : d.username === "available" ? "Available" : "Not available");
+    } catch (_) { /* the sign-up checks again */ }
+  }, 400);
+});
 document.addEventListener("change", async ev => {
   const p = ev.target.dataset && ev.target.dataset.pref;
   if (p) await phoneAction("email_settings", { slot: who, settings: { [p]: ev.target.checked } }, "Saved.");
@@ -549,7 +570,7 @@ document.addEventListener("submit", async ev => {
   } else if (f.id === "idcheck-form") {
     try {
       keepSignup();
-      const d = await call("/api/mail/signup", { token: idcheck, name: $("id-name").value, age: $("id-age").value,
+      const d = await call("/api/mail/signup", { token: idcheck, username: $("id-username").value.trim(), name: $("id-name").value, age: $("id-age").value,
                                                  gender: $("id-gender").value,
                                                  ...(signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
       box = d; idcheck = null; paneErr = "";

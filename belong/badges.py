@@ -38,7 +38,11 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from .accounts import AccountStore
+from .banned import problems as banned_problems
+from .banned import folded  # the look-alike reading the trust words use (kept under this name for badges)
 from .schema import contact_problems, text_problems, vouching_problems
+
+BANNED_WORDING = "that wording isn't allowed"  # a slur or hate number in a badge's text, never which
 
 NAME_MAX = 40
 DESCRIPTION_MAX = 200
@@ -80,29 +84,20 @@ def floor_count(n: int) -> str:
 # longer ones are also refused anywhere inside the text with spaces and punctuation taken out ("Bel ong team").
 TRUST_WORDS = ("belong", "warden", "verified", "official", "identity", "kyc", "id")
 _INSIDE_MIN = 6
-_FOLD = str.maketrans({"0": "o", "1": "l", "i": "l", "3": "e", "5": "s", "|": "l", "!": "l",
-                       # letters of other scripts that look like Latin ones (Cyrillic, then Greek)
-                       "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "l", "ӏ": "l",
-                       "ј": "j", "ԁ": "d", "к": "k", "в": "b", "н": "h", "т": "t", "м": "m",
-                       "α": "a", "ε": "e", "ο": "o", "ρ": "p", "ι": "l", "κ": "k", "ν": "v", "τ": "t", "υ": "u"})
-
-
-def folded(text: str) -> str:
-    t = unicodedata.normalize("NFKC", text).casefold()
-    t = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
-    return t.translate(_FOLD)
-
-
 _FOLDED_WORDS = {folded(w): w for w in TRUST_WORDS}
 
 
-def badge_text_problems(text, limit: int) -> list:
+def badge_text_problems(text, limit: int, check_words: bool = True) -> list:
     """What an issuer writes (a badge's name, description, issuer name, an invite's label): plain short text with no
     contact details (schema.text_problems), no claim the ID check vouches for it (schema.vouching_problems), and none of
-    the trust words however they are spelled. No person-name rule: a badge may carry a real company's name."""
+    the trust words however they are spelled. No person-name rule: a badge may carry a real company's name. check_words: also
+    no slur or hate number (banned.problems, "badge": what others are shown; an invite's label is the issuer's own and
+    isn't checked), said only as BANNED_WORDING, never repeating the text."""
     out = text_problems(text, limit)
     if out:
         return out
+    if check_words and banned_problems(text, "badge"):
+        out.append(BANNED_WORDING)
     out += vouching_problems(text)
     f = folded(text)
     words = set(re.findall(r"\w+", f))
@@ -428,7 +423,7 @@ class BadgeBook:
         """A new invite for one of the issuer's badges: (its id, its code), the code given once and kept only as a keyed
         hash."""
         self._owned(issuer, number, now)
-        problems = badge_text_problems(label, LABEL_MAX)
+        problems = badge_text_problems(label, LABEL_MAX, check_words=False)
         if problems:
             raise BadgeError(f"The invite's label can't be used: {problems[0]}.")
         limit = 1 if single_use is True else use_limit

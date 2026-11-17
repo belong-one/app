@@ -43,6 +43,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
+from .banned import problems as banned_problems
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import km_between, placed
@@ -1678,6 +1679,28 @@ def only_account_facts(person: Person, listing: Listing, board: Marketboard, bef
             return False
     return True
 
+
+FIRST_NAME_NOT_ALLOWED = "first_name: that name isn't allowed"
+
+
+def first_name_problem(person: Person, listing: Listing, board: Marketboard) -> str | None:
+    """A shown first name holding a word that isn't allowed (banned_problems, "first_name"), checked only when it is new
+    or changed: against that listing's last accepted version on the board, or, for a new listing, against the first
+    name of every live listing of the same person. So adding a word to the list never takes a listing off the board by
+    side effect (an unchanged name is never judged again; recheck_account never changes it), and the problem names the
+    field, never the name."""
+    names = [s for f in listing.fields if f.key == "first_name" for s in f.strings()]
+    if not names:
+        return None
+    if listing.person_id in board and board.listing(listing.person_id).owner == person.id:
+        before = {s for f in board.listing(listing.person_id).fields if f.key == "first_name" for s in f.strings()}
+    else:
+        before = {s for l in board.listings() if l.owner == person.id for f in l.fields if f.key == "first_name"
+                  for s in f.strings()}
+    if any(banned_problems(n, "first_name") for n in names if n not in before):
+        return FIRST_NAME_NOT_ALLOWED
+    return None
+
 class Warden:
     def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
                  updates_per_day: int = 5, max_intent_chars: int = 500, k_crowd: int = K_CROWD):
@@ -1741,6 +1764,12 @@ class Warden:
         number only inside the commitment. Nothing about anyone who held it."""
         self._receipt("admin_badge_revoked", True, {"badge": number})
 
+    def record_banned_word(self, action: str, entry: str) -> None:
+        """Belong staff added a word that isn't allowed, or removed one (the admin panel): a receipt
+        "admin_banned_word", only the action and a hash of the encoded entry inside the commitment, never the word."""
+        self._receipt("admin_banned_word", True, {"action": action,
+                                                   "entry": hashlib.sha256(entry.encode()).hexdigest()})
+
     def exit_badge_offer(self, offer):
         """The accept screen's badge, for the phone that typed or opened the code (SPEC §2, "Badges"): a copy of it if
         it has exactly its fixed shape (badge_offer_problems), else None and nothing is shown. No receipt: opening an
@@ -1793,6 +1822,8 @@ class Warden:
         schema_problems = self._schema_problems(person, listing)
         held = held_required_problem(person, listing, board)  # holders only: a badge they hold, when new or changed
         schema_problems += [held] if held else []
+        name = first_name_problem(person, listing, board)  # a word that isn't allowed, in a new or changed first name
+        schema_problems += [name] if name else []
         check("listing_schema", not schema_problems, "; ".join(schema_problems))
         # A listing id is one listing's for good (listing_id_problem): never another person's, never back once
         # deleted, so an introduction is only ever reissued from the listing it was sent to.

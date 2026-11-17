@@ -69,7 +69,14 @@ their region, and plain Python.
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
   accounts only. The running server keeps the numbers in `out/admin.json` (git-ignored). Payments are
   simulated: nothing is charged. TRUST.md #73 and #74. Its Private badges card shows badge counts and lets Belong
-  find a badge by its number and revoke it (holders keep their accounts).
+  find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
+  the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown
+  masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100.
+- **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
+  sign-up with a live "Available" / "Not available" check, shown only on the person's own phone (Settings and the top
+  menu), changeable once every 30 days, and usable to pick the account when signing in with a passkey. Accounts made
+  before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
+  usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
 - **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
   passkey or a confirmed email address) creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's

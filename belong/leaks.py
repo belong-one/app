@@ -486,7 +486,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
-                held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None) -> dict:
+                held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
+                phones=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -515,7 +516,12 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     its lock, "key": the account key its keyed hashes use, "token_key": the board's token key, "people": {person id:
     account}} for the board-against-store check (A15); None without it. presenter: what was logged for the presenter,
     searched for badge tokens (A15). badge_replies: every badge dashboard reply and accept screen's badge let out, as
-    {"kind": "counts" or "offer", "reply"} (A16); None without them.
+    {"kind": "counts" or "offer", "reply"} (A16); None without them. usernames: {"db": the account store's sqlite3
+    connection, "lock": its lock, "strict": whether every username is checked (tests, runs and the probe, whose
+    usernames are random canaries) or only distinctive ones (a live server's: a digit or _, or 8+ characters),
+    "canaries": usernames typed where nothing keeps them (plain strings)} (A17); None without them. phones: every
+    phone's state as sessions hand it out (DemoSession.phone_state), none of which may carry a username, its own
+    included (A17).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -817,6 +823,26 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     for problem in _badge_reply_problems(badge_replies or ()):
         find("A16", problem)
 
+    # A17: no account's username in anything sent, logged or handed to a phone's shared state
+    if usernames is not None:
+        outputs = {"introduction": [(i.get("intro_id"), i) for i in introductions],
+                   "followup": list(enumerate(followups)), "reveal": list(enumerate(reveals)),
+                   "shared list": list(enumerate(details_lists)), "suggestion": list(enumerate(suggestions)),
+                   "opportunity": list(enumerate(opportunities)), "ask": list(enumerate(asks)),
+                   "email": list(enumerate((email or {}).get("mails", []))),
+                   "judge request": list(enumerate(judge_requests or [])), "presenter": list(enumerate(presenter or [])),
+                   "receipt": [(r.get("seq"), r) for r in receipts], "phone state": list(enumerate(phones or []))}
+        excused = set()
+        for l in board.history() if hasattr(board, "history") else board.listings(include_withdrawn=True):
+            for f in l.fields:
+                for text in f.texts():
+                    excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
+        for words in ((email or {}).get("own_words") or {}).values():
+            for text in _strings(words):
+                excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
+        for problem in _username_problems(usernames, outputs, excused):
+            find("A17", problem)
+
     checked = {
         "introductions": len(introductions),
         "views": 2 * len(introductions),
@@ -837,6 +863,49 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         if wire_checked is not None:
             checked.update(wire_checked=len(wire_checked[0]))
     return {"ok": not findings, "findings": findings, "checked": checked}
+
+
+_USERNAME_TOKEN = re.compile(r"[A-Za-z0-9_]+")  # a username is exactly such a run, so a leak is a whole token
+_DISTINCTIVE = re.compile(r"[0-9_]")
+
+
+def _strings(obj):
+    """Every string in a plain-data value (dict keys and values, lists, tuples), depth first."""
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(obj, (list, tuple, set, frozenset)):
+        for v in obj:
+            yield from _strings(v)
+    elif obj is not None and not isinstance(obj, (int, float, bool)):
+        yield from _strings(getattr(obj, "__dict__", None) or str(obj))
+
+
+def _username_problems(usernames: dict, outputs: dict, excused: set) -> list:
+    """A17. The usernames, read from the account store by this audit's own SQL (and the canaries given as plain data),
+    each as its case-folded key; a token of an output equal to one is a finding, unless the same token is in what
+    people wrote themselves on the board or in email (so a username that equals a word someone wrote isn't a false
+    finding). On a live server's data only distinctive usernames count (a digit or _, or 8+ characters)."""
+    keys = set()
+    db, lock = usernames.get("db"), usernames.get("lock")
+    if db is not None:
+        with lock:
+            keys |= {r[0] for r in db.execute("SELECT username_key FROM accounts WHERE username_key IS NOT NULL")}
+    if not usernames.get("strict"):
+        keys = {k for k in keys if _DISTINCTIVE.search(k) or len(k) >= 8}
+    keys = (keys - excused) | {str(c).casefold() for c in usernames.get("canaries", ())}
+    if not keys:
+        return []
+    out = []
+    for kind, items in outputs.items():
+        for ident, obj in items:
+            tokens = {t.lower() for text in _strings(obj) for t in _USERNAME_TOKEN.findall(text)}
+            if tokens & keys:
+                out.append(f"{kind} {ident}: carries an account's username")
+    return out
 
 
 def _number(x) -> bool:

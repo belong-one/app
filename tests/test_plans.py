@@ -453,7 +453,7 @@ class AdminServer(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 path = Path(d) / "admin.json"
                 numbers = {**plans.defaults(), "free_tokens_per_day": 12_345}
-                self.server.save_admin(numbers, path)
+                self.server.save_admin(path, numbers=numbers)
                 s = session()
                 self.server.load_admin(s, path)
                 self.assertEqual(s.plan_numbers["free_tokens_per_day"], 12_345)

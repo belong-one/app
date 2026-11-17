@@ -110,7 +110,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, attest, passkeys, places, probe
+from . import accounts, attest, banned, passkeys, places, probe, usernames
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
@@ -163,7 +163,8 @@ def chat_state(session: DemoSession) -> dict:
 # action -> function(session, body)
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email")),
+    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email"),
+                                    b.get("username")),
     # The doors (doors.py): a compute puzzle for a client that isn't a registered AI client, a sign-up code by text
     # message (simulated: the reply carries the code), an unverified account through one of them, and the ID check
     # that makes an account verified (simulated payment, or included with Monthly).
@@ -172,7 +173,9 @@ ACTIONS = {
     "client_sign_in": lambda s, b: s.client_sign_in(b.get("slot"), b.get("client_id")),
     "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
-                                      b.get("proof"), b.get("email")),
+                                      b.get("proof"), b.get("email"), username=b.get("username")),
+    # The account's own username (usernames.py), chosen or changed in Settings: kept accounts only.
+    "set_username": lambda s, b: s.set_username(b.get("slot"), b.get("username")),
     "get_verified": lambda s, b: s.get_verified(b.get("slot"), b.get("via") or "payment"),
     # Plans (plans.py, simulated payment): Monthly, its ID check included, and back to Free.
     "subscribe": lambda s, b: s.subscribe(b.get("slot")),
@@ -310,7 +313,7 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None)
                 who.may_open_account()
                 owners = who.mail_owners()
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
-                                   body.get("number"), body.get("code"), owners)
+                                   body.get("number"), body.get("code"), owners, username=body.get("username"))
         with session.lock:
             label = who.signed_up(slot, email=True) if who is not None else slot
             return {**mailbox(session, session.mail.of[slot]["address"], who), "slot": label}
@@ -340,6 +343,45 @@ PASSKEYS_NEED = "Passkeys need a secure connection to this site's own name (http
 CONFIRM_FIRST = "Confirm it's you with your passkey first."
 EXPIRED = "That passkey request has expired or was already used. Try again."
 UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
+# The availability check's rate limit, shared with the username sign-in (usernames.Checks; addresses in memory only).
+CHECKS = usernames.Checks()
+
+
+def username_next_change(changed_on, now) -> str | None:
+    """The first day a username changed on this day may change again, while that is still to come; else None."""
+    if not changed_on:
+        return None
+    from datetime import date, timedelta
+    nxt = date.fromisoformat(changed_on) + timedelta(days=usernames.CHANGE_DAYS)
+    return nxt.isoformat() if nxt > date.fromisoformat(str(now)[:10]) else None
+
+
+def username_check(session: DemoSession, who, body: dict, peer: str) -> dict:
+    """POST /api/username/check (lock held): {"username": "available" | "not_available" | "invalid"} and nothing else.
+    Bound to one of this browser's phones (A or B with no account, to sign up; an account's own phone, to change it), a
+    live email sign-up link's token, or the connector's sign-up ("chat": true). Rate-limited per address and browser
+    (usernames.Checks). Taken, held back, reserved, id-shaped and not allowed all read "not_available"; both store
+    lookups run first, whatever the name, so the answer takes the same time. "invalid" only for the shape, which the
+    page already knows."""
+    name = body.get("username")
+    account, browser = None, None
+    if session.store is not None and who is not None:
+        if isinstance(body.get("token"), str):
+            if not session.mail.signup_token_live(body["token"], who.mail_owners()):
+                raise Refused(400, "That sign-up link has expired or was already used.")
+            browser = "t:" + hashlib.sha256(body["token"].encode()).hexdigest()
+        elif body.get("chat") is True:
+            browser = "p:" + hashlib.sha256(who.pre().encode()).hexdigest()
+        else:
+            found = who.resolve(body.get("slot"))
+            if found.kind not in ("anonymous", "account"):
+                raise Refused(404, "No such phone.")
+            account = found.account
+            browser = ("s:" + accounts.token_hash(found.token)) if found.kind == "account" else \
+                "p:" + hashlib.sha256(who.pre().encode()).hexdigest()
+    if not CHECKS.allow(peer, browser):
+        raise Refused(429, usernames.Checks.REFUSED)
+    return {"username": session.username_answer(name, account)}
 PRE_SECONDS = 3600  # the browser's one cookie from before it signs in (the text-message door's asker)
 
 
@@ -405,6 +447,13 @@ class Browser:
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
         if phone.kind == "account":
+            # The account's username, for its own phone alone (never in phone_state, which other replies carry): and
+            # whether it still needs one, and the first day it may change again.
+            name = self.store.username_of(phone.account)
+            out["username"] = name
+            out["username_needed"] = name is None
+            out["username_next_change"] = username_next_change(self.store.username_changed_on(phone.account),
+                                                               self.now())
             signin["passkeys"] = [{"id": k["credential_id"], "label": k["label"], "added": k["created_on"],
                                    "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
             signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
@@ -612,11 +661,18 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
     if name.startswith("signin/"):
         binding = who.pre_binding(found.label)
         if name == "signin/options":
-            return {"passkey": _options(_issued(challenges.issue("signin", binding, rp_id, origin, passkeys.OFFERED)))}
+            # With a username: the same discoverable ceremony (no credential hint, whatever the name), and the
+            # challenge remembers which account it is for (accounts.signin_challenge), so only a passkey of that
+            # account can answer it. It shares the availability check's rate limit.
+            if "username" in body and not CHECKS.allow(who.peer, binding):
+                raise Refused(429, usernames.Checks.REFUSED)
+            c = _issued(accounts.signin_challenge(challenges, store, binding, rp_id, origin, passkeys.OFFERED,
+                                                  body.get("username"), "username" in body))
+            return {"passkey": accounts.signin_options(c)}
         raw_id, client_raw, auth_raw, signature, handle = _answer(
             body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
         c = _ceremony(who, client_raw, "signin", binding)
-        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle)
+        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, c.account_id)
         for label, phone in who.account_phones().items():
             if phone.account == row["id"] and label != found.label:
                 raise Refused(400, f"This account is already open on phone {label}.")
@@ -710,25 +766,48 @@ _admin_path = None
 
 
 def load_admin(session: DemoSession, path: Path) -> None:
-    """The numbers kept in that file, onto the session (at start, so no receipt: nothing changed). A file that is
-    missing changes nothing; one that doesn't pass plans.validated is ignored as a whole, and said so."""
+    """The numbers kept in that file, onto the session, and Belong staff's added words onto banned.py (at start, so no
+    receipt: nothing changed). A file that is missing changes nothing; numbers that don't pass plans.validated are
+    ignored as a whole, and said so (never what the words are)."""
     from . import plans
     if not path.exists():
         return
     try:
-        numbers = plans.validated(json.loads(path.read_text()).get("numbers"), session.plan_numbers)
+        kept = json.loads(path.read_text())
+        numbers = plans.validated(kept.get("numbers"), session.plan_numbers)
     except (ValueError, AttributeError) as e:
-        print(f"Ignoring {path}: {e}", flush=True)
-        return
-    session.plan_numbers.update(numbers)
+        print(f"Ignoring the numbers in {path}: {e}", flush=True)
+    else:
+        session.plan_numbers.update(numbers)
+    try:
+        banned.set_extra(json.loads(path.read_text()).get("banned_extra") or [])
+    except (ValueError, AttributeError):
+        print(f"Ignoring the added words in {path}: not in the right shape.", flush=True)
 
 
-def save_admin(numbers: dict, path: Path) -> None:
-    """The numbers into that file, whole or not at all (written beside it, then moved into place)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"numbers": numbers}, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+_admin_lock = threading.Lock()
+
+
+def save_admin(path: Path, numbers: dict = None, banned_extra: list = None) -> None:
+    """The numbers, or Belong staff's added words, into that file, the other kept as it was (read, one part replaced,
+    both written back), whole or not at all (written beside it, then moved into place)."""
+    with _admin_lock:
+        kept = {}
+        if path.exists():
+            try:
+                kept = json.loads(path.read_text())
+                kept = kept if isinstance(kept, dict) else {}
+            except ValueError:
+                kept = {}
+        if numbers is not None:
+            kept["numbers"] = numbers
+        if banned_extra is not None:
+            kept["banned_extra"] = banned_extra
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: kept[k] for k in ("numbers", "banned_extra") if k in kept}, indent=1,
+                                  sort_keys=True))
+        os.replace(tmp, path)
 
 
 def admin_state() -> dict:
@@ -756,6 +835,7 @@ def admin_state() -> dict:
         state["stored"] = floored(store.counts())
         state["simulated"] = len(SESSION.personas)
         state["connector"] = "not stored"
+    state["banned_extra"] = banned_rows_shown()  # Belong staff's added words, masked
     return state
 
 
@@ -779,8 +859,64 @@ def admin_post(body: dict) -> dict:
         with _CHAT.lock:
             _CHAT.set_plan_numbers(numbers)
     if changed and _admin_path is not None:
-        save_admin(numbers, _admin_path)
+        save_admin(_admin_path, numbers=numbers)
     return {**admin_state(), "changed": changed}
+
+
+def banned_rows_shown() -> list:
+    """Belong staff's added words as the admin panel lists them: masked (first letter, length, whole word or inside
+    words, kind, day added), with the id to remove one. Never the word."""
+    out = []
+    for r in banned.extra_rows():
+        try:
+            word = banned.decode(r["e"])
+        except ValueError:
+            continue
+        out.append({"id": r.get("id"), "first": word[:1], "letters": len(word), "mode": r["mode"], "cat": r["cat"],
+                    "added": r.get("added")})
+    return out
+
+
+BANNED_ADD_PER_HOUR = 30
+_banned_changes: list = []
+
+
+def admin_banned_post(body: dict) -> dict:
+    """{"add": word, "mode": "token" | "substring", "category": "slur" | "abuse" | "hate"} or {"remove": id}: Belong
+    staff's additions to the words that aren't allowed (banned.add_problem: at least 3 letters, a word found inside
+    others at least 6, and never one that would refuse an ordinary name or word). Kept in the admin file (save_admin),
+    each add or remove an admin_banned_word receipt over the entry's hash alone. Not retroactive: only text that is
+    new or changed is checked against it. At most BANNED_ADD_PER_HOUR changes an hour."""
+    now = time.monotonic()
+    _banned_changes[:] = [t for t in _banned_changes if now - t < 3600]
+    if len(_banned_changes) >= BANNED_ADD_PER_HOUR:
+        raise DemoError("Too many changes to the word list this hour. Try again later.")
+    rows = banned.extra_rows()
+    if "remove" in body:
+        kept = [r for r in rows if r.get("id") != body.get("remove")]
+        if len(kept) == len(rows):
+            raise DemoError("No such word.")
+        gone = next(r for r in rows if r.get("id") == body.get("remove"))
+        action, entry = "remove", gone["e"]
+    else:
+        mode = {"token": "t", "substring": "s"}.get(body.get("mode"))
+        word = body.get("add")
+        problem = banned.add_problem(word, mode, body.get("category"))
+        if problem:
+            raise DemoError(problem)
+        entry = banned.encode(word.strip())
+        if any(r["e"] == entry for r in rows):
+            raise DemoError("That word is already on the list.")
+        kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
+                        "added": SESSION._real_now()[:10]}]
+        action = "add"
+    banned.set_extra(kept)
+    _banned_changes.append(now)
+    if _admin_path is not None:
+        save_admin(_admin_path, banned_extra=kept)
+    with SESSION.lock:
+        SESSION.warden.record_banned_word(action, entry)
+    return {"banned_extra": banned_rows_shown()}
 
 
 def admin_badges() -> dict:
@@ -1195,7 +1331,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
-        if path in ("/api/admin", "/api/admin/badges"):
+        if path in ("/api/admin", "/api/admin/badges", "/api/admin/banned"):
             length = self._body_length()
             if length is None:
                 return self._json(400, {"error": "Bad request: Content-Length"})
@@ -1211,6 +1347,8 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {"error": "Bad request."})
             try:
+                if path == "/api/admin/banned":
+                    return self._json(200, admin_banned_post(body))
                 return self._json(200, admin_post(body) if path == "/api/admin" else admin_badges_post(body))
             except DemoError as e:
                 return self._json(400, {"error": str(e), **(admin_state() if path == "/api/admin" else {})})
@@ -1219,6 +1357,19 @@ class _Handler(BaseHTTPRequestHandler):
             if body is None:
                 return
             return self._badges(body.get("phone"), body)
+        if path == "/api/username/check":
+            body = self._read_json()
+            if body is None:
+                return
+            phone = self._query().get("phone")
+            if phone is not None and body.get("slot") != phone:
+                return self._json(400, {"error": "This page is another phone."})
+            with SESSION.lock:
+                who = self._browser(SESSION) if SESSION.store is not None else None
+                try:
+                    return self._json(200, username_check(SESSION, who, body, self._peer()))
+                except Refused as e:
+                    return self._json(e.code, {"error": str(e)})
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
             if name not in MAIL_POSTS:
@@ -1542,9 +1693,10 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if name == "sign_up":
                 session.sign_up(slot, body.get("door"), body.get("name"), body.get("age"), body.get("gender"),
-                                body.get("proof"), body.get("email"), asker=asker)
+                                body.get("proof"), body.get("email"), asker=asker, username=body.get("username"))
             elif name == "verify":
-                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"))
+                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"),
+                               body.get("username"))
             elif name == "sms_start":
                 return session.sms_start(slot, body.get("number"), asker=asker)
             elif name == "door_challenge":

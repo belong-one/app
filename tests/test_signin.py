@@ -707,7 +707,8 @@ class Admin(Served):
         plain = DemoSession(seed=7, agent=None)
         with mock.patch.object(server, "SESSION", plain), mock.patch.object(server, "_CHAT", None):
             out = server.admin_state()
-        self.assertEqual(set(out), {"numbers", "ranges", "counts"})
+        # Belong staff's added words, masked, are the panel's own settings (never counts of anyone).
+        self.assertEqual(set(out), {"numbers", "ranges", "counts", "banned_extra"})
 
 
 class Connector(Served):
@@ -803,6 +804,40 @@ class Passkeys(Served):
         self.assertEqual(out["phones"]["A"]["name"], "Odile")
         self.assertNotEqual(other.jar["belong_a_A"], b.jar["belong_a_A"])  # a fresh token, never one reused
         self.assertEqual(self.store.passkey(keys[0]["id"])["sign_count"], 1)
+
+    def test_username_sign_in_refuses_another_accounts_passkey(self):
+        """TRUST #101: with a username, the options are the same as without (no credential hint, for a real name and an
+        unknown one alike), and only a passkey of that account signs in; a username alone never does."""
+        a, b = self.browser(), self.browser()
+        a.sign_up("A", "Odile")
+        b.sign_up("A", "Mia")
+        a.post("/api/set_username", {"slot": "A", "username": "odile_rings"})
+        b.post("/api/set_username", {"slot": "A", "username": "mia_rings"})
+        auth_a, auth_b = Authenticator(), Authenticator()
+        self.assertEqual(self.add(a, auth_a)[0], 200)
+        self.assertEqual(self.add(b, auth_b)[0], 200)
+        other = self.browser()
+        replies = []
+        for name in ("odile_rings", "nobody_here", "mia_rings"):
+            status, out = other.post("/api/passkey/signin/options", {"slot": "B", "username": name})
+            self.assertEqual(status, 200, out)
+            replies.append({k: v for k, v in out["passkey"].items() if k != "challenge"})
+        self.assertEqual(replies[0], replies[1])
+        self.assertEqual(replies[0]["allowCredentials"], [])
+        # Odile's username with Mia's passkey: refused, and the browser isn't signed in.
+        status, out = other.post("/api/passkey/signin/options", {"slot": "B", "username": "odile_rings"})
+        status, out = other.post("/api/passkey/signin/finish", {"slot": "B", **auth_b.assert_(out["passkey"], self.origin)})
+        self.assertEqual((status, out["error"]), (400, server.UNKNOWN_PASSKEY))
+        self.assertFalse(out["phones"]["B"]["account"])
+        # An unknown username: no passkey answers it.
+        status, out = other.post("/api/passkey/signin/options", {"slot": "B", "username": "nobody_here"})
+        status, out = other.post("/api/passkey/signin/finish", {"slot": "B", **auth_a.assert_(out["passkey"], self.origin)})
+        self.assertEqual(status, 400)
+        # Her own passkey with her username signs in.
+        status, out = other.post("/api/passkey/signin/options", {"slot": "B", "username": "odile_rings"})
+        status, out = other.post("/api/passkey/signin/finish", {"slot": "B", **auth_a.assert_(out["passkey"], self.origin)})
+        self.assertEqual((status, out["phones"]["B"]["name"]), (200, "Odile"), out)
+        self.assertEqual(out["phones"]["B"]["username"], "odile_rings")
 
     def test_passkey_sign_in_after_restart(self):
         with tempfile.TemporaryDirectory() as tmp:

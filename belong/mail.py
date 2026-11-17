@@ -561,6 +561,15 @@ class Mailer:
             raise MailError(DEAD_LINK)
         return found[1]
 
+    def signup_token_live(self, token, owners=None) -> bool:
+        """Lock held. Whether a sign-up link still works in this browser (the username check binds to one; it doesn't
+        use it up)."""
+        try:
+            self._signup_token(token, owners)
+        except MailError:
+            return False
+        return True
+
     def sms_start(self, token, number, owners=None) -> dict:
         """Lock held. The sign-up link's code by text message (Belong's own front end's door, doors.SmsDoor; simulated,
         so the answer carries the code and its "Demo only" note): for that link alone, under the same limits as a
@@ -572,7 +581,7 @@ class Mailer:
         except DemoError as e:
             raise MailError(str(e))
 
-    def signup(self, token, name, age, gender, number=None, code=None, owners=None) -> str:
+    def signup(self, token, name, age, gender, number=None, code=None, owners=None, username=None) -> str:
         """The sign-up link's page: the same sign-up as the app's. With a phone number and the code sms_start sent for
         this link, an unverified account through the text message door (sign_up); without, the account straight
         through the ID check (verify). Makes their account (a phone slot of its own), links the address, and passes
@@ -593,10 +602,10 @@ class Mailer:
             self.s.slots[slot].front = "email"
             try:
                 if number is None:
-                    self.s.verify(slot, name, age, gender)
+                    self.s.verify(slot, name, age, gender, username=username)
                 else:
                     self.s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code},
-                                   asker=f"mail:{token}")
+                                   asker=f"mail:{token}", username=username)
             except DemoError:
                 del self.s.slots[slot]
                 raise

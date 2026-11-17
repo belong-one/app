@@ -80,7 +80,7 @@ class MailboxPage(unittest.TestCase):
     def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
         from belong import server
         called = set(re.findall(r"[`\"]/api/([\w/]+)", self.MAIL))
-        self.assertEqual(called, {"mail", "mail/send", "mail/sms", "mail/signup", "state"})
+        self.assertEqual(called, {"mail", "mail/send", "mail/sms", "mail/signup", "state", "username/check"})
         # No link confirms an address: only its code. The sign-up link's text message code (sms) opens an account
         # through that door; it confirms no address either.
         self.assertEqual({"send", "sms", "signup"}, set(server.MAIL_POSTS))

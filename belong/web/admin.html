@@ -77,6 +77,23 @@
       <p class="ok" id="badge-status" role="status"></p>
       <p class="note">Counts only, never a holder. Revoking ends a badge for every holder at once; they keep their accounts.</p>
     </section>
+    <!-- Words that aren't allowed (banned.py; SPEC §2): Belong staff's additions to the published list, each masked. -->
+    <section class="card" aria-labelledby="words-title">
+      <h2 class="heading-s" id="words-title">Words not allowed</h2>
+      <p class="body-s" style="margin: 0; color: var(--text-secondary)">Added to the published list for usernames, first names and badges. A word that would refuse an ordinary name or word can't be added. Words people use for themselves or their community (a sexuality, a gender identity, an ethnicity, a religion, a disability) are never added.</p>
+      <form id="words-form" novalidate style="margin-top: var(--space-4)">
+        <label class="field-label" for="word">A word</label>
+        <input class="input" id="word" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" style="width: 100%; box-sizing: border-box">
+        <div class="find-row" style="margin-top: var(--space-2)">
+          <select class="select" id="word-mode" aria-label="Where it is found"><option value="token">As a whole word</option><option value="substring">Inside other words too</option></select>
+          <select class="select" id="word-cat" aria-label="What kind of word"><option value="slur">Slur</option><option value="abuse">Abuse</option><option value="hate">Hate symbol or number</option></select>
+        </div>
+        <button class="btn secondary sm" type="submit" style="margin-top: var(--space-3)">Add</button>
+      </form>
+      <ul id="words-list" style="list-style: none; padding: 0; margin: var(--space-4) 0 0"></ul>
+      <p class="ok" id="words-status" role="status"></p>
+      <p class="note">Shown masked: the first letter and the length. Each addition or removal is written to the receipt log without the word, and the number of added words and their digest are published. Not retroactive: only new or changed names are checked against it.</p>
+    </section>
     </div>
   </div>
 </main>
@@ -109,7 +126,48 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;",
 const fmt = n => typeof n === "number" ? n.toLocaleString("en-US") : String(n);  // "fewer than 20" as it is
 let shown = {};
 
+// Belong staff's added words, masked: every value set as text, never as markup.
+const MODE_LABELS = {t: "whole word", s: "inside words"};
+const CAT_LABELS = {slur: "slur", abuse: "abuse", hate: "hate symbol or number"};
+function renderWords(rows) {
+  const list = $("words-list");
+  list.replaceChildren(...(rows || []).map(r => {
+    const li = document.createElement("li");
+    li.className = "find-row";
+    const text = document.createElement("span");
+    text.className = "body-s";
+    text.style.flex = "1";
+    text.textContent = `${r.first}…, ${r.letters} letters, ${MODE_LABELS[r.mode] || r.mode}, ${CAT_LABELS[r.cat] || r.cat}${r.added ? `, added ${r.added}` : ""}`;
+    const remove = document.createElement("button");
+    remove.className = "btn ghost sm";
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => wordCall({remove: r.id}, "Removed."));
+    li.append(text, remove);
+    return li;
+  }));
+}
+function wordSay(text, error) {
+  $("words-status").className = error ? "err" : "ok";
+  $("words-status").textContent = text;
+}
+async function wordCall(body, done) {
+  const res = await fetch("/api/admin/banned", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await res.json();
+  if (!res.ok) return wordSay(data.error || "Couldn't change the list.", true);
+  renderWords(data.banned_extra);
+  wordSay(done);
+}
+$("words-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const word = $("word").value.trim();
+  if (!word) return wordSay("Type a word first.", true);
+  await wordCall({add: word, mode: $("word-mode").value, category: $("word-cat").value}, "Added.");
+  $("word").value = "";
+});
+
 function render(state) {
+  renderWords(state.banned_extra);
   shown = state.numbers;
   $("groups").innerHTML = GROUPS.map(([title, rows], g) => `<section class="group" aria-labelledby="g-${g}">
       <h2 class="heading-s" id="g-${g}">${esc(title)}</h2>

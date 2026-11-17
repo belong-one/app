@@ -17,6 +17,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .banned import extra_digest
 from .schema import (K_CROWD, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_MIN_AGE_DAYS, LIST_PHRASE_WORDS,
                      LIST_UNSPACED_CHARS, LIST_VALUE_WORDS, MAX_LISTINGS_PER_OWNER)
 
@@ -34,6 +35,7 @@ WARDEN_FILES = [
     "matching/marketboard.py",
     "doors.py",           # who may open an account: the doors' fixed rules (compute puzzle, text message codes)
     "clients.py",         # the registered AI clients, a fixed list
+    "banned.py",          # words that aren't allowed in a username, a first name or a badge, and how a text is read
 ]
 # The Matchmaker agent: also open source. The Warden agent still treats it as hostile,
 # so the privacy guarantee holds even if someone runs a modified Matchmaker.
@@ -54,11 +56,14 @@ ACCOUNT_FILES = [
     "accounts.py",
     "passkeys.py",
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
+    "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
 WARDEN_DATA = [
     "places.tsv",
+    "banned_words.txt",  # the words that aren't allowed, encoded so they don't sit in clear (banned.py)
+    "ordinary_words.txt",  # names, places and sentences an added word must never refuse
 ]
 # Everything published for anyone to read and scrutinise: the code of both agents (OPEN_SOURCE), and the Warden's data.
 OPEN_SOURCE = WARDEN_FILES + MATCHMAKER_FILES + ACCOUNT_FILES
@@ -90,6 +95,20 @@ POLICY = {
                     "and gender replace the stated ones, and every live listing is re-checked with them",
         "facts": "age band and gender: stated at sign-up, or the ID check's once verified; every listing is held to "
                  "them",
+    },
+    # Usernames (usernames.py) and words that aren't allowed (banned.py; SPEC §2).
+    "usernames": {
+        "shape": "3 to 20 letters, digits or _, capitals kept, unique ignoring case",
+        "seen_by": "the account's own phone only (and Belong staff's person tools, behind their own password)",
+        "availability_check": "available or not available only; rate-limited per address (IPv6 by /64) and browser",
+        "change": "at most once in 30 days; an old name held back for 30 days, as a keyed hash",
+    },
+    "words_not_allowed": {
+        "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "
+                 "names (slurs and hate numbers)",
+        "list": "banned_words.txt, published and encoded; Belong staff's additions counted and digested in "
+                "banned_extra",
+        "retroactive": False,
     },
     "details_in_use": {
         "built_by": "the Warden alone, from the board (no Matchmaker input), at most once a day",
@@ -143,6 +162,13 @@ def file_sha256(rel: str) -> str:
     return digest
 
 
+def policy() -> dict:
+    """The published policy as it is now: POLICY, and the number and digest of Belong staff's added words
+    (banned.extra_digest), which live in an unpublished file, so the Warden's word check can still be confirmed by
+    anyone holding a copy of the list."""
+    return {**POLICY, "banned_extra": extra_digest()}
+
+
 def measurements() -> dict:
     files = {rel: file_sha256(rel) for rel in PUBLISHED}
     warden = WARDEN_FILES + WARDEN_DATA
@@ -150,7 +176,7 @@ def measurements() -> dict:
         "warden": _combined({rel: files[rel] for rel in warden}),
         "matchmaker": _combined({rel: files[rel] for rel in MATCHMAKER_FILES}),
         "accounts": _combined({rel: files[rel] for rel in ACCOUNT_FILES}),
-        "policy": hashlib.sha256(json.dumps(POLICY, sort_keys=True).encode()).hexdigest(),
+        "policy": hashlib.sha256(json.dumps(policy(), sort_keys=True).encode()).hexdigest(),
         "open_source_files": files,
         "groups": {"warden": warden, "matchmaker": MATCHMAKER_FILES, "accounts": ACCOUNT_FILES},
     }
@@ -169,7 +195,7 @@ def attestation(nonce: str) -> dict:
         "nonce": str(nonce)[:128],
         "issued_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "measurements": measurements(),
-        "policy": POLICY,
+        "policy": policy(),
         "signed_by": None,
         "status": ("SIMULATED: prototype. Measurements are real file hashes, but nothing proves this "
                    "code is what is running: this document is unsigned, and a signed one is still to come."),

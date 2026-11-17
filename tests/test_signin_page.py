@@ -21,7 +21,7 @@ def states():
     return out["phones"]["A"], out["phones"]["B"]
 
 
-class SignInPages(_Page, unittest.TestCase):
+class _PhonePage(_Page):
     @classmethod
     def setUpClass(cls):
         cls.account, cls.blank = states()
@@ -46,6 +46,9 @@ S = {{ phones: {json.dumps(phones)} }};
     def kept(self, **signin):
         return {**self.account, "signin": {**ON, "passkeys": [], "confirmed": False, **signin}}
 
+
+
+class SignInPages(_PhonePage, unittest.TestCase):
     def test_sign_in_screen_offers_a_passkey_only_with_kept_accounts(self):
         then = 'local.B.signin = true; renderPhone("B"); var out = phone("B");'
         html = self.page({"B": {**self.blank, "signin": ON}}, then)["out"]
@@ -129,3 +132,58 @@ var out = phone("A"); $("pk-name-A").value = "Phone"; renamePasskey("A", "%s");"
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsernamePages(_PhonePage, unittest.TestCase):
+    """Usernames on the phone (demo.html; SPEC §2 "Usernames", TRUST.md #98, #99, #101): the sign-up form's row with
+    kept accounts only, the one-time step for an account without one, Settings, the top menu, and the username
+    sign-in, which sends the typed name and nothing else."""
+
+    def test_sign_up_asks_for_a_username_only_with_kept_accounts(self):
+        then = 'local.B.signin = true; renderPhone("B"); var out = phone("B");'
+        html = self.page({"B": {**self.blank, "signin": ON}}, then)["out"]
+        self.assertIn('for="uname-B">Username</label>', html)
+        self.assertIn("Only you see it. You can use it to sign in with your passkey.", html)
+        self.assertIn('role="status"', html)
+        self.assertNotIn("Username", self.page({"B": self.blank}, then)["out"])
+
+    def test_the_username_goes_with_the_sign_up(self):
+        then = 'local.B.signin = true; local.B.form = {name: "Mia", age: "30", gender: "woman", username: "Mia_30"}; verify("B");'
+        calls = self.page({"B": {**self.blank, "signin": ON}}, then)["calls"]
+        self.assertEqual(calls[0][0], "/api/verify")
+        self.assertEqual(calls[0][1]["username"], "Mia_30")
+        calls = self.page({"B": self.blank}, then)["calls"]
+        self.assertNotIn("username", calls[0][1])
+
+    def test_an_account_without_one_is_asked_first(self):
+        out = self.page({"A": {**self.kept(), "username": None, "username_needed": True}},
+                        'go("A", "belong"); var out = phone("A");')["out"]
+        self.assertIn("Choose your username", out)
+        self.assertIn("saveUsername('A')", out)
+        self.assertIn("Log out", out)
+        self.assertEqual(out.count('class="btn block lg"'), 1)  # one coral button
+        done = self.page({"A": {**self.kept(), "username": "Ines_44", "username_needed": False}},
+                         'go("A", "belong"); var out = phone("A");')["out"]
+        self.assertNotIn("Choose your username", done)
+
+    def test_settings_and_the_menu_show_it_to_its_own_phone(self):
+        phone = {**self.kept(), "username": "Ines_44", "username_needed": False, "username_next_change": "2026-12-18"}
+        html = self.page({"A": phone}, 'menuGo("A", "settings"); var out = phone("A");')["out"]
+        for text in ("Username", "Ines_44", "Only you see it.", "You can change it again on 18 Dec 2026."):
+            self.assertIn(text, html)
+        menu = self.page({"A": phone}, 'go("A", "belong"); toggleMenu("A"); var out = phone("A");')["out"]
+        self.assertIn("Ines_44", menu)
+        plain = self.page({"A": self.account}, 'menuGo("A", "settings"); var out = phone("A");')["out"]
+        self.assertNotIn("Username", plain)
+
+    def test_change_sends_the_new_name(self):
+        phone = {**self.kept(), "username": "Ines_44", "username_needed": False}
+        calls = self.page({"A": phone}, 'local.A.unameNew = "Ines_45"; saveUsername("A", "unameNew");')["calls"]
+        self.assertEqual(calls, [["/api/set_username", {"slot": "A", "username": "Ines_45"}]])
+
+    def test_username_sign_in_sends_only_the_name(self):
+        then = 'local.B.signin = true; local.B.byName = true; local.B.signinName = "Ines_44"; passkeySignIn("B", true);'
+        calls = self.page({"B": {**self.blank, "signin": ON}}, then)["calls"]
+        self.assertEqual(calls, [["/api/passkey/signin/options", {"slot": "B", "username": "Ines_44"}]])
+        html = self.page({"B": {**self.blank, "signin": ON}}, 'local.B.signin = true; renderPhone("B"); var out = phone("B");')["out"]
+        self.assertIn("Use your username", html)

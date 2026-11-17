@@ -11,6 +11,12 @@ the files 0600):
   sessions   a signed-in browser: only the SHA-256 of a random 256-bit token (the token itself is only in the
              browser's cookie), when it signed in and when it was last seen. Expiry is worked out when checked: the
              last visit plus session_days, and never more than session_max_days after signing in.
+             Its username (usernames.py) as typed, and its case fold as the unique key; read only for the account's own
+             phone. How it was verified (the ID check, or by Belong staff) and Belong staff's own daily allowance for
+             it, if any, are columns of their own that a save from a phone never writes.
+  username_holds
+             names held back after a change or a deleted account, only as keyed hashes (never the name in clear), and
+             who may take each back (a keyed hash of the account), until a day.
   passkeys   only what checking a passkey needs: its id, public key, algorithm, counter, dates, and the person's own
              name for it. Never anything about the device.
   badges, badge_invites, badge_holdings, badge_notices
@@ -44,7 +50,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and e1, e2, ... for accounts made by email. Local to one browser; a label
 # never names an account.
@@ -82,7 +88,17 @@ CREATE TABLE IF NOT EXISTS accounts (
   email_updates INTEGER NOT NULL DEFAULT 0,
   front         TEXT NOT NULL,
   created_on    TEXT NOT NULL,
-  updated_on    TEXT NOT NULL
+  updated_on    TEXT NOT NULL,
+  username            TEXT,
+  username_key        TEXT,
+  username_changed_on TEXT,
+  verified_by         TEXT,
+  daily_tokens        INTEGER
+);
+CREATE TABLE IF NOT EXISTS username_holds (
+  name_hash  TEXT PRIMARY KEY,
+  holder     TEXT,
+  until      TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS accounts_door_key ON accounts(door, door_key) WHERE door_key IS NOT NULL;
 CREATE TABLE IF NOT EXISTS sessions (
@@ -166,6 +182,25 @@ class KeyMismatch(StoreError):
     """The account key doesn't match the database: its keyed hashes could never be compared again."""
 
 
+class UsernameTaken(StoreError):
+    """That username is in use or held back (the only refusal a person already learns of from the availability
+    check)."""
+
+
+class TooSoon(StoreError):
+    """A username was changed less than usernames.CHANGE_DAYS ago: next is the first day it may change again."""
+
+    def __init__(self, next_day: str):
+        super().__init__("Not yet.")
+        self.next_day = next_day
+
+
+# Columns added after the first version of the database, with their types: added in place on an older file.
+_ADDED = (("username", "TEXT"), ("username_key", "TEXT"), ("username_changed_on", "TEXT"), ("verified_by", "TEXT"),
+          ("daily_tokens", "INTEGER"))
+VERIFIED_BY = ("id_check", "staff")
+
+
 def _when(now) -> datetime:
     return datetime.fromisoformat(str(now).rstrip("Z"))
 
@@ -234,7 +269,33 @@ class AccountStore:
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(_SCHEMA)
             self._db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+            self._migrate()
             self._private()
+        # The key the held-back names are hashed with: the account key once attach_store sets it (set_key), else one
+        # of its own for this store's life.
+        self._hold_key = secrets.token_bytes(32)
+
+    def _migrate(self) -> None:
+        """An older database brought up to SCHEMA_VERSION in one transaction: the columns added since, every verified
+        account so far marked as verified by the ID check (the only way there was), and the username index."""
+        have = {r["name"] for r in self._db.execute("PRAGMA table_info(accounts)")}
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            for name, kind in _ADDED:
+                if name not in have:
+                    self._db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+            self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
+                             "WHERE username_key IS NOT NULL")
+            self._db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (SCHEMA_VERSION,))
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+
+    def set_key(self, key: bytes) -> None:
+        """The account key, for the held-back names' keyed hashes (DemoSession.attach_store, once check_key passed)."""
+        self._hold_key = bytes(key)
 
     # -- the files ----------------------------------------------------------------------------------------------
 
@@ -281,7 +342,8 @@ class AccountStore:
             keyed = self._db.execute(
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
-                "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices LIMIT 1").fetchone()
+                "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
+                "SELECT 1 FROM username_holds LIMIT 1").fetchone()
             if row is not None and keyed is not None:
                 return False
             self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))
@@ -300,18 +362,142 @@ class AccountStore:
                 json.dumps(settings, sort_keys=True), facts.get("email") or None, int(bool(facts.get("email_on"))),
                 int(bool(facts.get("email_updates"))), facts["front"])
 
-    def create(self, facts: dict, now) -> str:
-        """A new account with these facts: its id. StoreError if its door key, document or address is already held
-        (the same words whichever it is)."""
+    def create(self, facts: dict, now, username: str = None) -> str:
+        """A new account with these facts (and this username, already checked by usernames.problems): its id.
+        UsernameTaken if the username is in use or held back (checked again here, in the same transaction as the
+        insert, and the unique index is the authority); StoreError if its door key, document or address is already
+        held (the same words whichever it is)."""
         account_id = secrets.token_hex(16)
-        try:
-            self._write("INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
-                        "id_key, plan, settings, email, email_on, email_updates, front, created_on, updated_on) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now)))
-        except sqlite3.IntegrityError:
-            raise StoreError("That can't open an account.")
+        name_key = username.casefold() if username is not None else None
+        verified_by = "id_check" if facts.get("verified") else None
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                if name_key is not None and not self._name_free(name_key, None, _day(now)):
+                    raise UsernameTaken("That username isn't available.")
+                try:
+                    self._db.execute(
+                        "INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
+                        "id_key, plan, settings, email, email_on, email_updates, front, created_on, updated_on, "
+                        "username, username_key, verified_by) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now), username,
+                         name_key, verified_by))
+                except sqlite3.IntegrityError:
+                    held = name_key is not None and self._db.execute(
+                        "SELECT 1 FROM accounts WHERE username_key=?", (name_key,)).fetchone()
+                    raise UsernameTaken("That username isn't available.") if held else \
+                        StoreError("That can't open an account.")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
         return account_id
+
+    # -- usernames (usernames.py has the rules; only the account's own phone reads one) ------------------------------
+
+    def _hold_hash(self, name_key: str) -> str:
+        return hmac.new(self._hold_key, f"username|{name_key}".encode(), hashlib.sha256).hexdigest()
+
+    def _holder_hash(self, account_id: str) -> str:
+        return hmac.new(self._hold_key, f"holder|{account_id}".encode(), hashlib.sha256).hexdigest()
+
+    def _name_free(self, name_key: str, account_id, today: str) -> bool:
+        """Lock held. No other account has this name, and no live hold on it but this account's own. Both lookups run
+        whatever the name, so the answer takes the same time."""
+        row = self._db.execute("SELECT id FROM accounts WHERE username_key=?", (name_key,)).fetchone()
+        hold = self._db.execute("SELECT holder FROM username_holds WHERE name_hash=? AND until>?",
+                                (self._hold_hash(name_key), today)).fetchone()
+        if row is not None and row["id"] != account_id:
+            return False
+        if hold is not None and (account_id is None or hold["holder"] is None or
+                                 not hmac.compare_digest(hold["holder"], self._holder_hash(account_id))):
+            return False
+        return True
+
+    def username_free(self, name_key: str, now, account_id: str = None) -> bool:
+        """Is this key (usernames.key) free for this account (or for a new one)?"""
+        with self._lock:
+            return self._name_free(name_key, account_id, _day(now))
+
+    def username_of(self, account_id) -> str | None:
+        """The account's username as typed, or None: for its own phone only (server.Browser.phone_view)."""
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT username FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row["username"] if row else None
+
+    def username_changed_on(self, account_id) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT username_changed_on FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row["username_changed_on"] if row else None
+
+    def find_by_username(self, name_key) -> str | None:
+        """The account with this username key, or None (the username sign-in; Belong staff's person tools)."""
+        if not isinstance(name_key, str) or not name_key:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id FROM accounts WHERE username_key=?", (name_key,)).fetchone()
+        return row["id"] if row else None
+
+    def set_username(self, account_id: str, username: str, now, change_days: int, hold_days: int) -> str:
+        """The account's username, already checked by usernames.problems, in one transaction: free (not another
+        account's, not held back for anyone else), at most one change in change_days (the first pick, from none, and
+        taking back a name this account holds back, aren't changes), and the old name held back for hold_days, for
+        this account alone to take back. Returns "first", "changed", "taken_back" or "same". UsernameTaken, TooSoon."""
+        name_key = username.casefold()
+        today = _when(now).date()
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT username, username_key, username_changed_on FROM accounts WHERE id=?",
+                                       (account_id,)).fetchone()
+                if row is None:
+                    raise StoreError("No such account.")
+                if row["username"] == username:
+                    self._db.execute("COMMIT")
+                    return "same"
+                if not self._name_free(name_key, account_id, today.isoformat()):
+                    raise UsernameTaken("That username isn't available.")
+                mine = self._db.execute("SELECT holder FROM username_holds WHERE name_hash=? AND until>?",
+                                        (self._hold_hash(name_key), today.isoformat())).fetchone()
+                taking_back = mine is not None and mine["holder"] is not None
+                same_key = row["username_key"] == name_key  # only its capitals change
+                first = row["username"] is None
+                changed_on = row["username_changed_on"]
+                if not (first or taking_back or same_key) and changed_on is not None:
+                    next_day = datetime.fromisoformat(changed_on).date() + timedelta(days=change_days)
+                    if today < next_day:
+                        raise TooSoon(next_day.isoformat())
+                if row["username_key"] is not None and not same_key:
+                    self._db.execute("INSERT OR REPLACE INTO username_holds(name_hash, holder, until) VALUES (?, ?, ?)",
+                                     (self._hold_hash(row["username_key"]), self._holder_hash(account_id),
+                                      (today + timedelta(days=hold_days)).isoformat()))
+                if taking_back:
+                    self._db.execute("DELETE FROM username_holds WHERE name_hash=?", (self._hold_hash(name_key),))
+                stamp = changed_on if (first or taking_back or same_key) else today.isoformat()
+                self._db.execute("UPDATE accounts SET username=?, username_key=?, username_changed_on=? WHERE id=?",
+                                 (username, name_key, stamp, account_id))
+                self._db.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                self._db.execute("ROLLBACK")
+                raise UsernameTaken("That username isn't available.")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return "first" if first else "taken_back" if taking_back else "changed"
+
+    def search_usernames(self, fragment: str, limit: int) -> tuple:
+        """(up to limit usernames whose key contains this fragment, in order, as typed; whether more match). The
+        fragment's LIKE wildcards are escaped, so _ matches only _. For Belong staff's person tools only."""
+        frag = fragment.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        with self._lock:
+            rows = self._db.execute("SELECT username FROM accounts WHERE username_key LIKE ? ESCAPE '\\' "
+                                    "ORDER BY username_key LIMIT ?", (f"%{frag}%", limit + 1)).fetchall()
+        return [r["username"] for r in rows[:limit]], len(rows) > limit
 
     def get(self, account_id) -> dict | None:
         if not isinstance(account_id, str):
@@ -343,10 +529,23 @@ class AccountStore:
             raise StoreError("That change can't be kept.")
         return cur.rowcount == 1
 
-    def delete(self, account_id: str) -> bool:
-        """The account, its sessions and passkeys, gone (overwritten on disk), and the write-ahead log emptied."""
+    def delete(self, account_id: str, now=None, hold_days: int = 30) -> bool:
+        """The account, its sessions and passkeys, gone (overwritten on disk), and the write-ahead log emptied. Its
+        username is held back for hold_days, for nobody (only as a keyed hash), in the same transaction."""
+        today = _when(now).date() if now is not None else datetime.utcnow().date()
         with self._lock:
-            cur = self._write("DELETE FROM accounts WHERE id=?", (account_id,))
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT username_key FROM accounts WHERE id=?", (account_id,)).fetchone()
+                if row is not None and row["username_key"] is not None:
+                    self._db.execute("INSERT OR REPLACE INTO username_holds(name_hash, holder, until) VALUES (?, NULL, ?)",
+                                     (self._hold_hash(row["username_key"]),
+                                      (today + timedelta(days=hold_days)).isoformat()))
+                cur = self._db.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
             self._checkpoint()
         return cur.rowcount == 1
 
@@ -429,6 +628,7 @@ class AccountStore:
         seen_after, made_after = self._cutoffs(now, days, max_days)
         with self._lock:
             self._write("DELETE FROM sessions WHERE last_seen_at<=? OR created_at<=?", (seen_after, made_after))
+            self._write("DELETE FROM username_holds WHERE until<=?", (_day(now),))
             rows = self._db.execute(
                 "SELECT id FROM accounts a WHERE email IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id) "
@@ -605,6 +805,30 @@ class Challenges:
             for key in [k for k, (a, _) in self._confirmed.items()
                         if (account_id is not None and a == account_id) or (binding is not None and k == binding)]:
                 del self._confirmed[key]
+
+
+NO_ACCOUNT = "no-account"  # a username sign-in's challenge for a name no account has: no passkey's account is this
+
+
+def signin_challenge(challenges: Challenges, store, binding: str, rp_id: str, origin: str, offered,
+                     username=None, with_username: bool = False):
+    """A passkey sign-in's challenge (or None at the cap). With a username (with_username): the challenge remembers
+    which account it is for, or NO_ACCOUNT for a name no account has (the lookup runs whatever the name), so only a
+    passkey of that account can answer it. The options sent are the same either way (signin_options)."""
+    account = None
+    if with_username:
+        shaped = isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9_]{3,20}", username) is not None
+        found = store.find_by_username(username.casefold() if shaped else "-")
+        account = found if found is not None else NO_ACCOUNT
+    return challenges.issue("signin", binding, rp_id, origin, offered, account)
+
+
+def signin_options(c: Challenge) -> dict:
+    """What a sign-in sends the browser: the challenge, the site and how long, and never a credential hint, so the
+    reply is the same for any username (or none) and says nothing about an account or its passkeys."""
+    import base64
+    return {"challenge": base64.urlsafe_b64encode(c.challenge).rstrip(b"=").decode(), "rpId": c.rp_id,
+            "userVerification": "required", "allowCredentials": [], "timeout": Challenges.LIFETIME * 1000}
 
 
 # -- caps on new accounts --------------------------------------------------------------------------------------------

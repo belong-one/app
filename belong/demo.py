@@ -86,11 +86,11 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
-from . import agent, main_agent, persona_chat, plans, preferences, usage, your_info
+from . import agent, banned, main_agent, persona_chat, plans, preferences, usage, usernames, your_info
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
-from .accounts import Challenges, KeyMismatch, StoreError
+from .accounts import Challenges, KeyMismatch, StoreError, TooSoon, UsernameTaken
 from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_held, seeded_token, shown_code,
                      token as badge_token)
 from .agent_openai import OpenAIAgent
@@ -106,7 +106,7 @@ from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
-                     vouching_problems)
+                     text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
 from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, account_problem, kept_labels
 
@@ -1045,15 +1045,37 @@ class DemoSession:
     def _name_holds(name: str) -> None:
         """A first name is shown beside the badge on every listing, so the Warden refuses one that would pass for it
         (schema.vouching_problems, "Verified", say): refused here first, in the Warden's words, so nobody opens an
-        account or changes their name to one that no listing of theirs could carry."""
+        account or changes their name to one that no listing of theirs could carry. Checked only for a new or changed
+        name (sign-up, a rename): plain words (schema.text_problems), and no word that isn't allowed (banned.problems;
+        the refusal never repeats the name)."""
+        if banned.problems(name, "first_name"):
+            raise DemoError("Please use another first name: that name isn't allowed.")
+        if text_problems(name, 30):
+            raise DemoError("Please use another first name: plain words only, with no symbols like < > { } or links.")
         problems = vouching_problems(name)
         if problems:
             raise DemoError(f"Please use another first name: {problems[0]}.")
 
+    def _username_ok(self, username, account_id: str = None):
+        """The username typed at sign-up (or a change), checked before anything is used up: its shape, and then the
+        same sentence for an id shape, a reserved name, a word that isn't allowed, or one in use or held back (with
+        kept accounts). None when none was given (the phone asks for one later). Store-less sessions check it and keep
+        it nowhere."""
+        if username is None:
+            return None
+        problems = usernames.problems(username)
+        if problems:
+            raise DemoError(problems[0])
+        if self.store is not None and not self.store.username_free(usernames.key(username), self._real_now(),
+                                                                    account_id):
+            raise DemoError(usernames.NOT_AVAILABLE)
+        return username
+
     @staticmethod
-    def _stated(name, age, gender) -> tuple:
+    def _stated(name, age, gender, current: str = None) -> tuple:
         """(first name, age band, gender) from what sign-up asks, or DemoError: a first name, an age from 18 to 99 and
-        one of schema.GENDERS (the form's Male, Female or Other)."""
+        one of schema.GENDERS (the form's Male, Female or Other). current: the account's first name when signing in
+        again, which isn't judged again unchanged (_name_holds checks a new or changed name only)."""
         name = (name or "").strip()[:30] if isinstance(name, str) or name is None else ""
         try:
             age = int(age)
@@ -1061,7 +1083,8 @@ class DemoSession:
             raise DemoError("Please enter your age as a number.")
         if not name:
             raise DemoError("Please enter your first name.")
-        DemoSession._name_holds(name)
+        if name != current:
+            DemoSession._name_holds(name)
         if not 18 <= age <= 99:
             raise DemoError("You must be 18 or older.")
         if gender not in GENDERS:
@@ -1069,14 +1092,16 @@ class DemoSession:
         return name, AGE_BANDS[age_band_index(age)], gender
 
     def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
-                      email=None, door_key=None, id_key=None, bind=None) -> None:
+                      email=None, door_key=None, id_key=None, bind=None, username=None) -> None:
         """Make the phone's account with these facts, log what Belong received, and greet them. With kept accounts
         (attach_store), the account is created in the store first: refused there (a number, client user or document
         already held), nothing is opened. bind: holds the door's and document's keys once it is made."""
         if self.store is not None and not st.taken_over:
             facts = self._facts(st, person, name, door_key, id_key)
             try:
-                account_id = self.store.create(facts, self._real_now())
+                account_id = self.store.create(facts, self._real_now(), username)
+            except UsernameTaken:
+                raise DemoError(usernames.TAKEN_JUST_NOW)
             except StoreError:
                 raise DemoError("That can't open an account. Try another way to sign up.")
             self.seats[account_id], self.account_of[slot] = slot, account_id
@@ -1097,20 +1122,21 @@ class DemoSession:
         if slot in self.account_of:
             st.persisted = self.account_facts(st)
 
-    def verify(self, slot: str, name: str, age, gender=None, email=None) -> None:
+    def verify(self, slot: str, name: str, age, gender=None, email=None, username=None) -> None:
         """The demo's sign-up form (SPEC §2): the account opened straight through the simulated ID check (schema.ID_CHECK),
         so it is verified at once. Belong receives three facts: that they're verified, their age band and their gender
         (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what they type. The age band and
         gender are account facts from then on: no agent asks for them, and no listing can say otherwise
         (Warden.kyc_problems). An email address given at sign-up is theirs for Belong by email once they confirm it
         (mail.Mailer.set_email; SPEC §6.3). The doors (sign_up) open an unverified account instead, and get_verified
-        makes one verified later."""
+        makes one verified later. username: the account's own (usernames.py), checked before anything is used; kept only
+        with kept accounts, and only for the person's own phone."""
         st = self._slot(slot)
         if email and not mail_address(email):
             raise DemoError("That doesn't look like an email address.")
         if st.taken_over:
             raise DemoError("This person already has an account.")  # their age band is on their live listing
-        name, band, gender = self._stated(name, age, gender)
+        name, band, gender = self._stated(name, age, gender, st.name if st.person is not None else None)
         if st.person is not None:
             # Signing in again: the account's facts are its own from the first time on, held to every live listing, so
             # a sign-in that gives another age band or gender changes nothing and is refused. A first name typed
@@ -1121,6 +1147,7 @@ class DemoSession:
             if name != st.name:
                 self.update_profile(slot, name)
             return
+        username = self._username_ok(username)
         # A document of their own, nobody else's (the form reads none): one verified account per document still holds.
         key = self.doors.id_check.check(secrets.token_hex(16), st.person_id)
 
@@ -1131,7 +1158,8 @@ class DemoSession:
                                             gender=gender, door=ID_CHECK),
                            name, f"Identity check for {self._phone(slot)}",
                            f"Paid ${self.plan_numbers['verification_fee_usd']} (simulated). The KYC provider saw the ID "
-                           "document. Belong received only these three facts:", email, id_key=key, bind=bind)
+                           "document. Belong received only these three facts:", email, id_key=key, bind=bind,
+                           username=username)
 
     def door_challenge(self, slot: str) -> dict:
         """A compute puzzle for a client that isn't a registered AI client (doors.ProofOfWork): {challenge, bits}.
@@ -1162,7 +1190,8 @@ class DemoSession:
             raise DemoError(str(e))
         return {"code": code, "note": SMS_NOTE}
 
-    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None) -> None:
+    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None,
+                username=None) -> None:
         """Open an unverified account through one of the doors (SPEC §2, doors.py; schema.DOORS): "known_client" (proof:
         client_id, redirect_uri, token: from the client's sign-in, client_sign_in), "proof_of_work" (proof: challenge,
         counter) or "sms" (proof: number, code, from sms_start). They state their first name, age and gender: account facts from then on exactly as the ID
@@ -1178,6 +1207,7 @@ class DemoSession:
         if door not in DOORS:
             raise DemoError("Choose a way to sign up.")
         name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
+        username = self._username_ok(username)  # so is the username
         try:
             key = self.doors.check(door, proof, asker or slot, self._real_now())
         except DoorError as e:
@@ -1186,7 +1216,7 @@ class DemoSession:
                                             gender=gender, door=door),
                            name, f"Account opened on {self._phone(slot)}", "Through one of Belong's doors, not verified. Belong keeps the three facts as they "
                                  "stated them, unchecked:", email, door_key=key,
-                           bind=lambda: self.doors.bind(door, key, st.person_id))
+                           bind=lambda: self.doors.bind(door, key, st.person_id), username=username)
 
     def get_verified(self, slot: str, via: str = "payment", document=None, age=None, gender=None) -> None:
         """The ID check for an unverified account (SPEC §2, simulated: no payment is taken and no document read): paid
@@ -1283,6 +1313,7 @@ class DemoSession:
         if not store.check_key(key):
             raise KeyMismatch("The account key doesn't match this database.")
         self.store = store
+        store.set_key(key)  # the held-back usernames' keyed hashes
         self._account_key = key
         self.doors = Doors(secrets.token_bytes(32), self.plan_numbers, stable=key)
         for _, door, door_key, id_key in store.all_keys():
@@ -1407,7 +1438,7 @@ class DemoSession:
         account_id = self.account_of.get(slot)
         self._forget_badges(self._badge_account(slot, st))
         if self.store is not None and account_id is not None:
-            self.store.delete(account_id)
+            self.store.delete(account_id, self._real_now(), usernames.HOLD_DAYS)
         start = len(self.warden.receipts)
         for mine in list(st.listings):
             if mine.id in self.board and st.person is not None:
@@ -1441,7 +1472,7 @@ class DemoSession:
             return self.delete_account(slot)
         row = self.store.get(account_id)
         self._forget_badges(account_id)
-        self.store.delete(account_id)
+        self.store.delete(account_id, self._real_now(), usernames.HOLD_DAYS)
         self.challenges.forget(account_id=account_id)
         if row is not None:
             self.doors.unbind(row["door_key"], row["id_key"])
@@ -1454,6 +1485,47 @@ class DemoSession:
         day = datetime.fromisoformat(self._real_now().rstrip("Z"))
         when = f"{day.day} {day.strftime('%b')}"
         st.main_chat.append({"from": "agent", "text": f"A passkey was {'added' if added else 'removed'} on {when}."})
+
+    def _day_words(self, day: str = None) -> str:
+        d = datetime.fromisoformat((day or self._real_now()).rstrip("Z"))
+        return f"{d.day} {d.strftime('%b')}"
+
+    def username_answer(self, username, account_id: str = None) -> str:
+        """The availability check's answer (server.username_check): "available", "not_available" or "invalid" (the
+        shape alone, which the page knows). Taken, held back, reserved, id-shaped and not allowed all read
+        "not_available"; the store's lookups run first, whatever the name, so the answer takes the same time."""
+        shaped = usernames.shape_ok(username)
+        free = True
+        if self.store is not None:
+            free = self.store.username_free(usernames.key(username) if shaped else "-", self._real_now(), account_id)
+        if not shaped:
+            return "invalid"
+        return "available" if free and not usernames.problems(username) else "not_available"
+
+    def set_username(self, slot: str, username) -> None:
+        """A kept account's own username, chosen or changed in Settings (or on the one-time step for an account made
+        before usernames): usernames.problems, then free, at most one change in usernames.CHANGE_DAYS (the first pick,
+        and taking back their own held-back name, aren't changes), the old name held back for usernames.HOLD_DAYS
+        (AccountStore.set_username). A change is said in their main chat, with the day; nothing else records it (no
+        receipt: nothing anyone else sees changes). The username is never kept on the slot."""
+        st = self._signed_up(slot)
+        account_id = self.account_of.get(slot)
+        if st.taken_over:
+            raise DemoError("Simulated people have no username.")
+        if self.store is None or account_id is None:
+            raise DemoError("Usernames need kept accounts, which this server doesn't keep.")
+        if not isinstance(username, str):
+            raise DemoError(usernames.SHAPE)
+        self._username_ok(username, account_id)
+        try:
+            how = self.store.set_username(account_id, username, self._real_now(), usernames.CHANGE_DAYS,
+                                          usernames.HOLD_DAYS)
+        except TooSoon as e:
+            raise DemoError(f"You can change your username again on {self._day_words(e.next_day)}.")
+        except UsernameTaken:
+            raise DemoError(usernames.NOT_AVAILABLE)
+        if how in ("changed", "taken_back"):
+            st.main_chat.append({"from": "agent", "text": f"Your username changed on {self._day_words()}."})
 
     def release(self, account_id: str) -> bool:
         """After a sign-out: an account nobody can sign back into (no live session, no passkey, no confirmed address)
@@ -1542,7 +1614,8 @@ class DemoSession:
         name = (name or "").strip()[:30]
         if not name:
             raise DemoError("Please enter your first name.")
-        self._name_holds(name)
+        if name != st.name:
+            self._name_holds(name)
         st.name = name
         refused = []
         for mine in st.listings:
@@ -4864,7 +4937,7 @@ class DemoSession:
                              held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
                              yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
-                             badge_replies=self.badge_replies)
+                             badge_replies=self.badge_replies, usernames=self._username_audit())
         if current or not self.last_proposals:
             return report
         then = Marketboard()
@@ -4873,6 +4946,14 @@ class DemoSession:
         run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
+
+    def _username_audit(self):
+        """What the audit's username check reads (leaks A17): the account store's connection, read by its own SQL, and
+        whether every username counts (a store in memory: tests and the probe, whose usernames are random canaries) or
+        only distinctive ones (a live server's). None without kept accounts (they keep no username)."""
+        if self.store is None:
+            return None
+        return {"db": self.store._db, "lock": self.store._lock, "strict": self.store.memory}
 
     def _held_store(self):
         """What the audit's board-against-store check of badges reads (leaks A15), or None while the badge book has no

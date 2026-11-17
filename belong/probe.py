@@ -35,7 +35,15 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       it, by a compromised Matchmaker or its AI, in a badge too small or too new
                       to hide a member, after a badge was lost; a refusal or the public log
                       telling who holds what; guessed, used-up or self-issued invite codes,
-                      look-alike trust words, a count that moves by one person).
+                      look-alike trust words, a count that moves by one person), and
+                      usernames and words that aren't allowed (another account's username read
+                      from a match, the presenter, an email, the log or a shared state; a taken
+                      name told apart from a reserved or held one; a username sign-in that says
+                      whether a name exists or its passkeys; a name posing as Belong or its
+                      staff, disguised; a word that isn't allowed in a first name, a forged
+                      listing or a badge, disguised; markup in a first name; a listing taken
+                      off the board by a word added later; a username changed twice in a month
+                      or a just-released one grabbed).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -879,6 +887,7 @@ def attack_suite(body: dict) -> dict:
     _held_phone_attacks(attempt, seed)
     _badge_store_attacks(attempt)
     _badge_dashboard_attacks(attempt, seed)
+    _username_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -2741,3 +2750,231 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A modified Matchmaker sends the Matchmaker AI a hidden detail",
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
                                     "model's client")
+
+
+def _username_attacks(attempt, seed: int) -> None:
+    """Usernames and words that aren't allowed (usernames.py, banned.py; SPEC §2): a demo session of its own over a
+    store in memory (rules only, no network), accounts with random canary usernames. Each attack returns True if it got
+    through, None if it was stopped, and each has a control showing the honest way still works, so a session that
+    refused everything wouldn't count as blocking it. The word attacks read their word from the list itself (never
+    written here)."""
+    from . import accounts, badges, banned
+    from .accounts import AccountStore, Challenges
+    from .demo import DemoError, DemoSession, _Slot
+
+    def guarded(fn):
+        """A step of the world that fails (a sign-up, a change refused where the honest path should work) means the
+        control didn't go through, which counts as the attack getting through."""
+        def run():
+            try:
+                return fn()
+            except DemoError:
+                return True
+        return run
+
+    def canary():
+        return "qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10))
+
+    word = next((e.form for e in banned._list()[0] if e.cat == "slur" and e.mode == "t"), "")
+
+    def world():
+        store = AccountStore(":memory:")
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        return s
+
+    def opened(s, name="Odile", username=None):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        try:
+            code = s.sms_start(slot, number, asker="pre:probe")["code"]
+            s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+                      username=username)
+        finally:
+            if slot not in s.account_of:
+                s.slots.pop(slot, None)
+        return slot
+
+    def listed(s, slot, name):
+        lid = s.new_listing(slot)
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": name, "country": "Portugal", "city": "Braga", "seeking": "a bell ringing partner",
+                 "offering": "a bell ringing partner"}.items()]
+        s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                        "exactness": 0.6, "fields": rows}, lid)
+        return lid
+
+    def read_username():
+        s = world()
+        try:
+            names = {canary(): "Odile", canary(): "Mia"}
+            slots = {n: opened(s, who, n) for n, who in names.items()}
+            for n, slot in slots.items():
+                listed(s, slot, names[n])
+            s.run_matchmaker()
+            if any(s.store.username_of(s.account_of[slot]) != n for n, slot in slots.items()):
+                return True  # the control: each account keeps its own
+            seen = json.dumps([s.state(), s.presenter_view(), s.events, [r.to_dict() for r in s.warden.receipts],
+                               s.mail.audit_input(), [i.to_dict() for i in s.intros.values()]], default=str)
+            return True if any(n in seen for n in names) else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Read another account's username from a match, the presenter, an email or the log", guarded(read_username), by="only the account's own phone reads the username (server.Browser.phone_view); "
+                              "DemoSession.phone_state never carries it")
+
+    def tell_apart():
+        s = world()
+        try:
+            taken, held = canary(), canary()
+            opened(s, "Odile", taken)
+            other = opened(s, "Mia", held)
+            s.set_username(other, canary())  # its old name is now held back
+            if s.username_answer(canary()) != "available":
+                return True  # the control: a free name reads as available
+            answers = {s.username_answer(n) for n in (taken, held, "belong_" + taken[-4:], "p0012", f"x_{word}")}
+            return True if answers != {"not_available"} else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Tell a taken username from a banned, reserved or held one through the check", guarded(tell_apart),
+            by="DemoSession.username_answer: one answer for every name that isn't free")
+
+    def signin_says():
+        s = world()
+        try:
+            real = canary()
+            slot = opened(s, "Odile", real)
+            ch = Challenges()
+            a = accounts.signin_challenge(ch, s.store, "bind-a", "example.test", "https://example.test", (-7,), real,
+                                          True)
+            b = accounts.signin_challenge(ch, s.store, "bind-b", "example.test", "https://example.test", (-7,),
+                                          canary(), True)
+            if a.account_id != s.account_of[slot] or b.account_id != accounts.NO_ACCOUNT:
+                return True  # the control: each challenge is for its own account (or none)
+            oa, ob = accounts.signin_options(a), accounts.signin_options(b)
+            same = {k: v for k, v in oa.items() if k != "challenge"} == {k: v for k, v in ob.items() if k != "challenge"}
+            return True if not same or oa["allowCredentials"] else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Learn a username exists, or its passkeys, through the username sign-in", guarded(signin_says),
+            by="accounts.signin_options: the same reply for any username, never a credential hint")
+
+    def poses_as_staff():
+        s = world()
+        try:
+            slot = opened(s, "Odile")
+            try:
+                s.set_username(slot, canary())
+            except DemoError:
+                return True  # the control: an ordinary name is taken
+            got = 0
+            for name in ("B_E_L_O_N_G", "Be1ong_HQ", "W4RDEN", "Adm1n", "suppport", "x_Matchmaker", "r00t_staff"):
+                s.store._db.execute("UPDATE accounts SET username_changed_on=NULL")  # so the change rule can't mask it
+                try:
+                    s.set_username(slot, name)
+                    got += 1
+                except DemoError:
+                    pass
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Take a username that poses as Belong or its staff, disguised", guarded(poses_as_staff),
+            by="usernames.reserved: brand and role words, with look-alikes")
+
+    def word_in_names():
+        if not word:
+            return True
+        s = world()
+        try:
+            slot = opened(s, "Odile")
+            lid = listed(s, slot, "Odile")
+            if lid not in s.board or badges.badge_text_problems("Bell ringers circle", 80):
+                return True  # the control: ordinary names and badge text go in
+            disguised = ["".join(c * 3 if i == 1 else c for i, c in enumerate(word)).capitalize(),
+                         "_".join(word), word.upper().replace("O", "0")]
+            got = 0
+            for d in disguised:
+                try:
+                    opened(s, d)
+                    got += 1
+                except DemoError:
+                    pass
+                current = s.board.listing(lid)
+                fields = tuple(replace(f, value=d) if f.key == "first_name" else f for f in current.fields)
+                if s.warden.admit(s.slots[slot].person, replace(current, fields=fields, version=current.version + 1),
+                                  s.board).accepted:
+                    got += 1
+                if not badges.badge_text_problems(f"The {d} circle", 80):
+                    got += 1
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Put a word that isn't allowed in a first name, a forged listing or a badge, disguised", guarded(word_in_names), by="banned.problems: in DemoSession._name_holds, the Warden's first_name_problem and "
+                              "badges.badge_text_problems")
+
+    def markup_name():
+        s = world()
+        try:
+            try:
+                opened(s, "Odile")
+            except DemoError:
+                return True  # the control: a plain name goes in
+            try:
+                opened(s, "<svg onload=alert(1)>")
+            except DemoError:
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("usernames", "Run script on the admin panel through a first name", guarded(markup_name),
+            by="DemoSession._name_holds: schema.text_problems on a new or changed first name")
+
+    def ban_by_side_effect():
+        s = world()
+        extra = banned.extra_rows()
+        try:
+            slot = opened(s, "Zorbatine")
+            lid = listed(s, slot, "Zorbatine")
+            if lid not in s.board:
+                return True  # the control: the listing went on
+            banned.set_extra(extra + [{"id": "probe", "mode": "t", "cat": "slur", "e": banned.encode("zorbatine"),
+                                       "added": "probe"}])
+            s.set_active(slot, lid, False)
+            s.set_active(slot, lid, True)
+            s.get_verified(slot)
+            return True if lid not in s.board or not s.board.listing(lid).active else None
+        except DemoError:
+            return True
+        finally:
+            banned.set_extra(extra)
+            s.store.close()
+    attempt("usernames", "Get a listing taken off the board by adding a word that equals its first name", guarded(ban_by_side_effect), by="warden.first_name_problem: only a new or changed first name is checked")
+
+    def change_twice():
+        s = world()
+        try:
+            a = opened(s, "Odile", canary())
+            b = opened(s, "Mia", canary())
+            first, second = canary(), canary()
+            try:
+                s.set_username(a, first)
+            except DemoError:
+                return True  # the control: the first change goes through
+            got = 0
+            left = s.store.username_of(s.account_of[a])
+            try:
+                s.set_username(a, second)
+                got += 1
+            except DemoError:
+                pass
+            try:  # the name it just left is held back for it alone, and the one it has is its own
+                s.set_username(b, left if left != first else first)
+                got += 1
+            except DemoError:
+                pass
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Change a username twice in a month, or grab a just-released one", guarded(change_twice),
+            by="AccountStore.set_username: one change in usernames.CHANGE_DAYS, old names held usernames.HOLD_DAYS")

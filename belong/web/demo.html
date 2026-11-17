@@ -56,6 +56,9 @@
   .menu button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: var(--space-3) var(--space-4); cursor: pointer; font: var(--text-body-s); }
   .menu button:hover, .menu button:focus-visible { background: var(--surface-raised); }
   .menu button.sep { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); color: var(--text-secondary); }
+  /* Who is signed in, at the menu's top: the first name, and under it the username (this phone only). */
+  .menu .menu-who { padding: var(--space-3) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-subtle); margin-bottom: var(--space-1); }
+  .menu .menu-who span { display: block; overflow-wrap: anywhere; }
   .tabbar { display: grid; grid-template-columns: 1fr 1fr; background: var(--phone-bg); border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
   .tabbar button { all: unset; box-sizing: border-box; position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
                    padding: var(--space-4) 0 var(--space-5); cursor: pointer; color: var(--text-tertiary);
@@ -845,6 +848,7 @@ function screenFor(slot) {
   const p = S.phones[slot], L = local[slot];
   if (!p.account) return "verify";  // no account yet (verified or not): the title screen and sign-up
   if (L.signedOut) return "signedout";
+  if (p.username_needed) return "username";  // a kept account made before usernames: asked until it picks one
   return L.view || L.tab || "belong";
 }
 
@@ -901,7 +905,7 @@ function renderPhone(slot) {
           <span class="tab-label">${label}${dot ? '<span class="dot" aria-label="needs you"></span>' : ""}</span></button>`).join("")}
     </nav>` : "";
   const menu = p.account && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
-    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ...(canHoldBadges(p) ? [["badges", "Badges"]] : []), ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
+    ${L.menu ? `<div class="menu" role="menu">${p.username ? `<div class="menu-who" role="presentation"><span class="body-s">${esc(p.name || "")}</span><span class="caption secondary">${esc(p.username)}</span></div>` : ""}${[["me", "Profile"], ["settings", "Settings"], ...(canHoldBadges(p) ? [["badges", "Badges"]] : []), ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
       `<button role="menuitem" onclick="menuGo('${slot}','${v}')">${label}</button>`).join("")}
       <button role="menuitem" class="sep" onclick="signOut('${slot}')">Log out</button></div>` : ""}` : "";
   // Where there's no tab bar (a listing's profile, and the menu's pages) a home icon beside the menu goes back to Belong.
@@ -922,7 +926,7 @@ function renderPhone(slot) {
   const lost = oldSheet && (!focused || focused === document.body);  // a click that focused nothing (Safari's buttons)
   const sheetScroll = oldSheet ? oldSheet.scrollTop : 0;
   // And on the sign-up form (any redraw, the poll's too): the field or gender choice that had focus, and its caret.
-  const signin = screen === "verify" && focused && $("phone-" + slot)?.contains(focused)
+  const signin = (screen === "verify" || screen === "username") && focused && $("phone-" + slot)?.contains(focused)
     ? { id: focused.id, gender: focused.dataset.gender, caret: [focused.selectionStart, focused.selectionEnd] } : null;
   const split = screen === "profile";
   // A sheet is for the profile on screen: leaving it closes the sheet, so it never comes back unasked.
@@ -930,7 +934,7 @@ function renderPhone(slot) {
   // One detail open in a sheet: the rest of the phone is dimmed and out of reach until it's done.
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
-    : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
+    : screen === "verify" || screen === "username" ? `<div class="screen" id="screen-${slot}">${SCREENS[screen](slot, p, L)}</div>`
     : `<div class="top"${inert}><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
     <div class="screen${split || screen === "info" || screen === "agent" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
@@ -1055,8 +1059,8 @@ async function call(action, body) { return await api(action, body) ? lastReply :
 const PASSKEY_STOPPED = "The passkey step was cancelled or timed out.";
 // Signing in with a passkey (on A or B) or confirming it's you with one of this account's: the server's challenge, the
 // device checks it's the person, and the server checks the answer (server.passkey_action).
-async function passkeyGet(slot, kind) {
-  const o = await call(`passkey/${kind}/options`, { slot });
+async function passkeyGet(slot, kind, extra = {}) {
+  const o = await call(`passkey/${kind}/options`, { slot, ...extra });
   if (!o || !o.passkey) return false;
   const pk = o.passkey;
   let cred;
@@ -1074,8 +1078,11 @@ async function confirmed(slot) {
   const p = S.phones[slot];
   return !passkeysOf(p).length || p.signin.confirmed || await passkeyGet(slot, "confirm");
 }
-async function passkeySignIn(slot) {
-  if (await passkeyGet(slot, "signin")) { local[slot] = fresh(); go(slot, "belong"); toast("Signed in."); }
+// With "Use your username": the same passkey step, and only a passkey of that account signs in (no hint is sent).
+async function passkeySignIn(slot, byName = false) {
+  const extra = byName ? { username: String(local[slot].signinName || "").trim() } : {};
+  if (byName && !USERNAME_RE.test(extra.username)) return toast(`A username is ${USERNAME_SHAPE}.`);
+  if (await passkeyGet(slot, "signin", extra)) { local[slot] = fresh(); go(slot, "belong"); toast("Signed in."); }
 }
 async function addPasskey(slot) {
   if (!await confirmed(slot)) return;
@@ -1140,7 +1147,12 @@ const SCREENS = {
     const off = keptAccount(p) ? passkeysOff(p) : "";
     const returning = !keptAccount(p) ? "" : `<div class="card md returning"><p class="body-s" style="margin:0">Already have an account?</p>
         ${off ? `<p class="caption secondary" style="margin: var(--space-1) 0 0">${esc(off)}</p>`
-          : `<button class="btn secondary sm" style="margin-top: var(--space-2)" onclick="passkeySignIn('${slot}')">Sign in with a passkey</button>`}</div>`;
+          : `<button class="btn secondary sm" style="margin-top: var(--space-2)" onclick="passkeySignIn('${slot}')">Sign in with a passkey</button>
+            ${L.byName ? `<div class="form-row" style="margin-top: var(--space-3)"><label class="field-label" for="signin-name-${slot}">Your username</label>
+                <div class="row"><input class="input" id="signin-name-${slot}" autocomplete="username" maxlength="20" value="${esc(L.signinName ?? "")}" oninput="local['${slot}'].signinName=this.value" onkeydown="if(event.key==='Enter'&&!composing(event))passkeySignIn('${slot}', true)">
+                <button class="btn secondary sm" onclick="passkeySignIn('${slot}', true)">Continue</button></div>
+                <p class="caption secondary" style="margin: var(--space-1) 0 0">Then your passkey. Only a passkey of that account signs in.</p></div>`
+              : `<p class="caption" style="margin: var(--space-2) 0 0"><button class="btn ghost sm" onclick="local['${slot}'].byName=true; renderPhone('${slot}')">Use your username</button></p>`}`}</div>`;
     return `<div class="signin">
       <div class="back-bar"><button class="btn ghost sm" onclick="local['${slot}'].signin=false; renderPhone('${slot}')"><span class="back-chev" aria-hidden="true"></span>Back</button></div>
       <div class="signin-body">
@@ -1149,6 +1161,7 @@ const SCREENS = {
         <p class="body-s secondary">${way === "verified"
           ? "An independent ID provider checks your document. We receive only three facts: that you're verified, your age band and your gender. Simulated in this demo: nothing is charged and no document is read."
           : "You say your age and gender yourself, and matches see that you're not verified. You can get verified with an ID check whenever you like."}</p>
+        ${keptAccount(p) ? usernameRow(slot, L.form.username ?? "", "Only you see it. You can use it to sign in with your passkey.") : ""}
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
         <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
@@ -1158,10 +1171,8 @@ const SCREENS = {
             const stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
             return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" data-gender="${v}" onclick="pickGender('${slot}','${v}')">${label}</button>`;
           }).join("")}</div></div>
-        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value">
-          <p class="caption secondary" style="margin: var(--space-1) 0 0">To use Belong by email too. Belong emails you a code to type in Settings.${p.signin && p.signin.made_up_only ? " Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen." : ""}</p></div>
-        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="${p.signin && p.signin.made_up_only ? "A made-up number, like +44 7700 900123" : "Starting with + and your country code"}" oninput="local['${slot}'].form.number=this.value">
-          <p class="caption secondary" style="margin: var(--space-1) 0 0">${p.signin && p.signin.made_up_only ? "Use a made-up number, like +44 7700 900123 or +1 202 555 0123: this demo shows the code on screen. " : ""}Belong texts you a code. One account per number. Belong keeps only a keyed hash of it, never the number, and never shows it to anyone.</p></div>
+        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}" oninput="local['${slot}'].form.email=this.value"></div>
+        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="${p.signin && p.signin.made_up_only ? "A made-up number, like +44 7700 900123" : "Starting with + and your country code"}" oninput="local['${slot}'].form.number=this.value"></div>
         ${sent ? `<div class="sms-demo" role="status"><p class="label" style="margin:0">${esc(sent.note)}</p><p class="body-s" style="margin: var(--space-1) 0 0">Your code is <span class="sms-code">${esc(sent.code)}</span></p></div>
           <div class="form-row"><label class="field-label" for="code-${slot}">The code Belong texted you</label>
             <div class="row"><input class="input" id="code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(L.form.code ?? "")}" oninput="local['${slot}'].form.code=this.value">
@@ -1171,6 +1182,19 @@ const SCREENS = {
         ${primary}
         <p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>
         <p class="caption" style="margin: var(--space-2) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
+      </div></div>`;
+  },
+
+  // A kept account made before usernames: asked for one each time the app opens, until it saves one (SPEC §2).
+  username(slot, p, L) {
+    return `<div class="signin"><div class="signin-body">
+        <h2 class="heading-l">Choose your username</h2>
+        <p class="body-s secondary">Every Belong account has one now. Only you see it, and you can use it to sign in with your passkey.</p>
+        ${usernameRow(slot, L.unameDraft ?? "", "3 to 20 letters, digits or _. You can change it later in Settings.", "unameDraft")}
+      </div>
+      <div class="signin-foot">
+        <button class="btn block lg" onclick="saveUsername('${slot}')">Save</button>
+        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center"><button class="btn ghost sm" onclick="signOut('${slot}')">Log out</button></p>
       </div></div>`;
   },
 
@@ -1322,7 +1346,8 @@ const SCREENS = {
     const set = shownSettings(slot, p), change = key => `setSetting('${slot}','${key}',this.checked)`;
     const tab = shownTab(slot, p), tabChange = key => `setTab('${slot}','${key}',this.checked)`;
     return `<h2 class="heading-s page-title">Settings</h2>
-      <p class="eyebrow group-title" style="margin-top:0">Your listings</p>
+      ${keptAccount(p) && p.account ? usernameSettings(slot, p, L) : p.account && !keptAccount(p) && p.taken_over ? `<p class="eyebrow group-title" style="margin-top:0">Username</p><div class="card md"><p class="body-s secondary" style="margin:0">Simulated people have no username.</p></div>` : ""}
+      <p class="eyebrow group-title"${keptAccount(p) ? "" : ' style="margin-top:0"'}>Your listings</p>
       <div class="card pop-rows">
         ${popRow("Always include close matches", "Added without asking if there's no match yet", set.always_close, change("always_close"), false, "always_close")}
         ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}
@@ -1529,6 +1554,50 @@ async function setHolders(slot, listing_id, value) {
 
 // The account in Settings, with kept accounts: its passkeys (each only its name and dates; add, rename, remove),
 // log out of every device, and delete the account. Without passkeys here, why not.
+// Usernames (usernames.py; SPEC §2): only this phone ever shows its own. While it's typed, the server says only
+// "available" or "not available" (taken, held back and not allowed read the same), at most every 400 ms.
+const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const USERNAME_SHAPE = "3 to 20 letters, digits or _";
+const unameTimers = {};
+function usernameRow(slot, value, caption, key = "username") {
+  return `<div class="form-row"><label class="field-label" for="uname-${slot}">Username</label>
+      <input class="input" id="uname-${slot}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(value)}" oninput="typedUsername('${slot}', this.value, '${key}')">
+      <p class="caption secondary" id="uname-status-${slot}" role="status" style="margin: var(--space-1) 0 0">${esc(caption)}</p></div>`;
+}
+function typedUsername(slot, value, key) {
+  const L = local[slot];
+  if (key === "username") L.form.username = value; else L[key] = value;
+  clearTimeout(unameTimers[slot]);
+  const say = text => { const el = $(`uname-status-${slot}`); if (el) el.textContent = text; };
+  if (!value) return;
+  if (!USERNAME_RE.test(value)) return say(USERNAME_SHAPE);
+  unameTimers[slot] = setTimeout(async () => {
+    try {
+      const url = SINGLE ? `/api/username/check?phone=${encodeURIComponent(VIEW[0])}` : "/api/username/check";
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, username: value }) });
+      const d = await r.json();
+      const now = key === "username" ? L.form.username : L[key];
+      if (now !== value) return;  // typed on since
+      say(d.error ? d.error : d.username === "available" ? "Available" : d.username === "invalid" ? USERNAME_SHAPE : "Not available");
+    } catch (_) { /* the final save checks again */ }
+  }, 400);
+}
+async function saveUsername(slot, key = "unameDraft") {
+  const name = (local[slot][key] ?? "").trim();
+  if (!USERNAME_RE.test(name)) return toast(`A username is ${USERNAME_SHAPE}.`);
+  if (await api("set_username", { slot, username: name })) { local[slot][key] = null; local[slot].unameEdit = false; renderPhone(slot); toast("Username saved."); }
+}
+function usernameSettings(slot, p, L) {
+  const next = p.username_next_change;
+  return `<p class="eyebrow group-title" style="margin-top:0">Username</p>
+    <div class="card md">${L.unameEdit
+      ? `${usernameRow(slot, L.unameNew ?? p.username ?? "", next ? `You can change it again on ${dayText(next)}.` : "Your old username is held for 30 days, so nobody takes it at once.", "unameNew")}
+         <div class="row" style="margin-top: var(--space-2)"><button class="btn secondary sm" onclick="saveUsername('${slot}','unameNew')">Save</button>
+         <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{unameEdit:false,unameNew:null}); renderPhone('${slot}')">Cancel</button></div>`
+      : `<div class="row"><span class="body-s grow">${esc(p.username || "None yet")}</span><button class="btn ghost sm" onclick="local['${slot}'].unameEdit=true; renderPhone('${slot}')">Change</button></div>`}
+      <p class="caption secondary" style="margin: var(--space-2) 0 0">Only you see it.${next && !L.unameEdit ? ` You can change it again on ${dayText(next)}.` : ""}</p></div>`;
+}
+
 function accountSettings(slot, p, L) {
   const off = passkeysOff(p), list = passkeysOf(p);
   const row = k => L.pkEdit === k.id
@@ -1567,7 +1636,7 @@ function emailSettings(slot, p, L) {
         <div><label class="field-label" for="email-add-${slot}">Email address</label>
           <div class="row"><input class="input" id="email-add-${slot}" type="email" autocomplete="email" value="${esc(typed.address ?? "")}" oninput="(local['${slot}'].emailTyped ||= {}).address=this.value">
           <button class="btn secondary sm" onclick="addEmail('${slot}')">Add</button></div></div>
-        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.${p.signin && p.signin.made_up_only ? " Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen." : ""}</p></div>`;
+        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.</p></div>`;
   }
   if (!e.confirmed) {
     return `<div class="card md stack">
@@ -2578,6 +2647,7 @@ function readSignin(slot) {
   const F = local[slot].form, sc = SCENARIOS[scenario]?.[slot] || {}, typed = id => { const el = $(`${id}-${slot}`); return el ? el.value : undefined; };
   // (Each field keeps the phone's copy as it's typed; this picks up what a field shows that was never typed, a preset's.)
   for (const k of ["name", "age", "email", "number", "code"]) { const v = typed(k); if (v) F[k] = v; }
+  const u = typed("uname"); if (u) F.username = u;
   F.gender = F.gender ?? sc.gender;
   return F;
 }
@@ -2595,6 +2665,8 @@ function genderKey(e, slot) {
   pickGender(slot, GENDER_CHOICES[(at + step + GENDER_CHOICES.length) % GENDER_CHOICES.length][0]);
 }
 // The first sign-in opens their agent, which greets them and asks about them for Your info.
+// The username typed at sign-up, when this server keeps accounts (it asks then); none otherwise.
+const usernameOf = slot => keptAccount(S.phones[slot]) && local[slot].form.username ? { username: String(local[slot].form.username).trim() } : {};
 function signedIn(slot) {
   local[slot].signup = null;
   go(slot, "belong");
@@ -2620,7 +2692,7 @@ async function sendCode(slot) {
 // An account through the text message door (DemoSession.sign_up, "sms"): not verified, their age and gender as stated.
 async function createAccount(slot) {
   const F = readSignin(slot);
-  if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender,
+  if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
                              proof: { number: F.number || "", code: (F.code || "").trim() }, email: (F.email || "").trim() || null })) signedIn(slot);
 }
 // Straight through the ID check (DemoSession.verify): verified at once, simulated.
@@ -2628,7 +2700,7 @@ async function verify(slot) {
   const F = readSignin(slot);
   F.email = (F.email || "").trim();
   if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
-                            email: local[slot].form.email || null })) signedIn(slot);
+                            email: local[slot].form.email || null, ...usernameOf(slot) })) signedIn(slot);
 }
 // Shown or hidden choices made in the editor and not saved yet, as the server's "visibility" action takes
 // them: every detail switched since the server's copy, and a new row only when it was hidden (a new row's

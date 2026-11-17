@@ -64,6 +64,9 @@ class Password(unittest.TestCase):
         self.assertEqual(self.request("/api/reset", b"{}")[0], 401)
         self.assertEqual(self.request("/api/probe/attacks", b"{}")[0], 401)
         self.assertEqual(self.request("/ds/tokens.css")[0], 200)  # the sign-in page's own styles
+        status, headers, _ = self.request("/ds/logo/belong-icon.svg")  # the logo and its icon, on the sign-in page too
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml"))
+        self.assertEqual(self.request("/ds/logo/../tokens.css")[0], 404)
 
     def test_the_sign_in_page_asks_for_the_password_alone(self):
         status, _, page = self.request("/login?next=/connector")

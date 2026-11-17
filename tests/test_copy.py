@@ -176,10 +176,14 @@ def python_hits(path: Path) -> list[str]:
     return [hit for s in python_strings(path.read_text(encoding="utf-8")) for hit in name_mid_sentence(s)]
 
 
-def _wordmarks(text: str) -> list[str]:
-    """The text of every element with the class "wordmark" (in markup, or in a script's markup)."""
-    return re.findall(r"""<(\w+)\b[^<>]*\bclass\s*=\s*["'](?:[^"']*\s)?wordmark(?:\s[^"']*)?["'][^<>]*>([^<]*)</\1>""",
-                      text)
+def _wordmarks(text: str) -> list[tuple[str, str]]:
+    """The tag and attributes of every element with the class "wordmark" (in markup, or in a script's markup)."""
+    return re.findall(r"""<(\w+)\b([^<>]*\bclass\s*=\s*["'](?:[^"']*\s)?wordmark(?:\s[^"']*)?["'][^<>]*)>""", text)
+
+
+def _attr(attrs: str, name: str) -> str | None:
+    found = re.search(rf"""\b{name}\s*=\s*["']([^"']*)["']""", attrs)
+    return found and found.group(1)
 
 
 def _pages() -> list[Path]:
@@ -205,13 +209,23 @@ class TheName(unittest.TestCase):
             self.assertEqual(name_mid_sentence((ROOT / name).read_text(encoding="utf-8")), [], name)
 
     def test_the_logo_keeps_its_full_stop(self):
-        """The wordmark on every page that has one, and the phone's two tab labels (and the back bar to Found),
-        still say "Belong." and "Found.": the logo isn't renamed with the text."""
-        marks = [(page.name, text) for page in _pages() for _, text in _wordmarks(page.read_text(encoding="utf-8"))]
+        """The wordmark on every page that has one is the design system's logo file, never retyped from the font
+        (alt "Belong", the name without its stop); every page has the logo's icon; and the phone's two tab labels
+        (and the back bar to Found) still say "Belong." and "Found.": the logo isn't renamed with the text."""
+        marks = [(page.name, tag, attrs) for page in _pages()
+                 for tag, attrs in _wordmarks(page.read_text(encoding="utf-8"))]
         self.assertGreaterEqual(len(marks), 6, marks)
-        self.assertLessEqual({"nav.js", "demo.html", "chat.html", "trust.html"}, {page for page, _ in marks}, marks)
-        for page, text in marks:
-            self.assertEqual(text, "Belong.", page)
+        self.assertLessEqual({"nav.js", "demo.html", "chat.html", "trust.html"}, {page for page, _, _ in marks}, marks)
+        logos = {"/ds/logo/belong-wordmark-ink.svg", "/ds/logo/belong-wordmark-small-ink.svg"}
+        for page, tag, attrs in marks:
+            self.assertEqual(tag, "img", page)
+            self.assertIn(_attr(attrs, "src"), logos, page)
+            self.assertEqual(_attr(attrs, "alt"), "Belong", page)
+        for src in logos | {"/ds/logo/belong-icon.svg"}:
+            self.assertTrue((WEB / src.removeprefix("/")).is_file(), src)
+        for page in sorted(WEB.glob("*.html")):
+            self.assertIn('<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">',
+                          page.read_text(encoding="utf-8"), page.name)
         demo = (WEB / "demo.html").read_text(encoding="utf-8")
         self.assertRegex(demo, r'\[\s*\[\s*"belong"\s*,\s*"Belong\."\s*,[^\]]*\]\s*,\s*\[\s*"found"\s*,\s*"Found\."\s*,')
         self.assertRegex(demo, r'backBar\(slot,\s*"found",\s*"Found\."\)')
@@ -227,7 +241,7 @@ class TheName(unittest.TestCase):
                  for hit in name_mid_sentence(_unescape(s))]
         self.assertEqual(len(found), 4, found)
         self.assertFalse(any("comment" in f or "/g" in f or "Talk" in f for f in found), found)
-        self.assertEqual(_wordmarks(code), [("span", "Belong.")])
+        self.assertEqual(_wordmarks(code), [("span", ' class="wordmark"')])
 
         py = ('"""Belong. prototype."""\n# Belong. asks, in a comment\nn = 2\n'
               'a = ("Go back to Belong. "\n     "to see them.")\nb = f"Ask Belong.\'s agent about {n}"\n'

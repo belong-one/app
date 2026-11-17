@@ -202,6 +202,9 @@ ACTIONS = {
     "decide": lambda s, b: s.decide(b.get("slot"), b.get("intro_id"), b.get("yes")),
     "reveal": lambda s, b: s.reveal(b.get("slot"), b.get("intro_id"), b.get("keys") or []),
     "attack": lambda s, b: s.attack(),
+    # The presenter's panel: the badge batch now (accepted badges count, left ones go), so holders only can be shown
+    # without waiting up to badges.TICK_MINUTES. Never from a single-phone page.
+    "badge_batch": lambda s, b: s.badge_batches(force=True),
     # The inspector's "Take over": a phone for a synthetic person (the reply carries its "slot").
     "take_over": lambda s, b: s.take_over(b.get("persona_id")),
     "hand_back": lambda s, b: s.hand_back(b.get("slot")),
@@ -225,8 +228,10 @@ ACTIONS = {
     "email_confirm": lambda s, b: s.confirm_email(b.get("slot"), b.get("code")),
     "email_settings": lambda s, b: s.set_email_prefs(b.get("slot"), b.get("settings")),
     # Private badges (badges.py; SPEC §2, "Badges"): a phone's own. Opening a code and declining record nothing.
-    "badge_preview": lambda s, b: s.badge_preview(b.get("slot"), b.get("code")),
-    "badge_accept": lambda s, b: s.badge_accept(b.get("slot"), b.get("code")),
+    # "_peer": the connection's address, always set by the server (never the request's own), for the cap on failed
+    # invite codes per connection (badges.Attempts).
+    "badge_preview": lambda s, b: s.badge_preview(b.get("slot"), b.get("code"), b.get("_peer")),
+    "badge_accept": lambda s, b: s.badge_accept(b.get("slot"), b.get("code"), b.get("_peer")),
     "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
     "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
     "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
@@ -323,7 +328,8 @@ LIMITS = Limits()
 # What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
 ANONYMOUS = {"sign_up", "verify", "sms_start", "door_challenge", "client_sign_in"}
 OPENS = {"sign_up", "verify"}  # of those, what opens an account
-PRESENTER = {"reset", "match", "attack", "take_over"}  # the presenter's actions, which take no phone
+PRESENTER = {"reset", "match", "attack", "take_over", "badge_batch"}  # the presenter's actions, which take no phone
+PRESENTER_ONLY = {"badge_batch"}  # refused from a single-phone page (?phone=), which is a view, not a permission
 ACCOUNT_POSTS = {"logout", "logout_all", "delete"}  # /api/account/<name>
 # /api/passkey/<name>: add a passkey (register), sign in with one on A or B (signin), confirm it's you with one
 # (confirm: needed for adding a second, removing one, and deleting the account), rename and remove.
@@ -589,6 +595,13 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
             return {}
         if not challenges.confirmed(accounts.token_hash(found.token), found.account):
             raise Refused(403, CONFIRM_FIRST)
+        mine = [p for p in store.passkeys_of(found.account) if p["credential_id"] == cred_id]
+        if mine:
+            try:  # an issuer keeps a passkey or a confirmed address (DemoSession.badges_keep_reach)
+                session.badges_keep_reach(found.account, len(store.passkeys_of(found.account)) - 1,
+                                          bool((session.mail.of.get(found.slot) or {}).get("confirmed")))
+            except DemoError as e:
+                raise Refused(409, str(e))
         if not store.remove_passkey(found.account, cred_id):
             raise Refused(404, "No such passkey.")
         session.passkey_noted(found.slot, added=False)
@@ -1274,6 +1287,9 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json(400, {"error": "Bad request."})
+        body["_peer"] = self._peer()  # the server's own, whatever the request said
+        if path.removeprefix("/api/") in PRESENTER_ONLY and (phone is not None or session is not SESSION):
+            return self._json(403, {"error": "Only the presenter's page can do that."})
         if session is SESSION and session.store is not None:
             return self._kept_post(path.removeprefix("/api/"), action, body, phone)
         if session is not SESSION:
@@ -1482,12 +1498,14 @@ class _Handler(BaseHTTPRequestHandler):
         return self._json(code, out)
 
     def _presenter(self, name: str, body: dict, who: Browser):
-        """reset, match, attack and take_over, with kept accounts (lock held)."""
+        """reset, match, attack, take_over and badge_batch, with kept accounts (lock held)."""
         session = SESSION
         if name == "match":
             return session.run_matchmaker()
         if name == "attack":
             return session.attack(set(who.visible()))
+        if name == "badge_batch":
+            return session.badge_batches(force=True)
         if name == "take_over":
             pid = body.get("persona_id") if isinstance(body.get("persona_id"), str) else ""
             mine = who.jar.get(cookie_name("take", who.secure, pid)) if accounts.TAKE_OVER_ID.fullmatch(pid) else None

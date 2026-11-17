@@ -155,6 +155,9 @@ DELETED_NAME = "Deleted account"
 DELETED_NOTE = "This person deleted their account."
 # The demo's seeded badge (SPEC §2, "Badges"; badges.BadgeBook.seed_demo): fixed demo copy, so the presenter can show a
 # holders-only listing at work. Most of its holders are simulated people.
+# Why an issuer can't take off its last way back in (badges_keep_reach).
+ISSUER_REACH = ("You issue badges, so this account needs a passkey or a confirmed email to keep them. Add the other "
+                "first, or end your badges on the badge dashboard.")
 DEMO_BADGE = {"name": "Demo members", "issuer_name": "Demo issuer", "label": "Presenter",
               "description": "A badge for showing holders-only listings in the demo. Most of its holders are simulated "
                              "people."}
@@ -164,6 +167,20 @@ def _join(items: list) -> str:
     items = [str(i) for i in items]
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
+
+
+def match_status(mine, theirs, connected: bool) -> str:
+    """A match's status on a phone (and so in mail and Found), from this person's answer, the other person's and
+    whether the Warden counts them connected. Connected only as the Warden counts it: a yes it didn't count (a badge
+    lost since a match through holders only was issued, Warden.record_decision) reads on both phones exactly like a
+    yes still waiting for the other person, so it never tells anyone the other no longer holds a badge (TRUST.md #92)."""
+    if mine is None:
+        return "pending"
+    if theirs is False:
+        return "closed"
+    if theirs is None or not connected:
+        return "waiting"
+    return "connected"
 
 class DemoError(ValueError):
     """A request the demo can't carry out (shown to the user as a message)."""
@@ -421,7 +438,6 @@ class _Slot:
         # (as the Warden let it out, exit_badge_offer), the badges they last saw as theirs (number -> name, so a notice
         # can name one that has since gone), the badges they chose to leave, and the notices of badges no longer held.
         self.badge_offer = None
-        self.badge_known, self.badge_left, self.badge_notices = {}, set(), []
         self.deleted = False
 
     def listing(self, listing_id=None) -> _Listing:
@@ -634,12 +650,16 @@ class DemoSession:
         self.board = Marketboard()
         # Private badges (badges.py): kept in the account store with it (in memory without one, gone on a reset), and
         # their tokens on the board made with a key of this board's own, never stored.
+        attempts = None
         if getattr(self, "badges", None) is not None:
+            attempts = self.badges.attempts  # failed invite codes are counted across a reset, never cleared by one
             self.badges.close()
         self.badges = BadgeBook(self.store, self._account_key if self.store is not None else None)
+        if attempts is not None:
+            self.badges.attempts = attempts
         self._badge_key = secrets.token_bytes(32)
         self._badge_of_token = {}  # board token -> badge number: only to show a person their own badges
-        self._badge_tick_at, self._badge_daily_on = None, None  # when the badge batches last ran (real time)
+        self._badge_tick_at = None  # when the badge tick last ran (real time); the daily update's day is the store's
         self.badge_replies = []  # every dashboard reply and accept screen's badge let out (leaks A16), the latest only
         self._seed_badge(seed)
         for p in self.personas.values():
@@ -684,6 +704,7 @@ class DemoSession:
         self.persona_replies = {}  # intro_id -> how many times the simulated person has replied
         self.introduced_pairs = set()
         self.decisions = {}  # (intro_id, listing_id) -> bool
+        self.yes_at = {}  # intro_id -> {listing_id: the board change their yes was recorded at} (leaks A15)
         self.close_passed = {}  # intro_id -> board change a close match reached its other person at (after the yes)
         self.consents = {}  # (intro_id, listing_id) -> set
         self.connections = set()
@@ -1472,7 +1493,13 @@ class DemoSession:
     # -- Belong by email (mail.py, SPEC §6.3): the account's own address and choices ------------------------
 
     def set_email(self, slot: str, address) -> None:
-        """Their address for Belong by email: it counts once they type, on this phone, the code Belong emails to it."""
+        """Their address for Belong by email: it counts once they type, on this phone, the code Belong emails to it.
+        A change that takes off the confirmed address of an account issuing live badges with no passkey is refused
+        (badges_keep_reach): a new address counts only once confirmed."""
+        mine = self.mail.of.get(slot) or {}
+        account = self.account_of.get(slot)
+        if account is not None and mine.get("confirmed") and address != mine.get("address"):
+            self.badges_keep_reach(account, len(self.store.passkeys_of(account)) if self.store else 0, False)
         try:
             self.mail.set_email(slot, address)
         except MailError as e:
@@ -1770,14 +1797,14 @@ class DemoSession:
             raise DemoError("Badges need Belong's app for now.")
         return st, account
 
-    def badge_preview(self, slot: str, code) -> dict:
+    def badge_preview(self, slot: str, code, address=None) -> dict:
         """What the accept screen shows for an invite code (badges.BadgeBook.preview), for this phone alone, as the
         Warden lets it out (exit_badge_offer): on the phone's state as "badges"."offer" until they accept or decline.
         Nothing is recorded about it, in the log or anywhere else."""
         st, account = self._badge_holder(slot)
         st.badge_offer = None
         try:
-            offer = self.badges.preview(code, account, self._real_now())
+            offer = self.badges.preview(code, account, self._real_now(), address)
         except BadgeError as e:
             raise DemoError(str(e))
         shown = self.warden.exit_badge_offer(offer)
@@ -1792,17 +1819,15 @@ class DemoSession:
         st = self._signed_up(slot)
         st.badge_offer = None
 
-    def badge_accept(self, slot: str, code) -> int:
+    def badge_accept(self, slot: str, code, address=None) -> int:
         """Accept the badge an invite code offers: it counts for this person's listings from the next batch (within
         badges.TICK_MINUTES), never at once. Its number."""
         st, account = self._badge_holder(slot)
         try:
-            number = self.badges.accept(code, account, self._real_now())
+            number = self.badges.accept(code, account, self._real_now(), address)
         except BadgeError as e:
             raise DemoError(str(e))
         st.badge_offer = None
-        st.badge_left.discard(number)
-        self._badge_seen(st, account)
         return number
 
     def badge_leave(self, slot: str, number) -> None:
@@ -1811,7 +1836,6 @@ class DemoSession:
             self.badges.leave(number, account)
         except BadgeError as e:
             raise DemoError(str(e))
-        st.badge_left.add(number)
 
     def badge_confirm(self, slot: str, number) -> None:
         st, account = self._badge_holder(slot)
@@ -1827,10 +1851,8 @@ class DemoSession:
         return self.badges.holdings_of(account) if account is not None else []
 
     def _badge_seen(self, st: _Slot, account) -> list:
-        """The person's own holdings now, remembered by name (so a notice can name one once it's gone)."""
-        held = self.badges.holdings_of(account) if account is not None else []
-        st.badge_known.update({h["number"]: h["name"] for h in held})
-        return held
+        """The person's own holdings now."""
+        return self.badges.holdings_of(account) if account is not None else []
 
     def _held_line(self, mine: _Listing, intro) -> list | None:
         """The "you both hold it" line of a match (TRUST.md #97): None unless the introduction was first issued under a
@@ -1861,21 +1883,15 @@ class DemoSession:
             return {"held": [], "offer": None, "notices": [], "can_hold": False}
         held = self._badge_seen(st, account)
         return {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
-                "offer": st.badge_offer, "notices": list(st.badge_notices[-10:]), "can_hold": True}
+                "offer": st.badge_offer, "notices": self._badge_notices(account), "can_hold": True}
 
-    def _badge_gone(self, st: _Slot, account, today: str) -> None:
-        """After a batch: each badge the person was known to hold that the book no longer has for them becomes a notice
-        on their own phone, saying only how it ended (ended or removed by its issuer, removed by Belong, or they left)
-        and the day. Never who else held it."""
-        now_held = {h["number"] for h in self.badges.holdings_of(account)}
-        for number in [n for n in st.badge_known if n not in now_held]:
-            row = self.badges._badge(number)
-            status = row["status"] if row is not None else "deleted"
-            how = "you left" if number in st.badge_left else "removed by Belong" if status == "revoked" \
-                else "ended by its issuer" if status in ("ended", "deleted") else "removed by its issuer"
-            st.badge_notices.append({"name": st.badge_known.pop(number), "number": number,
-                                     "text": f"No longer held: {how}", "day": today})
-            st.badge_left.discard(number)
+    def _badge_notices(self, account) -> list:
+        """Their notices of badges no longer held, the latest 10, each saying only how it ended (ended or removed by its
+        issuer, removed by Belong, or they left) and the day, never who else held it. Kept in the badge store by the
+        holding's keyed hash when the holding was deleted (BadgeBook._notice), so one reaches them though they were
+        signed out, or the server restarted, when it happened."""
+        return [{"name": n["name"], "number": n["number"], "text": f"No longer held: {n['how']}", "day": n["day"]}
+                for n in self.badges.notices_of(account)[-10:]]
 
     def _badge_reply(self, kind: str, reply) -> None:
         """Keep what a dashboard or accept screen was shown, for the audit (leaks A16): the latest 500."""
@@ -1894,6 +1910,15 @@ class DemoSession:
             raise DemoError("Get verified first: only Verified accounts can issue badges.")
         if not (row["email"] or self.store.passkeys_of(account_id)):
             raise DemoError("Add a passkey or confirm your email first, so your badges can't end by accident.")
+
+    def badges_keep_reach(self, account_id, passkeys_after: int, email_after: bool) -> None:
+        """An account that issues a live badge keeps a way back in, a passkey or a confirmed address, so its holders'
+        badges never end because its last one was taken off (an account nobody can sign back into is deleted, and its
+        badges end with it). DemoError when this change would leave it with neither."""
+        if account_id is None or self.store is None or passkeys_after > 0 or email_after:
+            return
+        if self.badges.issues_live(account_id):
+            raise DemoError(ISSUER_REACH)
 
     def badge_dashboard(self, account_id: str) -> dict:
         """The issuer's own badges, their invites and floored daily counts, as the Warden lets them out
@@ -1988,9 +2013,8 @@ class DemoSession:
         to the board through the Warden (_apply_held). force: run the tick now (tests). Whether one ran. Lock held."""
         now = self._real_now()
         ran = False
-        if self.badges.daily_due(self._badge_daily_on, now):
+        if self.badges.daily_due(self.badges.last_daily(), now):
             self.badges.daily(now)
-            self._badge_daily_on = now[:10]
             ran = True
         if force or ran or self.badges.tick_due(self._badge_tick_at, now):
             self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
@@ -2004,7 +2028,6 @@ class DemoSession:
         """The daily update now, whatever the hour (tests and the presenter's demo), then a batch."""
         now = self._real_now()
         self.badges.daily(now)
-        self._badge_daily_on = now[:10]
         self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
         self._badge_tick_at = now
         self._apply_held()
@@ -2014,12 +2037,11 @@ class DemoSession:
         record, on their phone's person and, through the Warden's one check (Warden.held_changed), on the board. Exactly
         one held_changed receipt whatever changed; each changed person's phone gets it among their receipts (their own
         part), and nobody else's. No presenter line: nothing about who holds what is logged."""
-        changed, today = [], self._real_now()[:10]
+        changed = []
         for slot, st in list(self.slots.items()):
             account = self._badge_account(slot, st)
             if st.person is None or account is None:
                 continue
-            self._badge_gone(st, account, today)
             held = self._held_of(account)
             if held != st.person.held:
                 st.person = replace(st.person, held=held)
@@ -3446,6 +3468,8 @@ class DemoSession:
         Warden.record_decision); held back, the other person never learns of it, and the recipient's phone gets no
         receipt of the refusal (_for_phone)."""
         self.decisions[(intro_id, listing_id)] = yes
+        if yes:
+            self.yes_at.setdefault(intro_id, {})[listing_id] = self.board.changes
         start = len(self.warden.receipts)
         passed = self.warden.record_decision(intro_id, listing_id, yes, self.board)
         slots = [s for s in [self._slot_of(listing_id)] if s]
@@ -4580,14 +4604,7 @@ class DemoSession:
                 continue  # a close match for the other person: you see nothing unless they say yes and it's let on
             if my_answer is False:
                 continue  # you said no: the match disappears from your list
-            if my_answer is None:
-                status = "pending"
-            elif theirs is False:
-                status = "closed"
-            elif theirs is None:
-                status = "waiting"
-            else:
-                status = "connected"
+            status = match_status(my_answer, theirs, self.warden.is_connected(intro_id))
             deleted = other in self.gone
             if deleted:
                 status = "closed"  # they deleted their account: their name goes, and the thread with it
@@ -4845,6 +4862,7 @@ class DemoSession:
                              asks=self.outputs["asks"], email=self.mail.audit_input(),
                              close_passed=dict(self.close_passed),
                              held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
+                             yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies)
         if current or not self.last_proposals:

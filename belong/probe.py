@@ -1687,15 +1687,18 @@ def _held_attacks(attempt, me: Person) -> None:
     def who(pid, *held):
         return replace(me, id=pid, held=tuple(sorted(held)))
 
-    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True):
-        """"a" holds the badge and its listing is holders only; "b" holds it (or not); "c" holds nothing; and a crowd of
-        other holders, each settled since `since`, in `place`."""
+    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True):
+        """"a" holds the badge and its listing is holders only (and for verified people only, if a_verified_only); "b"
+        holds it (or not); "c" holds nothing; and a crowd of other holders, each settled since `since`, in `place`,
+        verified or not."""
         w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
-        w.admit(who("a", (t, settled)), lst("a", only=t), board)
+        w.admit(who("a", (t, settled)), replace(lst("a", only=t), verified_only=a_verified_only), board)
         w.admit(who("b", *([(t, settled)] if b_holds else [])), lst("b"), board)
         w.admit(who("c"), lst("c"), board)
         for i in range(crowd):
-            w.admit(who(f"h{i}", (t, since)), lst(f"h{i}", place), board, history=True)
+            them = replace(who(f"h{i}", (t, since)), verified=crowd_verified,
+                           door=me.door if crowd_verified else "sms")  # an account that never took the ID check
+            w.admit(them, lst(f"h{i}", place), board, history=True)
         return w, board
 
     def P(a, b, **kw):
@@ -1742,6 +1745,42 @@ def _held_attacks(attempt, me: Person) -> None:
     attempt("holders only", "Pass a close match on after the badge was removed", passed_on_late,
             by="Warden.record_decision: the badges it was first issued under, held by both at the yes")
 
+    def connected_late():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board)
+        if control is None:
+            return True
+        w.record_decision(control.intro_id, "a", True, board)
+        w.record_decision(control.intro_id, "b", True, board)
+        if not w.is_connected(control.intro_id):
+            return True  # the control: both still hold, so it connects
+        w, board = world()
+        intro = w.exit_introduction(P("a", "b"), board)
+        if intro is None:
+            return True
+        w.record_decision(intro.intro_id, "a", True, board)
+        w.held_changed([who("b")], board)  # b's badge removed between the two yeses
+        w.record_decision(intro.intro_id, "b", True, board)
+        return True if w.is_connected(intro.intro_id) else None
+    attempt("holders only", "Connect a match through holders only after a badge was removed", connected_late,
+            by="Warden.record_decision: the badges it was first issued under, held by both at the yes")
+
+    def connected_past_audit():
+        w, board = world()
+        intro = w.exit_introduction(P("a", "b"), board)
+        if intro is None:
+            return True
+        before = board.changes
+        w.held_changed([who("b")], board)
+        report = lambda change: leak_report(  # noqa: E731
+            board, [intro.to_dict()], [], [], [], [], {frozenset(("a", "b"))}, {}, K_CROWD, 15,
+            held_pairs={intro.intro_id: [t]}, yes_at={intro.intro_id: {"a": before, "b": change}})["ok"]
+        if not report(before):
+            return True  # the control: both said yes while both held it
+        return True if report(board.changes) else None
+    attempt("audit", "Hand out a connection through holders only after a badge was lost", connected_past_audit,
+            by="leaks A15: both held its badges at the later yes")
+
     def crowd(**kw):
         w, board = world()
         control = w.exit_introduction(P("a", "b"), board) is not None
@@ -1753,6 +1792,14 @@ def _held_attacks(attempt, me: Person) -> None:
             lambda: crowd(place=_token()[:10]), by="held_crowd: only holders who could meet the listing count")
     attempt("holders only", "Fill a badge's crowd with accounts made this week",
             lambda: crowd(since=fresh), by="held_crowd: holders settled for a week")
+
+    def unpairable_crowd():
+        w, board = world(a_verified_only=True)
+        control = w.exit_introduction(P("a", "b"), board) is not None  # b and the crowd are verified
+        w2, board2 = world(a_verified_only=True, crowd_verified=False)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Reach one holder through a crowd of holders the listing's other rules rule out",
+            unpairable_crowd, by="could_pair: only holders matching could pair with the listing count")
 
     def unheld_requirement():
         w, board = world()
@@ -1871,6 +1918,43 @@ def _held_phone_attacks(attempt, seed: int) -> None:
         return True if s._leak_report()["ok"] else None
     attempt("audit", "Keep an ex-member on the board after a missed batch", missed_batch,
             by="leaks A15: each seated person's badges on the board against the account store")
+
+    def through_a_yes(lose: bool):
+        """Both phones' status for a match first issued through holders only, after both say yes, with B's badge
+        removed by a batch before either answered (lose) or not. A sandbox Warden with no holder floor (k_crowd 0):
+        this is about the yes, not the crowd."""
+        s, a, b, number = world()
+        s.warden.k_crowd = 0
+        _, more = s.badges.invite_new("s|issuer", number, "More ringers", s._real_now())
+        s.badge_accept("A", more)
+        s.badge_batches(force=True)
+        s.set_prefs("A", a, {"holders_only": number})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        iid = next((i for i, x in s.intros.items() if {x.person_a, x.person_b} == {a, b}), None)
+        if iid is None:
+            return None
+        if lose:
+            s.badge_leave("B", number)
+            s.badge_batches(force=True)
+        s.decide("A", iid, True)
+        s.decide("B", iid, True)
+        seen = []
+        for slot, lid in (("A", a), ("B", b)):
+            mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
+            seen += [(i["status"], "thread" in i) for i in mine["intros"] if i["intro_id"] == iid]
+        return seen
+
+    def blocked_yes():
+        try:
+            control, attack = through_a_yes(False), through_a_yes(True)
+        except DemoError:
+            return True
+        if control != [("connected", True)] * 2:
+            return True  # the control: with both still holding, the same steps connect them
+        return None if attack == [("waiting", False)] * 2 else True
+    attempt("holders only", "Link an invite to an account through a blocked yes", blocked_yes,
+            by="demo.match_status: connected only as the Warden counts it; a yes it didn't count reads as waiting")
 
 
 def _badge_store_attacks(attempt) -> None:

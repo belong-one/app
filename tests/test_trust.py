@@ -11,6 +11,7 @@ from unittest import mock
 
 from belong import accounts, attest, doors, leaks, passkeys, probe, schema
 from belong.demo import DemoError, DemoSession
+from belong import demo as demo_module
 from belong import mail as mail_module
 from belong import warden as warden_module
 from belong.matching import hybrid, matcher
@@ -559,12 +560,15 @@ class AgentProbes(unittest.TestCase):
              "Ask someone who doesn't hold a badge about a holders-only listing",
              "Keep matching an ex-member's holders-only listing"): [
                 mock.patch.object(warden_module, "holders_only_met", lambda *a: True)],
-            ("Pass a close match on after the badge was removed",): [
+            ("Pass a close match on after the badge was removed",
+             "Connect a match through holders only after a badge was removed"): [
                 mock.patch.object(warden_module.Warden, "_still_held", staticmethod(lambda intro, board: True))],
             ("Match a holders-only listing in a badge too small to hide a member",): [
                 mock.patch.object(warden_module, "held_crowd", lambda *a: True)],
             ("Reach the one holder in town through a badge whose other holders live elsewhere",): [
                 mock.patch.object(warden_module, "could_meet", lambda x, y: True)],
+            ("Reach one holder through a crowd of holders the listing's other rules rule out",): [
+                mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp: warden_module.could_meet(x, y))],
             ("Fill a badge's crowd with accounts made this week",): [
                 mock.patch.object(warden_module, "held_settled", lambda p, t, cutoff: t in p.held_tokens())],
             ("Require a badge you don't hold",): [
@@ -576,6 +580,8 @@ class AgentProbes(unittest.TestCase):
             ("A Matchmaker AI says yes to every pair, holders only aside",): [
                 mock.patch.object(matcher, "held_ok", lambda *a: True),
                 mock.patch.object(hybrid_module, "held_ok", lambda *a: True)],
+            ("Hand out a connection through holders only after a badge was lost",): [
+                mock.patch.object(leaks, "_held_yes_problems", lambda *a: [])],
             ("Hand out a holders-only match with someone who doesn't hold the badge, or a forged held pair",): [
                 mock.patch.object(leaks, "_held_problems", lambda *a: [])],
             ("Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only listing was "
@@ -583,6 +589,9 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
             ("Keep an ex-member on the board after a missed batch",): [
                 mock.patch.object(leaks, "_held_store_problems", lambda *a: [])],
+            ("Link an invite to an account through a blocked yes",): [
+                mock.patch.object(demo_module, "match_status",
+                                  lambda m, t, c, real=demo_module.match_status: real(m, t, True))],
             ("Guess invite codes until one works",): [mock.patch.object(badges.Attempts, "allow", lambda *a: True)],
             ("Use an expired or switched-off invite",): [mock.patch.object(badges, "invite_open", lambda i, d: True)],
             ("Hold your own badge as its issuer",): [mock.patch.object(badges, "issued_by", lambda *a: False)],

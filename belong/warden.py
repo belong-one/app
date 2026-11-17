@@ -46,14 +46,15 @@ from datetime import datetime, timedelta
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import km_between, placed
-from .schema import (AGE_BANDS, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive,
-                     name_problems, own, plain_place, shown_claim_problems, split_key, text_problems)
+                     comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
+                     text_problems)
 
 _SEAL = object()  # private to this module; see tests/test_isolation.py
 
@@ -1461,20 +1462,60 @@ def could_meet(x: Listing, y: Listing) -> bool:
     return km_apart(x.centre, y.centre) <= reach
 
 
+def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
+    """The Warden's own fixed rule for whether matching could ever pair these two listings, from what both show and
+    their people's records on the board, stricter than matching's and never looser: they could meet (could_meet), and
+    both ways, verified people only is met, every wish the listing shows (a them: or both: detail that says something)
+    is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
+    the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
+    pairs with no one here, since matching may read them from its description). The phrases ("looking for", "you
+    are") are matching's fuzzy part and aren't read here."""
+    if not could_meet(x, y):
+        return False
+    for a, b, b_person in ((x, y, y_person), (y, x, x_person)):
+        if a.verified_only and not (isinstance(b_person, Person) and b_person.verified is True):
+            return False
+        mine, theirs = a.shown_fields(), b.shown_fields()
+        for key, want in mine.items():
+            about, name = split_key(key)
+            if about not in ("them", "both") or says_nothing(want):
+                continue
+            got = own(theirs, name)
+            if got is None or not comparable(want, got, True) or not satisfies(want, got, 0):
+                return False
+        if a.shown().get("kind") == "dating":
+            wants, shows = a.shown(), b.shown()
+            genders = wants.get("wants_gender")
+            genders = set(genders) if isinstance(genders, (tuple, list)) else {genders}
+            if not (set(GENDERS) <= genders or shows.get("gender") in genders):
+                return False
+            span, band = age_span(wants.get("wants_age")), shows.get("age_band")
+            if span is None or band not in AGE_BANDS:
+                return False
+            lo, hi = AGE_BAND_BOUNDS[AGE_BANDS.index(band)]
+            if not span[0] <= lo <= hi <= span[1]:
+                return False
+    return True
+
+
 def held_crowd(listing: Listing, pair: tuple, board: Marketboard, today: str, k_crowd: int) -> bool:
     """The holder floor of a holders-only listing (SPEC §5): it meets someone new only while at least k_crowd other
     people, besides the two being paired (pair: their person ids), each hold its badge and have since at least
-    LIST_MIN_AGE_DAYS before today, and each have an active listing that could meet it (could_meet). Counted in people,
-    from the board alone. So a badge of a few holders, or one holder in a town, is never a way to reach one member."""
+    LIST_MIN_AGE_DAYS before today, and each have an active listing matching could pair with it (could_pair: place,
+    verified people only, its wishes and dating's who and ages, both ways). Counted in people, from the board alone. So
+    a badge of a few holders, one holder in a town, or one holder who alone fits the listing's other rules, is never a
+    way to reach one member. A k_crowd of 0 (a sandbox) sets no floor."""
     token = listing.holders_only
-    if not token:
+    if not token or k_crowd <= 0:
         return True
+    own_person = board.person(listing.person_id) if listing.person_id in board else None
     cutoff = (_parse(today[:10] + "T00:00:00") - timedelta(days=LIST_MIN_AGE_DAYS)).date().isoformat()
     others = set()
     for other in board.listings():
         if not other.active or other.owner in pair or other.owner in others or other.person_id == listing.person_id:
             continue
-        if held_settled(board.person(other.person_id), token, cutoff) and could_meet(listing, other):
+        theirs = board.person(other.person_id)
+        if held_settled(theirs, token, cutoff) and could_pair(listing, own_person, other, theirs):
             others.add(other.owner)
             if len(others) >= k_crowd:
                 return True

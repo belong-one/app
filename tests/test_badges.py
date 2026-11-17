@@ -23,9 +23,10 @@ from belong.matching.hybrid import LLMMatcher
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import OfflineMatcher
 from belong.schema import K_CROWD, SHOWN, Listing
-from belong.warden import Clock, Warden, _Watched, only_turns_off
+from belong.warden import Clock, Warden, _Watched, could_pair, held_crowd, only_turns_off
 from belong import server
-from tests.helpers import fld, person
+from belong import demo as server_demo
+from tests.helpers import detail, fld, person
 from tests.test_signin import Served
 
 NOW = "2026-11-17T10:00:00Z"
@@ -310,6 +311,68 @@ class Matching(unittest.TestCase):
         w, board = world(crowd=K_CROWD - 1)
         self.assertIsNone(w.exit_introduction(P("a", "b"), board))
 
+    def test_the_crowd_counts_only_holders_matching_could_pair_with(self):
+        # TRUST.md #90: the floor counts holders matching could pair with the listing on every fixed rule (place,
+        # verified people only, its shown wishes, dating's who and ages), never just everyone in town.
+        def date(pid, gender, wants, ages="25-45", only="", band="30-34"):
+            fields = [fld("first_name", "Sam", SHOWN), fld("kind", "dating", SHOWN), fld("city", "Ghent", SHOWN),
+                      fld("country", "Belgium", SHOWN), fld("age_band", band, SHOWN), fld("gender", gender, SHOWN),
+                      fld("wants_gender", (wants,), SHOWN)]
+            if ages:
+                fields.append(fld("wants_age", ages, SHOWN))
+            return Listing(pid, "Looking for someone to date.", 0.5, tuple(fields), "2026-10-12T09:00:00Z",
+                           holders_only=only)
+
+        def floor(a, crowd, a_person=None, crowd_person=None):
+            board = Marketboard()
+            board.put(a_person or holder("a", (T, SETTLED)), a)
+            board.put(holder("t", (T, SETTLED)), date("t", "woman", "man"))
+            for i, l in enumerate(crowd):
+                board.put(crowd_person(f"h{i}") if crowd_person else holder(f"h{i}", (T, SETTLED)),
+                          replace(l, person_id=f"h{i}"))
+            return held_crowd(board.listing("a"), ("a", "t"), board, NOW, K_CROWD)
+        a = date("a", "man", "woman", only=T)
+        self.assertTrue(floor(a, [date("x", "woman", "man")] * K_CROWD))
+        self.assertFalse(floor(a, [date("x", "man", "man")] * K_CROWD))  # none of them wants a man or is a woman
+        self.assertFalse(floor(a, [date("x", "woman", "man", band="50+")] * K_CROWD))  # outside the ages a wants
+        self.assertFalse(floor(a, [date("x", "woman", "man", ages="18-24")] * K_CROWD))  # a is outside theirs
+        self.assertFalse(floor(date("a", "man", "woman", ages="", only=T), [date("x", "woman", "man")] * K_CROWD))
+        # Verified people only, both ways.
+        unverified = lambda pid: replace(holder(pid, (T, SETTLED)), verified=False, door="sms")  # noqa: E731
+        strict = replace(a, verified_only=True)
+        self.assertTrue(floor(strict, [date("x", "woman", "man")] * K_CROWD))
+        self.assertFalse(floor(strict, [date("x", "woman", "man")] * K_CROWD, crowd_person=unverified))
+        # A wish the listing shows, met by the target alone.
+        wishing = replace(studio("a", "Ana", only=T), fields=studio("a", "Ana").fields + (
+            detail("glaze", "celadon", about="them"),))
+        plain = studio("x", "Sam")
+        self.assertTrue(could_pair(studio("a", "Ana", only=T), person("a"), plain, person("x")))
+        self.assertFalse(could_pair(wishing, person("a"), plain, person("x")))
+        has_it = replace(plain, fields=plain.fields + (detail("glaze", "celadon"),))
+        self.assertTrue(could_pair(wishing, person("a"), has_it, person("x")))
+        # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
+        w, board = world()
+        honest = w.exit_introduction(P("a", "b"), board)
+        self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+                                    held_pairs={honest.intro_id: [T]})["ok"])
+        def unpairable():
+            w2, board2 = Warden(Clock(), key=b"test-key"), Marketboard()
+            w2.admit(holder("a", (T, SETTLED)), replace(studio("a", "Ana", only=T), verified_only=True), board2)
+            w2.admit(holder("b", (T, SETTLED)), studio("b", "Bo"), board2)
+            for i in range(K_CROWD):
+                w2.admit(replace(holder(f"h{i}", (T, SETTLED)), verified=False, door="sms"), studio(f"h{i}", "Sam"), board2,
+                         history=True)
+            return w2, board2
+        w2, board2 = unpairable()
+        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2))
+        w2, board2 = unpairable()
+        with mock.patch("belong.warden.could_pair", lambda x, xp, y, yp: True):
+            forced = w2.exit_introduction(P("a", "b"), board2)
+        self.assertIsNotNone(forced)
+        report = leak_report(board2, [forced.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+                             held_pairs={forced.intro_id: [T]})
+        self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
+
     def test_requiring_a_badge_needs_holding_it(self):
         w, board = world()
         refused = w.admit(person("c"), replace(board.listing("c"), version=2, holders_only=T), board)
@@ -401,8 +464,8 @@ class Matching(unittest.TestCase):
 
 
 class Audit(unittest.TestCase):
-    def report(self, board, intros=(), **kw):
-        return leak_report(board, list(intros), [], [], [], [], set(), {}, K_CROWD, 15, **kw)
+    def report(self, board, intros=(), connections=frozenset(), **kw):
+        return leak_report(board, list(intros), [], [], [], [], set(connections), {}, K_CROWD, 15, **kw)
 
     def test_the_audit_finds_a_non_holder_paired_and_passes_an_honest_match(self):
         w, board = world()
@@ -413,6 +476,19 @@ class Audit(unittest.TestCase):
         self.assertIn("A15", {f["audit"] for f in found})
         wrong_pair = self.report(board, [honest.to_dict()], held_pairs={honest.intro_id: []})
         self.assertIn("A15", {f["audit"] for f in wrong_pair["findings"]})
+
+    def test_the_audit_checks_holding_at_the_yes(self):
+        # TRUST.md #92: a connection through holders only needs both people to hold its badges at the later yes (A15).
+        w, board = world()
+        intro = w.exit_introduction(P("a", "b"), board)
+        before = board.changes
+        w.held_changed([holder("b")], board)
+        pair = {frozenset(("a", "b"))}
+        ok = lambda when: self.report(board, [intro.to_dict()], connections=pair,  # noqa: E731
+                                      held_pairs={intro.intro_id: [T]}, yes_at={intro.intro_id: when})
+        self.assertTrue(ok({"a": before, "b": before})["ok"])
+        for when in ({"a": before, "b": board.changes}, {"a": before}):
+            self.assertIn("A15", {f["audit"] for f in ok(when)["findings"]}, when)
 
     def test_the_audit_finds_a_badge_token_in_anything_sent_or_logged(self):
         _, board = world()
@@ -483,6 +559,60 @@ class Phones(unittest.TestCase):
         self.assertEqual(s.board.person(lid).held, ())
         self.assertTrue(s._leak_report()["ok"])
 
+    def test_a_yes_the_warden_didnt_count_reads_as_waiting_everywhere(self):
+        # TRUST.md #92: losing a badge changes nothing anyone sees. A yes the Warden didn't count reads on both phones,
+        # in Found and in mail exactly like a yes still waiting for the other person, never as connected.
+        from tests.test_mail import confirmed
+
+        def run(lose: bool, answers=("A", "B")):
+            s = self.session()
+            s.warden.k_crowd = 0  # this is about the yes, not the holder floor
+            s.verify("A", "Ana", 30, "woman")
+            s.verify("B", "Bo", 30, "man")
+            for slot, address in (("A", "ana@example.com"), ("B", "bo@example.com")):
+                confirmed(s, slot, address)
+                s.set_email_prefs(slot, {"updates": True})
+            la, lb = self.listed(s, "A", "Ana"), self.listed(s, "B", "Bo")
+            number, code = self.issued(s)
+            _, more = s.badges.invite_new("s|issuer", number, "More", s._real_now())
+            s.badge_accept("A", code)
+            s.badge_accept("B", more)
+            s.badge_batches(force=True)
+            s.set_prefs("A", la, {"holders_only": number})
+            s.held_back.clear()
+            s._deliver(Proposal(la, lb, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+            iid = next(i for i, x in s.intros.items() if {x.person_a, x.person_b} == {la, lb})
+            self.assertTrue(s.intros[iid].held_pair)
+            if lose:
+                s.badge_leave("B", number)
+                s.badge_batches(force=True)
+            for slot in answers:
+                s.decide(slot, iid, True)
+            seen = {}
+            for slot, lid in (("A", la), ("B", lb)):
+                mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
+                item = next(i for i in mine["intros"] if i["intro_id"] == iid)
+                seen[slot] = {k: v for k, v in item.items() if k != "held"}  # B's own holding differs, A's doesn't
+            kinds = [m["kind"] for m in s.mail.sent]
+            return s, iid, seen, kinds
+
+        s, iid, seen, kinds = run(False)
+        self.assertEqual({v["status"] for v in seen.values()}, {"connected"})  # the control: both still hold
+        self.assertIn("connected", kinds)
+        s, iid, seen, kinds = run(True)
+        self.assertFalse(s.warden.is_connected(iid))
+        self.assertEqual({v["status"] for v in seen.values()}, {"waiting"})
+        self.assertNotIn("connected", kinds)
+        self.assertFalse(any("thread" in v for v in seen.values()))
+        with self.assertRaisesRegex(DemoError, "both said yes"):
+            s.send_message("A", iid, "Hello")
+        # What each sees is exactly what they'd see had the other simply not answered yet.
+        _, _, a_only, a_kinds = run(True, answers=("A",))
+        _, _, b_only, b_kinds = run(True, answers=("B",))
+        self.assertEqual(seen["A"], a_only["A"])
+        self.assertEqual(seen["B"], b_only["B"])
+        self.assertEqual(set(kinds), set(a_kinds) | set(b_kinds))  # and mail sends nothing it wouldn't then
+
     def test_a_refusal_for_holders_only_reaches_no_phone(self):
         r = [{"check": "proposal_mutual", "result": "pass"}, {"check": "holders_only_met", "result": "fail"}]
         self.assertEqual(DemoSession._for_phone(r), [])
@@ -537,6 +667,69 @@ class Phones(unittest.TestCase):
             seated = again.seat(account)
             self.assertEqual(again.slots[seated].person.held_tokens(), {again._token_of(number)})
             self.assertEqual(again.badges_of(seated)[0]["number"], number)
+            again.store.close()
+
+    def test_a_notice_reaches_a_holder_who_wasnt_there_when_it_happened(self):
+        # Brief item 6: each removal is a notice for the person it concerns, though they were signed out or the server
+        # restarted meanwhile; kept under the holding's keyed hash, gone with the account.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "belong.db")
+            s = self.session(AccountStore(path), KEY)
+            from belong.demo import _Slot
+            slot = s.new_slot_id()
+            s.slots[slot] = _Slot(slot)
+            s.verify(slot, "Ana", 30, "woman")
+            account = s.account_of[slot]
+            number, code = self.issued(s)
+            n2 = s.badges.create("s|issuer", "Glaze circle", "Members.", "Glaze Circle", s._real_now())
+            iid, c2 = s.badges.invite_new("s|issuer", n2, "Spring", s._real_now(), single_use=True)
+            s.badge_accept(slot, code)
+            s.badge_accept(slot, c2)
+            s.badge_batches(force=True)
+            s.store.new_session(account, s._real_now())
+            s.store.close()
+            again = self.session(AccountStore(path), KEY)  # a restart: nobody seated
+            self.assertTrue(again.revoke_badge(number))
+            again.badges.remove_by_invite("s|issuer", n2, iid, again._real_now())
+            again.run_badge_daily()
+            seated = again.seat(account)
+            notices = again.phone_state(seated)["badges"]["notices"]
+            self.assertEqual(sorted((n["number"], n["text"]) for n in notices),
+                             sorted([(number, "No longer held: removed by Belong"),
+                                     (n2, "No longer held: removed by its issuer")]))
+            self.assertEqual({n["name"] for n in notices}, {"Kiln club", "Glaze circle"})
+            again.store.close()
+            third = self.session(AccountStore(path), KEY)  # still there after another restart
+            self.assertEqual(len(third.phone_state(third.seat(account))["badges"]["notices"]), 2)
+            third.delete_kept(account)
+            self.assertEqual(third.badges._rows("SELECT COUNT(*) AS n FROM badge_notices")[0]["n"], 0)
+            third.store.close()
+
+    def test_a_restart_or_reset_doesnt_run_the_daily_update_again(self):
+        # TRUST.md #86: one daily update (and count snapshot) a day, kept with the badges, whatever restarts.
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(DemoSession, "_real_now",
+                                                                   lambda self: "2026-11-17T10:00:00Z"):
+            path = os.path.join(d, "belong.db")
+            s = self.session(AccountStore(path), KEY)
+            s.badge_batches()
+            self.assertEqual(s.badges.last_daily(), "2026-11-17")
+            number, code = self.issued(s)
+            iid, other = s.badges.invite_new("s|issuer", number, "Autumn", s._real_now(), single_use=True)
+            s.badges.accept(other, "x", s._real_now())
+            s.badges.tick(s._real_now())
+            s.badges.remove_by_invite("s|issuer", number, iid, s._real_now())  # waits for the next daily update
+            state = lambda book: book._rows("SELECT state FROM badge_holdings")[0]["state"]  # noqa: E731
+            self.assertEqual(state(s.badges), "removing")
+            s.reset()
+            s.badge_batches()
+            self.assertEqual(state(s.badges), "removing")
+            s.store.close()
+            again = self.session(AccountStore(path), KEY)
+            again.badge_batches()
+            self.assertEqual(state(again.badges), "removing")
+            with mock.patch.object(DemoSession, "_real_now", lambda self: "2026-11-18T04:30:00Z"):
+                again.badge_batches()  # the next day's
+            self.assertEqual(again.badges._rows("SELECT COUNT(*) AS n FROM badge_holdings")[0]["n"], 0)
             again.store.close()
 
     def test_an_account_nobody_can_sign_back_into_leaves_no_holding(self):
@@ -829,6 +1022,24 @@ class PhonePage(unittest.TestCase):
         self.assertIn("No. 3333333, no longer held", lost)
 
 
+class DashboardPage(unittest.TestCase):
+    """badges.html (run with node): a badge's controls and label from its status and end date."""
+
+    def test_a_future_end_date_leaves_a_badge_live(self):
+        from tests.test_demo import _Node
+        node = _Node()
+        node.skipTest, node.assertEqual = self.skipTest, self.assertEqual
+        out = node.run_js(["function badgeState"], """
+          const t = "2026-11-17";
+          console.log(JSON.stringify([badgeState({status: "live", ends_on: null}, t),
+            badgeState({status: "live", ends_on: "2027-06-30"}, t), badgeState({status: "live", ends_on: t}, t),
+            badgeState({status: "ended", ends_on: "2026-11-10"}, t), badgeState({status: "revoked"}, t)]));""",
+                          page="badges.html")
+        self.assertEqual(out, [{"live": True, "state": "Live"}, {"live": True, "state": "Live until 2027-06-30"},
+                               {"live": False, "state": "Ends 2026-11-17"}, {"live": False, "state": "Ended"},
+                               {"live": False, "state": "Revoked"}])
+
+
 class Seeded(unittest.TestCase):
     """The demo's seeded badge (badges.BadgeBook.seed_demo, DemoSession._seed_badge, sim.run): once per database,
     held by simulated people as Person.held only, its code on the presenter's panel alone, revocable."""
@@ -955,6 +1166,65 @@ class Dashboard(Served):
         self.assertEqual(status, 400)  # confirm first
         self.assertTrue(self.session._leak_report()["ok"])
 
+    def test_an_issuer_cant_take_off_its_last_way_back_in(self):
+        # TRUST.md #85: an account issuing live badges keeps a passkey or a confirmed address, so clearing the address
+        # and logging out never deletes it and ends every holder's badge.
+        b, slot = self.issuer()
+        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
+        self.confirm(slot, "odile@example.test")
+        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
+                                             "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
+        number = out["number"]
+        for address in ("", "someone.else@example.test"):
+            status, out = b.post("/api/email_address", {"slot": "A", "address": address})
+            self.assertEqual((status, out.get("error")), (400, server_demo.ISSUER_REACH), address)
+        status, out = b.post("/api/account/logout", {"slot": "A"})
+        self.assertEqual((status, out["account_deleted"]), (200, False))
+        account = next(iter(self.store._db.execute("SELECT id FROM accounts")))[0]
+        self.assertTrue(self.session.badges.issues_live(account))
+        # Once its badges have ended, it may.
+        with self.session.lock:
+            seated = self.session.seat(account)
+            self.session.badges.end(account, number, self.session._real_now())
+            self.session.badges.daily(self.session._real_now())
+            self.session.set_email(seated, "")
+
+    def test_the_presenter_runs_the_badge_batch_and_a_phone_page_cant(self):
+        b, slot = self.issuer()
+        number = self.session.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd",
+                                            self.session._real_now())
+        _, code = self.session.badges.invite_new("s|issuer", number, "Spring", self.session._real_now())
+        with self.session.lock:
+            self.session.badge_batches()  # the first batch since the start, so the next is 15 minutes away
+        self.assertEqual(b.post("/api/badge_accept", {"slot": "A", "code": code})[0], 200)
+        status, out = b.post("/api/badge_batch?phone=A", {})
+        self.assertEqual(status, 403)
+        self.assertEqual(b.get("/api/state?phone=A")[1]["phones"]["A"]["badges"]["held"][0]["state"], "pending")
+        status, out = b.post("/api/badge_batch", {})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["phones"]["A"]["badges"]["held"][0]["state"], "live")
+
+    def test_failed_codes_are_capped_per_connection_across_accounts(self):
+        # TRUST.md #87: 30 failed codes an hour from one connection, whichever accounts they come from, and a reset
+        # doesn't clear the count.
+        from belong.badges import ATTEMPTS_PER_ADDRESS, ATTEMPTS_PER_HOUR
+        number = self.session.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd",
+                                            self.session._real_now())
+        _, code = self.session.badges.invite_new("s|issuer", number, "Spring", self.session._real_now())
+        people = ATTEMPTS_PER_ADDRESS // ATTEMPTS_PER_HOUR
+        for n in range(people):
+            b = self.browser()
+            b.sign_up("A", f"Ana{'abcdefgh'[n]}")
+            for _ in range(ATTEMPTS_PER_HOUR):
+                self.assertEqual(b.post("/api/badge_preview", {"slot": "A", "code": "AAAAA-AAAAA", "_peer": "x"})[0],
+                                 400)
+        with self.session.lock:
+            self.session.reset()
+        late = self.browser()
+        late.sign_up("A", "Lotte")
+        status, out = late.post("/api/badge_preview", {"slot": "A", "code": code})
+        self.assertEqual((status, out.get("error")), (400, "That code doesn't work."))
+
     def test_the_page_is_served_and_says_counts_never_people(self):
         b = self.browser()
         status, page = b.get("/badges")
@@ -971,3 +1241,36 @@ class Dashboard(Served):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from tests.test_signin import Passkeys as _Passkeys  # noqa: E402
+from tests.passkey_helpers import Authenticator  # noqa: E402
+from tests.test_signin import HAVE_CRYPTOGRAPHY  # noqa: E402
+
+
+@unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package isn't installed here (CI installs it)")
+class IssuerPasskey(Served):
+    """The issuer's last passkey (server's /api/passkey/remove, DemoSession.badges_keep_reach; TRUST.md #85), with the
+    passkey tests' own helpers (not their tests)."""
+    browser, origin, account, add, confirm = (_Passkeys.browser, _Passkeys.origin, _Passkeys.account, _Passkeys.add,
+                                              _Passkeys.confirm)
+
+    def test_an_issuer_cant_remove_its_last_passkey(self):
+        b = self.browser()
+        b.sign_up("A", "Odile")
+        auth = Authenticator()
+        out = self.add(b, auth)[1]
+        cred = out["phones"]["A"]["signin"]["passkeys"][0]["id"]
+        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
+        account = self.account(b)
+        self.assertEqual(b.get("/api/badges?phone=A")[0], 200)
+        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
+                                             "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
+        self.assertEqual(status, 200, out)
+        self.confirm(b, auth)
+        status, out = b.post("/api/passkey/remove", {"slot": "A", "id": cred})
+        self.assertEqual((status, out.get("error")), (409, server_demo.ISSUER_REACH))
+        self.assertEqual(len(self.store.passkeys_of(account)), 1)
+        status, out = b.post("/api/account/logout", {"slot": "A"})
+        self.assertEqual((status, out["account_deleted"]), (200, False))
+        self.assertTrue(self.session.badges.issues_live(account))

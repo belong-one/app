@@ -49,6 +49,7 @@ INVITES_PER_BADGE = 200
 EDITS_PER_MONTH = 3
 TICK_MINUTES = 15
 DAILY_HOUR = 4  # UTC: the daily update (issuer actions), then the count snapshot
+NOTICE_DAYS = 30  # how long a holder's notice of a badge no longer held is kept for them
 CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: no I, L, O or U
 CODE_LENGTH = 10  # 50 bits
 NUMBER_DIGITS = 7
@@ -214,6 +215,10 @@ def _day(now) -> str:
     return str(now)[:10]
 
 
+def _day_before(day: str, days: int) -> str:
+    return (datetime.fromisoformat(day) - timedelta(days=days)).date().isoformat()
+
+
 class BadgeBook:
     """The badges, invites and holdings of one account store (or of a store in memory, without one). Accounts are named
     by their id as the caller holds it (an account id, or "s|" + a person id without a store); only keyed hashes of it
@@ -354,6 +359,14 @@ class BadgeBook:
         self._owned(issuer, number, now)
         self._tx(lambda db: db.execute("UPDATE badges SET ends_on=? WHERE number=?", (_day(now), number)))
 
+    @staticmethod
+    def _notice(db, how: str, day: str, where: str, args: tuple) -> None:
+        """Before holdings are deleted: a notice kept for each of their holders, under the holding's own keyed hash (so
+        it reaches them at their next sign-in, after a restart too), naming the badge and how it ended, never anyone
+        else. Read by notices_of; gone after NOTICE_DAYS or with the account."""
+        db.execute("INSERT INTO badge_notices(badge, holder_key, name, how, day) SELECT h.badge, h.holder_key, b.name, "
+                   f"?, ? FROM badge_holdings h JOIN badges b ON b.number=h.badge WHERE {where}", (how, day, *args))
+
     def revoke(self, number, now) -> bool:
         """Belong removes a whole badge (the admin panel), at once: its holdings and invites deleted, the row kept as
         revoked. Whether there was a badge to revoke. Holders keep their accounts."""
@@ -362,6 +375,7 @@ class BadgeBook:
             return False
 
         def gone(db):
+            self._notice(db, "removed by Belong", _day(now), "h.badge=?", (number,))
             db.execute("DELETE FROM badge_holdings WHERE badge=?", (number,))
             db.execute("DELETE FROM badge_invites WHERE badge=?", (number,))
             db.execute("UPDATE badges SET status='revoked', ended_on=? WHERE number=?", (_day(now), number))
@@ -376,12 +390,19 @@ class BadgeBook:
         def gone(db):
             numbers = [r[0] for r in db.execute("SELECT number FROM badges WHERE issuer_key=?", (ik,))]
             for n in numbers:
+                self._notice(db, "ended by its issuer", _day(now), "h.badge=?", (n,))
                 db.execute("DELETE FROM badge_holdings WHERE badge=?", (n,))
                 db.execute("DELETE FROM badge_invites WHERE badge=?", (n,))
                 db.execute("UPDATE badges SET issuer_key=NULL, name='', description='', issuer_name='', "
                            "status='deleted', holders_text=NULL, ended_on=? WHERE number=?", (_day(now), n))
             return len(numbers)
         return self._tx(gone, delete=True)
+
+    def issues_live(self, issuer: str) -> bool:
+        """Does this account issue a badge that hasn't ended or been revoked (its holders would lose it with the
+        account)?"""
+        return bool(self._rows("SELECT number FROM badges WHERE issuer_key=? AND status='live' LIMIT 1",
+                               (self.issuer_key(issuer),)))
 
     def badges_of(self, issuer: str) -> list:
         """The issuer's own badges and invites, for the dashboard: counts only as the daily snapshot floored them."""
@@ -545,6 +566,16 @@ class BadgeBook:
                         "description": b["description"], "state": state, "version": h["version"]})
         return out
 
+    def notices_of(self, account: str) -> list:
+        """This account's own notices of badges it no longer holds, oldest first: [{number, name, how, day}]. For its
+        own phone only."""
+        out = []
+        for (n,) in [(r["number"],) for r in self._rows("SELECT number FROM badges")]:
+            out += [({"number": n, "name": r["name"], "how": r["how"], "day": r["day"]}, r["rowid"]) for r in self._rows(
+                "SELECT name, how, day, rowid FROM badge_notices WHERE badge=? AND holder_key=?",
+                (n, self.holder_key(n, account)))]
+        return [x for x, _ in sorted(out, key=lambda e: (e[0]["day"], e[1]))]  # in the order they were written
+
     def held_by(self, account: str) -> list:
         """The badges this account holds now and that count for matching: [(number, the day it went live)]: holdings
         that went live at a batch, until the batch that deletes them (being left counts until the next tick, being
@@ -562,6 +593,7 @@ class BadgeBook:
         keys = [(n, self.holder_key(n, account)) for n in numbers]
 
         def gone(db):
+            db.executemany("DELETE FROM badge_notices WHERE badge=? AND holder_key=?", keys)
             return sum(db.execute("DELETE FROM badge_holdings WHERE badge=? AND holder_key=?", k).rowcount for k in keys)
         return self._tx(gone, delete=True)
 
@@ -575,6 +607,7 @@ class BadgeBook:
         def run(db):
             db.execute("UPDATE badge_holdings SET state='live', held_on=COALESCE(held_on, ?) WHERE state='pending'",
                        (live_from,))
+            self._notice(db, "you left", _day(now), "h.state='leaving'", ())
             db.execute("DELETE FROM badge_holdings WHERE state='leaving'")
         self._tx(run, delete=True)
 
@@ -585,9 +618,14 @@ class BadgeBook:
         today = _day(now)
 
         def run(db):
+            # The day it ran, kept with the badges, so a restart or a reset never runs it again the same day.
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('badge_daily_on', ?)", (today,))
+            db.execute("DELETE FROM badge_notices WHERE day<?", (_day_before(today, NOTICE_DAYS),))
+            self._notice(db, "removed by its issuer", today, "h.state='removing'", ())
             db.execute("DELETE FROM badge_holdings WHERE state='removing'")
             for (n,) in db.execute("SELECT number FROM badges WHERE status='live' AND ends_on IS NOT NULL AND "
                                    "ends_on<=?", (today,)).fetchall():
+                self._notice(db, "ended by its issuer", today, "h.badge=?", (n,))
                 db.execute("DELETE FROM badge_holdings WHERE badge=?", (n,))
                 db.execute("DELETE FROM badge_invites WHERE badge=?", (n,))
                 db.execute("UPDATE badges SET status='ended', ended_on=? WHERE number=?", (today, n))
@@ -601,6 +639,11 @@ class BadgeBook:
                 text = ("Used" if row[2] else "Not used yet") if row[1] == 1 else floor_count(row[2])
                 db.execute("UPDATE badge_invites SET uses_text=? WHERE id=?", (text, row[0]))
         self._tx(run, delete=True)
+
+    def last_daily(self):
+        """The day the daily update last ran on this store, or None."""
+        rows = self._rows("SELECT value FROM meta WHERE key='badge_daily_on'")
+        return rows[0]["value"] if rows else None
 
     @staticmethod
     def daily_due(last_day, now) -> bool:

@@ -139,7 +139,9 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from .schema import (BADGE, CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, age_span, comparable, satisfies, says_nothing,
+                     split_key,
+                     BADGE, CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
                      MATCH_KINDS, MAX_TRAVEL_KM, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons, km_apart,
@@ -484,7 +486,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
-                held_pairs=None, held_store=None, presenter=None, badge_replies=None) -> dict:
+                held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -507,7 +509,9 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     typed themselves), "threads" (intro id -> [{"from", "text", "by_email"}]), "yes" ([intro id, listing id] decisions
     that were yes)}; None without it. close_passed: {intro id: the board change a close match reached its other
     person at, after its recipient's yes} (audit A14); None without it. held_pairs: {intro id: the badge tokens it was
-    first issued under} (audit A15); None without it. held_store: {"db": the account store's sqlite3 connection, "lock":
+    first issued under} (audit A15); None without it. yes_at: {intro id: {listing id: the board change their yes was
+    recorded at}} (A15: a connection through holders only needs both to hold every badge at the later yes); None
+    without it. held_store: {"db": the account store's sqlite3 connection, "lock":
     its lock, "key": the account key its keyed hashes use, "token_key": the board's token key, "people": {person id:
     account}} for the board-against-store check (A15); None without it. presenter: what was logged for the presenter,
     searched for badge tokens (A15). badge_replies: every badge dashboard reply and accept screen's badge let out, as
@@ -805,7 +809,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             (email or {}).get("mails", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
             list(wire_requests), presenter or []]
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
-                                  k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store):
+                                  k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store,
+                                  connections, yes_at):
         find("A15", problem)
 
     # A16: what an issuer and someone offered a badge were shown, in their fixed shapes
@@ -1349,12 +1354,54 @@ def _might_meet(x, y) -> bool:
     return km_apart(x.centre, y.centre) <= min(_REACH_KM.get(shown(x, "travel"), 0), _REACH_KM.get(shown(y, "travel"), 0))
 
 
+def _might_pair(x, x_person, y, y_person) -> bool:
+    """Its own copy of the rule for whether matching could ever pair two listings, never looser than matching's: they
+    might meet (_might_meet), and both ways verified people only holds, every shown wish that says something is met
+    exactly by the other's own shown detail of that name, and for dating the other's shown gender is wanted (or every
+    gender is) and their shown age band lies wholly inside the shown wanted ages (both must be shown)."""
+    if not _might_meet(x, y):
+        return False
+    for a, b, other in ((x, y, y_person), (y, x, x_person)):
+        if getattr(a, "verified_only", False) and getattr(other, "verified", None) is not True:
+            return False
+        theirs = {f.key: f for f in b.fields if f.visibility == SHOWN}
+        for f in a.fields:
+            about, name = split_key(f.key)
+            if f.visibility != SHOWN or about not in ("them", "both") or says_nothing(f):
+                continue
+            got = theirs.get(f"me:{name}") or theirs.get(f"both:{name}")
+            if got is None or not comparable(f, got, True) or not satisfies(f, got, 0):
+                return False
+        shown = lambda listing, key: next((f.value for f in listing.fields  # noqa: E731
+                                           if f.key == key and f.visibility == SHOWN), None)
+        if shown(a, "kind") == "dating":
+            wanted = shown(a, "wants_gender")
+            wanted = set(wanted) if isinstance(wanted, (tuple, list)) else {wanted}
+            if not (set(GENDERS) <= wanted or shown(b, "gender") in wanted):
+                return False
+            span, band = age_span(shown(a, "wants_age")), shown(b, "age_band")
+            if span is None or band not in AGE_BANDS:
+                return False
+            lo, hi = AGE_BAND_BOUNDS[AGE_BANDS.index(band)]
+            if lo < span[0] or hi > span[1]:
+                return False
+    return True
+
+
+def _person_then(board, listing_id: str, change):
+    try:
+        return board.person(listing_id) if change is None else board.person_as_of(listing_id, change)
+    except KeyError:
+        return None
+
+
 def _crowd_then(board, x, pair: set, change, day: str, k_crowd: int) -> bool:
     """Were there K other people (not the two in pair) at that change who had held x's badge since a week before that
-    day, each with an active listing that could meet x?"""
+    day, each with an active listing matching could pair with x (_might_pair)?"""
     token = getattr(x, "holders_only", "")
-    if not token:
+    if not token or k_crowd <= 0:
         return True
+    x_person = _person_then(board, x.person_id, change)
     when = _when(day + "T00:00:00") if isinstance(day, str) else None
     if when is None:
         return False
@@ -1363,7 +1410,8 @@ def _crowd_then(board, x, pair: set, change, day: str, k_crowd: int) -> bool:
     for l in (board.as_of(change) if change is not None else board.listings()):
         if not l.active or l.owner in pair or l.person_id == x.person_id or l.owner in people:
             continue
-        if _held_since_then(board, l.person_id, change, token, cutoff) and _might_meet(x, l):
+        if _held_since_then(board, l.person_id, change, token, cutoff) \
+                and _might_pair(x, x_person, l, _person_then(board, l.person_id, change)):
             people.add(l.owner)
     return len(people) >= k_crowd
 
@@ -1377,7 +1425,7 @@ def _earliest_day(board, change) -> str:
 
 
 def _held_problems(board, introductions: list, followups: list, opportunities, asks, close_passed, held_pairs,
-                   k_crowd: int, sent: str, held_store) -> list:
+                   k_crowd: int, sent: str, held_store, connections=(), yes_at=None) -> list:
     out = []
     every = {l.person_id: l for l in board.listings(include_withdrawn=True)}
     versions = {(v.person_id, v.version): v for v in board.history()}
@@ -1409,6 +1457,8 @@ def _held_problems(board, introductions: list, followups: list, opportunities, a
         if isinstance(passed, int) and not isinstance(passed, bool) and pair and not all(
                 set(pair) <= _held_then(board, p, passed) for p in (pa, pb)):
             out.append(f"{iid}: a close match through holders only reached its other person after a badge was lost")
+        if yes_at is not None and pair and frozenset((pa, pb)) in (connections or ()):
+            out += _held_yes_problems(board, iid, (pa, pb), pair, yes_at)
 
     for fu in followups:
         if not isinstance(fu, dict) or fu.get("question_id") != "also_offer":
@@ -1470,6 +1520,18 @@ def _held_problems(board, introductions: list, followups: list, opportunities, a
     if held_store is not None:
         out += _held_store_problems(board, held_store)
     return out
+
+
+def _held_yes_problems(board, iid: str, people: tuple, pair, yes_at: dict) -> list:
+    """A connection through holders only: both people held every badge it was first issued under (pair) at the board
+    change of the later of their two yeses, read from the board's own record of each person's versions."""
+    when = yes_at.get(iid) if isinstance(yes_at.get(iid), dict) else {}
+    changes = [when.get(p) for p in people]
+    if not all(isinstance(c, int) and not isinstance(c, bool) for c in changes):
+        return [f"{iid}: connected through holders only without a yes recorded from both"]
+    if not all(set(pair) <= _held_then(board, p, max(changes)) for p in people):
+        return [f"{iid}: connected through holders only after one of them no longer held its badge"]
+    return []
 
 
 def _held_store_problems(board, store: dict) -> list:

@@ -124,9 +124,18 @@ async function act(body, done) {
 const terms = i => [i.single_use ? "Single use" : i.use_limit ? `Up to ${i.use_limit} uses` : "Any number of uses",
                     i.expires_on ? `until ${i.expires_on}` : "no expiry"].join(", ");
 
+// Whether a badge still takes changes, and its label. An end date still ahead leaves it live; one today or earlier
+// (Ending a badge sets it to today) means it ends at the next daily update. Dates are UTC days, as the server's.
+function badgeState(b, today) {
+  const over = !!b.ends_on && b.ends_on <= today;
+  const live = b.status === "live" && !over;
+  const state = b.status === "live" ? (over ? `Ends ${b.ends_on}` : b.ends_on ? `Live until ${b.ends_on}` : "Live")
+    : b.status === "ended" ? "Ended" : "Revoked";
+  return {live, state};
+}
+
 function badgeCard(b) {
-  const live = b.status === "live" && !b.ends_on;
-  const state = b.status === "live" ? (b.ends_on ? `Ends ${b.ends_on}` : "Live") : b.status === "ended" ? "Ended" : "Revoked";
+  const {live, state} = badgeState(b, new Date().toISOString().slice(0, 10));
   const edit = editing === b.number ? `<form class="panel" onsubmit="event.preventDefault(); saveEdit(${b.number})">
       <p class="heading-s">Change its wording</p>
       <p>Saving new wording pauses this badge for every holder until each one keeps it on their phone, from the next daily update. At most 3 edits a month.</p>

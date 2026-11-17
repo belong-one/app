@@ -13,7 +13,7 @@ the files 0600):
              last visit plus session_days, and never more than session_max_days after signing in.
   passkeys   only what checking a passkey needs: its id, public key, algorithm, counter, dates, and the person's own
              name for it. Never anything about the device.
-  badges, badge_invites, badge_holdings
+  badges, badge_invites, badge_holdings, badge_notices
              private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
@@ -143,6 +143,14 @@ CREATE TABLE IF NOT EXISTS badge_holdings (
   PRIMARY KEY (badge, holder_key)
 );
 CREATE INDEX IF NOT EXISTS badge_holdings_invite ON badge_holdings(invite);
+CREATE TABLE IF NOT EXISTS badge_notices (
+  badge        INTEGER NOT NULL,
+  holder_key   TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  how          TEXT NOT NULL,
+  day          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS badge_notices_holder ON badge_notices(holder_key);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
@@ -273,7 +281,7 @@ class AccountStore:
             keyed = self._db.execute(
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
-                "SELECT 1 FROM badge_holdings LIMIT 1").fetchone()
+                "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices LIMIT 1").fetchone()
             if row is not None and keyed is not None:
                 return False
             self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))

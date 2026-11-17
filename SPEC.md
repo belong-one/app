@@ -168,7 +168,8 @@ by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt 
 
 **The badge dashboard** (`/badges`, `belong/web/badges.html`; `GET`/`POST /api/badges`; `DemoSession.badge_dashboard`,
 `badge_issue`): for one of the browser's own signed-in accounts, which must be Verified and reachable by a passkey or a
-confirmed email address (`badge_issuer`; else it says what to do first). Create badges (name, issuer name, description,
+confirmed email address (`badge_issuer`; else it says what to do first), and which can't take off its last one while it
+issues a live badge (`badges_keep_reach`). Create badges (name, issuer name, description,
 an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
 one, and per badge make invites (a label of the issuer's own, single use or a use limit or neither, an optional expiry
 day), switch them off and on, replace their code, and remove whoever holds the badge through one. A new code is in the
@@ -179,7 +180,8 @@ reply once, as a code and a link (`<origin>/#badge=CODE`). Every reply passes `W
 `badge_confirm`; the phone's state's `badges`): an invite link or a code typed under Badges in the menu opens the accept
 screen (the badge as `Warden.exit_badge_offer` lets it out, then the fixed disclosures); opening and declining record
 nothing. The Badges page lists the person's own badges with their state and Leave (and Keep or Leave after an issuer's
-edit), and notices of badges no longer held. A listing's gear has "Holders only": one of the person's badges that counts
+edit), and notices of badges no longer held (kept in the badge store by the holding's keyed hash when it was deleted,
+`BadgeBook.notices_of`, so they reach someone signed out at the time). A listing's gear has "Holders only": one of the person's badges that counts
 now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). A match first issued through a
 holders-only listing carries `held` on the phone (`DemoSession._held_line`, demo.html `heldLine`): "You matched through
 a holders-only listing: you both hold" the badge's number and name, from the reader's own live holding in the wording
@@ -389,9 +391,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Holders only.** The same kind of hard rule, both ways: a listing with `holders_only` is paired only while its own
   person holds that badge and with someone who holds it too (`Person.held`, read from the board; `matcher.held_ok`).
   At an exit that pairs two people for the first time the Warden also needs a crowd: at least *k* = 20 other people,
-  besides the two, who have held the badge for a week and have an active listing that could meet it (`held_crowd`,
-  `could_meet`). An introduction is judged by the requirement it was first issued under (`Introduction.held_pair`):
-  reissues ignore badges, and a yes counts (a close match is passed on) only while both still hold every badge in it.
+  besides the two, who have held the badge for a week and have an active listing matching could pair with it on every
+  fixed rule, both ways (`held_crowd`, `could_pair`: place, verified people only, shown wishes, dating's who and ages). An introduction is judged by the requirement it was first issued under (`Introduction.held_pair`):
+  reissues ignore badges, and a yes counts (a close match is passed on) only while both still hold every badge in it;
+  one that doesn't count reads on both phones as a yes still waiting (`demo.match_status`).
   Holders-only listings feed neither the shared list nor the Demand.
 - **Where.** In person, two cities are in reach when the distance between their centres (`Listing.centre`,
   from the world city list, each read in the country its listing shows) is within both people's `travel`;

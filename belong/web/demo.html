@@ -637,6 +637,15 @@ const composing = e => e.isComposing || e.keyCode === 229;  // an Enter that pic
 const badge = (tone, text) => `<span class="badge ${tone}">${esc(text)}</span>`;
 // A price in dollars as the server says it (phone_state "prices": the admin panel's numbers), or nothing without one.
 const usd = n => Number.isInteger(n) ? `$${n}` : "";
+// The "you both hold it" line (TRUST.md #97): only on a match first issued through a holders-only listing (i.held is
+// then a list, else null), naming only the badges this person holds now, in the wording they confirmed.
+function heldLine(i) {
+  if (!Array.isArray(i.held)) return "";
+  const said = i.held.length
+    ? `You matched through a holders-only listing: you both hold ${i.held.map(h => `No. ${esc(String(h.number))}, ${esc(h.name)}`).join(" and ")}.`
+    : "You matched through a holders-only listing.";
+  return `<p class="body-s secondary held-line" style="margin: var(--space-3) 0 0">${said}</p>`;
+}
 // Whether the person a match shows passed the ID check: only the Warden's own words on the view (schema.BADGE, stamped
 // at exit), never anything a person wrote, as a plain badge (never coral, mint or the agent's colour). Nothing on a
 // view that carries none (one emptied of everything).
@@ -1274,7 +1283,7 @@ const SCREENS = {
         <div class="grow"><div class="heading-s">${esc(name)} ${verifiedBadge(i.view)}</div>
           <button class="why" aria-expanded="${!!L.why}" onclick="local['${slot}'].why=!local['${slot}'].why; renderPhone('${slot}')">Why you matched<span class="chevron" aria-hidden="true"></span></button></div></div>
       ${L.why ? `<div class="why-panel">${i.view.reason ? `<p class="reason" style="margin-top:0">${esc(i.view.reason)}</p>` : ""}<div>${tags(facts)}</div>
-        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${connectedBlock(slot, i.listing, i)}</div>` : ""}
+        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${heldLine(i)}${connectedBlock(slot, i.listing, i)}</div>` : ""}
       <div class="chat-pane thread-pane">
         <p class="caption tertiary thread-note">${i.their_assistant
           ? `You both said yes. ${esc(name)} uses Belong through their own AI assistant, so what you write to them passes through that assistant's provider.`
@@ -2540,7 +2549,7 @@ function introCard(slot, l, i) {
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
     <div class="intro-facts" style="margin-top: var(--space-3)">${tags(facts)}</div>
     ${wishes.length ? `<div class="intro-wishes"><p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div></div>` : ""}
-    ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${action}</div>`;
+    ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${heldLine(i)}${action}</div>`;
 }
 function connectedBlock(slot, l, i) {
   const name = esc(i.view.fields.first_name || "them");

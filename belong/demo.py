@@ -1832,6 +1832,25 @@ class DemoSession:
         st.badge_known.update({h["number"]: h["name"] for h in held})
         return held
 
+    def _held_line(self, mine: _Listing, intro) -> list | None:
+        """The "you both hold it" line of a match (TRUST.md #97): None unless the introduction was first issued under a
+        holders-only requirement (its sealed held_pair); else the badges of it this viewer holds live now, each as
+        {number, name} in the wording they confirmed, from their own holdings alone. A holding that is paused, leaving
+        or gone gives no number or name (an empty list: the line only says it was a holders-only listing). Never a
+        board token, and never read from the other person's holdings."""
+        if not intro.held_pair:
+            return None
+        st = next((x for x in self.slots.values() if mine in x.listings), None)
+        account = self._badge_account(st.slot, st) if st is not None and st.person is not None else None
+        if account is None or st.front == "email":
+            return []
+        # Live, and in the wording they agreed to: an issuer's edit is new wording at once, before the daily update
+        # pauses the holding, so a holding of an older version gives no name either.
+        live = {h["number"]: h["name"] for h in self._badge_seen(st, account) if h["state"] == "live"
+                and (self.badges._badge(h["number"]) or {"version": None})["version"] == h["version"]}
+        numbers = sorted({self._badge_of_token.get(t) for t in intro.held_pair} - {None})
+        return [{"number": n, "name": live[n]} for n in numbers if n in live]
+
     def _badge_phone(self, st: _Slot, slot: str) -> dict:
         """What a phone shows of its own person's badges, theirs alone: each they hold (number, name, issuer name,
         description and state: "pending" until the next batch, "live", "paused" until they confirm new wording,
@@ -4465,6 +4484,13 @@ class DemoSession:
         mine = _Listing(pid, 1, listing_id=pid)
         st.last_n = 1
         mine.prefs = {k: getattr(live, k) for k in PREFS}
+        # Holders only, mapped back from the board's token to its badge number, so a later change of their choices
+        # keeps it (dropping it would open the listing to everyone without asking). Synthetic listings never carry one
+        # today; a token this session can't map back refuses the takeover instead.
+        if live.holders_only:
+            if live.holders_only not in self._badge_of_token:
+                raise DemoError("That person's listing can't be taken over.")
+            mine.badge = self._badge_of_token[live.holders_only]
         mine.entry = {"accepted": True, "problems": []}
         # Their profile, from what's live: every detail they have, hidden ones in their hidden well
         # (on their own phone only), and the sensitive ones they never turned on, still off.
@@ -4568,7 +4594,8 @@ class DemoSession:
             item = {"intro_id": intro_id, "view": intro.a_view if me_a else intro.b_view, "status": status,
                     "reveal_chosen": intro_id in mine.my_consents,
                     "reveal_result": mine.reveal_results.get(intro_id),
-                    "close": intro.one_way_to == mine.id}
+                    "close": intro.one_way_to == mine.id,
+                    "held": self._held_line(mine, intro)}
             if deleted:
                 item.update(deleted=True, view={"fields": {"first_name": DELETED_NAME}, "reason": DELETED_NOTE})
             if status == "connected":

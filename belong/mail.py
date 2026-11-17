@@ -38,6 +38,8 @@ nothing their phone wouldn't show them. The fixed rules here:
   - Belong sends matches, questions and messages unprompted only to an account with email updates on (on for someone
     who signed up by email, off for an app account until they turn it on); what it sends follows the listing's own
     choices for close matches and questions, because it is only what the phone already shows.
+  - An introduction email says the match came through a holders-only listing exactly when it was first issued under one,
+    in fixed words, never naming the badge (HELD_LINE; TRUST.md #97).
 
 With kept accounts (accounts.py; TRUST.md #82), while mail is simulated, only test addresses (test_address) can sign
 up, be added or write to Belong; each message in a mailbox records which browser or account may read it, so a
@@ -72,6 +74,7 @@ REPLY_WORDS = {"yes": True, "no": False}
 START_WORDS = {"start", "start matching"}
 HIDDEN_NOTE = "Hidden, used for matching, never shown"
 BADGE_LINE = "Their account: "  # then the Warden's badge, in its exact words (schema.BADGE)
+HELD_LINE = "You matched through a holders-only listing."  # a match first issued under holders only (TRUST.md #97)
 
 _ADDRESS = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+")
 _TOKEN_ADDRESS = re.compile(r"([li])-([0-9a-f]{32})@" + re.escape(BELONG_DOMAIN))
@@ -906,6 +909,8 @@ class Mailer:
                 self._send(a, "intro", f"Belong found someone for: {l['title']}",
                            "\n\n".join([top, "What they show:\n" + "\n".join(fields),
                                         *([f"{BADGE_LINE}{badge}"] if badge else []),
+                                        # Holders only (TRUST.md #97): that it applied, never the badge's number or name.
+                                        *([HELD_LINE] if i.get("held") is not None else []),
                                         *(["What they'd like:\n" + "\n".join(wishes)] if wishes else []),
                                         f"Why: {view.get('reason', '')}", ask]),
                            sender=sender, person=st.person_id, intro_id=iid, slot=slot)

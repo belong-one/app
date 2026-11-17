@@ -164,7 +164,7 @@ accepts, leaves, confirmations of new wording; `daily` at 04:00 UTC: an issuer's
 edits pausing older holdings until confirmed, then the count snapshot); Belong's revoke and an issuer's account deletion
 apply at once; deleting a holder's account deletes its holdings. The board never carries a badge: each session makes an
 opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
-by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #96.
+by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #97.
 
 **The badge dashboard** (`/badges`, `belong/web/badges.html`; `GET`/`POST /api/badges`; `DemoSession.badge_dashboard`,
 `badge_issue`): for one of the browser's own signed-in accounts, which must be Verified and reachable by a passkey or a
@@ -180,8 +180,13 @@ reply once, as a code and a link (`<origin>/#badge=CODE`). Every reply passes `W
 screen (the badge as `Warden.exit_badge_offer` lets it out, then the fixed disclosures); opening and declining record
 nothing. The Badges page lists the person's own badges with their state and Leave (and Keep or Leave after an issuer's
 edit), and notices of badges no longer held. A listing's gear has "Holders only": one of the person's badges that counts
-now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). Only an account on Belong's app holds
-badges in this step. Belong revokes a whole badge from `/admin` (`/api/admin/badges`: counts, find by number, revoke
+now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). A match first issued through a
+holders-only listing carries `held` on the phone (`DemoSession._held_line`, demo.html `heldLine`): "You matched through
+a holders-only listing: you both hold" the badge's number and name, from the reader's own live holding in the wording
+they agreed to, or only the first part while theirs is paused, leaving or gone; `held` is null on every other match.
+Its email says only "You matched through a holders-only listing." (`mail.HELD_LINE`; TRUST.md #97). A simulated person
+taken over keeps their listing's requirement, mapped back from its token. Only an account on Belong's app holds badges
+in this step. Belong revokes a whole badge from `/admin` (`/api/admin/badges`: counts, find by number, revoke
 after a confirmation).
 
 **The demo's seeded badge** (`BadgeBook.seed_demo`, `seeded_invite`, `DemoSession._seed_badge`, `DEMO_BADGE`): one per
@@ -250,7 +255,7 @@ Every view of a match carries the Warden's badge, "Verified" or "Not verified" (
 
 **Holders only** (`holders_only`) is a listing's own choice too: "" (anyone) or one of its person's own private badges
 (§2, "Badges"), as that badge's opaque board token. It is private in the same way, and asking for a badge needs holding
-it (TRUST.md #89 to #92).
+it (TRUST.md #89 to #92). A match through it tells both people they both hold the badge, and nobody else (#97).
 
 ## 4. Data model (v0.1)
 

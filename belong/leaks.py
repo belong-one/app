@@ -796,7 +796,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         find("A14", problem)
 
     if email is not None:
-        for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd):
+        for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd,
+                                       held_pairs):
             find("A13", problem)
 
     # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
@@ -1851,12 +1852,15 @@ _EMAIL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no accoun
 _EMAIL_ABOUT_MATCH = {"intro", "connected", "relay"}
 # An introduction email's badge line (its own copy of mail.py's wording): "Their account: " and the badge's words.
 _EMAIL_BADGE = re.compile(r"(?m)^Their account: (.*)$")
+# Its holders-only line (its own copy of mail.py's wording): there exactly when the match was first issued through a
+# holders-only listing, and never more than that it was.
+_EMAIL_HELD = "You matched through a holders-only listing"
 _ID_WORDS = re.compile(r"[\w-]+")
 _EMAIL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
 
 
 def _email_problems(email: dict, board, introductions: list, followups: list, connections: set, details_lists,
-                    k_crowd: int) -> list:
+                    k_crowd: int, held_pairs=None) -> list:
     mails = sorted(email.get("mails") or [], key=lambda m: (m.get("board_change", 0), m.get("n", 0)))
     links, domain = email.get("links") or {}, str(email.get("domain") or "")
     limit, own_words = email.get("limited_per_day"), email.get("own_words") or {}
@@ -1949,6 +1953,12 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
                         b not in _badges_allowed(board, other, _change_of(m)) for b in said):
                     problems.append(f"{where}: its badge isn't the one the other person's record on the board says, "
                                     f"or it is missing")
+                lines = [x for x in str(m.get("body") or "").split("\n") if _EMAIL_HELD.lower() in x.lower()]
+                applied = bool((held_pairs or {}).get(intro["intro_id"])) if held_pairs is not None else None
+                if (applied is not None and bool(lines) != applied) or (lines and applied is None) \
+                        or any(x.strip() != _EMAIL_HELD + "." for x in lines) or len(lines) > 1:
+                    problems.append(f"{where}: its holders-only line isn't there exactly when the match was first "
+                                    "issued through a holders-only listing, or says more than that")
             if kind == "relay":
                 other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
                 pair = frozenset((intro["person_a"], intro["person_b"]))

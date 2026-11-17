@@ -369,6 +369,25 @@ class MatchesByEmail(unittest.TestCase):
         self.assertIn(view["verified"], BADGE.values())
         self.assertIn(f"\n\n{M.BADGE_LINE}{view['verified']}\n\n", mail["body"])
 
+    def test_the_holders_only_line_is_there_only_when_it_applied_and_never_names_the_badge(self):
+        # Ren by email holds no badge, so their phone's line has no number or name: the email says only that it was a
+        # holders-only listing (TRUST.md #97), and the audit (A13) holds it to the introduction's sealed held_pair.
+        for f in audit(self.s)["findings"]:  # an ordinary match's email carries no such line
+            self.assertNotIn("holders-only line", str(f))
+        self.assertNotIn(M.HELD_LINE, next(m for m in inbox(self.s) if m["from"] == self.it)["body"])
+        s = session()
+        yuki_in_app(s)
+        with mock.patch.object(DemoSession, "_held_line", return_value=[]):
+            slot = ren_live(s)
+            s.run_matchmaker()
+            intro = intro_with(s, slot, "demoA-1")
+        it = reply_address(s, REN, "i", "First name: Yuki")
+        body = next(m for m in inbox(s) if m["from"] == it)["body"]
+        self.assertIn(f"\n\n{M.HELD_LINE}\n\n", body)
+        self.assertNotIn("No. ", body)
+        self.assertFalse(intro.held_pair)  # not first issued through holders only: the audit finds the line
+        self.assertTrue([f for f in audit(s)["findings"] if "holders-only line" in str(f)])
+
     def test_a_match_is_answered_only_by_a_plain_yes_or_no(self):
         for words in ("Yes, if she's free on Sunday", "sure", "yes\nand also tell her hi", "I think so"):
             send(self.s, self.it, words)

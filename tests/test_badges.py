@@ -1,6 +1,6 @@
 """Private badges and holders only (belong/badges.py, accounts._SCHEMA, matcher.held_ok, hybrid._hard,
 Warden.holders_only_met / held_crowd / held_required_problem / held_changed, leaks A15, DemoSession's badge methods;
-SPEC §2 "Badges", §5 holders only; TRUST.md #84-#87, #89-#96)."""
+SPEC §2 "Badges", §5 holders only; TRUST.md #84-#97)."""
 from __future__ import annotations
 
 import json
@@ -726,6 +726,53 @@ class PhoneOwn(unittest.TestCase):
         s.set_prefs("A", lid, {"holders_only": None})
         self.assertEqual(s.board.listing(lid).holders_only, "")
 
+    def test_the_holders_only_line_shows_only_when_it_applied(self):
+        # TRUST.md #97: a match first issued through holders only names the badge to this person from their own live
+        # holding in the wording they confirmed; paused, leaving or gone, it says only that it was holders only.
+        from types import SimpleNamespace
+        s = self.session()
+        lid = Phones.listed(None, s, "A", "Ana")
+        mine = next(l for l in s.slots["A"].listings if l.id == lid)
+        number, code = Phones.issued(None, s)
+        s.badge_accept("A", code)
+        s.badge_batches(force=True)
+        t, other = s._token_of(number), token(KEY, 2345678)
+        line = lambda *pair: s._held_line(mine, SimpleNamespace(held_pair=pair))
+        self.assertIsNone(line())
+        self.assertEqual(line(t), [{"number": number, "name": "Kiln club"}])
+        self.assertEqual(line(other), [])  # never one they don't hold
+        self.assertNotIn(t, repr(line(t)))
+        s.badges.edit("s|issuer", number, s._real_now(), name="Kiln circle")
+        self.assertEqual(line(t), [])  # new wording they haven't agreed to, even before the daily update pauses it
+        s.badges.daily(s._real_now())
+        s.badge_batches(force=True)
+        self.assertEqual(line(t), [])  # paused until they confirm
+        s.badge_confirm("A", number)
+        s.badge_batches(force=True)
+        self.assertEqual(line(t), [{"number": number, "name": "Kiln circle"}])
+        s.badge_leave("A", number)
+        self.assertEqual(line(t), [])
+        s.slots["A"].front = "email"
+        self.assertEqual(line(t), [])
+
+    def test_a_taken_over_listing_keeps_its_holders_only(self):
+        # The board's token maps back to its badge number, so the takeover keeps the requirement; one this session
+        # can't map back refuses the takeover rather than open the listing to everyone.
+        s = self.session()
+        pid = next(p for p in s.personas if p in s.board and s.board.listing(p).owner == p)
+        live = s.board.listing(pid)
+        known = s._token_of(4242424)
+        real = s.board.listing
+        with mock.patch.object(s.board, "listing", side_effect=lambda lid: replace(real(lid), holders_only=token(
+                KEY, 1357913)) if lid == pid else real(lid)):
+            with self.assertRaisesRegex(DemoError, "can't be taken over"):
+                s.take_over(pid)
+        with mock.patch.object(s.board, "listing", side_effect=lambda lid: replace(real(lid), holders_only=known)
+                               if lid == pid else real(lid)):
+            slot = s.take_over(pid)
+        self.assertEqual(next(l for l in s.slots[slot].listings).badge, 4242424)
+        self.assertEqual(live.holders_only, "")  # synthetic listings never ask for a badge themselves
+
     def test_email_only_and_taken_over_people_hold_no_badges(self):
         s = self.session()
         number, code = Phones.issued(None, s)
@@ -743,7 +790,17 @@ class PhonePage(unittest.TestCase):
         node = _Node()
         node.skipTest, node.assertEqual = self.skipTest, self.assertEqual
         return node.run_js(["const esc", "const badge", "const canHoldBadges", "function badgeOffer",
-                            "function holdersRow"], body)
+                            "function holdersRow", "function heldLine"], body)
+
+    def test_the_match_card_says_holders_only_only_when_it_applied(self):
+        out = self.run_js("""
+          console.log(JSON.stringify([heldLine({held: null}), heldLine({held: []}),
+                                      heldLine({held: [{number: 1234567, name: "Kiln <club>"}]})]));""")
+        none, bare, named = out
+        self.assertEqual(none, "")
+        self.assertIn("You matched through a holders-only listing.", bare)
+        self.assertNotIn("No.", bare)
+        self.assertIn("you both hold No. 1234567, Kiln &lt;club&gt;.", named)
 
     def test_the_accept_screen_has_its_fixed_lines_and_one_coral_button(self):
         out = self.run_js("""

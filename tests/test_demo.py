@@ -1718,13 +1718,14 @@ class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
         names = ("const esc", "const badge", "const tags", "const val", "const andList", "const orList", "const cap",
                  "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
                  "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "const BADGE_WORDS",
-                 "const verifiedBadge", "function introCard")
+                 "const verifiedBadge", "function heldLine", "function introCard")
         out = self.run_js(names, """
 const card = reason => introCard("A", { kind: "other" }, { intro_id: "i1", status: "pending", close: false,
   view: { fields: { first_name: "Ana", city: "Porto" }, reason } });
 console.log(JSON.stringify([card(""), card("You're both in Porto.")]));""")
         self.assertNotIn('class="reason"', out[0])
         self.assertIn('<p class="reason">You&#39;re both in Porto.</p>', out[1])
+        self.assertNotIn("holders-only", out[1])  # not first issued through holders only: no such line (TRUST.md #97)
 
 
 class WishesHaveNoHiddenChoice(_Node, unittest.TestCase):

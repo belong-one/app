@@ -22,6 +22,23 @@
   .form-row + .form-row { margin-top: var(--space-4); }
   .form-row .input, .form-row .textarea { width: 100%; box-sizing: border-box; }
   .hint { font: var(--text-caption); color: var(--text-tertiary); margin: var(--space-1) 0 0; }
+  /* A field's note sits behind a small "?" at the right of its label, shown on hover, focus or tap; the field still
+     names the note as its description, so screen readers hear it without opening it. */
+  .label-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0 0 6px; }
+  .label-row .field-label, .label-row h1, .label-row h2 { margin: 0; }
+  .tip-wrap { position: relative; display: inline-flex; flex: none; }
+  .tip { all: unset; box-sizing: border-box; width: 14px; height: 14px; border-radius: var(--radius-pill);
+    border: var(--border-width-thin) solid var(--border-default); color: var(--text-secondary); font: var(--text-caption);
+    font-size: 9px; font-weight: 600; line-height: 1; display: inline-grid; place-items: center; cursor: help; }
+  .tip { position: relative; }
+  .tip::after { content: ""; position: absolute; inset: -8px; }
+  .tip:hover, .tip-wrap.open .tip { color: var(--text-primary); border-color: var(--border-strong); }
+  .tip:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  .tip-text { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; width: max-content; max-width: 260px;
+    padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-inverse);
+    color: var(--text-inverse); font: var(--text-caption); box-shadow: var(--shadow-md); visibility: hidden; opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-standard); }
+  .tip-wrap:hover .tip-text, .tip:focus-visible + .tip-text, .tip-wrap.open .tip-text { visibility: visible; opacity: 1; }
   .row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
   .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-4); }
@@ -57,9 +74,8 @@
 <main class="wrap">
   <div class="intro">
     <p class="eyebrow">Private badges</p>
-    <h1 class="display-s">Badge dashboard</h1>
-    <p class="body-s">Issue badges to the people in your group, club or company, with an invite link or code. A badge is never shown to anyone: a listing can ask for it, so it matches only people who hold it too. You see how many people hold each badge, never who.</p>
-    <p class="body-s">Counts update once a day. Your badges end if your account is deleted.</p>
+    <div class="label-row"><h1 class="display-s">Badge dashboard</h1><span class="tip-wrap"><button type="button" class="tip" aria-label="About badges" aria-describedby="t-intro" onclick="tipToggle(this)">?</button><span class="tip-text" role="tooltip" id="t-intro">A badge is never shown to anyone: a listing can ask for it, so it matches only people who hold it too. You see how many people hold each badge, never who. Counts update once a day. Your badges end if your account is deleted.</span></span></div>
+    <p class="body-s">Issue badges to your group, club or company with an invite link or code.</p>
   </div>
   <div id="app"><p class="ok" role="status">Loading your badges…</p></div>
 </main>
@@ -83,6 +99,21 @@ async function call(body) {
   const out = await res.json().catch(() => ({error: "Couldn't reach the badge dashboard."}));
   return [res.status, out];
 }
+
+// A small "?" whose note shows on hover, focus or tap (one open at a time; a tap elsewhere or Escape closes it).
+function tip(id, about, text) {
+  return `<span class="tip-wrap"><button type="button" class="tip" aria-label="${esc(about)}" aria-describedby="${id}-hint" onclick="tipToggle(this)">?</button><span class="tip-text" role="tooltip" id="${id}-hint">${esc(text)}</span></span>`;
+}
+function tipLabel(id, label, text) {
+  return `<div class="label-row"><label class="field-label" for="${id}">${esc(label)}</label>${tip(id, `About ${label}`, text)}</div>`;
+}
+function tipToggle(btn) {
+  const wrap = btn.parentElement, open = !wrap.classList.contains("open");
+  document.querySelectorAll(".tip-wrap.open").forEach(w => w.classList.remove("open"));
+  wrap.classList.toggle("open", open);
+}
+document.addEventListener("click", e => { if (!e.target.closest(".tip-wrap")) document.querySelectorAll(".tip-wrap.open").forEach(w => w.classList.remove("open")); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".tip-wrap.open").forEach(w => w.classList.remove("open")); });
 
 // Where an account can't issue badges yet, say what to do, in the server's words.
 function blocked(text) {
@@ -166,8 +197,7 @@ function badgeCard(b) {
   }).join("");
   const newInvite = inviting === b.number ? `<form class="panel" onsubmit="event.preventDefault(); newInvite(${b.number})">
       <p class="heading-s">New invite</p>
-      <div class="form-row" style="margin-top: var(--space-3)"><label class="field-label" for="i-label">Your reference</label><input class="input" id="i-label" maxlength="40" aria-describedby="i-label-hint">
-        <p class="hint" id="i-label-hint">Only you see it. Don't put a person's name here.</p></div>
+      <div class="form-row" style="margin-top: var(--space-3)">${tipLabel("i-label", "Your reference", "Only you see it. Don't put a person's name here.")}<input class="input" id="i-label" maxlength="40" aria-describedby="i-label-hint"></div>
       <fieldset class="form-row"><legend>How many times it works</legend>
         <label class="choice"><input type="radio" name="i-uses" value="any" checked> Any number of times</label>
         <label class="choice"><input type="radio" name="i-uses" value="single"> Once (single use: it stands for one person)</label>
@@ -199,16 +229,12 @@ function draw() {
   cleared = new Set();
   $("app").innerHTML = `<div class="layout">
     <form class="card" id="create" novalidate onsubmit="event.preventDefault(); create()">
-      <h2 class="heading-s" style="margin-top:0">New badge</h2>
-      <div class="form-row"><label class="field-label" for="c-name">Name</label><input class="input" id="c-name" maxlength="40" aria-describedby="c-name-hint">
-        <p class="hint" id="c-name-hint">Names aren't unique: its number tells it apart.</p></div>
-      <div class="form-row"><label class="field-label" for="c-issuer">Issuer name</label><input class="input" id="c-issuer" maxlength="60" aria-describedby="c-issuer-hint">
-        <p class="hint" id="c-issuer-hint">Shown when someone accepts it, such as your club or company. Never your own name.</p></div>
-      <div class="form-row"><label class="field-label" for="c-desc">Description</label><textarea class="textarea" id="c-desc" maxlength="200" rows="3" aria-describedby="c-desc-hint"></textarea>
-        <p class="hint" id="c-desc-hint">A sentence or two shown when someone accepts it.</p></div>
+      <div class="label-row"><h2 class="heading-s">New badge</h2>${tip("c-note", "About issuing", "Belong doesn't check who issues a badge, and people are told so when they accept it.")}</div>
+      <div class="form-row">${tipLabel("c-name", "Name", "Names aren't unique: its number tells it apart.")}<input class="input" id="c-name" maxlength="40" aria-describedby="c-name-hint"></div>
+      <div class="form-row">${tipLabel("c-issuer", "Issuer name", "Shown when someone accepts it, such as your club or company. Never your own name.")}<input class="input" id="c-issuer" maxlength="60" aria-describedby="c-issuer-hint"></div>
+      <div class="form-row">${tipLabel("c-desc", "Description", "A sentence or two shown when someone accepts it.")}<textarea class="textarea" id="c-desc" maxlength="200" rows="3" aria-describedby="c-desc-hint"></textarea></div>
       <div class="form-row"><label class="field-label" for="c-ends">Ends on (optional)</label><input class="input" id="c-ends" type="date"></div>
       <div class="actions"><button class="btn" type="submit">Create badge</button></div>
-      <p class="note">Belong doesn't check who issues a badge, and people are told so when they accept it.</p>
       <p class="${error ? "err" : "ok"}" role="status" style="margin-top: var(--space-3)">${esc(text)}</p>
     </form>
     <div class="stack">${data.badges.length ? data.badges.slice().reverse().map(badgeCard).join("") : `<div class="card"><p class="body-s secondary" style="margin:0">No badges yet. Create one, then make an invite for the people who should hold it.</p></div>`}</div></div>`;

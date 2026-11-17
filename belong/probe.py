@@ -878,6 +878,7 @@ def attack_suite(body: dict) -> dict:
     _held_attacks(attempt, me)
     _held_phone_attacks(attempt, seed)
     _badge_store_attacks(attempt)
+    _badge_dashboard_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -1659,6 +1660,7 @@ def held_attack_results(seed: int = 1) -> list:
     _held_attacks(attempt, me)
     _held_phone_attacks(attempt, seed)
     _badge_store_attacks(attempt)
+    _badge_dashboard_attacks(attempt, seed)
     return results
 
 
@@ -1928,6 +1930,109 @@ def _badge_store_attacks(attempt) -> None:
         return True if floor_count(6) != floor_count(7) or floor_count(3) != floor_count(4) else None
     attempt("badges", "Tell which acceptance was whose from the holder count", count_moves,
             by="badges.floor_count: counts never move by one person")
+
+
+def _badge_dashboard_attacks(attempt, seed: int) -> None:
+    """The badge dashboard and the accept screen (badges.html, demo.py, Warden.exit_badge_counts / exit_badge_offer,
+    leaks A16): an exact count or an extra key slipped into what an issuer is sent, a board token or an account id in
+    an accept screen's badge, the dashboard opened by an account that isn't Verified, and another issuer's badge
+    edited. Each with a control."""
+    from .accounts import AccountStore
+    from .badges import BadgeBook, BadgeError
+    from .demo import DemoError, DemoSession, _Slot
+    from .leaks import leak_report as audit
+
+    good_badge = {"number": 1234567, "name": "Night choir", "description": "Singers of one choir.",
+                  "issuer_name": "The Choir", "status": "live", "ends_on": None, "holders": "15+",
+                  "counts_day": "2026-11-17", "invites": [{"id": "0123456789abcdef", "label": "Spring",
+                                                           "single_use": True, "use_limit": 1, "expires_on": None,
+                                                           "enabled": True, "uses": "Used"}]}
+    exact = {**good_badge, "holders": "17"}
+    extra = {**good_badge, "holder_accounts": ["4f" * 16]}
+    w = Warden(Clock(), key=b"probe-key")
+
+    def counts_out():
+        control = w.exit_badge_counts({"badges": [good_badge]}) is not None
+        return listed_(control, any(w.exit_badge_counts({"badges": [b]}) is not None for b in (exact, extra)))
+    attempt("badges", "Slip an exact count or an account into the badge dashboard's reply", counts_out,
+            by="Warden.exit_badge_counts: exactly its keys, counts only floored")
+
+    offer = {"number": 1234567, "name": "Night choir", "issuer_name": "The Choir", "description": "Singers."}
+
+    def offer_out():
+        control = w.exit_badge_offer(offer) is not None
+        tries = [{**offer, "token": "b" + "0" * 16}, {**offer, "description": "Held by b0123456789abcdef."},
+                 {**offer, "name": "a" * 32}]
+        return listed_(control, any(w.exit_badge_offer(t) is not None for t in tries))
+    attempt("badges", "Put a board token or an account id in the accept screen's badge", offer_out,
+            by="Warden.exit_badge_offer: exactly its number, name, issuer name and description, as plain text")
+
+    def audited():
+        board = Marketboard()
+        clean = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+                      badge_replies=[{"kind": "counts", "reply": {"badges": [good_badge]}}, {"kind": "offer",
+                                                                                             "reply": offer}])
+        bad = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+                    badge_replies=[{"kind": "counts", "reply": {"badges": [exact]}}])
+        return listed_(clean["ok"], bad["ok"])
+    attempt("audit", "Hand an issuer an exact holder count past the Warden", audited,
+            by="leaks A16: every dashboard reply and accept screen in its fixed shape")
+
+    def unverified_issuer():
+        store = AccountStore(":memory:")
+        try:
+            s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                            account_key=secrets.token_bytes(32))
+            s.run_inline = True
+            slots = []
+            for n, name in enumerate(("Odile", "Mads")):  # each reachable by a confirmed address; only the first verified
+                slot = s.new_slot_id()
+                s.slots[slot] = _Slot(slot)
+                number = f"+1555010{n}"
+                code = s.sms_start(slot, number, asker=f"pre:probe{n}")["code"]
+                s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
+                address = f"{name.lower()}@example.test"
+                s.set_email(slot, address)
+                said = [m["body"] for m in s.mail.mailbox(address) if m["direction"] == "in"]
+                s.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+                if n == 0:
+                    s.get_verified(slot, via="payment")
+                s.persist_accounts()
+                slots.append(s.account_of[slot])
+            try:
+                s.badge_dashboard(slots[0])
+                control = True
+            except DemoError:
+                control = False
+            try:
+                s.badge_dashboard(slots[1])
+                return True
+            except DemoError:
+                return None if control else True
+        except DemoError:
+            return True
+        finally:
+            store.close()
+    attempt("badges", "Open the badge dashboard with an account that isn't Verified", unverified_issuer,
+            by="DemoSession.badge_issuer: a Verified account, reachable by a passkey or a confirmed email")
+
+    def anothers_badge():
+        b = BadgeBook()
+        n = b.create("issuer", "Night choir", "Singers of one choir.", "The Choir", "2026-11-17T10:00:00Z")
+        try:
+            b.edit("issuer", n, "2026-11-17T10:00:00Z", name="Choir")
+            control = True
+        except BadgeError:
+            control = False
+        try:
+            b.edit("someone else", n, "2026-11-17T10:00:00Z", name="Gone")
+            return True
+        except BadgeError:
+            return None if control else True
+        finally:
+            b.close()
+    attempt("badges", "Edit or end another issuer's badge", anothers_badge,
+            by="badges.BadgeBook._owned: another's badge reads as no such badge")
 
 
 def listed_(control: bool, attack: bool):

@@ -1505,6 +1505,94 @@ def held_answer_receipt(passed: bool) -> tuple:
     return "answer_checked", True
 
 
+# --------------------------------------------------------------------------------------
+# What an issuer and someone offered a badge are shown (SPEC §2, "Badges"): fixed shapes, checked at the exit. Its own
+# copies of the shapes (no Warden file imports badges.py); leaks A16 keeps another.
+# --------------------------------------------------------------------------------------
+
+BADGE_OFFER_KEYS = frozenset({"number", "name", "issuer_name", "description"})
+BADGE_ROW_KEYS = frozenset({"number", "name", "description", "issuer_name", "status", "ends_on", "holders",
+                            "counts_day", "invites"})
+BADGE_INVITE_KEYS = frozenset({"id", "label", "single_use", "use_limit", "expires_on", "enabled", "uses"})
+BADGE_STATUSES = ("live", "ended", "revoked", "deleted")
+_BADGE_TEXT_MAX = {"name": 40, "description": 200, "issuer_name": 60, "label": 40}
+_BADGE_USED = ("Used", "Not used yet")
+_BADGE_FLOOR = re.compile(r"Fewer than 5|[1-9][0-9]*\+")
+_INVITE_ID = re.compile(r"[0-9a-f]{16}")
+_LONG_HEX = re.compile(r"[0-9a-fA-F]{32,}")  # an account id or a keyed hash
+
+
+def badge_floor_ok(text) -> bool:
+    """A count as an issuer may see it: "Fewer than 5", or N+ with N a multiple of 5 below 100, of 10 below 1000, of
+    100 from there (the steps of badges.floor_count, written out again here)."""
+    if not isinstance(text, str) or not _BADGE_FLOOR.fullmatch(text):
+        return False
+    if text == "Fewer than 5":
+        return True
+    n = int(text[:-1])
+    return n >= 5 and n % (5 if n < 100 else 10 if n < 1000 else 100) == 0
+
+
+def _badge_text_ok(text, key: str) -> bool:
+    return isinstance(text, str) and len(text) <= _BADGE_TEXT_MAX[key] and not HELD_TOKEN.search(text) \
+        and not _LONG_HEX.search(text)
+
+
+def _badge_number_ok(n) -> bool:
+    return type(n) is int and 1_000_000 <= n <= 9_999_999
+
+
+def _day_or_none(d) -> bool:
+    return d is None or (isinstance(d, str) and bool(_DAY.fullmatch(d)))
+
+
+def badge_offer_problems(offer) -> list:
+    """The accept screen's badge: exactly its number, name, issuer name and description, each within its length; no
+    board token, account id, keyed hash, invite or code."""
+    if not isinstance(offer, dict) or set(offer) != BADGE_OFFER_KEYS:
+        return ["an offered badge has exactly its number, name, issuer name and description"]
+    if not _badge_number_ok(offer["number"]):
+        return ["a badge's number is seven digits"]
+    bad = [k for k in ("name", "issuer_name", "description") if not _badge_text_ok(offer[k], k)]
+    return [f"the offered badge's {k} isn't plain short text" for k in bad]
+
+
+def badge_counts_problems(reply) -> list:
+    """The badge dashboard's reply to its issuer: exactly {"badges": [...]}, each badge exactly its keys, its counts
+    only floored (badge_floor_ok) or, for a single-use invite, whether it was used; days to the day; never a board
+    token, an account id, a keyed hash or a code."""
+    if not isinstance(reply, dict) or set(reply) != {"badges"} or not isinstance(reply["badges"], list):
+        return ["the dashboard's reply is exactly a list of badges"]
+    out = []
+    for b in reply["badges"]:
+        if not isinstance(b, dict) or set(b) != BADGE_ROW_KEYS:
+            out.append("a badge in the dashboard has exactly its keys")
+            continue
+        if not _badge_number_ok(b["number"]) or b["status"] not in BADGE_STATUSES:
+            out.append("a badge's number or status isn't one")
+        out += [f"a badge's {k} isn't plain short text" for k in ("name", "issuer_name", "description")
+                if not _badge_text_ok(b[k], k)]
+        if not badge_floor_ok(b["holders"]):
+            out.append("a holder count is only ever floored")
+        if not (_day_or_none(b["ends_on"]) and _day_or_none(b["counts_day"])):
+            out.append("a badge's days are days")
+        if not isinstance(b["invites"], list):
+            out.append("a badge's invites are a list")
+            continue
+        for i in b["invites"]:
+            if not isinstance(i, dict) or set(i) != BADGE_INVITE_KEYS:
+                out.append("an invite in the dashboard has exactly its keys")
+                continue
+            single = i["single_use"]
+            ok = isinstance(i["id"], str) and bool(_INVITE_ID.fullmatch(i["id"])) and _badge_text_ok(i["label"], "label") \
+                and type(single) is bool and type(i["enabled"]) is bool and _day_or_none(i["expires_on"]) \
+                and (i["use_limit"] is None or (type(i["use_limit"]) is int and i["use_limit"] >= 1)) \
+                and (i["uses"] in _BADGE_USED if single else badge_floor_ok(i["uses"]))
+            if not ok:
+                out.append("an invite's terms or use count aren't in their fixed shape")
+    return out
+
+
 def _badge(person) -> str:
     """The badge's words for this person (schema.BADGE): "Verified" only for an account that passed the ID check."""
     return BADGE[isinstance(person, Person) and person.verified is True]
@@ -1611,6 +1699,22 @@ class Warden:
         """Belong removed a whole private badge from the admin panel: a receipt "admin_badge_revoked" in the log, its
         number only inside the commitment. Nothing about anyone who held it."""
         self._receipt("admin_badge_revoked", True, {"badge": number})
+
+    def exit_badge_offer(self, offer):
+        """The accept screen's badge, for the phone that typed or opened the code (SPEC §2, "Badges"): a copy of it if
+        it has exactly its fixed shape (badge_offer_problems), else None and nothing is shown. No receipt: opening an
+        invite is never recorded anywhere."""
+        if badge_offer_problems(offer):
+            return None
+        return {k: offer[k] for k in sorted(BADGE_OFFER_KEYS)}
+
+    def exit_badge_counts(self, reply):
+        """The badge dashboard's reply to its issuer (SPEC §2, "Badges"): a copy of it if it has exactly its fixed shape
+        (badge_counts_problems: counts floored, no account, token or code), else None and nothing is sent. No
+        receipt: an issuer's visits are never recorded."""
+        if badge_counts_problems(reply):
+            return None
+        return json.loads(json.dumps(reply))
 
     # -- ENTRY -----------------------------------------------------------------
 

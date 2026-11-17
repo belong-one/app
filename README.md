@@ -68,7 +68,14 @@ their region, and plain Python.
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
   accounts only. The running server keeps the numbers in `out/admin.json` (git-ignored). Payments are
-  simulated: nothing is charged. TRUST.md #73 and #74.
+  simulated: nothing is charged. TRUST.md #73 and #74. Its Private badges card shows badge counts and lets Belong
+  find a badge by its number and revoke it (holders keep their accounts).
+- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
+  passkey or a confirmed email address) creates private badges and makes invite links and codes for them (single
+  use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
+  holder count floored, once a day, never who. On a phone, an invite link or a code typed under Badges in the menu
+  opens the accept screen; a listing's gear can then ask for that badge ("Holders only"). The presenter panel shows
+  the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #96.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live

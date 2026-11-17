@@ -30,6 +30,15 @@
   .counts .head { grid-column: 1 / -1; font: var(--text-label); color: var(--text-primary); margin-top: var(--space-4); }
   .counts .head:first-child { margin-top: 0; }
   .note { font: var(--text-caption); color: var(--text-secondary); margin: var(--space-4) 0 0; }
+  .side { display: grid; gap: var(--space-6); }
+  .find-row { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-1); }
+  .find-row .input { flex: 1; min-width: 0; }
+  .found { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--surface-raised);
+           border-radius: var(--radius-md); }
+  .found p { margin: 0; font: var(--text-body-s); color: var(--text-secondary); }
+  .found .heading-s { margin: 0 0 var(--space-1); color: var(--text-primary); }
+  .found p + p { margin-top: var(--space-2); }
+  .found .row-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
 </style>
 </head>
 <body>
@@ -48,11 +57,26 @@
         <p class="ok" id="status" role="status"></p>
       </div>
     </form>
+    <div class="side">
     <section class="card" aria-labelledby="counts-title">
       <h2 class="heading-s" id="counts-title">Accounts</h2>
       <dl class="counts" id="counts"></dl>
       <p class="note">Counts only, never a name or a person. The simulated people count as accounts on Free.</p>
     </section>
+    <!-- Private badges (SPEC §2, "Badges"): counts only, and Belong removing a whole badge reported for misuse. -->
+    <section class="card" aria-labelledby="badges-title">
+      <h2 class="heading-s" id="badges-title">Private badges</h2>
+      <dl class="counts" id="badge-counts"></dl>
+      <form id="badge-form" novalidate style="margin-top: var(--space-4)">
+        <label class="field-label" for="badge-number">A badge's number</label>
+        <div class="find-row"><input class="input" id="badge-number" inputmode="numeric" autocomplete="off" maxlength="7">
+          <button class="btn secondary sm" type="submit">Find</button></div>
+      </form>
+      <div id="badge-found"></div>
+      <p class="ok" id="badge-status" role="status"></p>
+      <p class="note">Counts only, never a holder. Revoking ends a badge for every holder at once; they keep their accounts.</p>
+    </section>
+    </div>
   </div>
 </main>
 <script>
@@ -149,7 +173,55 @@ $("numbers-form").addEventListener("submit", async ev => {
   }
 });
 
+// Private badges: counts, and finding and revoking one by its number.
+const BADGE_LABELS = {live: "Live", ended: "Ended", revoked: "Revoked", holdings: "Holdings"};
+let found = null, asking = false;
+function badgeSay(text, error) {
+  $("badge-status").className = error ? "err" : "ok";
+  $("badge-status").textContent = text;
+}
+function renderBadges(data) {
+  $("badge-counts").innerHTML = Object.entries(data.badges).map(([k, n]) => `<dt>${esc(BADGE_LABELS[k] || k)}</dt><dd>${esc(fmt(n))}</dd>`).join("");
+  if (!found) { $("badge-found").innerHTML = ""; return; }
+  $("badge-found").innerHTML = `<div class="found"${asking ? ' role="alertdialog" aria-labelledby="revoke-title"' : ""}>
+    <p class="heading-s" id="revoke-title">${asking ? `Revoke ${esc(found.name)}?` : esc(found.name)}</p>
+    <p>No. ${esc(found.number)} · issued by ${esc(found.issuer_name)}${found.status === "seeded" ? " · the demo's seeded badge" : ""}</p>
+    ${asking ? "<p>It ends for every holder at once, and listings that ask for it stop matching. Holders keep their accounts. This can't be undone.</p>" : ""}
+    <div class="row-actions">${asking
+      ? `<button class="btn secondary sm" type="button" onclick="asking=false; loadBadges()">Cancel</button><button class="btn destructive sm" type="button" onclick="revokeBadge()">Revoke</button>`
+      : `<button class="btn secondary sm" type="button" onclick="asking=true; loadBadges()">Revoke</button>`}</div></div>`;
+}
+async function badgeCall(body) {
+  const res = await fetch("/api/admin/badges", body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                                         body: JSON.stringify(body)} : undefined);
+  const data = await res.json();
+  if (!res.ok) { badgeSay(data.error || "Couldn't reach the badges.", true); return null; }
+  return data;
+}
+async function loadBadges() {
+  const data = await badgeCall();
+  if (data) renderBadges(data);
+}
+$("badge-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const number = Number($("badge-number").value.trim());
+  if (!Number.isInteger(number) || number <= 0) return badgeSay("A badge's number is a whole number.", true);
+  const data = await badgeCall({find: number});
+  if (!data) return;
+  found = data.found; asking = false;
+  badgeSay(found ? "" : "No live badge has that number.", !found);
+  renderBadges(data);
+});
+async function revokeBadge() {
+  const data = await badgeCall({revoke: found.number, confirm: true});
+  if (!data) return;
+  badgeSay(data.revoked ? `Revoked No. ${found.number}.` : "That badge had already ended.");
+  found = null; asking = false;
+  renderBadges(data);
+}
+
 load();
+loadBadges();
 </script>
 </body>
 </html>

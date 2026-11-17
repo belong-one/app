@@ -3,11 +3,15 @@ Warden.holders_only_met / held_crowd / held_required_problem / held_changed, lea
 SPEC §2 "Badges", §5 holders only; TRUST.md #84-#87, #89-#96)."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from unittest import mock
 
 from belong import badges as badges_module
 from belong.accounts import AccountStore
@@ -20,7 +24,9 @@ from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import OfflineMatcher
 from belong.schema import K_CROWD, SHOWN, Listing
 from belong.warden import Clock, Warden, _Watched, only_turns_off
+from belong import server
 from tests.helpers import fld, person
+from tests.test_signin import Served
 
 NOW = "2026-11-17T10:00:00Z"
 KEY = bytes(range(32))
@@ -595,6 +601,315 @@ class AdminBadges(unittest.TestCase):
         self.assertIn("admin_badge_revoked", [r.check for r in s.warden.receipts[start:]])
         self.assertNotIn(str(number), repr([r.to_dict() for r in s.warden.receipts[start:]]))
         self.assertIsNone(self.call("/api/admin/badges", {"find": number})[1]["found"])
+
+
+class ExitsAndAudit(unittest.TestCase):
+    """Warden.exit_badge_counts / exit_badge_offer and leaks A16 (TRUST.md #86, #88)."""
+
+    ROW = {"number": 1234567, "name": "Kiln club", "description": "Members.", "issuer_name": "Kiln Club Ltd",
+           "status": "live", "ends_on": None, "holders": "Fewer than 5", "counts_day": None,
+           "invites": [{"id": "0123456789abcdef", "label": "Spring", "single_use": True, "use_limit": 1,
+                        "expires_on": "2027-01-01", "enabled": True, "uses": "Not used yet"}]}
+    OFFER = {"number": 1234567, "name": "Kiln club", "issuer_name": "Kiln Club Ltd", "description": "Members."}
+
+    def test_the_dashboard_reply_has_its_shape_and_only_floored_counts(self):
+        w = Warden(Clock(), key=b"k")
+        self.assertEqual(w.exit_badge_counts({"badges": [self.ROW]}), {"badges": [self.ROW]})
+        for bad in ({**self.ROW, "holders": "7"}, {**self.ROW, "holders": "16+"}, {**self.ROW, "holder": "x"},
+                    {**self.ROW, "name": f"Kiln {T}"}, {**self.ROW, "description": "a" * 32},
+                    {**self.ROW, "invites": [{**self.ROW["invites"][0], "uses": "Fewer than 5"}]},
+                    {**self.ROW, "invites": [{**self.ROW["invites"][0], "code": "ABCDE12345"}]}):
+            self.assertIsNone(w.exit_badge_counts({"badges": [bad]}), bad)
+        self.assertIsNone(w.exit_badge_counts({"badges": [self.ROW], "accounts": []}))
+        for good in ("5+", "95+", "100+", "990+", "1000+", "12300+"):
+            self.assertIsNotNone(w.exit_badge_counts({"badges": [{**self.ROW, "holders": good}]}), good)
+        self.assertEqual(floor_count(7), "5+")  # the store's floors are the ones the Warden lets out
+
+    def test_the_accept_screen_shows_exactly_the_badge(self):
+        w = Warden(Clock(), key=b"k")
+        self.assertEqual(w.exit_badge_offer(self.OFFER), self.OFFER)
+        for bad in ({**self.OFFER, "invite": "x"}, {**self.OFFER, "number": 12}, {**self.OFFER, "name": T}):
+            self.assertIsNone(w.exit_badge_offer(bad))
+
+    def test_audit_a16_rebuilds_the_shapes_itself(self):
+        ok = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+                         badge_replies=[{"kind": "counts", "reply": {"badges": [self.ROW]}},
+                                        {"kind": "offer", "reply": self.OFFER}])
+        self.assertTrue(ok["ok"], ok["findings"])
+        bad = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+                          badge_replies=[{"kind": "counts", "reply": {"badges": [{**self.ROW, "holders": "6"}]}},
+                                         {"kind": "offer", "reply": {**self.OFFER, "holder": "x"}}])
+        self.assertEqual([f["audit"] for f in bad["findings"]].count("A16"), 2, bad["findings"])
+
+
+class PhoneOwn(unittest.TestCase):
+    """A phone's own badges (DemoSession.badge_preview / _decline / _accept / _leave, _badge_phone): the accept screen
+    through the Warden, declining records nothing, notices of badges no longer held, holders only in the listing's
+    state (TRUST.md #88, #95)."""
+
+    def session(self):
+        s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.verify("A", "Ana", 30, "woman")
+        return s
+
+    def test_the_accept_sheet_names_the_issuer_and_the_limits(self):
+        s = self.session()
+        number, code = Phones.issued(None, s)
+        start, rows = len(s.warden.receipts), s.badges._rows("SELECT COUNT(*) AS n FROM badge_holdings")[0]["n"]
+        offer = s.badge_preview("A", code)
+        self.assertEqual(offer, {"number": number, "name": "Kiln club", "issuer_name": "Kiln Club Ltd",
+                                 "description": "Members."})
+        self.assertEqual(s.phone_state("A")["badges"]["offer"], offer)
+        self.assertIsNone(s.phone_state("B")["badges"]["offer"])
+        self.assertEqual(s.badge_replies[-1], {"kind": "offer", "reply": offer})
+        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html").read_text()
+        for line in ("Belong hasn't checked who issued this badge.",
+                     "If you match someone through a holders-only listing, you'll both know you hold this badge",
+                     "whether an invite it sent was used, but never your account, profile or listings."):
+            self.assertIn(line, page)
+        self.assertEqual(len(s.warden.receipts), start)  # opening an invite is never recorded
+        with self.assertRaisesRegex(DemoError, "doesn't work"):
+            s.badge_preview("A", "0000000000")
+        self.assertIsNone(s.phone_state("A")["badges"]["offer"])
+
+    def test_declining_records_nothing(self):
+        s = self.session()
+        number, code = Phones.issued(None, s)
+        s.badge_preview("A", code)
+        start = len(s.warden.receipts)
+        dump = "\n".join(s.badges.store._db.iterdump())
+        s.badge_decline("A")
+        self.assertIsNone(s.phone_state("A")["badges"]["offer"])
+        self.assertEqual(len(s.warden.receipts), start)
+        self.assertEqual("\n".join(s.badges.store._db.iterdump()), dump)
+
+    def test_own_badges_their_states_and_notices(self):
+        s = self.session()
+        number, code = Phones.issued(None, s)
+        s.badge_accept("A", code)
+        held = s.phone_state("A")["badges"]["held"]
+        self.assertEqual([(h["number"], h["state"]) for h in held], [(number, "pending")])
+        self.assertEqual(set(held[0]), {"number", "name", "issuer_name", "description", "state"})
+        self.assertEqual(s.phone_state("B")["badges"], {"held": [], "offer": None, "notices": [], "can_hold": False})
+        s.badge_batches(force=True)
+        self.assertEqual(s.phone_state("A")["badges"]["held"][0]["state"], "live")
+        s.badge_leave("A", number)
+        self.assertEqual(s.phone_state("A")["badges"]["held"][0]["state"], "leaving")
+        s.badge_batches(force=True)
+        b = s.phone_state("A")["badges"]
+        self.assertEqual(b["held"], [])
+        self.assertEqual([(n["number"], n["text"]) for n in b["notices"]], [(number, "No longer held: you left")])
+        # Belong revokes another: the notice says so, and names nobody else.
+        n2 = s.badges.create("s|issuer", "Glaze circle", "Members.", "Glaze Circle", s._real_now())
+        _, c2 = s.badges.invite_new("s|issuer", n2, "Spring", s._real_now())
+        s.badge_accept("A", c2)
+        s.badge_batches(force=True)
+        s.revoke_badge(n2)
+        self.assertEqual(s.phone_state("A")["badges"]["notices"][-1]["text"], "No longer held: removed by Belong")
+        self.assertNotIn(s._token_of(n2), repr(s.phone_state("A")))
+
+    def test_the_listing_says_when_its_badge_is_no_longer_held(self):
+        s = self.session()
+        lid = Phones.listed(None, s, "A", "Ana")
+        number, code = Phones.issued(None, s)
+        s.badge_accept("A", code)
+        s.badge_batches(force=True)
+        s.set_prefs("A", lid, {"holders_only": number})
+        mine = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
+        self.assertEqual((mine["holders_only"], mine["holders_only_lost"]), (number, False))
+        self.assertNotIn("holders_only", mine["prefs"])  # the switches stay as they were
+        s.badge_leave("A", number)
+        s.badge_batches(force=True)
+        mine = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
+        self.assertEqual((mine["holders_only"], mine["holders_only_lost"]), (number, True))
+        s.set_prefs("A", lid, {"holders_only": None})
+        self.assertEqual(s.board.listing(lid).holders_only, "")
+
+    def test_email_only_and_taken_over_people_hold_no_badges(self):
+        s = self.session()
+        number, code = Phones.issued(None, s)
+        s.slots["A"].front = "email"
+        self.assertFalse(s.phone_state("A")["badges"]["can_hold"])
+        with self.assertRaisesRegex(DemoError, "app"):
+            s.badge_preview("A", code)
+
+
+class PhonePage(unittest.TestCase):
+    """demo.html (run with node): the accept screen, the gear's holders only and the menu's Badges entry."""
+
+    def run_js(self, body):
+        from tests.test_demo import _Node
+        node = _Node()
+        node.skipTest, node.assertEqual = self.skipTest, self.assertEqual
+        return node.run_js(["const esc", "const badge", "const canHoldBadges", "function badgeOffer",
+                            "function holdersRow"], body)
+
+    def test_the_accept_screen_has_its_fixed_lines_and_one_coral_button(self):
+        out = self.run_js("""
+          const o = {number: 1234567, name: "Kiln <club>", issuer_name: "Kiln Club Ltd", description: "Members."};
+          console.log(JSON.stringify([badgeOffer("A", o, true), badgeOffer("A", o, false)]));""")
+        with_code, without = out
+        self.assertIn("Kiln &lt;club&gt;", with_code)
+        self.assertIn("Issued by Kiln Club Ltd", with_code)
+        self.assertIn("No. 1234567", with_code)
+        self.assertIn("Belong hasn't checked who issued this badge.", with_code)
+        self.assertEqual(with_code.count('class="btn sm"'), 1)  # Accept: the one coral button
+        self.assertNotIn('class="btn sm"', without)  # no code in this page any more: nothing to accept with
+
+    def test_the_gear_offers_only_badges_that_count_now(self):
+        out = self.run_js("""
+          const p = {badges: {held: [{number: 1111111, name: "Kiln club", state: "live"},
+                                     {number: 2222222, name: "Glaze", state: "pending"}]}};
+          console.log(JSON.stringify([holdersRow("A", p, {id: "L1", holders_only: null}),
+                                      holdersRow("A", {badges: {held: []}}, {id: "L1", holders_only: null}),
+                                      holdersRow("A", {badges: {held: []}}, {id: "L1", holders_only: 3333333})]));""")
+        row, none, lost = out
+        self.assertIn("Kiln club, No. 1111111", row)
+        self.assertNotIn("2222222", row)  # accepted, not counted until the next batch
+        self.assertIn("at least 20 other holders", row)
+        self.assertEqual(none, "")
+        self.assertIn("No. 3333333, no longer held", lost)
+
+
+class Seeded(unittest.TestCase):
+    """The demo's seeded badge (badges.BadgeBook.seed_demo, DemoSession._seed_badge, sim.run): once per database,
+    held by simulated people as Person.held only, its code on the presenter's panel alone, revocable."""
+
+    def test_simulated_holders_and_the_presenters_code(self):
+        s = DemoSession(seed=3, agent=None, people=200, matchmaker="rules")
+        s.run_inline = True
+        holders = [p for p in s.personas.values() if p.person.held and s.board.has_person(p.person.id)]
+        self.assertTrue(10 <= len(holders) <= 50, len(holders))
+        token_ = holders[0].person.held[0][0]
+        self.assertTrue(all(p.person.held[0][0] == token_ for p in holders))
+        self.assertFalse(any(l.holders_only for l in s.board.listings()))  # no simulated listing asks for it
+        self.assertEqual(s.board.person_of(holders[0].person.id).held, holders[0].person.held)
+        badge = s.presenter_view()["demo_badge"]
+        self.assertEqual(set(badge), {"number", "name", "code"})
+        self.assertNotIn("demo_badge", repr(s.phone_state("A")))
+        self.assertNotIn(token_, json.dumps(s.presenter_view(), default=str))
+        # A phone holds it with the presenter's code; Belong revokes it: the simulated holders lose it too.
+        s.verify("A", "Ana", 30, "woman")
+        self.assertEqual(s.badge_preview("A", badge["code"])["name"], "Demo members")
+        s.badge_accept("A", badge["code"])
+        s.badge_batches(force=True)
+        self.assertEqual(s.slots["A"].person.held_tokens(), {token_})
+        self.assertTrue(s.revoke_badge(badge["number"]))
+        self.assertFalse(any(s.board.person_of(p.person.id).held for p in holders))
+        self.assertIsNone(s.presenter_view()["demo_badge"])
+        self.assertTrue(s._leak_report()["ok"])
+
+    def test_once_per_database_and_never_again_once_revoked(self):
+        book = BadgeBook()
+        n = book.seed_demo("Demo members", "A demo badge.", "Demo issuer", NOW)
+        self.assertEqual(book.seed_demo("Demo members", "A demo badge.", "Demo issuer", NOW), n)
+        first = book.seeded_invite(n, "Presenter", NOW)
+        second = book.seeded_invite(n, "Presenter", NOW)
+        self.assertEqual(book._rows("SELECT COUNT(*) AS n FROM badge_invites")[0]["n"], 1)
+        with self.assertRaises(BadgeError):
+            book.preview(first, "x", NOW)  # replaced at each start
+        self.assertEqual(book.preview(second, "x", NOW)["number"], n)
+        book.revoke(n, NOW)
+        self.assertIsNone(book.seed_demo("Demo members", "A demo badge.", "Demo issuer", NOW))
+        book.close()
+
+    def test_the_simulation_seeds_the_same_holders(self):
+        from belong.badges import seed_key, seeded_held
+        a = seeded_held(seed_key(7), "p0001", "2026-10-12")
+        self.assertEqual(a, seeded_held(seed_key(7), "p0001", "2026-10-12"))
+        held = [seeded_held(seed_key(7), f"p{i:04d}", "2026-10-12") for i in range(800)]
+        self.assertTrue(60 <= sum(1 for h in held if h) <= 140)
+        self.assertTrue(all(h[0][1] == "2026-09-12" for h in held if h))
+
+
+class Dashboard(Served):
+    """/badges and /api/badges over HTTP with kept accounts (TRUST.md #85, #86): only a Verified account reachable by a
+    passkey or a confirmed address; each issuer reaches only its own badges; counts never exact, never an account."""
+
+    def issuer(self, label="A", name="Odile"):
+        b = self.browser()
+        b.sign_up(label, name)
+        slot = next(s for s, a in self.session.account_of.items() if self.store.get(a)["first_name"] == name)
+        return b, slot
+
+    def confirm(self, slot, address):
+        with self.session.lock:
+            self.session.set_email(slot, address)
+            said = [m["body"] for m in self.session.mail.mailbox(address) if m["direction"] == "in"]
+            self.session.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+            self.session.persist_accounts()
+
+    def test_an_unverified_account_is_told_to_get_verified_first(self):
+        b, slot = self.issuer()
+        self.assertEqual(b.get("/api/badges")[1], {"phones": ["A"]})
+        status, out = b.get("/api/badges?phone=A")
+        self.assertEqual((status, out["error"]), (403, "Get verified first: only Verified accounts can issue badges."))
+        self.assertEqual(b.post("/api/get_verified", {"slot": "A", "via": "payment"})[0], 200)
+        status, out = b.get("/api/badges?phone=A")
+        self.assertEqual(status, 403)
+        self.assertIn("passkey or confirm your email", out["error"])
+        self.confirm(slot, "odile@example.test")
+        self.assertEqual(b.get("/api/badges?phone=A"), (200, {"badges": []}))
+        self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 401)  # another browser, no session
+        self.assertEqual(b.get("/api/badges?phone=B")[0], 401)
+
+    def test_issuing_inviting_and_accepting_over_http(self):
+        b, slot = self.issuer()
+        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
+        self.confirm(slot, "odile@example.test")
+        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
+                                             "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
+        self.assertEqual(status, 200, out)
+        number = out["number"]
+        status, out = b.post("/api/badges", {"phone": "A", "action": "invite_new", "number": number,
+                                             "label": "Spring", "single_use": True})
+        self.assertEqual(status, 200, out)
+        code, link = out["code"], out["link"]
+        self.assertRegex(code, r"^[0-9A-Z]{5}-[0-9A-Z]{5}$")
+        self.assertTrue(link.endswith("/#badge=" + code.replace("-", "")))
+        self.assertNotIn(code.replace("-", ""), "\n".join(self.store._db.iterdump()))  # only its keyed hash
+        row = out["badges"][0]
+        self.assertEqual((row["holders"], row["invites"][0]["uses"]), ("Fewer than 5", "Not used yet"))
+        # Someone else, on their own browser, opens the code and accepts it.
+        m = self.browser()
+        m.sign_up("A", "Mads")
+        status, out = m.post("/api/badge_preview", {"slot": "A", "code": code})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["phones"]["A"]["badges"]["offer"]["issuer_name"], "Kiln Club Ltd")
+        status, out = m.post("/api/badge_accept", {"slot": "A", "code": code})
+        self.assertEqual(out["phones"]["A"]["badges"]["held"][0]["state"], "pending")
+        self.assertEqual(m.post("/api/badge_accept", {"slot": "A", "code": code})[0], 400)  # single use, used
+        # The issuer's dashboard after the daily update: floored, the invite only "Used", never who.
+        with self.session.lock:
+            self.session.run_badge_daily()
+        status, out = b.get("/api/badges?phone=A")
+        self.assertEqual((out["badges"][0]["holders"], out["badges"][0]["invites"][0]["uses"]), ("Fewer than 5", "Used"))
+        mads = next(a for a in self.session.account_of.values() if self.store.get(a)["first_name"] == "Mads")
+        self.assertNotIn(mads, json.dumps(out))
+        self.assertEqual(self.session.badge_replies[-1], {"kind": "counts", "reply": out})
+        # Another Verified issuer can't touch it: "No such badge."
+        c, cslot = self.issuer("B", "Ines")
+        c.post("/api/get_verified", {"slot": "B", "via": "payment"})
+        self.confirm(cslot, "ines@example.test")
+        status, out = c.post("/api/badges", {"phone": "B", "action": "end", "number": number, "confirm": True})
+        self.assertEqual((status, out["error"]), (400, "No such badge."))
+        status, out = b.post("/api/badges", {"phone": "A", "action": "end", "number": number})
+        self.assertEqual(status, 400)  # confirm first
+        self.assertTrue(self.session._leak_report()["ok"])
+
+    def test_the_page_is_served_and_says_counts_never_people(self):
+        b = self.browser()
+        status, page = b.get("/badges")
+        self.assertEqual(status, 200)
+        self.assertIn("Badge dashboard", page)
+        self.assertIn("Counts update once a day.", page)
+        self.assertIn("Don't put a person's name here.", page)
+        self.assertEqual(page.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
+
+    def test_without_kept_accounts_it_says_so(self):
+        with mock.patch.object(server, "SESSION", DemoSession(seed=7, agent=None, people=30)):
+            self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 503)
 
 
 if __name__ == "__main__":

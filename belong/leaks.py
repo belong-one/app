@@ -122,6 +122,10 @@ Audits:
                               asked of the Matchmaker AI or logged for the presenter; and each person seated on a phone
                               holds on the board exactly the badges the account store says count for them, read with its
                               own SQL and its own keyed hashes
+  A16 badge dashboard and     every badge dashboard reply an issuer got and every badge an accept screen showed has
+      offers                  exactly its keys; counts only floored (its own copy of the steps) or, for a single-use
+                              invite, whether it was used; days to the day; no board token, account id, keyed hash or
+                              invite code in any of it
 """
 from __future__ import annotations
 
@@ -480,7 +484,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 proposals: list, connections: set, consents: dict, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
-                held_pairs=None, held_store=None, presenter=None) -> dict:
+                held_pairs=None, held_store=None, presenter=None, badge_replies=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -506,7 +510,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     first issued under} (audit A15); None without it. held_store: {"db": the account store's sqlite3 connection, "lock":
     its lock, "key": the account key its keyed hashes use, "token_key": the board's token key, "people": {person id:
     account}} for the board-against-store check (A15); None without it. presenter: what was logged for the presenter,
-    searched for badge tokens (A15).
+    searched for badge tokens (A15). badge_replies: every badge dashboard reply and accept screen's badge let out, as
+    {"kind": "counts" or "offer", "reply"} (A16); None without them.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -801,6 +806,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
                                   k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store):
         find("A15", problem)
+
+    # A16: what an issuer and someone offered a badge were shown, in their fixed shapes
+    for problem in _badge_reply_problems(badge_replies or ()):
+        find("A16", problem)
 
     checked = {
         "introductions": len(introductions),
@@ -1215,6 +1224,63 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
                 out.append(f"{label}: behind it is a listing that was never on the board")
             elif theirs.verified_only is not False and not mine:
                 out.append(f"{label}: behind it is a listing for verified people only, and they weren't verified")
+    return out
+
+
+# A16: the badge dashboard and the accept screen (its own code; nothing from the Warden or the badge book).
+# --------------------------------------------------------------------------------------
+
+_OFFER_KEYS = {"number", "name", "issuer_name", "description"}
+_ROW_KEYS = {"number", "name", "description", "issuer_name", "status", "ends_on", "holders", "counts_day", "invites"}
+_INVITE_KEYS = {"id", "label", "single_use", "use_limit", "expires_on", "enabled", "uses"}
+_TOKEN_SHAPE = re.compile(r"b[0-9a-f]{16}")
+_HEX_RUN = re.compile(r"[0-9a-fA-F]{32,}")
+_A_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _floored(text) -> bool:
+    """Its own copy of the issuer's count steps: "Fewer than 5", then N+ with N a multiple of 5 under 100, of 10 under
+    1000, of 100 from there."""
+    if text == "Fewer than 5":
+        return True
+    m = re.fullmatch(r"([1-9][0-9]*)\+", text) if isinstance(text, str) else None
+    if m is None:
+        return False
+    n = int(m.group(1))
+    return n >= 5 and n % (5 if n < 100 else 10 if n < 1000 else 100) == 0
+
+
+def _badge_reply_problems(replies) -> list:
+    out = []
+
+    def plain(x) -> bool:
+        return isinstance(x, str) and not _TOKEN_SHAPE.search(x) and not _HEX_RUN.search(x)
+
+    def day(x) -> bool:
+        return x is None or (isinstance(x, str) and bool(_A_DAY.fullmatch(x)))
+
+    for n, r in enumerate(replies):
+        kind, reply = (r.get("kind"), r.get("reply")) if isinstance(r, dict) else (None, None)
+        if kind == "offer":
+            if not (isinstance(reply, dict) and set(reply) == _OFFER_KEYS and type(reply["number"]) is int
+                    and all(plain(reply[k]) for k in ("name", "issuer_name", "description"))):
+                out.append(f"accept screen {n} showed a badge outside its fixed shape")
+            continue
+        if kind != "counts" or not isinstance(reply, dict) or set(reply) != {"badges"} \
+                or not isinstance(reply["badges"], list):
+            out.append(f"badge dashboard reply {n} isn't exactly a list of badges")
+            continue
+        for b in reply["badges"]:
+            if not isinstance(b, dict) or set(b) != _ROW_KEYS or not _floored(b["holders"]) \
+                    or not all(plain(b[k]) for k in ("name", "issuer_name", "description")) \
+                    or not (day(b["ends_on"]) and day(b["counts_day"])) or not isinstance(b["invites"], list):
+                out.append(f"badge dashboard reply {n} has a badge outside its fixed shape or an exact count")
+                continue
+            for i in b["invites"]:
+                if not isinstance(i, dict) or set(i) != _INVITE_KEYS or not plain(i["label"]) \
+                        or not (i["uses"] in ("Used", "Not used yet") if i["single_use"] is True
+                                else _floored(i["uses"])) or not day(i["expires_on"]):
+                    out.append(f"badge dashboard reply {n} has an invite outside its fixed shape or an exact count")
     return out
 
 

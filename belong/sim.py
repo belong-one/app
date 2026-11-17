@@ -44,6 +44,7 @@ from dataclasses import replace
 
 from . import agent, your_info
 from .evaluate import compatible, evaluate
+from .badges import seed_key, seeded_held
 from .leaks import leak_report
 from .matching.hybrid import MAX_PAIRS_PER_RUN, LLMMatcher
 from .matching.marketboard import Marketboard
@@ -77,6 +78,12 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     over-eager."""
     rng = random.Random(seed + 1)
     personas = {p.person.id: p for p in generate(n, seed, dialects, invented, other_words)}
+    # The demo's seeded badge (SPEC §2, "Badges"), as the live demo gives it: about one person in badges.SEEDED_SHARE
+    # holds it (Person.held, a keyed draw that takes nothing from the run's random numbers), and no listing asks for it,
+    # so matching is as before while the audit (A15) reads real holders.
+    held_key = seed_key(seed)
+    for p in personas.values():
+        p.person = replace(p.person, held=seeded_held(held_key, p.person.id, Clock().now()[:10]))
     # The Warden allows up to approach_limit introductions a day; the Matchmaker proposes at most
     # per_round for each person in one round, so nobody gets them all at once.
     if matcher is None:

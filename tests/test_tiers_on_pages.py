@@ -149,7 +149,7 @@ class PlanScreen(OnThePhone):
         stated(s, "A", "Ines")
         out = self.phone(state(s), 'go("A", "belong"); toggleMenu("A"); var out = phone("A"); menuGo("A", "plan");')
         menu = re.findall(r'role="menuitem"[^>]*>([^<]*)<', out["out"])
-        self.assertEqual(menu, ["Profile", "Settings", "Plan", "Receipts", "Log out"])
+        self.assertEqual(menu, ["Profile", "Settings", "Badges", "Plan", "Receipts", "Log out"])  # Badges: SPEC §2
         page = out["after"]
         self.assertIn('aria-label="Home"', page)
         self.assertIn('<span class="badge ">Not verified</span>', page)

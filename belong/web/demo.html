@@ -486,6 +486,16 @@
   .in-common { margin-top: var(--space-4); }
   .receipt-row { display: flex; gap: var(--space-2); align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
   .receipt-row .grow { flex: 1; font: var(--text-body-s); }
+  /* Private badges (the menu's Badges page, and the accept screen an invite opens): the person's own, never shown to
+     anyone. The accept screen's fixed disclosures sit in a cream panel. */
+  .badge-terms { margin: var(--space-4) 0 0; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-8);
+                 background: var(--surface-raised); border-radius: var(--radius-md); }
+  .badge-terms li { font: var(--text-body-s); color: var(--text-secondary); }
+  .badge-terms li + li { margin-top: var(--space-2); }
+  .badge-card + .badge-card { margin-top: var(--space-3); }
+  .badge-code { display: flex; gap: var(--space-2); align-items: center; }
+  .badge-code .input { flex: 1; min-width: 0; font: var(--text-mono-s); text-transform: uppercase; }
+  .holders-row .select { max-width: 46%; }
 
   /* ---------- presenter panel ("Belong at night": the panel explaining private matching) ---------- */
   .panel { background: var(--surface-app); background-image: var(--gradient-app); color: var(--text-primary); border-radius: var(--radius-md);
@@ -705,6 +715,21 @@ const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : SINGLE ? `/api
 // A single-phone page asks for its own phone only (not the presenter's view and its leak audit).
 const STATE_URL = IN_CHAT ? "/api/chat/state?full=1" : SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
 if (IN_CHAT || window.top !== window) document.documentElement.classList.add("embedded");
+// An invite link to a private badge (<origin>/#badge=CODE, from the badge dashboard): the code is taken off the address
+// at once (a fragment never reaches the server, and this keeps it out of the history too) and held in this page's
+// memory only, until a phone signed in here can show what it offers (offerBadgeLink).
+let badgeLink = null;
+function takeBadgeLink() {
+  const hash = String(location.hash || "");
+  if (!hash.startsWith("#badge=")) return false;
+  const m = /^#badge=([A-Za-z0-9-]{1,40})$/.exec(hash);
+  history.replaceState(null, "", location.pathname + location.search);
+  if (m && !IN_CHAT) badgeLink = m[1];
+  return !!badgeLink;
+}
+takeBadgeLink();
+// The same link opened over this page while it's open (only the address's fragment changes, so it doesn't reload).
+if (typeof window.addEventListener === "function") window.addEventListener("hashchange", () => { if (takeBadgeLink()) offerBadgeLink(); });
 let inflight = 0;
 let lastReply = null;  // the server's last answer (sms_start's carries "door": the code, with its "Demo only" note)
 const saving = {};  // per phone: its own requests still on their way (a new profile is shown only after them)
@@ -866,11 +891,11 @@ function renderPhone(slot) {
           <span class="tab-label">${label}${dot ? '<span class="dot" aria-label="needs you"></span>' : ""}</span></button>`).join("")}
     </nav>` : "";
   const menu = p.account && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
-    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
+    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ...(canHoldBadges(p) ? [["badges", "Badges"]] : []), ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
       `<button role="menuitem" onclick="menuGo('${slot}','${v}')">${label}</button>`).join("")}
       <button role="menuitem" class="sep" onclick="signOut('${slot}')">Log out</button></div>` : ""}` : "";
   // Where there's no tab bar (a listing's profile, and the menu's pages) a home icon beside the menu goes back to Belong.
-  const home = ["profile", "me", "settings", "plan", "receipts", "info", "agent", "ask"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
+  const home = ["profile", "me", "settings", "badges", "plan", "receipts", "info", "agent", "ask"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
   // The top bar carries no status pill; each listing shows its own.
   const status = "";
   // The agent chat's height before this redraw, so it can slide to its new one (slideSheet).
@@ -1365,6 +1390,26 @@ const SCREENS = {
       <button class="btn block" onclick="local['${slot}'].signedOut=false; go('${slot}','belong')">Log in as ${esc(p.name)}</button>`;
   },
 
+  // Their own badges (SPEC §2, "Badges"): each they hold, a code to add one, and notices of badges no longer held. An
+  // invite they typed or opened shows the accept screen here first: the badge as the Warden let it out, its issuer,
+  // and the fixed disclosures. Accept is the screen's one coral button.
+  badges(slot, p, L) {
+    const b = p.badges || { held: [], notices: [] };
+    if (b.offer) return badgeOffer(slot, b.offer, !!L.badgeCode);
+    const rows = (b.held || []).map(h => badgeRow(slot, h, L)).join("");
+    return `<h2 class="heading-s page-title">Badges</h2>
+      <div class="card sm" style="margin-bottom: var(--space-4)"><p class="body-s secondary" style="margin:0">A badge says what you are, from whoever invited you to it. Your badges are never shown to anyone. A listing can ask for one of them in its gear, so it matches only people who hold it too.</p></div>
+      ${rows || '<p class="body-s tertiary">No badges yet.</p>'}
+      <p class="eyebrow group-title">Add a badge with a code</p>
+      <div class="card md"><label class="field-label" for="bcode-${slot}">Invite code</label>
+        <div class="badge-code"><input class="input" id="bcode-${slot}" maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX"
+            value="${esc(L.badgeTyped || "")}" oninput="local['${slot}'].badgeTyped=this.value"
+            onkeydown="if(event.key==='Enter'&&!composing(event))previewBadge('${slot}',this.value)">
+          <button class="btn secondary sm" onclick="previewBadge('${slot}',$('bcode-${slot}').value)">Look up</button></div></div>
+      ${(b.notices || []).length ? `<p class="eyebrow group-title">No longer held</p>
+        ${b.notices.slice().reverse().map(n => `<div class="receipt-row"><span class="grow">${esc(n.name)}, No. ${esc(n.number)}: ${esc(n.text.replace(/^No longer held: /, ""))}</span><span class="caption tertiary">${esc(n.day)}</span></div>`).join("")}` : ""}`;
+  },
+
   receipts(slot, p, L) {
     return `<h2 class="heading-s page-title">Receipts</h2><div class="card sm" style="margin-bottom: var(--space-4)"><p class="body-s secondary" style="margin:0">Every check the Warden agent ran on your listings leaves a receipt: the check, the result, the time and a hash. Receipts never contain your details.</p></div>
       ${p.receipts.slice().reverse().map(r => `<div class="receipt-row">${badge(r.result === "pass" ? "success" : "error", r.result === "pass" ? "Pass" : "Fail")}
@@ -1376,6 +1421,102 @@ const SCREENS = {
 // ---------------------------------------------------------------------------------
 // Listings: every listing, each with its matches in a collapsible section
 // ---------------------------------------------------------------------------------
+// Private badges (SPEC §2, "Badges"). Only an account using Belong's app can hold one (not a simulated person taken over,
+// not Belong by email).
+const canHoldBadges = p => !!(p && p.badges && p.badges.can_hold);
+// The accept screen: the badge, its number and its issuer as its issuer wrote them, then what Belong says of every
+// badge, in fixed words: Belong hasn't checked the issuer, what a match through holders only tells, and what the issuer
+// sees. Declining records nothing.
+function badgeOffer(slot, o, hasCode) {
+  return `<h2 class="heading-s page-title">A badge for you</h2>
+    <div class="card md" role="dialog" aria-labelledby="bo-${slot}" aria-describedby="bo-terms-${slot}">
+      <div class="row"><span class="heading-m grow" id="bo-${slot}">${esc(o.name)}</span><span class="caption secondary">No. ${esc(o.number)}</span></div>
+      <p class="body-s" style="margin: var(--space-1) 0 0">Issued by ${esc(o.issuer_name)}</p>
+      ${o.description ? `<p class="body-s secondary" style="margin: var(--space-3) 0 0">${esc(o.description)}</p>` : ""}
+      <ul class="badge-terms" id="bo-terms-${slot}">
+        <li>Belong hasn't checked who issued this badge.</li>
+        <li>Your badges are never shown on your profile or listings. If you match someone through a holders-only listing, you'll both know you hold this badge, even if they help run it.</li>
+        <li>Its issuer sees how many people hold it and whether an invite it sent was used, but never your account, profile or listings.</li>
+      </ul>
+      ${hasCode ? "" : `<p class="caption secondary" style="margin: var(--space-3) 0 0">This page no longer has the invite's code. To accept, go back and type the code again.</p>`}
+      <div class="pop-actions"><button class="btn ghost sm" onclick="declineBadge('${slot}')">${hasCode ? "Decline" : "Back"}</button>
+        ${hasCode ? `<button class="btn sm" onclick="acceptBadge('${slot}')">Accept</button>` : ""}</div></div>`;
+}
+const BADGE_STATE = {
+  pending: "Accepted. It starts counting for your listings within 15 minutes.",
+  leaving: "Left. Your listings stop using it within 15 minutes.",
+  paused: "Its issuer changed this badge. Keep it?",
+};
+function badgeRow(slot, h, L) {
+  const ask = L.badgeAsk === h.number;
+  const actions = h.state === "paused"
+    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
+    : h.state === "leaving" ? ""
+    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button>`
+    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Leave</button>`;
+  return `<div class="card md badge-card"${ask ? ` role="alertdialog" aria-labelledby="bl-${slot}-${h.number}"` : ""}>
+    <div class="row"><span class="heading-s grow" id="bl-${slot}-${h.number}">${ask ? `Leave ${esc(h.name)}?` : esc(h.name)}</span><span class="caption secondary">No. ${esc(h.number)}</span></div>
+    <p class="caption secondary" style="margin: var(--space-1) 0 0">Issued by ${esc(h.issuer_name)}</p>
+    ${h.state === "paused" && h.description ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${esc(h.description)}</p>` : ""}
+    ${ask ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Listings that ask for it stop matching within 15 minutes. To hold it again you need a new invite.</p>`
+      : BADGE_STATE[h.state] ? `<p class="body-s" style="margin: var(--space-2) 0 0" role="status">${BADGE_STATE[h.state]}</p>` : ""}
+    ${actions ? `<div class="pop-actions">${actions}</div>` : ""}</div>`;
+}
+async function previewBadge(slot, code) {
+  code = String(code || "").trim();
+  if (!code) return;
+  Object.assign(local[slot], { view: "badges", menu: false, badgeCode: code });
+  if (await api("badge_preview", { slot, code })) local[slot].badgeTyped = "";
+  else local[slot].badgeCode = null;
+  renderPhone(slot);
+}
+async function acceptBadge(slot) {
+  const code = local[slot].badgeCode;
+  if (await api("badge_accept", { slot, code })) toast("Accepted. It starts counting for your listings within 15 minutes.");
+  local[slot].badgeCode = null;
+  renderPhone(slot);
+}
+async function declineBadge(slot) {
+  local[slot].badgeCode = null;
+  await api("badge_decline", { slot });
+  renderPhone(slot);
+}
+async function leaveBadge(slot, number) {
+  if (await api("badge_leave", { slot, number })) toast("Left. Your listings stop using it within 15 minutes.");
+  local[slot].badgeAsk = null;
+  renderPhone(slot);
+}
+async function confirmBadge(slot, number) {
+  if (await api("badge_confirm", { slot, number })) toast("Kept. It counts for your listings again within 15 minutes.");
+  renderPhone(slot);
+}
+// An invite link opened on this page: shown on the first phone here that can hold a badge, once one is signed in.
+function offerBadgeLink() {
+  if (!badgeLink || !S) return;
+  const slot = VIEW.find(s => canHoldBadges(S.phones[s]));
+  if (!slot) return;
+  const code = badgeLink;
+  badgeLink = null;
+  previewBadge(slot, code);
+}
+// The gear's "Holders only": one of the person's own badges that counts now, or anyone. One they no longer hold stays
+// chosen (it matches no one) until they change it.
+function holdersRow(slot, p, l) {
+  const live = ((p.badges || {}).held || []).filter(b => b.state === "live");
+  if (!live.length && l.holders_only == null) return "";
+  const id = `ho-${slot}-${l.id}`;
+  const opts = [`<option value="">Anyone</option>`, ...live.map(b => `<option value="${b.number}" ${b.number === l.holders_only ? "selected" : ""}>${esc(b.name)}, No. ${b.number}</option>`)];
+  if (l.holders_only != null && !live.some(b => b.number === l.holders_only)) opts.push(`<option value="${l.holders_only}" selected>No. ${l.holders_only}, no longer held</option>`);
+  return `<div class="pop-row holders-row"><span class="pop-text"><label class="pop-label" for="${id}">Holders only</label>
+      <span class="pop-note">Holders-only listings start matching once at least 20 other holders, each a holder for a week, have listings that could meet yours.</span></span>
+    <select class="select" id="${id}" onchange="setHolders('${slot}','${l.id}',this.value)">${opts.join("")}</select></div>`;
+}
+async function setHolders(slot, listing_id, value) {
+  await api("set_prefs", { slot, listing_id, prefs: { holders_only: value === "" ? null : Number(value) } });
+  renderPhone(slot);
+  document.querySelector(`#ho-${CSS.escape(slot)}-${CSS.escape(listing_id)}`)?.focus();
+}
+
 // The account in Settings, with kept accounts: its passkeys (each only its name and dates; add, rename, remove),
 // log out of every device, and delete the account. Without passkeys here, why not.
 function accountSettings(slot, p, L) {
@@ -1493,13 +1634,15 @@ function listingCard(slot, p, l) {
         ${popRow("Close matches", "Almost what you asked for", pr.notify_close, `setPref('${slot}','${l.id}','notify_close',this.checked)`, false, `${l.id}:notify_close`)}
         ${popRow("Questions", "To help find you a match", pr.notify_questions, `setPref('${slot}','${l.id}','notify_questions',this.checked)`, false, `${l.id}:notify_questions`)}
         ${popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`)}
+        ${holdersRow(slot, p, l)}
         <div class="pop-sep" role="separator"></div>
         <button class="pop-row danger" onclick="askDelete('${slot}','${l.id}')">${TRASH}<span>Delete listing</span></button></div>`;
   return `<div class="card md listing-card${paused ? " paused" : ""}">
     <button class="gear" data-id="${esc(l.id)}" onclick="toggleGear('${slot}','${l.id}')" aria-expanded="${open}" aria-label="Settings for ${esc(l.title)}" title="Settings">${GEAR}</button>${pop}
     <button class="listing-open" onclick="openListing('${slot}','${l.id}')" aria-label="Open ${esc(l.title)}">
       <span class="row"><span class="heading-m grow">${esc(cap(l.title))}</span>${status}</span>
-      <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary)}</span><span class="caption text-accent">Edit</span></span></button>${body}</div>`;
+      <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary)}</span><span class="caption text-accent">Edit</span></span></button>
+    ${l.holders_only_lost ? `<p class="caption secondary" role="note" style="margin: var(--space-2) 0 0">You no longer hold the badge this listing requires, so it matches no one. Change who it's for in the gear.</p>` : ""}${body}</div>`;
 }
 
 // ---------------------------------------------------------------------------------
@@ -2747,7 +2890,7 @@ function renderRoom() {
   $("room").innerHTML = `
     <p class="eyebrow">Presenter view</p>
     <h2 class="display-s" style="margin-top: var(--space-2)">Behind the scenes</h2>
-    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/admin" target="_blank">the admin panel</a>.${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
+    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
       What private matching reads and what Belong sends out. Matching internals like these are shown here only because the data is synthetic; no one using Belong would see them.</p>
     <div class="controls">
       <select class="select" id="scenario" aria-label="Scenario" onchange="scenario=this.value; resetLocal(false); render(['A','B'])">${Object.entries(SCENARIOS).map(([k, s]) => `<option value="${k}" ${k === scenario ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
@@ -2870,6 +3013,7 @@ function render(force = []) {
     const snap = JSON.stringify(S.phones[slot] ?? null);
     if (force.includes(slot) || snap !== last[slot]) { last[slot] = snap; renderPhone(slot); }
   }
+  offerBadgeLink();
   if (SINGLE) return;  // the presenter panel isn't on a single-phone page
   const roomSnap = JSON.stringify(S.room) + scenario + ffBusy + resetBusy;
   if (roomSnap !== last.room) { last.room = roomSnap; renderRoom(); }

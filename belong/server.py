@@ -13,6 +13,8 @@ a cookie that proves it without containing it.
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
   /admin                    the admin panel (belong/web/admin.html), presenter only: the numbers behind plans and
                             doors (belong/plans.py) and counts of accounts, never a person
+  /badges                   the badge dashboard (belong/web/badges.html): a Verified account's own private badges,
+                            their invites and floored daily counts, never a holder
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
@@ -72,6 +74,17 @@ password can open the panel (TRUST.md, limit 34):
   POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
                                         at once (admin_badges_post); holders keep their accounts
 
+The badge dashboard (SPEC §2, "Badges"; kept accounts only, else 503), each for one of this browser's own account
+phones (?phone=<label> or {phone}), through accounts.resolve_phone (401 without its session); the account must be
+Verified and reachable by a passkey or a confirmed email address (403 with what to do):
+  GET  /api/badges                      without ?phone=: {"phones": the labels this browser holds accounts for}; with
+                                        it, {"badges": ...} as Warden.exit_badge_counts lets it out
+  POST /api/badges                      {phone, action: create|edit|end|invite_new|invite_enable|invite_replace|
+                                        remove_by_invite, ...}: the dashboard after it, and a new invite's code and link
+                                        once ("code", "link"; only its keyed hash is kept)
+A phone's own badges go through the phone actions badge_preview {slot, code}, badge_accept {slot, code},
+badge_decline {slot}, badge_leave {slot, number} and badge_confirm {slot, number}; its state carries "badges".
+
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
   GET  /api/trust/source                list of open-source files with SHA-256
@@ -115,6 +128,7 @@ FILES = {
     "/inspector": (WEB / "index.html", "text/html; charset=utf-8"),
     "/mail": (WEB / "mail.html", "text/html; charset=utf-8"),
     "/admin": (WEB / "admin.html", "text/html; charset=utf-8"),
+    "/badges": (WEB / "badges.html", "text/html; charset=utf-8"),
     "/nav.js": (WEB / "nav.js", "text/javascript; charset=utf-8"),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
     "/run.json": (ROOT / "out" / "run.json", "application/json"),
@@ -210,6 +224,12 @@ ACTIONS = {
     "email_address": lambda s, b: s.set_email(b.get("slot"), b.get("address")),
     "email_confirm": lambda s, b: s.confirm_email(b.get("slot"), b.get("code")),
     "email_settings": lambda s, b: s.set_email_prefs(b.get("slot"), b.get("settings")),
+    # Private badges (badges.py; SPEC §2, "Badges"): a phone's own. Opening a code and declining record nothing.
+    "badge_preview": lambda s, b: s.badge_preview(b.get("slot"), b.get("code")),
+    "badge_accept": lambda s, b: s.badge_accept(b.get("slot"), b.get("code")),
+    "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
+    "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
+    "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
@@ -1055,6 +1075,8 @@ class _Handler(BaseHTTPRequestHandler):
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
             return self._json(200, admin_state() if path == "/api/admin" else admin_badges())
+        if path == "/api/badges":
+            return self._badges(self._query().get("phone"), None)
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
@@ -1178,6 +1200,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, admin_post(body) if path == "/api/admin" else admin_badges_post(body))
             except DemoError as e:
                 return self._json(400, {"error": str(e), **(admin_state() if path == "/api/admin" else {})})
+        if path == "/api/badges":
+            body = self._read_json()
+            if body is None:
+                return
+            return self._badges(body.get("phone"), body)
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
             if name not in MAIL_POSTS:
@@ -1278,6 +1305,37 @@ class _Handler(BaseHTTPRequestHandler):
                 out["slot"] = result
             if action in (ACTIONS["door_challenge"], ACTIONS["client_sign_in"], ACTIONS["sms_start"]):
                 out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
+            return self._json(200, out)
+
+    def _badges(self, phone, body) -> None:
+        """The badge dashboard (GET with body None, else one action): for one of this browser's own account phones, its
+        account Verified and reachable (DemoSession.badge_issuer). Without a phone named, the labels it holds accounts
+        for. Never a holder, never another issuer's badge (they read as "No such badge.")."""
+        session = SESSION
+        with session.lock:
+            if session.store is None:
+                return self._json(503, {"error": "Badges need kept accounts, which this server doesn't keep."})
+            who = self._browser(session)
+            if phone is None and body is None:
+                return self._json(200, {"phones": sorted(who.account_phones())})
+            found = who.resolve(phone)
+            if found.kind != "account":
+                return self._json(401, {"error": "Sign in on your phone first."})
+            try:
+                session.badge_issuer(found.account)
+            except DemoError as e:
+                return self._json(403, {"error": str(e)})
+            try:
+                if body is None:
+                    return self._json(200, session.badge_dashboard(found.account))
+                out = session.badge_issue(found.account, body, self._origin())
+            except DemoError as e:
+                try:
+                    current = session.badge_dashboard(found.account)
+                except DemoError:
+                    current = {}
+                return self._json(400, {"error": str(e), **current})
+            session.changes += 1
             return self._json(200, out)
 
     def _read_json(self):

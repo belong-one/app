@@ -149,8 +149,8 @@ server keeps its own throwaway `out/belong.db`.
 ### Badges (`belong/badges.py`)
 
 A **private badge** is something an organisation, group or developer issues and a person holds: it says what they are,
-and a listing can ask for it (holders only, §5). Built so far: the store, invites, the batches and holders only; the
-badge dashboard and the phone's screens for badges are still to come (the product: site content, BADGES.md). A badge has a random 7-digit number
+and a listing can ask for it (holders only, §5). Built: the store, invites, the batches, holders only, the badge
+dashboard and the phone's screens for badges (the product: site content, BADGES.md). A badge has a random 7-digit number
 (never reused: a deleted badge keeps a number-only row), a name (at most 40 characters), a description (200) and the
 organisation name its issuer typed (60; never the issuer's own first name), all held to the rules for what people write
 and to none of Belong's, the Warden's or the ID check's words however spelled (`badge_text_problems`, `folded`). They
@@ -165,6 +165,30 @@ edits pausing older holdings until confirmed, then the count snapshot); Belong's
 apply at once; deleting a holder's account deletes its holdings. The board never carries a badge: each session makes an
 opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
 by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #96.
+
+**The badge dashboard** (`/badges`, `belong/web/badges.html`; `GET`/`POST /api/badges`; `DemoSession.badge_dashboard`,
+`badge_issue`): for one of the browser's own signed-in accounts, which must be Verified and reachable by a passkey or a
+confirmed email address (`badge_issuer`; else it says what to do first). Create badges (name, issuer name, description,
+an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
+one, and per badge make invites (a label of the issuer's own, single use or a use limit or neither, an optional expiry
+day), switch them off and on, replace their code, and remove whoever holds the badge through one. A new code is in the
+reply once, as a code and a link (`<origin>/#badge=CODE`). Every reply passes `Warden.exit_badge_counts` and is audited
+(A16): counts only floored from the daily snapshot, never an account.
+
+**On the phone** (`demo.html`; phone actions `badge_preview`, `badge_accept`, `badge_decline`, `badge_leave`,
+`badge_confirm`; the phone's state's `badges`): an invite link or a code typed under Badges in the menu opens the accept
+screen (the badge as `Warden.exit_badge_offer` lets it out, then the fixed disclosures); opening and declining record
+nothing. The Badges page lists the person's own badges with their state and Leave (and Keep or Leave after an issuer's
+edit), and notices of badges no longer held. A listing's gear has "Holders only": one of the person's badges that counts
+now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). Only an account on Belong's app holds
+badges in this step. Belong revokes a whole badge from `/admin` (`/api/admin/badges`: counts, find by number, revoke
+after a confirmation).
+
+**The demo's seeded badge** (`BadgeBook.seed_demo`, `seeded_invite`, `DemoSession._seed_badge`, `DEMO_BADGE`): one per
+database, with no issuer account, held by about one simulated person in eight (`seeded_held`: `Person.held` only, with a
+token keyed from the seed, settled 30 days before the board starts; no simulated listing asks for it, so matching is
+unchanged; `sim.run` seeds the same). Its one invite gets a new code each time the demo starts, shown on the presenter's
+panel only. Once Belong revokes it, it is never made again in that database.
 
 ## 3. Roles
 
@@ -742,6 +766,9 @@ Exit:
 - Holders only holds both ways, each person's badges read from the board, at every exit that pairs two people, with
   its crowd at first issue (`holders_only_met`); asking for a badge needs holding it (part of `listing_schema`); a
   batch of badge changes changes only people's badges (`held_changed`).
+- The badge dashboard's reply to an issuer has exactly its keys, counts only floored, no account, token or code
+  (`exit_badge_counts`); an accept screen's badge exactly its number, name, issuer name and description
+  (`exit_badge_offer`). Neither writes a receipt: an issuer's visits and opening an invite are recorded nowhere.
 - A hidden field the Matchmaker says it used is hidden by one of the two, shared, and had by *k*
   other people (§6).
 - Reason text references only reason_fields; no hidden values appear (string check), nor a hidden

@@ -544,7 +544,8 @@ class AgentProbes(unittest.TestCase):
         self.assertNotIn(close, blocked(mock.patch.object(hybrid.LLMMatcher, "_offers", ungated)))
 
     def test_holders_only_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
-        """Private badges and holders only (probe._held_attacks, _held_phone_attacks, _badge_store_attacks): every one
+        """Private badges and holders only (probe._held_attacks, _held_phone_attacks, _badge_store_attacks,
+        _badge_dashboard_attacks): every one
         blocked, each by the rule it names, and each gets through once that rule is taken out (their controls still go
         through, so a rule that refused everything wouldn't count)."""
         from belong import badges
@@ -588,6 +589,16 @@ class AgentProbes(unittest.TestCase):
             ("Name a badge to look like Belong or the Warden speaks for it",): [
                 mock.patch.object(badges, "folded", lambda t: t.casefold())],
             ("Tell which acceptance was whose from the holder count",): [mock.patch.object(badges, "floor_count", str)],
+            ("Slip an exact count or an account into the badge dashboard's reply",): [
+                mock.patch.object(warden_module, "badge_counts_problems", lambda reply: [])],
+            ("Put a board token or an account id in the accept screen's badge",): [
+                mock.patch.object(warden_module, "badge_offer_problems", lambda offer: [])],
+            ("Hand an issuer an exact holder count past the Warden",): [
+                mock.patch.object(leaks, "_badge_reply_problems", lambda replies: [])],
+            ("Open the badge dashboard with an account that isn't Verified",): [
+                mock.patch.object(DemoSession, "badge_issuer", lambda self, account: None)],
+            ("Edit or end another issuer's badge",): [
+                mock.patch.object(badges.BadgeBook, "_owned", lambda self, issuer, number, now=None: self._badge(number))],
         }
         self.assertEqual({n for attacks in cases for n in attacks}, names)  # every attack has its case
         for attacks, patches in cases.items():

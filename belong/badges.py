@@ -139,6 +139,33 @@ def seeded_holder(seed_key: bytes, person_id: str, share: int) -> bool:
     return int(hmac.new(seed_key, f"held|{person_id}".encode(), hashlib.sha256).hexdigest()[:8], 16) % share == 0
 
 
+# The demo's seeded badge (SPEC §2, "Badges"): one per database, with no issuer account, held by about one simulated
+# person in SEEDED_SHARE (from SEEDED_SINCE_DAYS before the board starts, so they are settled holders) so the presenter
+# can show a holders-only listing matching. Its board token is made with a key derived from the simulation's seed, so
+# the simulated people's records, and runs, come out the same whatever number the badge was given.
+SEEDED_SHARE = 8
+SEEDED_SINCE_DAYS = 30
+
+
+def seed_key(seed) -> bytes:
+    """The key the demo's seeded badge's board token and its simulated holders are drawn with, from the seed alone."""
+    return hashlib.sha256(f"demo-badge|{seed}".encode()).digest()
+
+
+def seeded_token(key: bytes) -> str:
+    """The seeded badge's board token: opaque, the same shape as any badge's (token)."""
+    return "b" + hmac.new(key, b"badge|seeded", hashlib.sha256).hexdigest()[:16]
+
+
+def seeded_held(key: bytes, person_id: str, today: str) -> tuple:
+    """Person.held for a simulated person: the seeded badge, from SEEDED_SINCE_DAYS before today, if the keyed draw
+    (seeded_holder) gives it to them; else nothing."""
+    if not seeded_holder(key, person_id, SEEDED_SHARE):
+        return ()
+    since = (datetime.fromisoformat(str(today)[:10]) - timedelta(days=SEEDED_SINCE_DAYS)).date().isoformat()
+    return ((seeded_token(key), since),)
+
+
 class Attempts:
     """Failed invite codes, in memory only (never stored): at most ATTEMPTS_PER_HOUR per account and
     ATTEMPTS_PER_ADDRESS per connection address in an hour; past either, a code isn't even looked up."""
@@ -599,6 +626,45 @@ class BadgeBook:
         if b is None or b["status"] not in ("live", "seeded"):
             return None
         return {"number": b["number"], "name": b["name"], "issuer_name": b["issuer_name"], "status": b["status"]}
+
+    def seed_demo(self, name: str, description: str, issuer_name: str, now):
+        """The demo's seeded badge, made once per database (no issuer account, status seeded): its number, or None once
+        Belong revoked it (it is never made again in that database)."""
+        def make(db):
+            row = db.execute("SELECT number, status FROM badges WHERE issuer_key IS NULL AND status IN ('seeded', "
+                             "'revoked') AND name!='' ORDER BY status DESC LIMIT 1").fetchone()
+            if row is not None:
+                return row[0] if row[1] == "seeded" else None
+            while True:
+                number = secrets.randbelow(9 * 10 ** (NUMBER_DIGITS - 1)) + 10 ** (NUMBER_DIGITS - 1)
+                if db.execute("SELECT 1 FROM badges WHERE number=?", (number,)).fetchone() is None:
+                    break
+            db.execute("INSERT INTO badges(number, issuer_key, name, description, issuer_name, version, status, "
+                       "created_on) VALUES (?, NULL, ?, ?, ?, 1, 'seeded', ?)",
+                       (number, name, description, issuer_name, _day(now)))
+            return number
+        return self._tx(make)
+
+    def seeded_invite(self, number, label: str, now) -> str:
+        """The seeded badge's one invite (many uses, no expiry), its code replaced each time the demo starts: the new
+        code, given once (to the presenter's panel). BadgeError for a badge that isn't the seeded one."""
+        b = self._badge(number)
+        if b is None or b["status"] != "seeded":
+            raise BadgeError(NO_SUCH_BADGE)
+        code = new_code()
+
+        def make(db):
+            row = db.execute("SELECT id FROM badge_invites WHERE badge=? ORDER BY created_on, id LIMIT 1",
+                             (number,)).fetchone()
+            if row is None:
+                db.execute("INSERT INTO badge_invites(id, badge, label, code_hash, use_limit, expires_on, enabled, "
+                           "created_on) VALUES (?, ?, ?, ?, NULL, NULL, 1, ?)",
+                           (secrets.token_hex(8), number, label, code_hash(self._key, code), _day(now)))
+            else:
+                db.execute("UPDATE badge_invites SET code_hash=?, enabled=1 WHERE id=?",
+                           (code_hash(self._key, code), row[0]))
+        self._tx(make)
+        return code
 
     def counts(self) -> dict:
         """Exact counts for Belong's admin panel only: badges by status and holdings in all. Never a person."""

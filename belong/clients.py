@@ -1,24 +1,49 @@
-"""The registered AI clients (SPEC §2, the doors): a published, fixed list of the AI front ends of Google, Anthropic,
-OpenAI and xAI that may open an account for their user without solving a compute puzzle (doors.ProofOfWork).
+"""The known AIs (SPEC §2, "Your own AI"; TRUST.md #1, #66, #67, #112): a published, fixed list of the AI front ends whose
+own company documents where their sign-in returns and which client ids they use. OPEN SOURCE.
 
-Pure data, nothing else. A client is known by its id and by where its sign-in comes back to (its redirect hosts),
-never by the name it gives itself: a client calling itself "OpenAI" from any other place is an unknown client and pays
-the compute puzzle like any other. Being on this list is a door policy (one weak gate among three), not a claim that
-Belong trusts these companies with anything: what a person writes there passes through that company (the connector's
-notice), and every listing still passes the Warden's checks.
+Pure data, nothing else. Every entry was read on its company's own documentation (each has its source) and nothing
+there is guessed: an AI not listed here, or listed with something its company doesn't publish, is treated as any other.
 
-Simulated in the demo: no OAuth runs, and the connector mockup (/connector) stands for one of these clients.
+What the list decides (oauth.py reads it):
+  - how Belong's consent page names an AI ("Claude, by Anthropic"), only when the sign-in returns to one of that
+    entry's own redirect addresses and the client is registered for it (oauth.redirect_known);
+  - whether an error on the authorize request may be sent back to the AI (only to a known AI's own redirect);
+  - whether a connection is "known" (it then skips the compute puzzle a new listing needs): only when the client is
+    one of that entry's signing client ids AND every token request is signed with a key the company publishes
+    (oauth.known_grant, jws.verify). Never by an AI's name, its id or where its sign-in returns alone: anyone can start
+    a sign-in with a public client id and a company's redirect, and copy the code from their own browser.
+
+An empty signing_client_ids means no connection from that AI is ever known: until a company publishes the signing
+document it uses for Belong's kind of server, its users pay the puzzle like any other (never less safe, only slower).
+Redirect patterns are matched only whole (re.fullmatch), never as a search.
 """
 from __future__ import annotations
 
-# client id -> who makes it, the product's name, and the exact hosts its sign-in returns to (https only).
-REGISTERED_CLIENTS = {
-    "openai-chatgpt": {"maker": "OpenAI", "name": "ChatGPT", "redirect_hosts": ("chatgpt.com",)},
-    "anthropic-claude": {"maker": "Anthropic", "name": "Claude", "redirect_hosts": ("claude.ai",)},
-    "google-gemini": {"maker": "Google", "name": "Gemini", "redirect_hosts": ("gemini.google.com",)},
-    "xai-grok": {"maker": "xAI", "name": "Grok", "redirect_hosts": ("grok.com",)},
+KNOWN_AIS = {
+    "anthropic-claude": {
+        "maker": "Anthropic", "name": "Claude",
+        # Claude on the web, Desktop, mobile and Cowork all return here.
+        "redirect_uris": ("https://claude.ai/api/mcp/auth_callback",),
+        "redirect_patterns": (),
+        "client_ids": (),
+        # The signing client metadata document (an id ending in /confidential_client) is filled in only once
+        # Anthropic's own documentation gives its address; until then no Claude connection is known.
+        "signing_client_ids": (),
+        "source": "https://claude.com/docs/connectors/building/authentication",
+    },
+    "openai-chatgpt": {
+        "maker": "OpenAI", "name": "ChatGPT",
+        "redirect_uris": ("https://chatgpt.com/connector_platform_oauth_redirect",),
+        # A per-connector callback; the character set of its id isn't documented, so this bound is Belong's own.
+        "redirect_patterns": (r"https://chatgpt\.com/connector/oauth/(?P<cb>[A-Za-z0-9_-]{1,64})",),
+        "client_ids": ("https://chatgpt.com/oauth/client.json",),
+        # A per-callback client id goes only with its own callback (the same cb).
+        "client_id_patterns": (r"https://chatgpt\.com/oauth/(?P<cb>[A-Za-z0-9_-]{1,64})/client\.json",),
+        # OpenAI publishes no signing document for ChatGPT's connectors: no ChatGPT connection is known.
+        "signing_client_ids": (),
+        "source": "https://developers.openai.com/apps-sdk/build/auth",
+    },
 }
-
-# The client the demo's connector mockup stands for (server.chat_session), and where its sign-in comes back to.
-DEMO_CLIENT = "openai-chatgpt"
-DEMO_REDIRECT = "https://chatgpt.com/connector/oauth/callback"
+# Not known, on purpose: Claude Code (its loopback redirects can be bound by any program on a computer), and Gemini and
+# Grok (neither Google's nor xAI's own documentation publishes a redirect or client id for their custom connectors).
+# Each connects as any other AI.

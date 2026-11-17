@@ -95,6 +95,7 @@ from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_h
                      token as badge_token)
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
+from .oauth import OAuth, OAuthError, PageError, RedirectError
 from .leaks import leak_report
 from .mail import Mailer, MailError, address as mail_address
 from .matching.marketboard import Marketboard
@@ -103,7 +104,7 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
                      text_problems, vouching_problems)
@@ -513,6 +514,13 @@ class DemoSession:
         # are bound to browsers and sessions, not to seats).
         self.challenges = Challenges()
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
+        # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
+        # to (server.allowed_hosts), so a connection made at a name it no longer answers to stops counting. ai_replies:
+        # what a connection showed or sent (the consent page, Settings' list, the return to the AI, its tokens), the
+        # latest only, for the leak audit (leaks A19); in memory, never shown to anyone.
+        self.oauth = None
+        self.hosts = None
+        self.ai_replies = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -1182,23 +1190,6 @@ class DemoSession:
                            "document. Belong received only these three facts:", email, id_key=key, bind=bind,
                            username=username)
 
-    def door_challenge(self, slot: str) -> dict:
-        """A compute puzzle for a client that isn't a registered AI client (doors.ProofOfWork): {challenge, bits}.
-        Nothing is kept until it is used."""
-        self._slot(slot)
-        return self.doors.pow.challenge(self._real_now())
-
-    def client_sign_in(self, slot: str, client_id) -> dict:
-        """The registered AI client's own sign-in, which the demo plays (doors.ClientDoor.sign_in; simulated: no OAuth
-        runs): {token}, naming a new user of that client, for sign_up's "known_client" door."""
-        st = self._slot(slot)
-        if st.person is not None or st.taken_over:
-            raise DemoError("This phone already has an account.")
-        try:
-            return {"token": self.doors.clients.sign_in(client_id, self._real_now())}
-        except DoorError as e:
-            raise DemoError(str(e))
-
     def sms_start(self, slot: str, number, asker: str = None) -> dict:
         """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
         note saying so). asker: who the code is for (this phone, or Belong by email's sign-up link)."""
@@ -1212,20 +1203,23 @@ class DemoSession:
         return {"code": code, "note": SMS_NOTE}
 
     def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None,
-                username=None) -> None:
-        """Open an unverified account through one of the doors (SPEC §2, doors.py; schema.DOORS): "known_client" (proof:
-        client_id, redirect_uri, token: from the client's sign-in, client_sign_in), "proof_of_work" (proof: challenge,
-        counter) or "sms" (proof: number, code, from sms_start). They state their first name, age and gender: account facts from then on exactly as the ID
-        check's are (never asked again, held to every listing by Warden.kyc_problems), only stated, not checked; the
-        ID check can replace them later (get_verified). The door is kept on the account and never shown to anyone;
-        what proves it (a number, a client's user) only as a keyed hash. asker: Belong by email's sign-up link, whose
-        code it is (sms_start)."""
+                username=None, front: str = None) -> None:
+        """Open an unverified account through the door new accounts open through (SPEC §2, doors.py;
+        schema.SIGN_UP_DOORS): "sms" (proof: number, code, from sms_start), checked once; any other door, the ways
+        accounts were opened before included, is refused. They state their first name, age and gender: account facts
+        from then on exactly as the ID check's are (never asked again, held to every listing by Warden.kyc_problems),
+        only stated, not checked; the ID check can replace them later (get_verified). The door is kept on the account and
+        never shown to anyone; what proves it (a number) only as a keyed hash. asker: Belong by email's sign-up link or
+        an AI's sign-in page, whose code it is (sms_start). front: where the account is opened ("app", "email", or "ai":
+        an AI's sign-in page, whose new accounts have caps of their own; None keeps the slot's own)."""
         st = self._slot(slot)
         if email and not mail_address(email):
             raise DemoError("That doesn't look like an email address.")
         if st.taken_over or st.person is not None:
             raise DemoError("This phone already has an account.")
-        if door not in DOORS:
+        if door not in SIGN_UP_DOORS:
+            raise DemoError("Choose a way to sign up.")
+        if front is not None and front not in accounts.FRONTS:
             raise DemoError("Choose a way to sign up.")
         name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
         username = self._username_ok(username)  # so is the username
@@ -1233,6 +1227,8 @@ class DemoSession:
             key = self.doors.check(door, proof, asker or slot, self._real_now())
         except DoorError as e:
             raise DemoError(str(e))
+        if front is not None:
+            st.front = front
         self._open_account(slot, st, Person(id=st.person_id, verified=False, age_band=band, created_at=self.clock.now(),
                                             gender=gender, door=door),
                            name, f"Account opened on {self._phone(slot)}", "Through one of Belong's doors, not verified. Belong keeps the three facts as they "
@@ -1522,6 +1518,7 @@ class DemoSession:
         store.set_key(key)  # the held-back usernames' keyed hashes
         self._account_key = key
         self.doors = Doors(secrets.token_bytes(32), self.plan_numbers, stable=key)
+        self.oauth = OAuth(store, key, on_event=self._ai_event)
         for _, door, door_key, id_key in store.all_keys():
             self.doors.restore(door, door_key, id_key, "kept")
         self.reset(self.seed)
@@ -1702,6 +1699,149 @@ class DemoSession:
         when = f"{day.day} {day.strftime('%b')}"
         st.main_chat.append({"from": "agent", "text": f"A passkey was {'added' if added else 'removed'} on {when}."})
 
+    # -- the person's own AIs (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115) ------------------------------
+    # Every output of a connection goes through a Warden exit first and is kept in ai_replies for the leak audit (A19).
+
+    def _ai_record(self, kind: str, reply, **more) -> None:
+        self.ai_replies.append({"kind": kind, "reply": copy.deepcopy(reply), **more})
+        del self.ai_replies[:-500]
+
+    def _host_names(self):
+        return self.hosts() if callable(self.hosts) else None
+
+    def _ai_told(self, account_id: str, check: str, line: str) -> None:
+        """A connection made or ended: a receipt (the account only as a keyed hash inside it, never which AI) and a
+        line in the account's main chat, now if a phone holds it, else the next time it is seated. Lock held."""
+        self.warden.record_ai(check, self._staff_ref(account_id))
+        receipt = self.warden.receipts[-1].to_dict()
+        slot = self.seats.get(account_id)
+        st = self.slots.get(slot) if slot is not None else None
+        text = f"{line} on {self._day_words()}."
+        if st is not None and st.person is not None:
+            st.receipts.append(receipt)
+            st.main_chat.append({"from": "agent", "text": text})
+            return
+        self.store.add_notice(account_id, receipt, text, self._real_now())
+
+    def _ai_event(self, kind: str, grant: dict) -> None:
+        """oauth.OAuth's token events, after the connection is gone (never called with the lock held): the person's
+        phone told, and an account it left with no way back in put on the grace clock, never deleted at once."""
+        lines = {"reused": ("ai_key_reused", f"An old key for {grant['label']} was used again, so Belong disconnected "
+                                             "it. Connect it again if that was you"),
+                 "unsigned": ("ai_renewal_unsigned", f"A renewal for {grant['label']} came without its company's "
+                                                     "signature, so Belong disconnected it"),
+                 "revoked": ("ai_revoked_by_ai", f"{grant['label']} disconnected itself")}
+        if kind not in lines:
+            return
+        with self.lock:
+            if self.store is None or self.store.get(grant["account_id"]) is None:
+                return
+            self._ai_told(grant["account_id"], *lines[kind])
+            n = self.plan_numbers
+            self.store.mark_unreachable(grant["account_id"], self._real_now(), n["session_days"],
+                                        n["session_max_days"], self._host_names())
+            self.changes += 1
+
+    def ai_consent(self, pending) -> dict:
+        """What Belong's consent page shows about the AI asking (oauth.OAuth.consent_view), as Warden.exit_ai_consent
+        lets it out. DemoError if it doesn't. Lock held."""
+        out = self.warden.exit_ai_consent(self.oauth.consent_view(pending))
+        if out is None:
+            raise DemoError("This AI can't connect to Belong.")
+        self._ai_record("consent", out)
+        return out
+
+    def ai_approve(self, key, cookie, account_id: str) -> str:
+        """The person pressed Connect on Belong's page, signed in as this account: the return to the AI with its code,
+        as Warden.exit_ai_redirect lets it out, a receipt and a line in their main chat ("Connected Claude, by
+        Anthropic"), and the same by email when they have a confirmed address. DemoError otherwise. Lock held."""
+        pending = self.oauth.pending(key, cookie)
+        if pending is None:
+            raise DemoError("This sign-in has expired. Start again from your AI.")
+        view = self.oauth.consent_view(pending)
+        try:
+            url, label = self.oauth.approve(key, cookie, account_id)
+        except PageError as e:
+            raise DemoError(str(e))
+        out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
+        if out is None:
+            raise DemoError("Belong couldn't finish connecting.")
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        line = f"Connected {label}" + (f", which calls itself {view['self_named']}" if view["self_named"] else "")
+        self._ai_told(account_id, "ai_connected", line)
+        slot = self.seats.get(account_id)
+        if slot is not None and self.mail._to(slot) is not None:
+            self.mail._send_to(slot, "reply", "An AI was connected to your Belong",
+                               f"{line} on {self._day_words()}. If that wasn't you, disconnect it in Settings, "
+                               "Connected AIs.")
+        self.changes += 1
+        return out
+
+    def ai_deny(self, key, cookie) -> str:
+        """The person pressed Cancel: back to the AI with access_denied, as Warden.exit_ai_redirect lets it out."""
+        pending = self.oauth.pending(key, cookie)
+        if pending is None:
+            raise DemoError("This sign-in has expired. Start again from your AI.")
+        try:
+            url = self.oauth.deny(key, cookie)
+        except PageError as e:
+            raise DemoError(str(e))
+        out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
+        if out is None:
+            raise DemoError("Belong couldn't finish that.")
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        return out
+
+    def ai_error_redirect(self, url: str, redirect_uri: str, issuer: str):
+        """An authorize request refused back to a known AI's own address, as Warden.exit_ai_redirect lets it out (None:
+        the refusal shows on Belong's own page instead). Lock held."""
+        out = self.warden.exit_ai_redirect(url, redirect_uri, issuer)
+        if out is not None:
+            self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer)
+        return out
+
+    def ai_token(self, form: dict, issuer: str) -> dict:
+        """POST /oauth/token: the AI's code or renewal token swapped (oauth.OAuth.token, called without the lock: its
+        token events take it), then the reply as Warden.exit_ai_token lets it out. OAuthError otherwise."""
+        reply = self.oauth.token(form, issuer)
+        with self.lock:
+            out = self.warden.exit_ai_token(reply)
+            if out is None:
+                raise OAuthError(500, "server_error")
+            self._ai_record("token", out)
+        return out
+
+    def connected_ais(self, account_id) -> list:
+        """The account's own connections for its own phone's Settings (Connected AIs): the handle Disconnect uses, the
+        name the consent page gave it, its maker for a known AI, where its sign-in returns, and two days. As
+        Warden.exit_connected_ais lets them out; [] if it doesn't. Never in phone_state, which other replies carry.
+        Lock held."""
+        if self.store is None or not isinstance(account_id, str):
+            return []
+        hosts = self._host_names()
+        rows = [{"id": g["id"], "label": g["label"], "maker": g["maker"], "returns_to": g["redirect_host"],
+                 "connected_on": g["created_on"], "last_used_on": g["last_used_on"]}
+                for g in self.store.grants_of(account_id) if hosts is None or g["host"] in hosts]
+        out = self.warden.exit_connected_ais(rows)
+        if out is None:
+            return []
+        if out:
+            self._ai_record("connected", out)
+        return out
+
+    def disconnect_ai(self, slot: str, grant_id) -> None:
+        """Settings, Connected AIs, Disconnect: that connection of this phone's own account gone (its next call fails),
+        a receipt and a line in the main chat. DemoError for a connection that isn't this account's. Lock held."""
+        self._signed_up(slot)
+        account_id = self.account_of.get(slot)
+        if self.store is None or account_id is None:
+            raise DemoError("Connected AIs need kept accounts.")
+        grant = self.store.grant(grant_id) if isinstance(grant_id, str) else None
+        if grant is None or grant["account_id"] != account_id or \
+                self.store.revoke_grant(grant_id, account_id) is None:
+            raise DemoError("No such connection.")
+        self._ai_told(account_id, "ai_disconnected", f"Disconnected {grant['label']}")
+
     def _day_words(self, day: str = None) -> str:
         d = datetime.fromisoformat((day or self._real_now()).rstrip("Z"))
         return f"{d.day} {d.strftime('%b')}"
@@ -1746,11 +1886,11 @@ class DemoSession:
             st.main_chat.append({"from": "agent", "text": f"Your username changed on {self._day_words()}."})
 
     def release(self, account_id: str) -> bool:
-        """After a sign-out: an account nobody can sign back into (no live session, no passkey, no confirmed address)
-        is deleted. Whether it was. Lock held."""
+        """After a sign-out: an account nobody can sign back into (no live session, no passkey, no confirmed address, no
+        live connection of an AI) is deleted. Whether it was. Lock held."""
         n = self.plan_numbers
         if self.store is None or self.store.reachable(account_id, self._real_now(), n["session_days"],
-                                                      n["session_max_days"]):
+                                                      n["session_max_days"], self._host_names()):
             return False
         self.delete_kept(account_id)
         return True
@@ -1761,7 +1901,7 @@ class DemoSession:
         if self.store is None:
             return 0
         n = self.plan_numbers
-        ids = self.store.purge(self._real_now(), n["session_days"], n["session_max_days"])
+        ids = self.store.purge(self._real_now(), n["session_days"], n["session_max_days"], self._host_names())
         for account_id in ids:
             self.delete_kept(account_id)
         return len(ids)
@@ -5157,7 +5297,7 @@ class DemoSession:
                              yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies, usernames=self._username_audit(),
-                             admin_replies=self.admin_replies[-1000:])
+                             admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:])
         if current or not self.last_proposals:
             return report
         then = Marketboard()

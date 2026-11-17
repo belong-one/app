@@ -371,7 +371,8 @@ class OverHTTP(Served):
             self.assertEqual(out["error"], usernames.Checks.REFUSED)
 
     def test_every_action_that_looks_a_username_up_shares_the_limit(self):
-        # a sign-up whose door proof fails, or a change refused, still tells a taken name from a free one: each counts
+        # a sign-up whose door proof fails (a door accounts no longer open through, here), or a change refused, still
+        # tells a taken name from a free one: each counts
         b = self.browser()
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             for _ in range(usernames.Checks.PER_BROWSER):

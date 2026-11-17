@@ -9,7 +9,7 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import accounts, attest, doors, leaks, passkeys, probe, schema
+from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema
 from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
 from belong import mail as mail_module
@@ -60,6 +60,24 @@ class OpenSourceBoundary(unittest.TestCase):
         for rel in attest.OPEN_SOURCE:
             for mod in _belong_imports(rel):
                 self.assertIn(mod, OPEN_MODULES, f"{rel} imports {mod}, which isn't published")
+
+    def test_the_ai_sign_in_code_stands_alone(self):
+        """oauth.py, jws.py and cimd.py (published) never reach the demo, the server or an agent; only server.py
+        imports cimd.py, the one module that fetches from the outside."""
+        def imported(path) -> set:
+            names = set()
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").startswith("belong")):
+                    names |= {node.module or ""} | {a.name for a in node.names}
+                elif isinstance(node, ast.Import):
+                    names |= {a.name for a in node.names}
+            return {n.removeprefix("belong.") for n in names}
+        for rel in ("oauth.py", "jws.py", "cimd.py"):
+            self.assertIn(rel, attest.ACCOUNT_FILES)
+            self.assertFalse(imported(attest.PKG / rel) & {"demo", "server", "connected", "agent", "agent_llm",
+                                                            "agent_openai", "mail", "probe"}, rel)
+        users = {p.name for p in attest.PKG.rglob("*.py") if "cimd" in imported(p) and p.name != "cimd.py"}
+        self.assertEqual(users, {"server.py", "probe.py"})  # the probe only with a stub resolver and connection
 
     def test_every_room_file_is_classified(self):
         room = {f"matching/{p.name}" for p in (attest.PKG / "matching").glob("*.py")}
@@ -372,19 +390,18 @@ class AgentProbes(unittest.TestCase):
             ("Enter without an account through one of Belong's doors",
              "Enter through the ID check's way in without having passed it"): [
                 mock.patch.object(warden_module, "account_problem", lambda person: "")],
-            # The doors, one rule at a time: a compute puzzle used once, only as Belong signed it, at least as hard as
-            # asked now; a registered client by its id and where it comes back to; one account per number; one
-            # verified account per document; and the verification re-check only for bringing a listing in line.
-            ("Open a second account with a compute puzzle already used",): [
+            # The door, one rule at a time: new accounts only with a code by text message; one account per number;
+            # one verified account per document; and the verification re-check only for bringing a listing in line.
+            ("Open an account with a compute puzzle or as a registered AI client, skipping the text message",): [
+                mock.patch.object(demo_module, "SIGN_UP_DOORS", schema.DOORS),
+                mock.patch.object(doors.Doors, "check", lambda self, door, proof, asker, now: None)],
+            # The compute puzzle: used once, only as Belong signed it, at least as hard as asked now.
+            ("Use a compute puzzle already used",): [
                 mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
-            ("Open an account with a compute puzzle Belong never handed out (changed or made up)",): [
+            ("Hand in a compute puzzle Belong never handed out (changed or made up)",): [
                 mock.patch.object(doors.ProofOfWork, "_signed", lambda self, body, signature: True)],
-            ("Open an account with a compute puzzle easier than Belong asks for now",): [
+            ("Hand in a compute puzzle easier than Belong asks for now",): [
                 mock.patch.object(doors.ProofOfWork, "_hard_enough", lambda self, bits: True)],
-            ("Claim to be a registered AI client without being one, to skip the compute puzzle",): [
-                mock.patch.object(doors.ClientDoor, "_registered", staticmethod(lambda client_id, redirect_uri: True))],
-            ("Claim a registered AI client's user with a made-up subject and no signed sign-in",): [
-                mock.patch.object(doors.ClientDoor, "_signed_in", lambda self, token, client_id, now: str(token))],
             ("Open a second account with a phone number that already has one",): [
                 mock.patch.object(doors.SmsDoor, "_number_taken", lambda self, key: False)],
             ("Lock someone else's number out of sign-up, or cancel the code they are waiting on",): [
@@ -398,6 +415,49 @@ class AgentProbes(unittest.TestCase):
                 schema, "_one_detail_problems",
                 lambda f, kind: [p for p in one_detail(f, kind) if p != schema.GENDER_ONLY_BUILT_IN])],
         }
+        live = {"id": "gfake", "account_id": "x", "host": "belong.test", "last_used_on": "2099-01-01",
+                "created_on": "2099-01-01", "known": 0, "scopes": "", "client_id": "x", "label": "x", "maker": None,
+                "resource": "https://belong.test/mcp", "redirect_host": "x", "rotations": 0}
+        cases.update({
+            # The person's own AI, one rule at a time (oauth.py, jws.py, cimd.py, the store's grace clock, the Warden's
+            # exits): without each, its attack gets through.
+            ("Use an AI's token at another address, or a phone's session as one",): [
+                mock.patch.object(oauth.OAuth, "_audience_ok", staticmethod(lambda resource, grant, issuer: True))],
+            ("Send a sign-in back to an address the AI didn't register",): [
+                mock.patch.object(oauth, "redirect_ok", lambda registered, given: isinstance(given, str) and any(
+                    given.startswith(r) for r in registered))],
+            ("Pass as a known AI with an address that only contains its own",): [
+                mock.patch.object(oauth, "_pattern_hit", lambda pattern, text: re.search(pattern, text))],
+            ("Make Belong redirect to any registered address with an error",): [
+                mock.patch.object(oauth.OAuth, "_may_redirect_errors", staticmethod(lambda maker: True))],
+            ("Get tokens without the code's PKCE verifier, or with plain PKCE",): [
+                mock.patch.object(oauth.OAuth, "_pkce_ok", staticmethod(lambda verifier, challenge: True))],
+            ("Use a sign-in code twice",): [
+                mock.patch.object(oauth.OAuth, "_take_code", lambda self, h: self._codes.get(h)),
+                mock.patch.object(oauth.OAuth, "_remember_spent", lambda self, h, grant_id, now: None)],
+            ("Use an old renewal token again (just spent, or two renewals back)",): [
+                mock.patch.object(oauth.OAuth, "_reuse_detected", staticmethod(lambda spent: False))],
+            ("Name one host on the consent page while the code goes to another",): [
+                mock.patch.object(oauth, "_origin_ok", lambda client_id, uris, known=None: True)],
+            ("Pass as a known AI with a forged, changed or replayed signature",): [
+                mock.patch.object(jws, "rs256_ok", lambda signing_input, signature, n, e: True)],
+            ("Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser",): [
+                mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form, issuer:
+                                  "claude" in client.name.lower())],
+            ("Make up a registration Belong never issued",): [
+                mock.patch.object(oauth.OAuth, "_dcr_mac_ok", lambda self, payload, mac: True)],
+            ("Point an AI's client document inside Belong's network, or redirect its fetch",): [
+                mock.patch.object(cimd, "address_ok", lambda ip: True)],
+            ("Press Connect for someone else's sign-in from another browser",): [
+                mock.patch.object(oauth.OAuth, "_bound", staticmethod(lambda p, cookie: True))],
+            ("Keep using an AI's token after the person disconnected it",): [
+                mock.patch.object(oauth.OAuth, "_grant_for", lambda self, grant_id: dict(live, id=grant_id))],
+            ("Delete someone's account by revoking an AI's old token",): [mock.patch.object(accounts, "GRACE_DAYS", 0)],
+            ("Connect an AI without the person being told",): [
+                mock.patch.object(DemoSession, "_ai_told", lambda self, *a: None)],
+            ("Send the AI or the consent page more than their fixed shapes",): [
+                mock.patch.object(warden_module, "ai_redirect_problems", lambda *a: [])],
+        })
         presenter_view, mailbox = DemoSession.presenter_view, mail_module.Mailer.mailbox
         cases.update({
             # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
@@ -440,6 +500,12 @@ class AgentProbes(unittest.TestCase):
             self.assertTrue(all(everything[n] for n in names), names)
             without = got(patches)
             self.assertEqual([without[n] for n in names], [False] * len(names), names)
+        # Known by where its sign-in returns (an earlier design's rule) lets a code copied from one's own browser pass
+        # as a known AI: the attack on known connections catches that too.
+        fake_known = "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser"
+        self.assertFalse(got([mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form,
+                                                issuer: oauth.redirect_known(client, redirect_uri, self.known)
+                                                is not None)])[fake_known])
         # The identifiers attack's controls test the tester too: a rule that read every looks word as describing a
         # person, or the poster's own job and looks as the person sought's, refuses a control, so the attack no
         # longer counts as blocked.
@@ -462,7 +528,7 @@ class AgentProbes(unittest.TestCase):
                 return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
                         if x["category"] == "doors"}
         normal = outcome(ExitStack())
-        self.assertEqual(len(normal), 9)
+        self.assertEqual(len(normal), 5)
         self.assertTrue(all(normal.values()), normal)
         recheck = "Change a listing past the daily update limit through the verification re-check"
 
@@ -476,6 +542,27 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", never_verified))[id_check])
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "recheck_account", lambda *a: (
             warden_module.EntryResult(False, ["update_rate_limit"]))))[recheck])
+
+    def test_the_puzzle_and_connection_attacks_have_controls(self):
+        """A puzzle that took nothing, and a token endpoint whose honest exchange failed, wouldn't count as blocking:
+        each attack's control must go through."""
+        def outcome(patch, category):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == category}
+
+        def refuse(self, challenge, counter, now):
+            raise doors.DoorError("shut")
+        shut = outcome(mock.patch.object(doors.ProofOfWork, "check", refuse), "puzzle")
+        self.assertEqual(len(shut), 3)
+        self.assertFalse(any(shut.values()), shut)
+        normal = outcome(ExitStack(), "your AI")
+        self.assertGreaterEqual(len(normal), 17)
+        self.assertTrue(all(normal.values()), normal)
+        no_pkce = outcome(mock.patch.object(oauth.OAuth, "_pkce_ok", staticmethod(lambda v, c: False)), "your AI")
+        self.assertFalse(no_pkce["Get tokens without the code's PKCE verifier, or with plain PKCE"])
+        unsigned = outcome(mock.patch.object(oauth.OAuth, "_assertion_ok", lambda *a: False), "your AI")
+        self.assertFalse(unsigned["Pass as a known AI with a forged, changed or replayed signature"])
 
     def test_the_username_attacks_have_controls(self):
         """Each username and word attack is stopped by the rule it names (without it, the attack gets through), and each

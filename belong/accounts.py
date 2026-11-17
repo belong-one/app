@@ -21,10 +21,19 @@ the files 0600):
              name for it. Never anything about the device.
   badges, badge_invites, badge_holdings, badge_notices
              private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
+  oauth_clients, oauth_grants, oauth_spent
+             the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
+             the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
+             connection the account, what it may do, the address it was made at, and its renewal token only as a
+             SHA-256 (every spent one too, so a reused one is recognized), with dates to the day. Never an access
+             token (those are checked by their own MAC and never stored), an IP address, a device or anything the AI
+             did.
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
-back into (no live session, no passkey, no confirmed email) is deleted (orphans).
+back into (no live session, no passkey, no confirmed email, no live connection of an AI) is deleted (orphans); one
+left so by a token event (a connection revoked, reused or run out) only after GRACE_DAYS, never at once, so nobody
+holding an old token can delete an account.
 
 Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the one-time passkey
 challenges and fresh passkey confirmations (Challenges: in memory only, never on disk; passkeys.py checks the answers),
@@ -67,7 +76,13 @@ PER_CONNECTION_PER_HOUR = 10  # new accounts from one connection's address in an
 SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_suggestions", "tab_opportunities")
 DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
 PLAN_NAMES = ("free", "monthly")
-FRONTS = ("app", "email")
+FRONTS = ("app", "email", "ai")  # where an account was opened: the app, Belong by email, an AI's sign-in page
+# A connection of an AI (oauth_grants) stops after this many days without use, and this many after it was made.
+GRANT_IDLE_DAYS = 90
+GRANT_MAX_DAYS = 365
+# An account a token event left with no way back in (no session, passkey, address or live connection) is deleted
+# this many days later if it is still so.
+GRACE_DAYS = 30
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -174,6 +189,38 @@ CREATE TABLE IF NOT EXISTS account_notices (
   day          TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS account_notices_account ON account_notices(account_id);
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id     TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  redirect_uris TEXT NOT NULL,
+  maker         TEXT,
+  created_on    TEXT NOT NULL,
+  last_grant_on TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id            TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  client_id     TEXT NOT NULL,
+  label         TEXT NOT NULL,
+  maker         TEXT,
+  known         INTEGER NOT NULL,
+  scopes        TEXT NOT NULL,
+  resource      TEXT NOT NULL,
+  host          TEXT NOT NULL,
+  redirect_host TEXT NOT NULL,
+  refresh_hash  TEXT NOT NULL UNIQUE,
+  rotations     INTEGER NOT NULL DEFAULT 0,
+  created_on    TEXT NOT NULL,
+  last_used_on  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_grants_account ON oauth_grants(account_id);
+CREATE TABLE IF NOT EXISTS oauth_spent (
+  hash          TEXT PRIMARY KEY,
+  grant_id      TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  spent_on      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_spent_grant ON oauth_spent(grant_id);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
@@ -207,7 +254,7 @@ class TooSoon(StoreError):
 
 # Columns added after the first version of the database, with their types: added in place on an older file.
 _ADDED = (("username", "TEXT"), ("username_key", "TEXT"), ("username_changed_on", "TEXT"), ("verified_by", "TEXT"),
-          ("daily_tokens", "INTEGER"))
+          ("daily_tokens", "INTEGER"), ("unreachable_since", "TEXT"))
 VERIFIED_BY = ("id_check", "staff")
 
 
@@ -618,9 +665,13 @@ class AccountStore:
         with self._lock:
             return [tuple(r) for r in self._db.execute("SELECT id, door, door_key, id_key FROM accounts")]
 
-    def count(self) -> int:
+    def count(self, ai: bool = None) -> int:
+        """Accounts in all; with ai True only those opened on an AI's sign-in page, with ai False only the others (the
+        two have caps of their own: server.Browser.may_open_account)."""
         with self._lock:
-            return self._db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+            if ai is None:
+                return self._db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+            return self._db.execute("SELECT COUNT(*) FROM accounts WHERE (front='ai')=?", (int(bool(ai)),)).fetchone()[0]
 
     def counts(self) -> dict:
         """Counts only: accounts in all, by door, by plan, verified or not. Never an id, a name or an address."""
@@ -640,6 +691,8 @@ class AccountStore:
         stamp = _stamp(_when(now))
         self._write("INSERT INTO sessions(token_hash, account_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)",
                     (token_hash(token), account_id, stamp, stamp))
+        self._write("UPDATE accounts SET unreachable_since=NULL WHERE id=? AND unreachable_since IS NOT NULL",
+                    (account_id,))
         return token
 
     @staticmethod
@@ -670,6 +723,9 @@ class AccountStore:
             self._write("DELETE FROM sessions WHERE token_hash=?", (token_hash(token),))
 
     def end_all(self, account_id: str) -> int:
+        """Every session of the account ended, and every connection of an AI with them ("Log out of every device ...
+        and disconnects your AIs")."""
+        self._write("DELETE FROM oauth_grants WHERE account_id=?", (account_id,))
         return self._write("DELETE FROM sessions WHERE account_id=?", (account_id,)).rowcount
 
     def live_sessions(self, account_id: str, now, days: int, max_days: int) -> int:
@@ -678,25 +734,78 @@ class AccountStore:
             return self._db.execute("SELECT COUNT(*) FROM sessions WHERE account_id=? AND last_seen_at>? AND "
                                     "created_at>?", (account_id, seen_after, made_after)).fetchone()[0]
 
-    def reachable(self, account_id: str, now, days: int, max_days: int) -> bool:
-        """Can anyone ever sign back in to this account: a live session, a passkey or a confirmed address?"""
+    @staticmethod
+    def _grant_live_sql(hosts) -> tuple:
+        """The SQL (for a grant aliased g) and its arguments for a live connection: used in the last GRANT_IDLE_DAYS,
+        made less than GRANT_MAX_DAYS ago, and (with hosts) made at an address this server still answers to."""
+        sql = "g.last_used_on>? AND g.created_on>?"
+        if hosts is not None:
+            hosts = sorted(hosts)
+            sql += " AND g.host IN (" + ",".join("?" * len(hosts)) + ")" if hosts else " AND 0"
+        return sql, tuple(hosts or ())
+
+    @staticmethod
+    def _grant_cutoffs(now) -> tuple:
+        today = _when(now).date()
+        return (str(today - timedelta(days=GRANT_IDLE_DAYS)), str(today - timedelta(days=GRANT_MAX_DAYS)))
+
+    def live_grants(self, account_id: str, now, hosts=None) -> int:
+        sql, args = self._grant_live_sql(hosts)
+        with self._lock:
+            return self._db.execute(f"SELECT COUNT(*) FROM oauth_grants g WHERE g.account_id=? AND {sql}",
+                                    (account_id, *self._grant_cutoffs(now), *args)).fetchone()[0]
+
+    def reachable(self, account_id: str, now, days: int, max_days: int, hosts=None) -> bool:
+        """Can anyone ever sign back in to this account: a live session, a passkey, a confirmed address, or a live
+        connection of an AI (with hosts: made at an address this server still answers to)?"""
         row = self.get(account_id)
         if row is None:
             return False
         return bool(row["email"]) or bool(self.passkeys_of(account_id)) or \
-            self.live_sessions(account_id, now, days, max_days) > 0
+            self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
-    def purge(self, now, days: int, max_days: int) -> list:
-        """Expired sessions deleted; returns the accounts nobody can ever sign back into (no live session, no passkey,
-        no confirmed address), for the caller to delete through the same path as Delete account."""
+    def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
         seen_after, made_after = self._cutoffs(now, days, max_days)
+        sql, args = self._grant_live_sql(hosts)
+        return ("email IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.last_seen_at>? AND "
+                "s.created_at>?) "
+                "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id) "
+                f"AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.account_id=a.id AND {sql})",
+                (seen_after, made_after, *self._grant_cutoffs(now), *args))
+
+    def mark_unreachable(self, account_id: str, now, days: int, max_days: int, hosts=None) -> bool:
+        """After a token event (a connection revoked, reused or run out; oauth.py): an account it left with no way back
+        in starts its GRACE_DAYS clock (if not already on it), instead of being deleted at once. Whether it is on it."""
+        where, args = self._unreachable_sql(now, days, max_days, hosts)
+        cur = self._write(f"UPDATE accounts SET unreachable_since=? WHERE id=? AND unreachable_since IS NULL AND "
+                          f"id IN (SELECT a.id FROM accounts a WHERE {where})", (_day(now), account_id, *args))
         with self._lock:
+            row = self._db.execute("SELECT unreachable_since FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return cur.rowcount == 1 or (row is not None and row["unreachable_since"] is not None)
+
+    def purge(self, now, days: int, max_days: int, hosts=None) -> list:
+        """Expired sessions and connections deleted; returns the accounts nobody can ever sign back into (no live
+        session, no passkey, no confirmed address, no live connection of an AI), for the caller to delete through the
+        same path as Delete account. An account whose last connection just ran out starts the GRACE_DAYS clock rather
+        than going at once; one on the clock goes once it has run, or comes off it if it became reachable again. The
+        clause on live connections is in this SQL itself, so nothing here can delete an account one still holds."""
+        seen_after, made_after = self._cutoffs(now, days, max_days)
+        idle, oldest = self._grant_cutoffs(now)
+        grace = str(_when(now).date() - timedelta(days=GRACE_DAYS))
+        where, args = self._unreachable_sql(now, days, max_days, hosts)
+        with self._lock:
+            ran_out = [r["account_id"] for r in self._db.execute(
+                "SELECT DISTINCT account_id FROM oauth_grants WHERE last_used_on<=? OR created_on<=?", (idle, oldest))]
             self._write("DELETE FROM sessions WHERE last_seen_at<=? OR created_at<=?", (seen_after, made_after))
+            self._write("DELETE FROM oauth_grants WHERE last_used_on<=? OR created_on<=?", (idle, oldest))
             self._write("DELETE FROM username_holds WHERE until<=?", (_day(now),))
-            rows = self._db.execute(
-                "SELECT id FROM accounts a WHERE email IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id) "
-                "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id)").fetchall()
+            for account_id in ran_out:
+                self.mark_unreachable(account_id, now, days, max_days, hosts)
+            self._write(f"UPDATE accounts SET unreachable_since=NULL WHERE unreachable_since IS NOT NULL AND "
+                        f"id NOT IN (SELECT a.id FROM accounts a WHERE {where})", args)
+            rows = self._db.execute(f"SELECT id FROM accounts a WHERE {where} AND "
+                                    "(a.unreachable_since IS NULL OR a.unreachable_since<=?)", (*args, grace)).fetchall()
             self._checkpoint()
         return [r["id"] for r in rows]
 
@@ -711,6 +820,7 @@ class AccountStore:
                          str(label)[:40] or "Passkey", _day(now)))
         except sqlite3.IntegrityError:
             raise StoreError("That passkey can't be added.")
+        self._write("UPDATE accounts SET unreachable_since=NULL WHERE id=?", (account_id,))
 
     def passkey(self, credential_id) -> dict | None:
         if not isinstance(credential_id, str):
@@ -746,6 +856,114 @@ class AccountStore:
         cur = self._write("UPDATE passkeys SET sign_count=?, last_used_on=? WHERE credential_id=? AND "
                           "(sign_count < ? OR (sign_count = 0 AND ? = 0))", (new, _day(now), credential_id, new, new))
         return cur.rowcount == 1
+
+    # -- the person's own AIs (oauth.py checks every request; kept here) ---------------------------------------------
+
+    GRANT_COLUMNS = ("id", "account_id", "client_id", "label", "maker", "known", "scopes", "resource", "host",
+                     "redirect_host", "rotations", "created_on", "last_used_on")
+
+    def add_grant(self, account_id: str, client: dict, label: str, maker, known: bool, scopes: str, resource: str,
+                  host: str, redirect_host: str, refresh_hash: str, now) -> str | None:
+        """A new connection of an AI to this account (the client's row made or brought up to date with it, in the same
+        transaction), its renewal token only as a hash; the account comes off the grace clock. Its id (a random
+        handle, also the one Settings disconnects by), or None if the account is gone."""
+        grant_id = "g" + secrets.token_hex(12)
+        day = _day(now)
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                if self._db.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone() is None:
+                    self._db.execute("ROLLBACK")
+                    return None
+                self._db.execute(
+                    "INSERT INTO oauth_clients(client_id, kind, name, redirect_uris, maker, created_on, last_grant_on) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET name=excluded.name, "
+                    "redirect_uris=excluded.redirect_uris, maker=excluded.maker, last_grant_on=excluded.last_grant_on",
+                    (client["client_id"], client["kind"], client["name"], json.dumps(list(client["redirect_uris"])),
+                     maker, day, day))
+                self._db.execute(
+                    "INSERT INTO oauth_grants(id, account_id, client_id, label, maker, known, scopes, resource, host, "
+                    "redirect_host, refresh_hash, rotations, created_on, last_used_on) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (grant_id, account_id, client["client_id"], label, maker, int(bool(known)), scopes, resource,
+                     host, redirect_host, refresh_hash, day, day))
+                self._db.execute("UPDATE accounts SET unreachable_since=NULL WHERE id=?", (account_id,))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return grant_id
+
+    def _grant_row(self, row) -> dict | None:
+        return {k: row[k] for k in self.GRANT_COLUMNS} if row is not None else None
+
+    def grant(self, grant_id) -> dict | None:
+        if not isinstance(grant_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM oauth_grants WHERE id=?", (grant_id,)).fetchone()
+        return self._grant_row(row)
+
+    def grant_by_refresh(self, refresh_hash: str) -> dict | None:
+        """The connection whose current renewal token has this hash, or None."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM oauth_grants WHERE refresh_hash=?", (refresh_hash,)).fetchone()
+        return self._grant_row(row)
+
+    def spent_grant(self, refresh_hash: str) -> str | None:
+        """The connection a renewal token with this hash was spent by (any rotation back), or None."""
+        with self._lock:
+            row = self._db.execute("SELECT grant_id FROM oauth_spent WHERE hash=?", (refresh_hash,)).fetchone()
+        return row["grant_id"] if row else None
+
+    def rotate_grant(self, grant_id: str, old_hash: str, new_hash: str, now, known: bool) -> bool:
+        """A renewal: the new token's hash takes the old one's place only if the old one is still current (a
+        compare-and-set, so of two renewals with one token only one wins), the old one kept as spent, the use dated,
+        and known only ever cleared. Committed before the caller answers. Whether this one won."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute(
+                    "UPDATE oauth_grants SET refresh_hash=?, rotations=rotations+1, known=known AND ?, last_used_on=? "
+                    "WHERE id=? AND refresh_hash=?", (new_hash, int(bool(known)), _day(now), grant_id, old_hash))
+                if cur.rowcount == 1:
+                    self._db.execute("INSERT OR IGNORE INTO oauth_spent(hash, grant_id, spent_on) VALUES (?, ?, ?)",
+                                     (old_hash, grant_id, _day(now)))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return cur.rowcount == 1
+
+    def touch_grant(self, grant_id: str, now) -> None:
+        """A connection's last use, to the day, written at most once a day."""
+        self._write("UPDATE oauth_grants SET last_used_on=? WHERE id=? AND last_used_on<>?",
+                    (_day(now), grant_id, _day(now)))
+
+    def revoke_grant(self, grant_id, account_id: str = None) -> str | None:
+        """The connection gone (its spent tokens with it; with account_id only if it is that account's). The account it
+        was of, or None if there was no such connection."""
+        if not isinstance(grant_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT account_id FROM oauth_grants WHERE id=?", (grant_id,)).fetchone()
+            if row is None or (account_id is not None and row["account_id"] != account_id):
+                return None
+            self._write("DELETE FROM oauth_grants WHERE id=?", (grant_id,))
+            self._checkpoint()
+        return row["account_id"]
+
+    def grants_of(self, account_id) -> list:
+        """The account's connections, oldest first, for its own phone's Settings (Connected AIs)."""
+        if not isinstance(account_id, str):
+            return []
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM oauth_grants WHERE account_id=? ORDER BY created_on, rowid",
+                                    (account_id,)).fetchall()
+        return [self._grant_row(r) for r in rows]
+
 
 
 # -- passkey challenges and confirmations (in memory, never on disk) -------------------------------------------------

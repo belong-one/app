@@ -18,7 +18,9 @@ const GROUPS = [
   ["Signing in", [["session_days", "Days a browser stays signed in after its last visit"],
                   ["session_max_days", "Days a sign-in lasts at most"],
                   ["accounts_per_hour", "New accounts an hour"],
-                  ["accounts_max", "Accounts in all"]]],
+                  ["accounts_max", "Accounts in all"],
+                  ["ai_accounts_per_hour", "New accounts an hour from an AI's sign-in"],
+                  ["ai_accounts_max", "Accounts from an AI's sign-in in all"]]],
 ];
 const DOOR_LABELS = {known_client: "Registered AI client", proof_of_work: "Compute puzzle", sms: "Text message",
                      id_check: "ID check at sign-up"};

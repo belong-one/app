@@ -44,6 +44,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from .banned import problems as banned_problems
+from .clients import KNOWN_AIS
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import km_between, placed
@@ -1774,6 +1775,126 @@ def admin_search_problems(reply) -> list:
     return []
 
 
+# -- the person's own AIs (SPEC §2, "Your own AI"; TRUST.md #110, #112): what Belong's sign-in pages, the person's
+# Settings and the AI itself are given about a connection. Fixed shapes, each checked before it goes; leaks.py (A19)
+# keeps its own copies. Nothing here judges anything: it only refuses what isn't in its shape.
+
+# The consent page's lines, one for each group of scopes the AI asked for (oauth.SCOPE_LINES says the same; a test
+# holds the two together).
+AI_CONSENT_LINES = ("See and change your listings, hidden details included", "See your matches and answer them",
+                    "Read and send your messages", "See your account and change your settings")
+AI_CONSENT_KEYS = frozenset({"who", "maker", "self_named", "returns_to", "this_computer", "can"})
+AI_CONNECTED_KEYS = frozenset({"id", "label", "maker", "returns_to", "connected_on", "last_used_on"})
+AI_TOKEN_KEYS = frozenset({"access_token", "token_type", "expires_in", "refresh_token", "scope"})
+AI_SCOPE_WORDS = ("account:read", "account:settings", "listings:read", "listings:write", "matches:read",
+                  "matches:answer", "messages:read", "messages:send", "offline_access")
+AI_RECEIPTS = ("ai_connected", "ai_disconnected", "ai_key_reused", "ai_renewal_unsigned", "ai_revoked_by_ai")
+_AI_MAKERS = frozenset(e["maker"] for e in KNOWN_AIS.values())  # the known AIs' companies (clients.py)
+_AI_SECRET = re.compile(r"[A-Za-z0-9_-]{43,}")
+_AI_GRANT_ID = re.compile(r"g[0-9a-f]{24}")
+_AI_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_AI_HOST = re.compile(r"[a-z0-9.-]{1,253}|this computer")
+_AI_ACCESS = re.compile(r"at_[A-Za-z0-9_-]{1,800}\.[A-Za-z0-9_-]{43}")
+
+
+def _ai_text_ok(text, most: int) -> bool:
+    """A short plain text with nothing shaped like contact details, an id, a keyed hash or a token in it."""
+    return isinstance(text, str) and 0 < len(text) <= most and text.isprintable() and \
+        not any(rx.search(text) for rx in _ADMIN_FORBIDDEN) and not _AI_SECRET.search(text)
+
+
+def ai_consent_problems(view) -> list:
+    """Why the consent page's view isn't in its fixed shape ([] when it is): exactly its keys; who it is (a name or an
+    address) and where it returns, short plain text; the maker only one of the known AIs' companies; the name it gives
+    itself, if any, plain text marked as its own; one or more of the fixed lines, each once."""
+    if not isinstance(view, dict) or set(view) != AI_CONSENT_KEYS:
+        return ["not exactly the consent page's fields"]
+    out = []
+    if not _ai_text_ok(view["who"], 253):
+        out.append("who")
+    if view["maker"] is not None and view["maker"] not in _AI_MAKERS:
+        out.append("maker")
+    if view["self_named"] is not None and not _ai_text_ok(view["self_named"], 60):
+        out.append("self_named")
+    if not (isinstance(view["returns_to"], str) and _AI_HOST.fullmatch(view["returns_to"])):
+        out.append("returns_to")
+    if view["this_computer"] is not True and view["this_computer"] is not False:
+        out.append("this_computer")
+    can = view["can"]
+    if not (isinstance(can, list) and can and len(set(can)) == len(can) and all(c in AI_CONSENT_LINES for c in can)):
+        out.append("can")
+    return out
+
+
+def connected_ais_problems(rows) -> list:
+    """Why Settings' list of connected AIs isn't in its fixed shape ([] when it is): a list of rows of exactly their
+    keys, each a connection's handle, its frozen name, its maker or none, where it returns, and two days."""
+    if not isinstance(rows, list) or len(rows) > 100:
+        return ["not a list of connections"]
+    out = []
+    for n, r in enumerate(rows):
+        if not isinstance(r, dict) or set(r) != AI_CONNECTED_KEYS:
+            out.append(f"row {n}: not exactly a connection's fields")
+            continue
+        ok = (isinstance(r["id"], str) and _AI_GRANT_ID.fullmatch(r["id"]) and _ai_text_ok(r["label"], 253)
+              and (r["maker"] is None or r["maker"] in _AI_MAKERS)
+              and isinstance(r["returns_to"], str) and _AI_HOST.fullmatch(r["returns_to"])
+              and all(isinstance(r[k], str) and _AI_DAY.fullmatch(r[k]) for k in ("connected_on", "last_used_on")))
+        if not ok:
+            out.append(f"row {n}: a field outside its shape")
+    return out
+
+
+def ai_redirect_problems(url, redirect_uri, issuer) -> list:
+    """Why a sign-in's return to the AI isn't in its fixed shape ([] when it is): the address the client registered,
+    then exactly code (32 random bytes), state (as the AI sent it) and iss (this server), in that order; or an error,
+    its description, state and iss. Nothing else ever rides on it: no account, name, number or code of the person's."""
+    from urllib.parse import parse_qsl
+    if not (isinstance(url, str) and isinstance(redirect_uri, str) and url.startswith(redirect_uri)):
+        return ["not the client's own address"]
+    rest = url[len(redirect_uri):]
+    if not rest or rest[0] not in "?&" or ("?" in redirect_uri) != (rest[0] == "&"):
+        return ["no answer on it"]
+    pairs = parse_qsl(rest[1:], keep_blank_values=True, strict_parsing=True)
+    keys = [k for k, _ in pairs]
+    values = dict(pairs)
+    if keys in (["code", "iss"], ["code", "state", "iss"]):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", values["code"]):
+            return ["code"]
+    elif keys not in (["error", "error_description", "iss"], ["error", "error_description", "state", "iss"]):
+        return ["not exactly code, state and iss, or an error"]
+    elif values["error"] not in ("access_denied", "invalid_request", "unsupported_response_type", "invalid_scope",
+                                 "invalid_target"):
+        return ["error"]
+    elif not _ai_text_ok(values["error_description"], 120):
+        return ["error_description"]
+    if values["iss"] != issuer:
+        return ["iss"]
+    if "state" in values and len(values["state"]) > 512:
+        return ["state"]
+    return []
+
+
+def ai_token_problems(reply) -> list:
+    """Why a token reply to an AI isn't in its fixed shape ([] when it is): exactly an access token (Belong's own
+    form), "Bearer", 900 seconds, a renewal token (32 random bytes) and the granted scopes."""
+    if not isinstance(reply, dict) or set(reply) != AI_TOKEN_KEYS:
+        return ["not exactly a token reply's fields"]
+    out = []
+    if not (isinstance(reply["access_token"], str) and _AI_ACCESS.fullmatch(reply["access_token"])):
+        out.append("access_token")
+    if reply["token_type"] != "Bearer":
+        out.append("token_type")
+    if reply["expires_in"] != 900 or type(reply["expires_in"]) is not int:
+        out.append("expires_in")
+    if not (isinstance(reply["refresh_token"], str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", reply["refresh_token"])):
+        out.append("refresh_token")
+    words = reply["scope"].split(" ") if isinstance(reply["scope"], str) else None
+    if not words or any(w not in AI_SCOPE_WORDS for w in words) or len(set(words)) != len(words):
+        out.append("scope")
+    return out
+
+
 class Warden:
     def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
                  updates_per_day: int = 5, max_intent_chars: int = 500, k_crowd: int = K_CROWD):
@@ -1928,6 +2049,44 @@ class Warden:
         if badge_counts_problems(reply):
             return None
         return json.loads(json.dumps(reply))
+
+    # -- the person's own AIs: what a connection shows (fixed shapes; leaks.py A19 audits them again) -----------------
+
+    def exit_ai_consent(self, view):
+        """What Belong's consent page shows about an AI: a copy if it is exactly its fixed shape (ai_consent_problems),
+        else None and the page shows that it can't connect. No receipt: looking at the page records nothing."""
+        if ai_consent_problems(view):
+            return None
+        return json.loads(json.dumps(view))
+
+    def exit_connected_ais(self, rows):
+        """Settings' list of the person's own connections (their own phone only): a copy if every row is exactly its
+        fixed shape (connected_ais_problems), else None and the list is left out."""
+        if connected_ais_problems(rows):
+            return None
+        return json.loads(json.dumps(rows))
+
+    def exit_ai_redirect(self, url, redirect_uri, issuer):
+        """A sign-in's return to the AI (a code, or an error): the address itself if it is exactly its fixed shape
+        (ai_redirect_problems), else None and nothing goes to the AI."""
+        if ai_redirect_problems(url, redirect_uri, issuer):
+            return None
+        return str(url)
+
+    def exit_ai_token(self, reply):
+        """A token reply to an AI: a copy if it is exactly its fixed shape (ai_token_problems), else None and the AI
+        gets an error instead."""
+        if ai_token_problems(reply):
+            return None
+        return dict(reply)
+
+    def record_ai(self, check: str, account_ref) -> None:
+        """A connection of the person's own AI made, ended by them, ended because an old key came back or a renewal
+        came unsigned, or ended by the AI itself (AI_RECEIPTS): a receipt with the account's keyed hash only inside its
+        commitment, never which AI."""
+        if check not in AI_RECEIPTS:
+            raise ValueError("not a connection receipt")
+        self._receipt(check, True, {"account": account_ref})
 
     # -- ENTRY -----------------------------------------------------------------
 

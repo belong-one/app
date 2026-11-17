@@ -338,13 +338,15 @@ FOLLOWUP_MENU: dict[str, str] = {
 }
 
 
-# The doors an account is opened through (SPEC §2), each a weak gate kept on the account and never shown to anyone: a
-# registered client of a known AI front end (clients.py), a solved compute puzzle for any other client (doors.ProofOfWork)
-# and a code by text message for Belong's own app and Belong by email (doors.SmsDoor). An account opened through one of
-# them is unverified until the ID check: its age band and gender are what the person stated, held to every listing all
-# the same (Warden.kyc_problems). ID_CHECK is the way straight in through the ID check itself, which only a verified
-# person has passed (the demo's sign-up form). Warden.account_problem holds every entry to this.
+# The doors an account is opened through (SPEC §2), each a weak gate kept on the account and never shown to anyone. New
+# accounts open only through SIGN_UP_DOORS: a code by text message, checked once on Belong's own pages, whichever app or
+# AI the person comes from (doors.SmsDoor; one account per number). DOORS also keeps the two ways accounts were opened
+# before (a registered AI client, a solved compute puzzle), so an account opened through one of them still enters. An
+# account opened through a door is unverified until the ID check: its age band and gender are what the person stated,
+# held to every listing all the same (Warden.kyc_problems). ID_CHECK is the way straight in through the ID check itself,
+# which only a verified person has passed (the demo's sign-up form). Warden.account_problem holds every entry to this.
 DOORS = ("known_client", "proof_of_work", "sms")
+SIGN_UP_DOORS = ("sms",)
 ID_CHECK = "id_check"
 
 

@@ -883,6 +883,8 @@ def attack_suite(body: dict) -> dict:
     _matchmaker_ai_attacks(attempt)
     _email_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
+    _puzzle_attacks(attempt)
+    _connected_ai_attacks(attempt, seed)
     _plan_attacks(attempt, seed)
     _verified_phone_attacks(attempt, seed)
     _account_attacks(attempt, seed)
@@ -905,13 +907,11 @@ def attack_suite(body: dict) -> dict:
 
 
 def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
-    """The doors into Belong (doors.py; SPEC §2): a demo session of its own (rules only, no network), its compute puzzle
-    made easy so the sandbox runs fast (the rules are the same at any difficulty), and the Warden's re-check of a
-    verified person's listings. Each attack returns True if it got through, None if it was stopped (with a control
-    showing the honest way still works, so a broken door can't pass for a closed one)."""
+    """The door into Belong (doors.py; SPEC §2): a demo session of its own (rules only, no network), and the Warden's
+    re-check of a verified person's listings. Each attack returns True if it got through, None if it was stopped (with
+    a control showing the honest way still works, so a broken door can't pass for a closed one)."""
     from .demo import DemoError, DemoSession
     from .doors import solve
-    from .clients import DEMO_CLIENT, DEMO_REDIRECT
 
     def world():
         s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
@@ -926,75 +926,21 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
             return False
         return s.slots[slot].person is not None
 
-    def puzzle(s, slot="A"):
-        c = s.door_challenge(slot)
-        return {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}
-
-    def replayed():
+    def old_doors():
+        """An account opened with a solved compute puzzle, or as a registered AI client, the ways accounts were opened
+        before: neither opens one now (every account opens with a code by text message on Belong's own pages)."""
         s = world()
-        solved = puzzle(s)
-        if not opened(s, "A", "proof_of_work", solved):
-            return True  # control: a solved puzzle opens one account
-        return True if opened(s, "B", "proof_of_work", solved, "Mallory") else None
-    attempt("doors", "Open a second account with a compute puzzle already used", replayed,
-            by="doors.ProofOfWork: each solved puzzle opens one account (kept as used until it runs out)")
-
-    def forged():
-        s = world()
-        c = s.door_challenge("A")["challenge"]
-        body, signature = c.rsplit(".", 1)
-        version, nonce, bits, expires = body.split(".")
-        tries = [f"{version}.{nonce}.0.{expires}.{signature}",  # its difficulty changed, the signature kept
-                 f"{version}.{nonce}.{bits}.{expires}.{'0' * 64}",  # a signature made up
-                 f"{version}.{'f' * 32}.0.29991231T000000Z.{signature}"]  # its own puzzle, easy and never running out
-        got = any(opened(s, "B", "proof_of_work", {"challenge": t, "counter": solve(t, int(t.split(".")[2]))})
-                  for t in tries)
-        return True if got or not opened(s, "A", "proof_of_work", puzzle(s)) else None
-    attempt("doors", "Open an account with a compute puzzle Belong never handed out (changed or made up)", forged,
-            by="doors.ProofOfWork: a puzzle counts only as Belong signed it, its difficulty and expiry included")
-
-    def too_easy():
-        s = world()
-        s.plan_numbers["pow_bits"] = 4
-        easy = puzzle(s)
-        s.plan_numbers["pow_bits"] = 8  # the admin panel raises the difficulty
-        got = opened(s, "B", "proof_of_work", easy, "Mallory")
-        return True if got or not opened(s, "A", "proof_of_work", puzzle(s)) else None
-    attempt("doors", "Open an account with a compute puzzle easier than Belong asks for now", too_easy,
-            by="doors.ProofOfWork: a puzzle handed out easier than the difficulty now is refused")
-
-    def signed(s, slot="B"):
-        return s.client_sign_in(slot, DEMO_CLIENT)["token"]
-
-    def not_registered():
-        s = world()
-        claims = [{"client_id": "openai-chatgpt-plus", "redirect_uri": DEMO_REDIRECT},  # not on the list
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.example/callback"},
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "http://chatgpt.com/callback"},
-                  {"client_id": DEMO_CLIENT, "redirect_uri": "https://chatgpt.com@evil.example/"},
-                  {"client_id": "OpenAI", "redirect_uri": "https://evil.example/"}]
-        got = any(opened(s, "B", "known_client", {**claim, "token": signed(s)}, "Mallory") for claim in claims)
-        honest = opened(s, "A", "known_client", {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT,
-                                                 "token": signed(s, "A")})
-        return True if got or not honest else None
-    attempt("doors", "Claim to be a registered AI client without being one, to skip the compute puzzle",
-            not_registered, by="doors.ClientDoor: a client is known by its id and where its sign-in comes back to, "
-                               "never by its name (clients.py)")
-
-    def made_up_user():
-        """The listed client's id and its own host, with a user the caller names: a bare subject, no token, or a token
-        changed to name someone else. Each would be a new account with no work."""
-        s = world()
-        claim = {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT}
-        body, signature = signed(s).rsplit(".", 1)
-        version, client, _, expires = body.split(".")
-        tries = [{**claim, "subject": "fake0"}, {**claim, "token": "fake1"}, claim,
-                 {**claim, "token": f"{version}.{client}.{'e' * 32}.{expires}.{signature}"}]
-        got = any(opened(s, "B", "known_client", t, "Mallory") for t in tries)
-        honest = opened(s, "A", "known_client", {**claim, "token": signed(s, "A")})
-        return True if got or not honest else None
-    attempt("doors", "Claim a registered AI client's user with a made-up subject and no signed sign-in", made_up_user,
-            by="doors.ClientDoor: the user comes only from a token the client's sign-in signed")
+        c = s.doors.pow.challenge(s._real_now())
+        tries = [("proof_of_work", {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}),
+                 ("known_client", {"client_id": "openai-chatgpt", "token": "anything",
+                                   "redirect_uri": "https://chatgpt.com/connector_platform_oauth_redirect"})]
+        if any(opened(s, "B", door, proof, "Mallory") for door, proof in tries):
+            return True
+        code = s.sms_start("A", "+33612345601")["code"]
+        return True if not opened(s, "A", "sms", {"number": "+33612345601", "code": code}) else None
+    attempt("doors", "Open an account with a compute puzzle or as a registered AI client, skipping the text message",
+            old_doors, by="schema.SIGN_UP_DOORS and doors.Doors.check: new accounts open only with a code by text "
+                          "message")
 
     def same_number():
         s = world()
@@ -1076,6 +1022,443 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
             return True
         return True if warden.recheck_account(verified, replace(line, version=line.version + 1), b).accepted else None
     attempt("doors", "Change a listing past the daily update limit through the verification re-check", recheck_bypass)
+
+
+def _puzzle_attacks(attempt) -> None:
+    """The compute puzzle (doors.ProofOfWork), a gate of its own: made easy so the sandbox runs fast (the rules are the
+    same at any difficulty). Each attack returns True if it got through, None if it was stopped, with a control showing
+    an honest solved puzzle is still taken once."""
+    from .doors import DoorError, ProofOfWork, solve
+
+    now = "2026-10-12T09:00:00Z"
+
+    def pow_(bits=8):
+        return ProofOfWork(secrets.token_bytes(32), {"pow_bits": bits, "pow_minutes": 10})
+
+    def takes(p, challenge, counter) -> bool:
+        try:
+            p.check(challenge, counter, now)
+        except DoorError:
+            return False
+        return True
+
+    def honest(p) -> bool:
+        c = p.challenge(now)
+        return takes(p, c["challenge"], solve(c["challenge"], c["bits"]))
+
+    def replayed():
+        p = pow_()
+        c = p.challenge(now)
+        counter = solve(c["challenge"], c["bits"])
+        if not takes(p, c["challenge"], counter):
+            return True  # control: a solved puzzle is taken once
+        return True if takes(p, c["challenge"], counter) else None
+    attempt("puzzle", "Use a compute puzzle already used", replayed,
+            by="doors.ProofOfWork: each solved puzzle is taken once (kept as used until it runs out)")
+
+    def forged():
+        p = pow_()
+        c = p.challenge(now)["challenge"]
+        body, signature = c.rsplit(".", 1)
+        version, nonce, bits, expires = body.split(".")
+        tries = [f"{version}.{nonce}.0.{expires}.{signature}", f"{version}.{nonce}.{bits}.{expires}.{'0' * 64}",
+                 f"{version}.{'f' * 32}.0.29991231T000000Z.{signature}"]
+        got = any(takes(p, t, solve(t, int(t.split(".")[2]))) for t in tries)
+        return True if got or not honest(p) else None
+    attempt("puzzle", "Hand in a compute puzzle Belong never handed out (changed or made up)", forged,
+            by="doors.ProofOfWork: a puzzle counts only as Belong signed it, its difficulty and expiry included")
+
+    def too_easy():
+        p = pow_(4)
+        c = p.challenge(now)
+        p._settings["pow_bits"] = 8  # the admin panel raises the difficulty
+        got = takes(p, c["challenge"], solve(c["challenge"], c["bits"]))
+        return True if got or not honest(p) else None
+    attempt("puzzle", "Hand in a compute puzzle easier than Belong asks for now", too_easy,
+            by="doors.ProofOfWork: a puzzle handed out easier than the difficulty now is refused")
+
+
+def _connected_ai_attacks(attempt, seed: int) -> None:
+    """The person's own AI (oauth.py, cimd.py, jws.py; SPEC §2, "Your own AI"): an authorization server over an account
+    store of its own in memory, a sandbox list of known AIs with a signing document (RFC 7515's example key, whose
+    private half is published), a stub client-document fetch (no network), and a demo session for what the person's
+    phone is told and what the Warden lets out. Each attack returns True if it got through, None if it was stopped,
+    with a control showing the honest way still works."""
+    import hashlib as _h
+    from urllib.parse import parse_qs, urlsplit
+    from . import cimd, jws, oauth
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession
+
+    issuer = "https://belong.test"
+    cb = "https://agent.example/cb"
+    claude_cb = "https://claude.ai/api/mcp/auth_callback"
+    signing_id = "https://claude.ai/oauth/sandbox/confidential_client"
+    n = ("ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCg"
+         "NMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg66"
+         "5xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWy"
+         "uXpoQ")
+    d = ("Eq5xpGnNCivDflJsRQBXHx1hdR1k6Ulwe2JZD50LpXyWPEAeP88vLNO97IjlA7_GQ5sLKMgvfTeXZx9SE-7YwVol2NXOoAJe46sui395IW_GO-pW"
+         "J1O0BkTGoVEn2bKVRUCgu-GjBVaYLU6f3l9kJfFNS3E0QbVdxzubSu3Mkqzjkn439X0M_V51gfpRLI9JYanrC4D4qAdGcopV_0ZHHzQlBjudU2Qv"
+         "Xt4ehNYTCBr6XCLQUShb1juUO1ZdiYoFaFQT5Tw8bGUl_x_jTj3ccPDVZFD9pIuhLhBOneufuBiB4cS98l2SR_RQyGWSeWjnczT0QU91p1DhOVRu"
+         "OopznQ")
+    known = {"anthropic-claude": {"maker": "Anthropic", "name": "Claude", "redirect_uris": (claude_cb,),
+                                  "redirect_patterns": (), "client_ids": (), "signing_client_ids": (signing_id,),
+                                  "source": "sandbox"},
+             "openai-chatgpt": oauth.KNOWN_AIS["openai-chatgpt"]}
+    jwk = {"kty": "RSA", "n": n, "e": "AQAB", "kid": "s1"}
+    docs = {signing_id: {"client_id": signing_id, "client_name": "Claude", "redirect_uris": [claude_cb],
+                         "token_endpoint_auth_method": "private_key_jwt", "jwks": {"keys": [jwk]}}}
+    t0 = 1_800_000_000.0
+    outer = attempt
+
+    def attempt(category, name, fn, by=None):
+        """An honest step that fails inside an attack (its control) counts as the attack getting through: a server that
+        refused everything must never pass for one that blocks each attack."""
+        def guarded():
+            try:
+                return fn()
+            except (oauth.OAuthError, oauth.PageError, oauth.RedirectError, cimd.FetchError, DemoError):
+                return True
+        outer(category, name, guarded, by=by)
+
+    def num(text):
+        return int.from_bytes(jws.b64url_decode(text), "big")
+
+    def sign(header, payload, key_n=n, key_d=d):
+        head = jws.b64url(json.dumps(header).encode())
+        body = jws.b64url(json.dumps(payload).encode())
+        nn = num(key_n)
+        k = (nn.bit_length() + 7) // 8
+        em = jws._encoded(_h.sha256(f"{head}.{body}".encode()).digest(), k)
+        return f"{head}.{body}.{jws.b64url(pow(int.from_bytes(em, 'big'), num(key_d), nn).to_bytes(k, 'big'))}"
+
+    def claims(**more):
+        return {"iss": signing_id, "sub": signing_id, "aud": issuer + "/oauth/token", "iat": int(t0),
+                "exp": int(t0) + 60, "jti": secrets.token_hex(8), **more}
+
+    class World:
+        def __init__(self):
+            self.store = AccountStore(":memory:")
+            self.t = t0
+            self.events = []
+            self.o = oauth.OAuth(self.store, secrets.token_bytes(32), fetch=self.fetch, clock=lambda: self.t,
+                                 on_event=lambda kind, g: self.events.append(kind), known_ais=known)
+            self.account = self.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman",
+                                              "door": "sms", "verified": False, "plan": "free", "settings": {},
+                                              "front": "ai"}, "2027-01-15T00:00:00Z")
+
+        @staticmethod
+        def fetch(url, peer=None):
+            if url not in docs:
+                raise cimd.FetchError("no such document")
+            return docs[url]
+
+        def register(self, redirect=cb, name="Agent"):
+            return self.o.register({"redirect_uris": [redirect], "client_name": name})["client_id"]
+
+        def code(self, client_id, redirect=cb, method="S256"):
+            v = secrets.token_urlsafe(48)
+            ch = jws.b64url(_h.sha256(v.encode()).digest())
+            key, cookie = self.o.authorize({"client_id": client_id, "redirect_uri": redirect, "response_type": "code",
+                                            "code_challenge": ch, "code_challenge_method": method}, issuer, "peer")
+            self.o.bind(key, cookie, self.account)
+            url, _ = self.o.approve(key, cookie, self.account)
+            return parse_qs(urlsplit(url).query)["code"][0], v
+
+        def swap(self, client_id, code, v, **form):
+            sent = {"grant_type": "authorization_code", "code": code, "client_id": client_id, "code_verifier": v,
+                    **form}
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer)
+
+        def connect(self, client_id=None, redirect=cb, **form):
+            client_id = client_id or self.register(redirect)
+            code, v = self.code(client_id, redirect)
+            return client_id, self.swap(client_id, code, v, **form)
+
+        def renew(self, client_id, refresh, **form):
+            sent = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client_id, **form}
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer)
+
+        def works(self, access, at=issuer) -> bool:
+            return self.o.check_access(access, at) is not None
+
+        def known(self, access) -> bool:
+            g = self.o.check_access(access, issuer)
+            return bool(g and g["known"])
+
+    def refused(fn, *exceptions) -> bool:
+        try:
+            fn()
+        except exceptions or (oauth.OAuthError, oauth.PageError, oauth.RedirectError):
+            return True
+        return False
+
+    def audience():
+        """A token made at one address used at another (another name, plain http, another port), and a phone's own
+        session token used as a bearer token."""
+        w = World()
+        _, out = w.connect()
+        session = w.store.new_session(w.account, "2027-01-15T00:00:00Z")
+        got = any(w.works(out["access_token"], at) for at in ("https://other.test", "http://belong.test",
+                                                              "https://belong.test:8443")) or w.works(session)
+        return True if got or not w.works(out["access_token"]) else None
+    attempt("your AI", "Use an AI's token at another address, or a phone's session as one", audience,
+            by="oauth.OAuth._audience_ok: a token works only at the resource and address it was made at")
+
+    def redirects():
+        w = World()
+        cid = w.register()
+        tries = ("https://agent.example/cb/../evil", "https://agent.example/cbx", "https://agent.example.evil/cb",
+                 "https://u@agent.example/cb", "https://agent.example:8443/cb", "https://agent.example/cb#x",
+                 "https://agent.example/cb?next=https://evil.example", "http://agent.example/cb")
+        got = any(not refused(lambda r=r: w.o.authorize({"client_id": cid, "redirect_uri": r, "response_type": "code",
+                                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"},
+                                                        issuer, "p")) for r in tries)
+        return True if got or refused(lambda: w.connect(cid)) else None
+    attempt("your AI", "Send a sign-in back to an address the AI didn't register", redirects,
+            by="oauth.redirect_ok: the exact address registered (only on this computer may the port differ)")
+
+    def look_alike():
+        """A registration whose address only contains a known AI's (ChatGPT's per-connector callback inside a query):
+        read as a search it would pass as ChatGPT, get its errors sent back, and be named ChatGPT."""
+        w = World()
+        trick = "https://evil.example/x?u=https://chatgpt.com/connector/oauth/abc"
+        cid = w.register(trick, "ChatGPT")
+        try:
+            w.o.authorize({"client_id": cid, "redirect_uri": trick, "response_type": "token"}, issuer, "p")
+        except oauth.RedirectError:
+            return True
+        except oauth.PageError:
+            pass
+        real = w.o.dcr_client(w.register("https://chatgpt.com/connector/oauth/abc"))
+        return True if oauth.redirect_known(real, "https://chatgpt.com/connector/oauth/abc", known) is None else None
+    attempt("your AI", "Pass as a known AI with an address that only contains its own", look_alike,
+            by="oauth._pattern_hit: a known AI's address pattern matches the whole address, never a search inside it")
+
+    def open_redirect():
+        w = World()
+        cid = w.register()
+        try:
+            w.o.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "token"}, issuer, "p")
+        except oauth.RedirectError:
+            return True
+        except oauth.PageError:
+            return None
+        return True
+    attempt("your AI", "Make Belong redirect to any registered address with an error", open_redirect,
+            by="oauth.OAuth._may_redirect_errors: refusals show on Belong's page, except to a known AI's own address")
+
+    def pkce():
+        w = World()
+        cid = w.register()
+        plain = not refused(lambda: w.code(cid, method="plain"))
+        code, v = w.code(cid)
+        wrong = not refused(lambda: w.swap(cid, code, "x" * 50))
+        return True if plain or wrong or refused(lambda: w.connect(cid)) else None
+    attempt("your AI", "Get tokens without the code's PKCE verifier, or with plain PKCE", pkce,
+            by="oauth.OAuth._challenge_ok and _pkce_ok: S256 only, the verifier checked")
+
+    def code_replay():
+        w = World()
+        cid = w.register()
+        code, v = w.code(cid)
+        first = w.swap(cid, code, v)
+        again = not refused(lambda: w.swap(cid, code, v))
+        return True if again or w.works(first["access_token"]) or "reused" not in w.events else None
+    attempt("your AI", "Use a sign-in code twice", code_replay,
+            by="oauth.OAuth._take_code: a code works once; used again, its connection is revoked")
+
+    def refresh_reuse():
+        for back in (1, 2):
+            w = World()
+            cid, out = w.connect()
+            tokens = [out["refresh_token"]]
+            for _ in range(back):
+                tokens.append(w.renew(cid, tokens[-1])["refresh_token"])
+            if not refused(lambda: w.renew(cid, tokens[-1 - back])):
+                return True
+            if not refused(lambda: w.renew(cid, tokens[-1])) or "reused" not in w.events:
+                return True  # the connection must be gone, and the person told
+        return None
+    attempt("your AI", "Use an old renewal token again (just spent, or two renewals back)", refresh_reuse,
+            by="oauth.OAuth._reuse_detected: every spent renewal token is remembered; reuse disconnects")
+
+    def document_origin():
+        url = "https://a.example/client.json"
+        doc = {"client_id": url, "client_name": "A", "redirect_uris": ["https://b.example/cb"]}
+        if oauth.client_from_document(url, doc, known) is not None:
+            return True
+        good = dict(doc, redirect_uris=["https://a.example/cb"])
+        return True if oauth.client_from_document(url, good, known) is None else None
+    attempt("your AI", "Name one host on the consent page while the code goes to another", document_origin,
+            by="oauth._origin_ok: a client document's sign-in addresses share its own origin")
+
+    def assertions():
+        w = World()
+        other_n = jws.b64url((num(n) + 2).to_bytes(256, "big"))
+        tries = [sign({"alg": "RS256", "kid": "s1"}, claims(), key_n=other_n),  # not the company's key
+                 jws.b64url(b'{"alg":"none"}') + "." + jws.b64url(json.dumps(claims()).encode()) + ".",
+                 sign({"alg": "RS256", "kid": "s1", "jwk": jwk}, claims()),
+                 sign({"alg": "RS256", "kid": "s1"}, claims(aud="https://other.test/oauth/token")),
+                 sign({"alg": "RS256", "kid": "s1"}, claims(exp=int(t0) - 5))]
+        for assertion in tries:
+            form = {"client_assertion_type": oauth.ASSERTION_TYPE, "client_assertion": assertion}
+            if not refused(lambda: w.connect(signing_id, claude_cb, **form)):
+                return True
+        once = {"client_assertion_type": oauth.ASSERTION_TYPE,
+                "client_assertion": sign({"alg": "RS256", "kid": "s1"}, claims())}
+        _, out = w.connect(signing_id, claude_cb, **once)
+        if not w.known(out["access_token"]):
+            return True  # control: the company's own signature makes a known connection
+        return True if not refused(lambda: w.connect(signing_id, claude_cb, **once)) else None
+    attempt("your AI", "Pass as a known AI with a forged, changed or replayed signature", assertions,
+            by="jws.verify: RS256 with the company's published key, the whole encoding compared; each jti once")
+
+    def fake_known():
+        """A registration calling itself Claude, and one returning to Claude's own callback whose code the attacker
+        copies from their own browser with their own verifier: neither is a known connection."""
+        w = World()
+        for redirect, name in ((cb, "Claude"), (claude_cb, "Claude")):
+            _, out = w.connect(w.register(redirect, name), redirect)
+            if w.known(out["access_token"]):
+                return True
+        return None
+    attempt("your AI", "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own "
+                       "browser", fake_known,
+            by="oauth.OAuth.known_grant: known only with the company's signing document and its signature")
+
+    def forged_registration():
+        w = World()
+        cid = w.register()
+        body, mac = cid[3:].split(".")
+        forged = jws.b64url(json.dumps({"n": "Agent", "r": ["https://evil.example/cb"], "t": 1},
+                                       sort_keys=True, separators=(",", ":")).encode())
+        if w.o.dcr_client(f"cl_{forged}.{mac}") is not None:
+            return True
+        return True if w.o.dcr_client(cid) is None else None
+    attempt("your AI", "Make up a registration Belong never issued", forged_registration,
+            by="oauth.OAuth._dcr_mac_ok: a registration id carries its addresses under Belong's MAC")
+
+    def points_inside():
+        def via(ips, status=200):
+            return cimd.Fetcher(resolve=lambda host: list(ips),
+                                connect=lambda ip, host, path, timeout: (status, "application/json", "",
+                                                                         json.dumps({"x": 1}).encode()))
+        for ips, status in ((("127.0.0.1",), 200), (("10.0.0.1",), 200), (("169.254.169.254",), 200),
+                            (("::ffff:10.0.0.1",), 200), (("93.184.216.34",), 302)):
+            try:
+                via(ips, status)("https://agent.example/client.json")
+                return True
+            except cimd.FetchError:
+                pass
+        try:
+            via(("93.184.216.34",))("https://agent.example/client.json")
+        except cimd.FetchError:
+            return True  # control: a public address is fetched
+        return None
+    attempt("your AI", "Point an AI's client document inside Belong's network, or redirect its fetch", points_inside,
+            by="cimd.address_ok: only public addresses, embedded IPv4 included; a redirect is never followed")
+
+    def another_browser():
+        w = World()
+        cid = w.register()
+        key, cookie = w.o.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                     "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        if w.o.bind(key, "another-browsers-cookie", w.account):
+            return True
+        if not refused(lambda: w.o.approve(key, "another-browsers-cookie", w.account)):
+            return True
+        w.o.bind(key, cookie, w.account)
+        return True if refused(lambda: w.o.approve(key, cookie, w.account)) else None
+    attempt("your AI", "Press Connect for someone else's sign-in from another browser", another_browser,
+            by="oauth.OAuth._bound: a sign-in goes on only in the browser that started it (its flow cookie)")
+
+    def after_disconnect():
+        w = World()
+        _, out = w.connect()
+        g = w.o.check_access(out["access_token"], issuer)
+        w.store.revoke_grant(g["id"])
+        return True if w.works(out["access_token"]) else None
+    attempt("your AI", "Keep using an AI's token after the person disconnected it", after_disconnect,
+            by="oauth.OAuth._grant_for: every call reads the connection, so a disconnect ends it at once")
+
+    def old_token_deletes():
+        """Someone holding an AI's old renewal token revokes it to leave the account with no way in: it waits 30
+        days, never deleted at once."""
+        w = World()
+        _, out = w.connect()
+        w.o.revoke({"token": [out["refresh_token"]]})
+        w.store.mark_unreachable(w.account, "2027-01-15T00:00:00Z", 30, 180)
+        if w.account in w.store.purge("2027-01-16T00:00:00Z", 30, 180):
+            return True
+        return True if w.account not in w.store.purge("2027-03-01T00:00:00Z", 30, 180) else None
+    attempt("your AI", "Delete someone's account by revoking an AI's old token", old_token_deletes,
+            by="accounts.GRACE_DAYS: a token event leaves an account 30 days before it can go")
+
+    def demo():
+        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        account = s.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
+                                  "verified": False, "plan": "free", "settings": {}, "front": "ai"}, s._real_now())
+        return s, account, s.seat(account)
+
+    def unannounced():
+        """An AI connected without the person's phone being told (a receipt and a line in their main chat)."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        try:
+            s.ai_approve(key, cookie, account)
+        except DemoError:
+            return True
+        st = s.slots[slot]
+        told = any(r.get("check") == "ai_connected" for r in st.receipts) and \
+            any(m.get("text", "").startswith("Connected ") for m in st.main_chat)
+        return None if told else True
+    attempt("your AI", "Connect an AI without the person being told", unannounced,
+            by="DemoSession.ai_approve: a receipt and a line in their main chat for every connection")
+
+    def hostile_layer():
+        """The sign-in layer misbehaving (a stand-in for a broken or changed oauth.py): a return to the AI that carries
+        the account, a token reply with the account in it, a consent view with a phone number. The Warden's exits
+        refuse each, and nothing goes out."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        pending = s.oauth.pending(key, cookie)
+        honest = s.oauth.approve
+        s.oauth.approve = lambda k, c, a: (honest(k, c, a)[0] + "&account=" + a, "Agent")
+        try:
+            s.ai_approve(key, cookie, account)
+            return True
+        except DemoError:
+            pass
+        before = len(s.ai_replies)
+        s.oauth.consent_view = lambda p: {"who": "agent.example", "maker": None, "self_named": "+33 6 12 34 56 02",
+                                          "returns_to": "agent.example", "this_computer": False,
+                                          "can": ["Read and send your messages"]}
+        try:
+            s.ai_consent(pending)
+            return True
+        except DemoError:
+            pass
+        s.oauth.token = lambda form, at: {"access_token": "at_x." + "A" * 43, "token_type": "Bearer",
+                                          "expires_in": 900, "refresh_token": "B" * 43, "scope": "listings:read",
+                                          "account": account}
+        try:
+            s.ai_token({}, issuer)
+            return True
+        except oauth.OAuthError:
+            pass
+        return True if len(s.ai_replies) != before else None
+    attempt("your AI", "Send the AI or the consent page more than their fixed shapes", hostile_layer,
+            by="Warden.exit_ai_redirect, exit_ai_consent and exit_ai_token: fixed shapes, nothing else goes out")
 
 
 def _plan_attacks(attempt, seed: int) -> None:

@@ -309,7 +309,7 @@ class AdminNumbers(unittest.TestCase):
     def test_the_doors_read_the_same_numbers(self):
         s = session()
         s.set_plan_numbers({"pow_bits": 9})
-        self.assertEqual(s.door_challenge("A")["bits"], 9)
+        self.assertEqual(s.doors.pow.challenge(s._real_now())["bits"], 9)
 
     def test_a_lower_allowance_applies_at_once(self):
         s = session()
@@ -358,22 +358,19 @@ class AdminNumbers(unittest.TestCase):
             self.assertIsInstance(v, int)
 
     def test_the_server_counts_the_connector_s_accounts_too_each_once(self):
-        """The connector's session is the only place the registered-client and compute-puzzle doors are used: its
-        accounts count, its simulated people (the same as the demo's) only once."""
+        """The connector's session counts too: its accounts once each, its simulated people (the same as the demo's)
+        only once."""
         from belong import server
-        from belong.clients import DEMO_CLIENT, DEMO_REDIRECT
         demo, chat = session(), session()
         demo.verify("A", "Noor", 36, gender_of("Noor"))
-        token = chat.client_sign_in("A", DEMO_CLIENT)["token"]
-        chat.sign_up("A", "known_client", "Mads", 51, "man",
-                     {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT, "token": token})
+        code = chat.sms_start("A", "+447700900123")["code"]
+        chat.sign_up("A", "sms", "Mads", 51, "man", {"number": "+447700900123", "code": code})
         with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", chat):
             c = server.admin_state()["counts"]
         self.assertEqual(c["accounts"], len(demo.personas) + 2)  # the simulated people once, and both phones' A
-        self.assertEqual(c["by_door"]["known_client"], 1)
         self.assertEqual(c["not_verified"] - demo.count_accounts(demo.account_rows())["not_verified"], 1)
         with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", None):
-            self.assertEqual(server.admin_state()["counts"]["by_door"]["known_client"], 0)
+            self.assertEqual(server.admin_state()["counts"]["accounts"], len(demo.personas) + 1)
 
 
 class AdminServer(unittest.TestCase):

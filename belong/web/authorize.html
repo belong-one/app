@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect to Belong</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/belong.css">
+<style>
+  /* Belong's sign-in and consent page for a person's own AI (server._authorize_get, oauth.py). Nearly text-free: a
+     heading, the fields and one button. Styled only from the design system's tokens and components. No inline script
+     (the page holds a session): its script is /authorize.js, and it is never framed. */
+  body { margin: 0; background: var(--surface-card); }
+  .wrap { max-width: 420px; margin: 0 auto; padding: var(--space-10) 16px var(--space-16); }
+  .mark { display: block; height: 28px; margin: 0 0 var(--space-8); }
+  .wrap h1 { margin: 0 0 var(--space-6); }
+  .form-row { margin-top: var(--space-4); }
+  .row { display: flex; gap: var(--space-2); align-items: center; }
+  .row .input { flex: 1; min-width: 0; }
+  .segmented.choice { display: flex; }
+  .segmented.choice button { flex: 1; font: var(--text-body-s); padding: 10px 8px; border: 0; background: var(--surface-card);
+                             color: var(--text-secondary); cursor: pointer; }
+  .segmented.choice button + button { border-left: 1px solid var(--border-default); }
+  .segmented.choice button.on { background: var(--accent-muted); color: var(--text-primary); }
+  .segmented.choice button:focus-visible { box-shadow: var(--shadow-focus-ring); outline: none; }
+  .accounts { list-style: none; padding: 0; margin: 0 0 var(--space-6); display: grid; gap: var(--space-2); }
+  .accounts button { width: 100%; justify-content: space-between; }
+  .accounts .who { color: var(--text-secondary); font-weight: 400; }
+  .or { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-6) 0; color: var(--text-tertiary);
+        font: var(--text-caption); }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border-subtle); }
+  .code { font: var(--text-mono-m); color: var(--text-primary); }
+  .foot { margin-top: var(--space-8); }
+  .foot .quiet { display: block; margin: var(--space-3) auto 0; }
+  .err { font: var(--text-body-s); color: var(--text-error); margin: var(--space-4) 0 0; }
+  .who-big { margin: 0 0 var(--space-1); }
+  .small { font: var(--text-caption); color: var(--text-secondary); margin: 0; }
+  .can { list-style: none; padding: 0; margin: var(--space-6) 0 0; display: grid; gap: var(--space-2); }
+  .can li { font: var(--text-body-s); color: var(--text-primary); padding: var(--space-3) var(--space-4);
+            background: var(--surface-raised); border-radius: var(--radius-md); }
+  .consent-line { font: var(--text-body-s); color: var(--text-secondary); margin: var(--space-6) 0 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="wrap" id="app" data-request="{{request}}">
+  <img class="mark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong.">
+  <p class="err" id="fatal" role="alert"{{error_hidden}}>{{error}}</p>
+
+  <section id="signin" hidden>
+    <h1 class="heading-l">Sign in to Belong</h1>
+    <ul class="accounts" id="accounts"></ul>
+    <button class="btn secondary block" id="passkey" type="button">Sign in with a passkey</button>
+    <div class="or" id="or" aria-hidden="true">or</div>
+    <h2 class="heading-s">New to Belong</h2>
+    <div class="form-row"><label class="field-label" for="uname">Username</label>
+      <input class="input" id="uname" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20"></div>
+    <div class="form-row"><label class="field-label" for="name">First name</label><input class="input" id="name" autocomplete="given-name"></div>
+    <div class="form-row"><label class="field-label" for="age">Age</label><input class="input" id="age" type="number" min="18" max="99"></div>
+    <div class="form-row"><span class="field-label" id="gender-label">Gender</span>
+      <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label" id="gender">
+        <button type="button" role="radio" aria-checked="false" data-gender="man">Male</button>
+        <button type="button" role="radio" aria-checked="false" data-gender="woman">Female</button>
+        <button type="button" role="radio" aria-checked="false" data-gender="nonbinary">Other</button>
+      </div></div>
+    <div class="form-row"><label class="field-label" for="number">Phone number</label>
+      <input class="input" id="number" type="tel" inputmode="tel" autocomplete="tel"></div>
+    <div class="form-row" id="code-row" hidden><label class="field-label" for="code">Code <span class="code" id="sent" role="status"></span></label>
+      <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+        <button class="btn ghost sm" id="resend" type="button">Send a new code</button></div></div>
+    <p class="err" id="signin-err" role="alert" hidden></p>
+    <div class="foot"><button class="btn block lg" id="signup" type="button">Send code</button></div>
+  </section>
+
+  <section id="consent" hidden>
+    <h1 class="heading-l" id="consent-title">Connect to Belong?</h1>
+    <p class="heading-m who-big" id="who"></p>
+    <p class="small" id="self-named" hidden></p>
+    <p class="small" id="returns"></p>
+    <ul class="can" id="can"></ul>
+    <p class="consent-line" id="consent-line">Only connect if you started this from your own AI just now.</p>
+    <p class="err" id="consent-err" role="alert" hidden></p>
+    <div class="foot">
+      <button class="btn block lg" id="approve" type="button">Connect</button>
+      <button class="btn ghost sm quiet" id="deny" type="button">Cancel</button>
+    </div>
+  </section>
+</main>
+<script src="/authorize.js"></script>
+</body>
+</html>

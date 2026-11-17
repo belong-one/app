@@ -133,6 +133,13 @@ Audits:
                               usernames of the username shape and at most 20 of them, and no string other than a
                               username shaped like an email address, a phone number, one of Belong's ids, a keyed hash,
                               a badge token or a badge number
+  A19 connections of the      everything a connection of a person's own AI showed or sent has exactly its shape (its
+      person's own AI         own copies): the consent page (who, maker, its own name, where it returns, the fixed
+                              lines), Settings' list (handle, name, maker, where it returns, two days), every return to
+                              the AI (the registered address, then exactly code, state and iss, or an error), and
+                              every token reply (Belong's access token, Bearer, 900 seconds, a renewal token, the
+                              scopes); none carries anything shaped like an email address, a phone number, an account
+                              id, a keyed hash or a sign-up code
 """
 from __future__ import annotations
 
@@ -494,7 +501,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
-                phones=None, admin_replies=None) -> dict:
+                phones=None, admin_replies=None, ai_replies=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -529,7 +536,9 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     "canaries": usernames typed where nothing keeps them (plain strings)} (A17); None without them. phones: every
     phone's state as sessions hand it out (DemoSession.phone_state), none of which may carry a username, its own
     included (A17). admin_replies: every card and search reply Belong staff's person tools let out, as {"kind": "card"
-    or "search", "reply"} (A18); None without them.
+    or "search", "reply"} (A18); None without them. ai_replies: everything a connection of a person's own AI showed or
+    sent, as {"kind": "consent", "connected", "redirect" (with "redirect_uri" and "issuer") or "token", "reply"} (A19);
+    None without them.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -854,6 +863,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     # A18: what Belong staff's person tools showed, in its fixed shapes
     for problem in _admin_reply_problems(admin_replies or ()):
         find("A18", problem)
+
+    # A19: what a connection of a person's own AI showed or sent, in its fixed shapes
+    for problem in _ai_reply_problems(ai_replies or ()):
+        find("A19", problem)
 
     checked = {
         "introductions": len(introductions),
@@ -1427,6 +1440,102 @@ def _admin_reply_problems(replies) -> list:
                 for what, rx in _CARD_NEVER:
                     if rx.search(text):
                         out.append(f"person-tools card {n}: {key} carries something shaped like {what}")
+    return out
+
+
+# A19: connections of a person's own AI (its own code and its own copies of the shapes; nothing from the Warden,
+# oauth.py or demo).
+# --------------------------------------------------------------------------------------
+
+_AI_LINES = {"See and change your listings, hidden details included", "See your matches and answer them",
+             "Read and send your messages", "See your account and change your settings"}
+_AI_MAKERS = {"Anthropic", "OpenAI"}  # its own copy of the known AIs' companies
+_AI_SCOPES = {"account:read", "account:settings", "listings:read", "listings:write", "matches:read", "matches:answer",
+              "messages:read", "messages:send", "offline_access"}
+_AI_ERRORS = {"access_denied", "invalid_request", "unsupported_response_type", "invalid_scope", "invalid_target"}
+_AI_RANDOM = re.compile(r"[A-Za-z0-9_-]{43}")
+_AI_NEVER = (("an email address", re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")),
+             ("a phone number", re.compile(r"\+?\d[\d\s().-]{6,}\d")),
+             ("an account id or keyed hash", re.compile(r"[0-9a-f]{32,}")),
+             ("a sign-up code", re.compile(r"(?<![0-9A-Za-z])[0-9]{6}(?![0-9A-Za-z])")))
+
+
+def _ai_plain(text, most: int) -> bool:
+    return isinstance(text, str) and 0 < len(text) <= most and text.isprintable() and \
+        not any(rx.search(text) for _, rx in _AI_NEVER) and not re.search(r"[A-Za-z0-9_-]{43,}", text)
+
+
+def _ai_redirect_problem(url, redirect_uri, issuer) -> str | None:
+    from urllib.parse import parse_qsl
+    if not (isinstance(url, str) and isinstance(redirect_uri, str) and url.startswith(redirect_uri)):
+        return "doesn't go to the address the AI registered"
+    rest = url[len(redirect_uri):]
+    if not rest or rest[0] != ("&" if "?" in redirect_uri else "?"):
+        return "carries no answer"
+    try:
+        pairs = parse_qsl(rest[1:], keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return "isn't a plain query"
+    keys, values = [k for k, _ in pairs], dict(pairs)
+    if keys in (["code", "iss"], ["code", "state", "iss"]):
+        if not _AI_RANDOM.fullmatch(values["code"]):
+            return "carries a code of another shape"
+    elif keys in (["error", "error_description", "iss"], ["error", "error_description", "state", "iss"]):
+        if values["error"] not in _AI_ERRORS or not _ai_plain(values["error_description"], 120):
+            return "carries an error outside its set"
+    else:
+        return "carries more than code, state and iss (or an error)"
+    if values["iss"] != issuer:
+        return "names another issuer"
+    return None
+
+
+def _ai_reply_problems(replies) -> list:
+    out = []
+    day = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+    host = re.compile(r"[a-z0-9.-]{1,253}|this computer")
+    for n, r in enumerate(replies):
+        kind, reply = (r.get("kind"), r.get("reply")) if isinstance(r, dict) else (None, None)
+        where = f"connection output {n} ({kind})"
+        if kind == "consent":
+            ok = (isinstance(reply, dict) and set(reply) == {"who", "maker", "self_named", "returns_to",
+                                                             "this_computer", "can"}
+                  and _ai_plain(reply["who"], 253) and (reply["maker"] is None or reply["maker"] in _AI_MAKERS)
+                  and (reply["self_named"] is None or _ai_plain(reply["self_named"], 60))
+                  and isinstance(reply["returns_to"], str) and host.fullmatch(reply["returns_to"])
+                  and type(reply["this_computer"]) is bool and isinstance(reply["can"], list) and reply["can"]
+                  and all(c in _AI_LINES for c in reply["can"]) and len(set(reply["can"])) == len(reply["can"]))
+            if not ok:
+                out.append(f"{where} isn't exactly the consent page's fields")
+        elif kind == "connected":
+            rows_ok = isinstance(reply, list) and all(
+                isinstance(x, dict) and set(x) == {"id", "label", "maker", "returns_to", "connected_on", "last_used_on"}
+                and isinstance(x["id"], str) and re.fullmatch(r"g[0-9a-f]{24}", x["id"])
+                and _ai_plain(x["label"], 253) and (x["maker"] is None or x["maker"] in _AI_MAKERS)
+                and isinstance(x["returns_to"], str) and host.fullmatch(x["returns_to"])
+                and all(isinstance(x[k], str) and day.fullmatch(x[k]) for k in ("connected_on", "last_used_on"))
+                for x in reply)
+            if not rows_ok:
+                out.append(f"{where} isn't exactly a list of connections")
+        elif kind == "redirect":
+            problem = _ai_redirect_problem(reply, r.get("redirect_uri"), r.get("issuer"))
+            if problem:
+                out.append(f"{where} {problem}")
+        elif kind == "token":
+            words = reply.get("scope", "").split(" ") if isinstance(reply, dict) and \
+                isinstance(reply.get("scope"), str) else []
+            ok = (isinstance(reply, dict) and set(reply) == {"access_token", "token_type", "expires_in",
+                                                             "refresh_token", "scope"}
+                  and isinstance(reply["access_token"], str)
+                  and re.fullmatch(r"at_[A-Za-z0-9_-]{1,800}\.[A-Za-z0-9_-]{43}", reply["access_token"])
+                  and reply["token_type"] == "Bearer" and type(reply["expires_in"]) is int
+                  and reply["expires_in"] == 900 and isinstance(reply["refresh_token"], str)
+                  and _AI_RANDOM.fullmatch(reply["refresh_token"]) and words and set(words) <= _AI_SCOPES
+                  and len(set(words)) == len(words))
+            if not ok:
+                out.append(f"{where} isn't exactly a token reply")
+        else:
+            out.append(f"connection output {n} is of no known kind")
     return out
 
 

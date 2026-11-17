@@ -1,28 +1,28 @@
 """The doors into Belong (SPEC §2): how an account is opened, and the simulated ID check that makes one verified.
 
-Nobody needs the ID check to use Belong. An account is opened through one of three doors, each a weak gate whose cost
-or key bounds how many accounts one actor can make; the door is kept on the account (Person.door) and never shown to
-anyone:
+Nobody needs the ID check to use Belong. Every new account is opened through one door, whichever app or AI the person
+comes from, on Belong's own pages (schema.SIGN_UP_DOORS); the door is kept on the account (Person.door) and never shown
+to anyone:
 
-  known_client    a registered AI client (clients.REGISTERED_CLIENTS), known by its id and where its sign-in comes
-                  back to, never by the name it gives itself, and its user known only from a token that client's
-                  sign-in signed (the subject in it), never from what a caller says. One account per client user (a
-                  keyed hash of the client id and its subject for that user).
-  proof_of_work   any other client solves a compute puzzle first (hashcash): Belong hands out a challenge it signs
-                  (random nonce, difficulty in bits, expiry; nothing kept), the client finds a counter so that
-                  sha256(challenge + ":" + counter) starts with that many zero bits, and each solved challenge opens
-                  one account only (kept as spent until it runs out). The difficulty is set in the admin panel
-                  (plans.NUMBERS "pow_bits"); a challenge handed out easier than the difficulty now is refused.
-  sms             Belong's own app and Belong by email: a code by text message. Belong keeps only a keyed hash of the
-                  number (never the number), one account per number, and limits codes per number and per phone.
-                  With kept accounts, while texts are simulated, only numbers set aside for fiction (TRUST.md #82).
+  sms             a code by text message, checked once. Belong keeps only a keyed hash of the number (never the
+                  number), one account per number, and limits codes per number and per phone. With kept accounts,
+                  while texts are simulated, only numbers set aside for fiction (TRUST.md #82). A number is never a
+                  way to sign in.
+
+Accounts opened before through a registered AI client ("known_client") or a solved compute puzzle ("proof_of_work")
+keep their door (schema.DOORS); neither opens an account any more.
+
+The compute puzzle (ProofOfWork, hashcash) stays as a gate of its own: Belong hands out a challenge it signs (random
+nonce, difficulty in bits, expiry; nothing kept), the solver finds a counter so that sha256(challenge + ":" + counter)
+starts with that many zero bits, and each solved challenge is accepted once (kept as spent until it runs out). The
+difficulty is set in the admin panel (plans.NUMBERS "pow_bits"); a challenge handed out easier than the difficulty now
+is refused. No door opens an account with one any more; it is kept for the check an AI that isn't a known one
+(clients.py) will pay before each listing it creates.
 
 The ID check (IdCheck) makes an account verified: one verified account per identity document (a keyed hash of it).
 
-Simulated in the demo: no text message is sent (the phone shows the code, labelled as such), no OAuth runs (the demo
-plays the registered client and signs its tokens itself, ClientDoor.sign_in, so anyone who can open the demo can get
-one: the door is a real gate only once a client's own sign-in signs them), and no document is read; the compute puzzle
-and every limit here are real. Fixed rules only, standard library only.
+Simulated in the demo: no text message is sent (the phone shows the code, labelled as such) and no document is read;
+the compute puzzle and every limit here are real. Fixed rules only, standard library only.
 """
 from __future__ import annotations
 
@@ -31,9 +31,6 @@ import hmac
 import re
 import secrets
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
-
-from .clients import REGISTERED_CLIENTS
 
 POW_VERSION = "b1"
 COUNTER_MAX = 20  # digits in a compute puzzle's answer
@@ -54,10 +51,6 @@ MADE_UP_NUMBERS = re.compile(r"\+1(?:[2-9][0-9]{2})?55501[0-9]{2}|\+447700900[0-
 MADE_UP_ONLY = "Use a made-up number, like +44 7700 900123: this demo shows the code on screen."
 # What a number that already has an account is told when its code is typed: no more than that it can't be used.
 NUMBER_REFUSED = "That number already has an account."
-CLIENT_TOKEN_VERSION = "c1"
-CLIENT_TOKEN_MINUTES = 10  # how long a client's sign-in token can be used
-_CLIENT_TOKEN = re.compile(rf"{CLIENT_TOKEN_VERSION}\.([a-z0-9-]{{1,64}})\.([0-9a-f]{{32}})\.([0-9]{{8}}T[0-9]{{6}}Z)"
-                           rf"\.([0-9a-f]{{64}})")
 
 
 class DoorError(ValueError):
@@ -79,7 +72,7 @@ def zero_bits(digest: bytes) -> int:
 
 
 def solve(challenge: str, bits: int) -> str:
-    """A counter that solves this compute puzzle: what any client does (the connector page does it in the browser).
+    """A counter that solves this compute puzzle: what any solver does (a person's browser, or an AI that runs code).
     Each bit doubles the work."""
     n = 0
     while zero_bits(hashlib.sha256(f"{challenge}:{n}".encode()).digest()) < bits:
@@ -242,79 +235,6 @@ class SmsDoor:
         self._numbers[key] = person_id
 
 
-class ClientDoor:
-    """A registered AI client (clients.py): known by its id and where its sign-in comes back to, its user only from a
-    token its sign-in signed."""
-
-    def __init__(self, key: bytes, issuer: bytes):
-        self._key = key
-        # What signs the registered clients' sign-in tokens. In a real deployment each client signs with its own key and
-        # Belong checks against that client's published keys; in the demo, Belong plays the client (sign_in).
-        self._issuer = issuer
-        self._users: dict[str, str] = {}  # hash of (client id, its subject for the user) -> the person
-
-    def sign_in(self, client_id, now) -> str:
-        """The registered client's own sign-in, simulated: a token naming a new user of that client (a random subject),
-        signed, good for CLIENT_TOKEN_MINUTES. Raises DoorError for a client that isn't registered."""
-        if not (isinstance(client_id, str) and client_id in REGISTERED_CLIENTS):
-            raise DoorError("That isn't a registered AI client. Other clients solve a compute puzzle to sign up.")
-        expires = (_when(now) + timedelta(minutes=CLIENT_TOKEN_MINUTES)).strftime(_STAMP)
-        body = f"{CLIENT_TOKEN_VERSION}.{client_id}.{secrets.token_hex(16)}.{expires}"
-        return f"{body}.{hmac.new(self._issuer, body.encode(), hashlib.sha256).hexdigest()}"
-
-    def _signed_in(self, token, client_id, now):
-        """The subject a sign-in token names, if it is one this client's sign-in signed, for this client, and not run
-        out; None otherwise. The subject only ever comes from here."""
-        found = _CLIENT_TOKEN.fullmatch(token) if isinstance(token, str) else None
-        if found is None:
-            return None
-        named, subject, expires, signature = found.groups()
-        body = token[:-len(signature) - 1]
-        if named != client_id or not hmac.compare_digest(
-                hmac.new(self._issuer, body.encode(), hashlib.sha256).hexdigest(), signature):
-            return None
-        try:
-            ends = datetime.strptime(expires, _STAMP)
-        except ValueError:
-            return None
-        return subject if _when(now) < ends else None
-
-    @staticmethod
-    def _registered(client_id, redirect_uri) -> bool:
-        """Is this a registered client, coming back to one of its own hosts (https, no port, no user part)?"""
-        client = REGISTERED_CLIENTS.get(client_id) if isinstance(client_id, str) else None
-        if client is None or not isinstance(redirect_uri, str) or len(redirect_uri) > 512:
-            return False
-        try:
-            parts = urlsplit(redirect_uri)
-            port = parts.port
-        except ValueError:
-            return False
-        return parts.scheme == "https" and port is None and "@" not in parts.netloc \
-            and parts.hostname in client["redirect_hosts"]
-
-    def _user_taken(self, key: str) -> bool:
-        """Does this client's user already have an account?"""
-        return key in self._users
-
-    def check(self, client_id, redirect_uri, token, now) -> str:
-        """The key to bind for this client's user, or DoorError: a registered client coming back to its own host, with
-        a sign-in token it signed (the user is the subject in it, never one a caller names), whose user has no account
-        yet."""
-        if not self._registered(client_id, redirect_uri):
-            raise DoorError("That isn't a registered AI client. Other clients solve a compute puzzle to sign up.")
-        subject = self._signed_in(token, client_id, now)
-        if not (isinstance(subject, str) and 0 < len(subject) <= 255 and subject.isprintable()):
-            raise DoorError("The client's sign-in didn't come with a token Belong can check. Sign in again.")
-        key = hmac.new(self._key, f"client|{client_id}|{subject}".encode(), hashlib.sha256).hexdigest()
-        if self._user_taken(key):
-            raise DoorError("That client's user already has an account.")
-        return key
-
-    def bind(self, key: str, person_id: str) -> None:
-        self._users[key] = person_id
-
-
 class IdCheck:
     """The ID check (simulated: no document is read). One verified account per identity document."""
 
@@ -342,10 +262,10 @@ class IdCheck:
 
 
 class Doors:
-    """Every door and the ID check, each with its own key. stable: the account key, when accounts are kept between
-    restarts (accounts.py): the keyed hashes that are kept with an account (a number's, a client user's, a document's)
-    come from it, so they can be compared after a restart; what is never kept (the compute puzzles' signatures, the
-    demo's client sign-in tokens) still comes from `key`, which is new on each start."""
+    """The door, the compute puzzle and the ID check, each with its own key. stable: the account key, when accounts are
+    kept between restarts (accounts.py): the keyed hashes that are kept with an account (a number's, a document's) come
+    from it, so they can be compared after a restart; what is never kept (the compute puzzles' signatures) still comes
+    from `key`, which is new on each start."""
 
     def __init__(self, key: bytes, settings: dict, stable: bytes = None):
         sub = lambda name, k=key: hmac.new(k, name.encode(), hashlib.sha256).digest()
@@ -354,44 +274,34 @@ class Doors:
         self.pow = ProofOfWork(sub("pow"), settings)
         self.sms = SmsDoor(kept("sms"), settings)
         self.sms.made_up_only = stable is not None  # kept accounts: made-up numbers only while texts are simulated
-        self.clients = ClientDoor(kept("clients"), sub("client-sign-in"))
         self.id_check = IdCheck(kept("id_check"))
         self.opened: dict[str, int] = {}  # door -> accounts opened through it (counts only, for the admin panel)
 
     def restore(self, door: str, door_key, id_key, owner: str) -> None:
         """A kept account's keyed hashes held again (after a restart, or when it signs in: owner is who holds them
-        now), so one account per number, client user and document still holds. Counts nothing as opened."""
-        if door_key and door == "known_client":
-            self.clients._users[door_key] = owner
-        elif door_key and door == "sms":
+        now), so one account per number and document still holds. Counts nothing as opened."""
+        if door_key and door == "sms":
             self.sms._numbers[door_key] = owner
         if id_key:
             self.id_check._documents[id_key] = owner
 
     def unbind(self, door_key=None, id_key=None) -> None:
-        """A deleted account's number, client user and document free again."""
+        """A deleted account's number and document free again."""
         if door_key:
-            self.clients._users.pop(door_key, None)
             self.sms._numbers.pop(door_key, None)
         if id_key:
             self.id_check._documents.pop(id_key, None)
 
     def check(self, door: str, proof, asker: str, now):
-        """Check (and for a compute puzzle, spend) the proof for a door: returns the key to bind once the account is
-        made (bind), or None for a door without one. Raises DoorError."""
+        """Check the proof for a door new accounts may open through (schema.SIGN_UP_DOORS: the text message code):
+        returns the key to bind once the account is made (bind). Raises DoorError for anything else, the doors accounts
+        were opened through before included."""
         proof = proof if isinstance(proof, dict) else {}
-        if door == "proof_of_work":
-            self.pow.check(proof.get("challenge"), proof.get("counter"), now)
-            return None
-        if door == "known_client":
-            return self.clients.check(proof.get("client_id"), proof.get("redirect_uri"), proof.get("token"), now)
         if door == "sms":
             return self.sms.confirm(proof.get("number"), proof.get("code"), asker, now)
         raise DoorError("Choose a way to sign up.")
 
     def bind(self, door: str, key, person_id: str) -> None:
-        if door == "known_client":
-            self.clients.bind(key, person_id)
-        elif door == "sms":
+        if door == "sms":
             self.sms.bind(key, person_id)
         self.opened[door] = self.opened.get(door, 0) + 1

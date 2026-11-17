@@ -311,33 +311,20 @@ def node(code: str):
 
 
 class Connector(unittest.TestCase):
-    """The connector mockup's two doors for an AI client: ChatGPT as the registered client it stands for, and "Other
-    AI", which solves Belong's compute puzzle in the browser before it signs up."""
+    """The connector mockup: every account opens the same way, whichever AI the person comes from, with a code by text
+    message (its real counterpart is Belong's /oauth/authorize page); no AI is known by a name or a door of its own."""
 
     def test_it_calls_only_the_connectors_actions(self):
         called = set(re.findall(r'api\("(\w+)"', CHAT))
-        self.assertLessEqual({"sign_up", "door_challenge", "new_listing"}, called)
+        self.assertLessEqual({"sms_start", "sign_up", "new_listing"}, called)
         self.assertLessEqual(called, server.CHAT_ACTIONS)
-        self.assertNotIn('api("verify"', CHAT)  # an AI client's account is never the ID check's way in
-        self.assertIn("sms_start", server.CHAT_ACTIONS)  # its test phone signs up as the app does
+        self.assertNotIn('api("verify"', CHAT)  # an AI's account is never the ID check's way in
 
-    def test_the_registered_client_is_the_published_one(self):
-        self.assertIn(f'const DEMO_CLIENT = "{clients.DEMO_CLIENT}", DEMO_REDIRECT = "{clients.DEMO_REDIRECT}";', CHAT)
-        self.assertIn('door: "known_client"', CHAT)
-        self.assertIn('door: "proof_of_work"', CHAT)
-        self.assertIn("Other AI", CHAT)
-
-    def test_the_browser_solves_belongs_own_puzzle(self):
-        """The page's solver, run in node (WebCrypto, as in the browser), answers a real challenge the server checks."""
-        settings = {**plans.defaults(), "pow_bits": 12}
-        pow_ = doors.ProofOfWork(b"k" * 32, settings)
-        now = "2026-11-14T12:00:00Z"
-        c = pow_.challenge(now)
-        solver = re.search(r"(// How many zero bits.*?\n)// An unverified account", CHAT, re.S).group(1)
-        counter = node(solver + f"solvePuzzle({json.dumps(c['challenge'])}, {c['bits']}).then(n => process.stdout.write(JSON.stringify(n)));")
-        pow_.check(c["challenge"], counter, now)  # raises if it doesn't solve it
-        with self.assertRaises(doors.DoorError):
-            pow_.check(c["challenge"], counter, now)  # once only
+    def test_it_signs_up_through_the_text_message_door_only(self):
+        self.assertIn('door: "sms"', CHAT)
+        for gone in ('door: "known_client"', 'door: "proof_of_work"', "DEMO_CLIENT", "client_sign_in",
+                     "door_challenge", "Other AI"):
+            self.assertNotIn(gone, CHAT)
 
 
 class MailSignUp(unittest.TestCase):

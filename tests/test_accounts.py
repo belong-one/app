@@ -1,7 +1,7 @@
-"""Accounts (SPEC §2): the doors in (doors.py, clients.py), unverified accounts with stated facts, the ID check that
-makes one verified and the Warden's re-check of its listings, the numbers behind plans (plans.py), and the person on
-the board as they were. Simulated: no text message is sent, no OAuth runs, no document is read, nothing is paid. No
-network."""
+"""Accounts (SPEC §2): the door in (doors.py; schema.SIGN_UP_DOORS), the compute puzzle, unverified accounts with
+stated facts, the ID check that makes one verified and the Warden's re-check of its listings, the numbers behind plans
+(plans.py), and the person on the board as they were. Simulated: no text message is sent, no document is read, nothing
+is paid. No network."""
 from __future__ import annotations
 
 import hashlib
@@ -11,11 +11,11 @@ from dataclasses import replace
 from unittest import mock
 
 from belong import doors, plans, server
-from belong.clients import DEMO_CLIENT, DEMO_REDIRECT, REGISTERED_CLIENTS
+from belong.clients import KNOWN_AIS
 from belong.demo import SMS_NOTE, DemoError, DemoSession
 from belong.doors import DoorError, solve, zero_bits
 from belong.matching.marketboard import Marketboard
-from belong.schema import ID_CHECK, SHOWN
+from belong.schema import DOORS, ID_CHECK, SHOWN, SIGN_UP_DOORS
 from belong.warden import EntryResult, Warden, account_problem
 from tests.helpers import fld, listing, person, warden
 
@@ -35,7 +35,8 @@ def session(**numbers) -> DemoSession:
 
 
 def puzzle(s, slot="A") -> dict:
-    c = s.door_challenge(slot)
+    """A solved compute puzzle (doors.ProofOfWork), as an AI that isn't a known one would hand in."""
+    c = s.doors.pow.challenge(s._real_now())
     return {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}
 
 
@@ -222,56 +223,20 @@ class TextMessageDoor(unittest.TestCase):
             self.sms.confirm("0015551234567", code, "B", NOW)
 
 
-class RegisteredClients(unittest.TestCase):
-    def setUp(self):
-        self.door = doors.ClientDoor(b"c" * 32, b"i" * 32)
+class KnownAIs(unittest.TestCase):
+    """clients.py: pure data, each entry from its company's own documentation, and no AI known by a name, an id or a
+    redirect alone (oauth.known_grant needs its company's signature; tests/test_oauth.py)."""
 
-    def token(self, client_id=DEMO_CLIENT, now=NOW) -> str:
-        return self.door.sign_in(client_id, now)
+    def test_the_list_is_fixed_data_with_sources(self):
+        self.assertEqual({e["maker"] for e in KNOWN_AIS.values()}, {"Anthropic", "OpenAI"})
+        for key, entry in KNOWN_AIS.items():
+            self.assertTrue(entry["source"].startswith("https://"), key)
+            for uri in entry["redirect_uris"]:
+                self.assertTrue(uri.startswith("https://"), uri)
+            self.assertIsInstance(entry["signing_client_ids"], tuple)
 
-    def test_the_list_is_the_four_makers_and_fixed_data(self):
-        self.assertEqual({c["maker"] for c in REGISTERED_CLIENTS.values()}, {"Google", "Anthropic", "OpenAI", "xAI"})
-        self.assertIn(DEMO_CLIENT, REGISTERED_CLIENTS)
-
-    def test_a_client_is_known_by_its_id_and_where_it_comes_back_never_by_its_name(self):
-        for client_id, uri in (("OpenAI", DEMO_REDIRECT), ("ChatGPT", DEMO_REDIRECT), ("unknown", DEMO_REDIRECT),
-                               (DEMO_CLIENT, "https://chatgpt.example/cb"), (DEMO_CLIENT, "http://chatgpt.com/cb"),
-                               (DEMO_CLIENT, "https://chatgpt.com:8443/cb"), (DEMO_CLIENT, "https://x@chatgpt.com/cb"),
-                               (DEMO_CLIENT, "https://claude.ai/cb"), (DEMO_CLIENT, "https://evil.com/?chatgpt.com"),
-                               (DEMO_CLIENT, "https://[::1/"), (DEMO_CLIENT, None), (None, DEMO_REDIRECT)):
-            with self.assertRaisesRegex(DoorError, "registered AI client", msg=(client_id, uri)):
-                self.door.check(client_id, uri, self.token(), NOW)
-        for client_id, client in REGISTERED_CLIENTS.items():
-            self.door.check(client_id, f"https://{client['redirect_hosts'][0]}/oauth/callback", self.token(client_id),
-                            NOW)
-        with self.assertRaisesRegex(DoorError, "registered AI client"):
-            self.door.sign_in("OpenAI", NOW)
-
-    def test_its_user_comes_only_from_a_token_its_sign_in_signed(self):
-        """A caller can't name the user: a made-up subject, another client's token, a forged or changed signature and
-        one run out are all refused."""
-        good = self.token()
-        body, signature = good.rsplit(".", 1)
-        version, client, subject, expires = body.split(".")
-        for bad in ("user-7", "", None, {"subject": "user-7"},
-                    self.token("anthropic-claude"),  # signed for another client
-                    f"{body}.{'0' * 64}",  # a signature made up
-                    f"{version}.{client}.{'f' * 32}.{expires}.{signature}",  # another user, the signature kept
-                    f"{version}.{client}.{subject}.29991231T000000Z.{signature}",  # never running out
-                    doors.ClientDoor(b"c" * 32, b"j" * 32).sign_in(DEMO_CLIENT, NOW)):  # signed by another key
-            with self.assertRaisesRegex(DoorError, "token", msg=bad):
-                self.door.check(DEMO_CLIENT, DEMO_REDIRECT, bad, NOW)
-        with self.assertRaisesRegex(DoorError, "token"):
-            self.door.check(DEMO_CLIENT, DEMO_REDIRECT, good, "2026-10-12T09:10:00Z")  # CLIENT_TOKEN_MINUTES: 10
-        self.door.check(DEMO_CLIENT, DEMO_REDIRECT, good, NOW)
-
-    def test_one_account_per_client_user(self):
-        mine = self.token()
-        key = self.door.check(DEMO_CLIENT, DEMO_REDIRECT, mine, NOW)
-        self.door.bind(key, "demoA")
-        with self.assertRaisesRegex(DoorError, "already has an account"):
-            self.door.check(DEMO_CLIENT, DEMO_REDIRECT, mine, NOW)
-        self.door.check(DEMO_CLIENT, DEMO_REDIRECT, self.token(), NOW)  # another user of the same client
+    def test_no_signing_document_is_listed_until_its_company_publishes_one(self):
+        self.assertEqual([e["signing_client_ids"] for e in KNOWN_AIS.values()], [(), ()])
 
 
 class Plans(unittest.TestCase):
@@ -295,13 +260,11 @@ class Plans(unittest.TestCase):
 
 
 class SigningUp(unittest.TestCase):
-    def test_each_door_opens_an_unverified_account_with_the_facts_as_stated(self):
+    def test_the_door_opens_an_unverified_account_with_the_facts_as_stated(self):
         s = session()
         by_text(s, "A", name="Odile", age=34, gender="woman")
-        token = s.client_sign_in("B", DEMO_CLIENT)["token"]
-        s.sign_up("B", "known_client", "Mads", 51, "man",
-                  {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT, "token": token})
-        for slot, door, facts in (("A", "sms", ("30-34", "woman")), ("B", "known_client", ("50+", "man"))):
+        by_text(s, "B", number="+44 7700 900456", name="Mads", age=51, gender="man")
+        for slot, door, facts in (("A", "sms", ("30-34", "woman")), ("B", "sms", ("50+", "man"))):
             p = s.slots[slot].person
             self.assertEqual((p.verified, p.door, (p.age_band, p.gender)), (False, door, facts))
             state = s.phone_state(slot)
@@ -312,10 +275,27 @@ class SigningUp(unittest.TestCase):
             self.assertEqual(event["payload"], {"verified": False, "age_band": facts[0], "gender": facts[1]})
             self.assertIn("stated", event["text"])
             self.assertNotIn(door, json.dumps(event))
-        self.assertEqual(s.doors.opened, {"sms": 1, "known_client": 1})
+        self.assertEqual(s.doors.opened, {"sms": 2})
+
+    def test_a_puzzle_or_an_ai_client_never_opens_an_account(self):
+        """Every account opens with a code by text message on Belong's own pages; the ways accounts were opened before
+        stay in schema.DOORS (so those accounts still enter) but open none now."""
+        self.assertEqual(SIGN_UP_DOORS, ("sms",))
+        self.assertEqual(set(DOORS), {"known_client", "proof_of_work", "sms"})
         s = session()
-        s.sign_up("A", "proof_of_work", "Ines", 22, "nonbinary", puzzle(s))
-        self.assertEqual((s.slots["A"].person.door, s.slots["A"].person.age_band), ("proof_of_work", "18-24"))
+        for door, proof in (("proof_of_work", puzzle(s)),
+                            ("known_client", {"client_id": "openai-chatgpt", "token": "x",
+                                              "redirect_uri": "https://chatgpt.com/connector_platform_oauth_redirect"})):
+            with self.assertRaisesRegex(DemoError, "Choose a way"):
+                s.sign_up("A", door, "Ines", 22, "nonbinary", proof)
+        self.assertIsNone(s.slots["A"].person)
+        self.assertFalse(hasattr(s, "client_sign_in") or hasattr(s, "door_challenge"))
+        with self.assertRaises(DoorError):
+            s.doors.check("proof_of_work", puzzle(s), "A", s._real_now())
+
+    def test_an_account_opened_before_through_a_puzzle_still_enters(self):
+        self.assertEqual(account_problem(person("ada", verified=False, door="proof_of_work")), "")
+        self.assertEqual(account_problem(person("ada", verified=False, door="known_client")), "")
 
     def test_an_unverified_account_goes_live_like_anyone(self):
         s = session()
@@ -328,26 +308,27 @@ class SigningUp(unittest.TestCase):
 
     def test_the_facts_are_checked_before_the_door_is_used(self):
         s = session()
-        solved = puzzle(s)
+        code = s.sms_start("A", "+447700900123")["code"]
+        proof = {"number": "+447700900123", "code": code}
         for name, age, gender in (("Odile", 17, "woman"), ("", 30, "woman"), ("Odile", "old", "woman"),
                                   ("Odile", 30, "female"), ("Odile", 100, "woman")):
             with self.assertRaises(DemoError):
-                s.sign_up("A", "proof_of_work", name, age, gender, solved)
-        s.sign_up("A", "proof_of_work", "Odile", 30, "woman", solved)  # the puzzle wasn't used up
+                s.sign_up("A", "sms", name, age, gender, proof)
+        s.sign_up("A", "sms", "Odile", 30, "woman", proof)  # the code wasn't used up
         self.assertIsNotNone(s.slots["A"].person)
 
     def test_one_account_a_phone_and_only_through_a_door(self):
         s = session()
-        for door in ("", "id_check", ID_CHECK.upper(), None, "invite"):
+        for door in ("", "id_check", ID_CHECK.upper(), None, "invite", "proof_of_work", "known_client"):
             with self.assertRaisesRegex(DemoError, "Choose a way"):
                 s.sign_up("A", door, "Odile", 30, "woman", puzzle(s))
         by_text(s, "A")
         with self.assertRaisesRegex(DemoError, "already has an account"):
-            s.sign_up("A", "proof_of_work", "Odile", 30, "woman", puzzle(s))
+            s.sign_up("A", "sms", "Odile", 30, "woman", {"number": "+447700900123", "code": "000000"})
         with self.assertRaisesRegex(DemoError, "already has an account"):
             s.sms_start("A", "+447700900124")
         with self.assertRaises(DemoError):
-            s.sign_up("B", "proof_of_work", "Ken", 40, "man", {"challenge": "b1.x", "counter": "1"})
+            s.sign_up("B", "sms", "Ken", 40, "man", {"number": "+447700900125", "code": "123456"})
         self.assertIsNone(s.slots["B"].person)
         with self.assertRaisesRegex(DemoError, "Sign up first"):
             s.new_listing("B")
@@ -532,33 +513,23 @@ class ThePersonOnTheBoard(unittest.TestCase):
 
 
 class Endpoints(unittest.TestCase):
-    def test_every_door_has_an_action_and_the_connector_has_its_own(self):
-        for name in ("door_challenge", "client_sign_in", "sms_start", "sign_up", "get_verified", "verify"):
+    def test_the_door_has_its_actions_and_the_old_ones_are_gone(self):
+        for name in ("sms_start", "sign_up", "get_verified", "verify"):
             self.assertIn(name, server.ACTIONS)
+        for gone in ("door_challenge", "client_sign_in"):
+            self.assertNotIn(gone, server.ACTIONS)
+            self.assertNotIn(gone, server.ANONYMOUS)
         self.assertTrue(server.CHAT_ACTIONS <= set(server.ACTIONS))
-        self.assertTrue({"door_challenge", "client_sign_in", "sign_up", "get_verified"} <= server.CHAT_ACTIONS)
+        self.assertTrue({"sms_start", "sign_up", "get_verified"} <= server.CHAT_ACTIONS)
         self.assertIn("sms", server.MAIL_POSTS)
 
-    def test_the_actions_open_an_account_through_a_door(self):
+    def test_the_actions_open_an_account_through_the_door(self):
         s = session()
-        c = server.ACTIONS["door_challenge"](s, {"slot": "A"})
-        server.ACTIONS["sign_up"](s, {"slot": "A", "door": "proof_of_work", "name": "Odile", "age": 30,
-                                      "gender": "woman", "proof": {"challenge": c["challenge"],
-                                                                   "counter": solve(c["challenge"], c["bits"])}})
-        self.assertEqual(s.slots["A"].person.door, "proof_of_work")
         sent = server.ACTIONS["sms_start"](s, {"slot": "B", "number": "+447700900123"})
         server.ACTIONS["sign_up"](s, {"slot": "B", "door": "sms", "name": "Ken", "age": 40, "gender": "man",
                                       "proof": {"number": "+447700900123", "code": sent["code"]}})
         server.ACTIONS["get_verified"](s, {"slot": "B"})
         self.assertTrue(s.slots["B"].person.verified)
-        s = session()
-        signed = server.ACTIONS["client_sign_in"](s, {"slot": "A", "client_id": DEMO_CLIENT})
-        server.ACTIONS["sign_up"](s, {"slot": "A", "door": "known_client", "name": "Mads", "age": 51, "gender": "man",
-                                      "proof": {"client_id": DEMO_CLIENT, "redirect_uri": DEMO_REDIRECT,
-                                                "token": signed["token"]}})
-        self.assertEqual(s.slots["A"].person.door, "known_client")
-        with self.assertRaisesRegex(DemoError, "registered AI client"):
-            server.ACTIONS["client_sign_in"](s, {"slot": "B", "client_id": "OpenAI"})
 
 
 class ByEmail(unittest.TestCase):

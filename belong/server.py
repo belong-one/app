@@ -9,6 +9,10 @@ a cookie that proves it without containing it.
   /connector (and /chat)    mockup: one person using Belong inside a ChatGPT-style chat, through a connector
                             (belong/web/chat.html), on its own demo session
   /trust                    trust page (belong/web/trust.html)
+  /oauth/authorize          Belong's sign-in and consent page for a person's own AI (belong/web/authorize.html), open
+                            without the demo password like every path below
+  /mcp                      the MCP endpoint for a person's own AI: a bearer access token, else 401 with the challenge
+                            that starts sign-in (its tools come in the next step)
   /inspector                batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
   /admin                    the admin panel (belong/web/admin.html), presenter only: the numbers behind plans and
@@ -18,9 +22,8 @@ a cookie that proves it without containing it.
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
-                            single-phone page), that phone's state alone (door_challenge, client_sign_in and
-                            sms_start add "door": the compute puzzle, the registered client's sign-in token, or the
-                            sign-up code). A "slot" must be a phone that exists: A,
+                            single-phone page), that phone's state alone (sms_start adds "door": the sign-up code).
+                            A "slot" must be a phone that exists: A,
                             B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
                             session: A or B only)
 
@@ -100,6 +103,22 @@ Verified and reachable by a passkey or a confirmed email address (403 with what 
 A phone's own badges go through the phone actions badge_preview {slot, code}, badge_accept {slot, code},
 badge_decline {slot}, badge_leave {slot, number} and badge_confirm {slot, number}; its state carries "badges".
 
+The person's own AI (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115), open to anyone (no demo password),
+each with its issuer taken from the allowed name the request is for (https behind the proxy, or http on this computer;
+anywhere else none of it answers):
+  GET  /.well-known/oauth-protected-resource[/mcp]   RFC 9728
+  GET  /.well-known/oauth-authorization-server       RFC 8414
+  POST /oauth/register                  dynamic client registration (stateless ids)
+  GET  /oauth/authorize                 checks the AI's request and shows Belong's page (a flow cookie of its own)
+  POST /oauth/flow/<step>               the page's steps (start, username, sms_start, sign_up, passkey/options,
+                                        passkey/finish, continue, approve, deny), same origin, with the flow cookie
+  POST /oauth/token                     a code or renewal token for an access token (form)
+  POST /oauth/revoke                    RFC 7009, always 200
+  POST /mcp                             bearer token; GET and DELETE answer 405
+  POST /api/account/disconnect_ai       {slot, id}: Settings, Connected AIs (the account's session, like any phone)
+  Cross-origin headers only for the origins in BELONG_MCP_ORIGINS (empty by default; the MCP Inspector on this
+  computer).
+
 Trust API (for people and their agents; see the trust page for examples):
   GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
   GET  /api/trust/source                list of open-source files with SHA-256
@@ -125,7 +144,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, admin_people, attest, banned, passkeys, places, probe, usernames
+from . import accounts, admin_people, attest, banned, cimd, oauth, passkeys, places, probe, usernames
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
@@ -144,6 +163,7 @@ FILES = {
     "/mail": (WEB / "mail.html", "text/html; charset=utf-8"),
     "/admin": (WEB / "admin.html", "text/html; charset=utf-8"),
     "/admin.js": (WEB / "admin.js", "text/javascript; charset=utf-8"),
+    "/authorize.js": (WEB / "authorize.js", "text/javascript; charset=utf-8"),
     "/badges": (WEB / "badges.html", "text/html; charset=utf-8"),
     "/nav.js": (WEB / "nav.js", "text/javascript; charset=utf-8"),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
@@ -160,7 +180,7 @@ SESSION = DemoSession(people=PEOPLE)
 # The chat mockup's own session: one person, matched against the synthetic people, so it never
 # touches the two phones. Made on first use.
 _CHAT = None
-CHAT_ACTIONS = {"reset", "verify", "door_challenge", "client_sign_in", "sms_start", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
+CHAT_ACTIONS = {"reset", "verify", "sms_start", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
                 "decide", "set_prefs", "message", "react", "update_profile"}
 
 
@@ -181,12 +201,8 @@ ACTIONS = {
     "reset": lambda s, b: s.reset(),
     "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email"),
                                     b.get("username")),
-    # The doors (doors.py): a compute puzzle for a client that isn't a registered AI client, a sign-up code by text
-    # message (simulated: the reply carries the code), an unverified account through one of them, and the ID check
-    # that makes an account verified (simulated payment, or included with Monthly).
-    "door_challenge": lambda s, b: s.door_challenge(b.get("slot")),
-    # The registered AI client's own sign-in, which the demo plays (simulated OAuth): a token naming its user.
-    "client_sign_in": lambda s, b: s.client_sign_in(b.get("slot"), b.get("client_id")),
+    # The door (doors.py): a sign-up code by text message (simulated: the reply carries the code), an unverified
+    # account through it, and the ID check that makes an account verified (simulated payment, or included with Monthly).
     "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
                                       b.get("proof"), b.get("email"), username=b.get("username")),
@@ -403,12 +419,13 @@ MAIL_POSTS = {"send", "sms", "signup"}
 # Caps on new kept accounts (accounts.Limits): an hour and in all (admin numbers), and per connection, its address held
 # only in memory.
 LIMITS = Limits()
+AI_LIMITS = Limits()  # the AI sign-in page's own caps (Browser.may_open_account(ai=True))
 # What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
-ANONYMOUS = {"sign_up", "verify", "sms_start", "door_challenge", "client_sign_in"}
+ANONYMOUS = {"sign_up", "verify", "sms_start"}
 OPENS = {"sign_up", "verify"}  # of those, what opens an account
 PRESENTER = {"reset", "match", "attack", "take_over", "badge_batch"}  # the presenter's actions, which take no phone
 PRESENTER_ONLY = {"badge_batch"}  # refused from a single-phone page (?phone=), which is a view, not a permission
-ACCOUNT_POSTS = {"logout", "logout_all", "delete"}  # /api/account/<name>
+ACCOUNT_POSTS = {"logout", "logout_all", "delete", "disconnect_ai"}  # /api/account/<name>
 # /api/passkey/<name>: add a passkey (register), sign in with one on A or B (signin), confirm it's you with one
 # (confirm: needed for adding a second, removing one, and deleting the account), rename and remove.
 PASSKEY_POSTS = {"register/options", "register/finish", "signin/options", "signin/finish", "confirm/options",
@@ -477,6 +494,7 @@ class Browser:
         self.cookies = []  # Set-Cookie values for the reply
         self._resolved = {}
         self.rp = None  # (rpId, origin) where passkeys can be used for this request, else None (_Handler._rp)
+        self.issuer = None  # this request's OAuth issuer (_Handler._issuer), or None where no AI can connect
 
     @property
     def days(self) -> tuple:
@@ -542,6 +560,10 @@ class Browser:
                                    "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
             signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
             out["signin"] = signin
+            # Settings, Connected AIs: the account's own connections (DemoSession.connected_ais, Warden-checked), for
+            # its own phone alone, and the address to add Belong at.
+            out["connected_ais"] = self.session.connected_ais(phone.account)
+            out["connector"] = connector_address(self.issuer)
         return out
 
     def account_phones(self) -> dict:
@@ -608,22 +630,35 @@ class Browser:
             self._cookie(name, token, PRE_SECONDS)
         return token
 
-    def may_open_account(self) -> None:
+    def may_open_account(self, ai: bool = False) -> None:
+        """The caps on new accounts: the phone's and Belong by email's (accounts_per_hour, accounts_max, counting only
+        their own), or, with ai, an AI's sign-in page's own (ai_accounts_per_hour, ai_accounts_max), so filling one
+        never stops the other; both also per connection's address."""
         n = self.session.plan_numbers
-        if not LIMITS.allowed(self.peer, self.store.count(), n["accounts_per_hour"], n["accounts_max"]):
+        if ai:
+            ok = AI_LIMITS.allowed(self.peer, self.store.count(ai=True), n["ai_accounts_per_hour"],
+                                   n["ai_accounts_max"])
+        else:
+            ok = LIMITS.allowed(self.peer, self.store.count(ai=False), n["accounts_per_hour"], n["accounts_max"])
+        if not ok:
             raise DemoError(Limits.REFUSED)
 
-    def signed_up(self, slot: str, label: str = None, email: bool = False) -> str:
-        """A new account on this slot signs this browser in (signed_in; an email account gets the next email label
-        free here), and counts towards the caps on new accounts. Returns the label."""
-        if email:
-            held = set(accounts.account_labels(self.jar, self.secure))
-            n = 1
-            while f"e{n}" in held:
-                n += 1
-            label = f"e{n}"
+    def next_label(self) -> str:
+        """The next email-style label (e1, e2, ...) this browser holds no account under."""
+        held = set(accounts.account_labels(self.jar, self.secure))
+        n = 1
+        while f"e{n}" in held:
+            n += 1
+        return f"e{n}"
+
+    def signed_up(self, slot: str, label: str = None, email: bool = False, ai: bool = False) -> str:
+        """A new account on this slot signs this browser in (signed_in; an email account, or one opened on an AI's
+        sign-in page, gets the next free e-label here), and counts towards the caps on new accounts (with ai, the AI
+        page's own). Returns the label."""
+        if email or ai:
+            label = self.next_label()
         self.signed_in(self.session.account_of[slot], label)
-        LIMITS.record(self.peer)
+        (AI_LIMITS if ai else LIMITS).record(self.peer)
         return label
 
     def signed_in(self, account_id: str, label: str) -> None:
@@ -810,6 +845,170 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
         raise Refused(400, "That passkey is already added.")
     session.passkey_noted(found.slot, added=True)
     return {"passkey_added": True}
+
+
+# -- The person's own AI (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115) -------------------------------------
+# Open to anyone (no demo password): the AI companies' servers call the discovery, registration, token and revocation
+# endpoints and /mcp; the person's own browser loads the sign-in and consent page and its steps. Nothing else opens.
+
+OAUTH_OPEN = {"/mcp", "/mcp/", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+              "/.well-known/oauth-protected-resource/mcp/", "/.well-known/oauth-authorization-server",
+              "/.well-known/openid-configuration", "/oauth/register", "/oauth/authorize", "/oauth/token",
+              "/oauth/revoke", "/authorize.js"}
+FLOW_STEPS = {"start", "username", "sms_start", "sign_up", "passkey/options", "passkey/finish", "continue", "approve",
+              "deny"}
+FLOW_PER_MINUTE = 30  # steps a minute for one pending sign-in
+OAUTH_BODY_MAX = 8 * 1024
+NO_HTTPS = "Connecting an AI needs https."
+NO_ACCOUNTS = "This server keeps no accounts, so no AI can connect to it."
+_flow_counts: dict = {}
+_flow_lock = threading.Lock()
+# Where the dev-only cross-origin headers may go (BELONG_MCP_ORIGINS; never set on the hosted server).
+CORS_PATHS = OAUTH_OPEN - {"/oauth/authorize", "/authorize.js"}
+# What /mcp says until the tools are there: a connection works, and there is nothing to call yet.
+MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+MCP_INSTRUCTIONS = ("Belong finds people for what someone is looking for. This connection works, and Belong's tools "
+                    "for your own AI come next; meanwhile the person uses the Belong app.")
+
+
+def flow_cookie(key: str, secure: bool) -> str:
+    """One flow cookie per pending sign-in (its first 8 characters), so two at once (two AIs in two tabs) don't break
+    each other, and a sign-in started elsewhere can't overwrite this one."""
+    return ("__Host-" if secure else "") + "belong_flow_" + key[:8]
+
+
+def connector_address(issuer) -> str | None:
+    """The address to add Belong at in an AI: the first name in BELONG_HOSTS over https, else this request's own
+    (on this computer), else None."""
+    hosts = [h.strip().lower() for h in os.environ.get("BELONG_HOSTS", "").split(",") if h.strip()]
+    if hosts:
+        return f"https://{hosts[0]}/mcp"
+    return oauth.resource_of(issuer) if issuer else None
+
+
+def _flow_allowed(key: str) -> bool:
+    now = time.monotonic()
+    with _flow_lock:
+        for k in [k for k, v in _flow_counts.items() if v and now - v[-1] >= 60]:
+            del _flow_counts[k]
+        times = [t for t in _flow_counts.get(key, []) if now - t < 60]
+        if len(times) >= FLOW_PER_MINUTE:
+            _flow_counts[key] = times
+            return False
+        _flow_counts[key] = times + [now]
+        return True
+
+
+def _flow_label(who: Browser, account_id) -> str | None:
+    """This browser's label for a live session of this account, or None."""
+    return next((label for label, p in who.account_phones().items() if p.account == account_id), None)
+
+
+def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: str, pending, body: dict) -> dict:
+    """One step of Belong's sign-in and consent page for an AI (lock held), for the pending request this browser's flow
+    cookie started. Sign in with this browser's session ("continue") or a passkey, or sign up on the phone's own
+    fields with a code by text message checked once (made-up numbers only while texts are simulated); then Connect
+    ("approve": same origin, the same account's live session in this browser) or Cancel ("deny"). A phone number is
+    never a way to sign in. Each step's reply goes to this browser alone; what the AI gets is only the return address
+    with its code (DemoSession.ai_approve)."""
+    store = session.store
+    flow_hash = hashlib.sha256(cookie.encode()).hexdigest()
+    asker = "flow:" + flow_hash[:32]
+    if step == "start":
+        phones = who.account_phones()
+        rows = []
+        for label, phone in phones.items():
+            row = store.get(phone.account)
+            if row is not None:
+                rows.append({"label": label, "first_name": row["first_name"], "username": row["username"]})
+        return {"consent": session.ai_consent(pending), "accounts": rows,
+                "signed_in": pending.account_id is not None and _flow_label(who, pending.account_id) is not None,
+                "signin": {"available": passkeys.available(), "rp_ok": who.rp is not None,
+                           "made_up_only": session.doors.sms.made_up_only}}
+    if step == "username":
+        if not CHECKS.allow(who.peer, "f:" + flow_hash):
+            raise Refused(429, usernames.Checks.REFUSED)
+        return {"username": session.username_answer(body.get("username"))}
+    if step == "sms_start":
+        return {"code": session.sms_start(None, body.get("number"), asker=asker)["code"]}
+    if step == "sign_up":
+        if body.get("username") is not None and not CHECKS.allow(who.peer, "f:" + flow_hash):
+            raise Refused(429, usernames.Checks.REFUSED)
+        who.may_open_account(ai=True)
+        slot = session.new_slot_id()
+        session.slots[slot] = _Slot(slot)
+        try:
+            session.sign_up(slot, "sms", body.get("name"), body.get("age"), body.get("gender"),
+                            {"number": body.get("number"), "code": body.get("code")}, asker=asker,
+                            username=body.get("username"), front="ai")
+        except (DemoError, MailError) as e:
+            if slot in session.account_of:
+                session.delete_account(slot)
+            raise DemoError(str(e))
+        finally:
+            if slot not in session.account_of:
+                session.slots.pop(slot, None)
+        who.signed_up(slot, ai=True)
+        session.oauth.bind(key, cookie, session.account_of[slot])
+        return {"signed_in": True}
+    if step == "continue":
+        label = body.get("label")
+        phone = who.account_phones().get(label) if isinstance(label, str) else None
+        if phone is None:
+            raise Refused(401, "Sign in first.")
+        session.oauth.bind(key, cookie, phone.account)
+        return {"signed_in": True}
+    if step.startswith("passkey/"):
+        if not passkeys.available():
+            raise Refused(503, PASSKEYS_OFF)
+        if who.rp is None:
+            raise Refused(400, PASSKEYS_NEED)
+        rp_id, origin = who.rp
+        binding = hashlib.sha256(f"flow:{cookie}".encode()).hexdigest()
+        if step == "passkey/options":
+            if "username" in body and not CHECKS.allow(who.peer, "f:" + flow_hash):
+                raise Refused(429, usernames.Checks.REFUSED)
+            c = _issued(accounts.signin_challenge(session.challenges, store, binding, rp_id, origin, passkeys.OFFERED,
+                                                  body.get("username"), "username" in body))
+            return {"passkey": accounts.signin_options(c)}
+        raw_id, client_raw, auth_raw, signature, handle = _answer(
+            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
+        c = _ceremony(who, client_raw, "signin", binding)
+        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, c.account_id)
+        if _flow_label(who, row["id"]) is None:
+            who.signed_in(row["id"], who.next_label())
+        session.oauth.bind(key, cookie, row["id"])
+        return {"signed_in": True}
+    if step == "approve":
+        if pending.account_id is None or _flow_label(who, pending.account_id) is None:
+            raise Refused(401, "Sign in first.")
+        return {"redirect": session.ai_approve(key, cookie, pending.account_id)}
+    if step == "deny":
+        return {"redirect": session.ai_deny(key, cookie)}
+    raise Refused(404, "No such step.")
+
+
+def mcp_answer(message) -> tuple:
+    """(status, reply or None) for one JSON-RPC message to /mcp from a connected AI, until the tools are there: the
+    2025 initialize, ping and an empty tool list; a notification gets 202 and nothing. Fixed words only: nothing about
+    anyone."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    if "id" not in message:
+        return 202, None
+    method, mid = message["method"], message["id"]
+    if method == "initialize":
+        asked = (message.get("params") or {}).get("protocolVersion") if isinstance(message.get("params"), dict) else None
+        result = {"protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
+                  "capabilities": {"tools": {"listChanged": False}},
+                  "serverInfo": {"name": "belong", "version": "0.1"}, "instructions": MCP_INSTRUCTIONS}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": []}
+    else:
+        return 200, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
+    return 200, {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
 def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
@@ -1052,7 +1251,11 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/admin"}
+STRICT_SCRIPT_PAGES = {"/admin", "/oauth/authorize"}
+# Belong's sign-in and consent page for an AI: never framed by anyone, itself included (a click on Connect must be the
+# person's own, on Belong's page).
+FRAMELESS_PAGES = {"/oauth/authorize"}
+FRAMELESS_CSP = ADMIN_CSP.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
 
 
 def _password() -> str:
@@ -1163,7 +1366,8 @@ class _Handler(BaseHTTPRequestHandler):
             return origin.strip() != self._origin()
         jar = parse_cookies(self.headers.get("Cookie", ""))
         return any(n.startswith(("belong_a_", "__Host-belong_a_", "belong_pre", "__Host-belong_pre", "belong_t_",
-                                 "__Host-belong_t_", "belong_admin", "__Host-belong_admin")) for n in jar)
+                                 "__Host-belong_t_", "belong_admin", "__Host-belong_admin", "belong_flow_",
+                                 "__Host-belong_flow_")) for n in jar)
 
     def _same_origin(self) -> bool:
         """Stricter than _cross_site, for Belong staff's person tools: Sec-Fetch-Site (same-origin) or Origin (this
@@ -1201,7 +1405,29 @@ class _Handler(BaseHTTPRequestHandler):
         """This request's browser (kept accounts), whose cookies go out with the reply."""
         self._who = Browser(session, self.headers.get("Cookie", ""), self._secure(), self._peer())
         self._who.rp = self._rp()
+        self._who.issuer = self._issuer()
         return self._who
+
+    def _issuer(self):
+        """This request's OAuth issuer, from the allowed name it is for (allowed_hosts, never the raw header): https and
+        that name behind the server's own proxy, or plain http with the port the browser used on this computer only;
+        None anywhere else (a network address over plain http: no AI can connect there)."""
+        found = _HOST.fullmatch(self.headers.get("Host", "").strip())
+        name = self._host()
+        if found is None or name is None:
+            return None
+        if self._https():
+            return "https://" + name
+        if name in ("localhost", "127.0.0.1", "[::1]"):
+            port = found.group(2)
+            return "http://" + name + (f":{port}" if port else "")
+        return None
+
+    def _cors_origin(self, path: str):
+        """The dev-only cross-origin reader allowed here (BELONG_MCP_ORIGINS lists it exactly), or None."""
+        origin = self.headers.get("Origin")
+        allowed = {o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip()}
+        return origin if path in CORS_PATHS and origin in allowed else None
 
     def _rp(self):
         """(rpId, origin) for passkeys on this request, or None. The rpId is the allowed name this request is for
@@ -1223,7 +1449,8 @@ class _Handler(BaseHTTPRequestHandler):
         return name, ("https://" if https else "http://") + name + (f":{port}" if port else "")
 
     def _locked_out(self, path: str) -> bool:
-        if path in OPEN_PATHS or path.startswith("/ds/") or _authorized(self.headers.get("Cookie", "")):
+        if path in OPEN_PATHS or path in OAUTH_OPEN or path.startswith("/ds/") or path.startswith("/oauth/flow/") or \
+                _authorized(self.headers.get("Cookie", "")):
             return False
         if self.command == "GET" and not path.startswith("/api/"):
             from urllib.parse import quote
@@ -1285,9 +1512,22 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
-        strict = self.path.split("?")[0] in STRICT_SCRIPT_PAGES
+        path = self.path.split("?")[0]
+        strict = path in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
-            self.send_header(header, ADMIN_CSP if strict and header == "Content-Security-Policy" else value)
+            if header == "Content-Security-Policy":
+                value = FRAMELESS_CSP if path in FRAMELESS_PAGES else ADMIN_CSP if strict else value
+            self.send_header(header, value)
+        if path in FRAMELESS_PAGES:
+            self.send_header("X-Frame-Options", "DENY")
+        cors = self._cors_origin(path)
+        if cors is not None:
+            self.send_header("Access-Control-Allow-Origin", cors)
+            self.send_header("Access-Control-Expose-Headers", "WWW-Authenticate")
+            self.send_header("Vary", "Origin")
+        for header, value in getattr(self, "_extra_headers", ()):
+            self.send_header(header, value)
+        self._extra_headers = []
         who = getattr(self, "_who", None)
         for cookie in (who.cookies if who is not None else ()):
             self.send_header("Set-Cookie", cookie)
@@ -1317,6 +1557,8 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if self._refuse_host() or self._locked_out(path):
             return
+        if path in OAUTH_OPEN or path.startswith("/oauth/"):
+            return self._oauth_get(path)
         if path == "/login":
             if _authorized(self.headers.get("Cookie", "")):  # signed in already, or no password set
                 return self._redirect(_safe_next(self._query().get("next", "/")))
@@ -1430,6 +1672,12 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if self._refuse_host() or self._locked_out(path):
             return
+        if path in ("/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke"):
+            return self._oauth_post(path)  # called by an AI's servers: no cookie is ever read here
+        if path.startswith("/oauth/flow/"):
+            if self._cross_site():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._flow_post(path.removeprefix("/oauth/flow/"))
         if (path.startswith("/api/") or path == "/login") and self._cross_site():
             length = self._body_length()
             if length and length <= MAX_BODY:
@@ -1605,9 +1853,229 @@ class _Handler(BaseHTTPRequestHandler):
             out = shape(session)
             if action is ACTIONS["take_over"]:
                 out["slot"] = result
-            if action in (ACTIONS["door_challenge"], ACTIONS["client_sign_in"], ACTIONS["sms_start"]):
-                out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
+            if action is ACTIONS["sms_start"]:
+                out["door"] = result  # the sign-up code
             return self._json(200, out)
+
+    # -- the person's own AI (oauth.py) ----------------------------------------------------------------------------
+
+    def _drop_body(self, code: int, obj) -> None:
+        length = self._body_length()
+        if length and length <= MAX_BODY:
+            self.rfile.read(length)
+        return self._json(code, obj)
+
+    def do_DELETE(self):
+        path = self.path.split("?")[0]
+        if self._refuse_host():
+            return
+        if path in ("/mcp", "/mcp/"):
+            self._extra_headers = [("Allow", "POST")]
+            return self._json(405, {"error": "Use POST."})
+        return self.send_error(405)
+
+    def do_OPTIONS(self):
+        """The dev-only preflight (BELONG_MCP_ORIGINS, for the MCP Inspector on this computer); refused otherwise."""
+        path = self.path.split("?")[0]
+        if self._refuse_host():
+            return
+        if self._cors_origin(path) is None:
+            return self._json(403, {"error": "Not from here."})
+        self._extra_headers = [("Access-Control-Allow-Methods", "GET, POST"),
+                               ("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version, "
+                                                                "Mcp-Method, Mcp-Name"),
+                               ("Access-Control-Max-Age", "600")]
+        return self._send(204, b"", "text/plain; charset=utf-8")
+
+    def _auth_page(self, code: int = 200, request: str = "", error: str = "") -> None:
+        page = (WEB / "authorize.html").read_text()
+        page = page.replace("{{request}}", html.escape(request))
+        page = page.replace("{{error}}", html.escape(error, quote=False))
+        page = page.replace("{{error_hidden}}", "" if error else " hidden")
+        self._send(code, page.encode(), "text/html; charset=utf-8")
+
+    def _oauth_get(self, path: str):
+        """The discovery documents (per address), Belong's sign-in and consent page, its script, and /mcp's 405."""
+        if path == "/authorize.js":
+            return self._send(200, (WEB / "authorize.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path in ("/mcp", "/mcp/"):
+            self._extra_headers = [("Allow", "POST")]
+            return self._json(405, {"error": "Use POST."})
+        issuer = self._issuer()
+        if path == "/oauth/authorize":
+            return self._authorize_get(issuer)
+        if issuer is None or SESSION.oauth is None or path == "/.well-known/openid-configuration":
+            return self.send_error(404)
+        if path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+            return self._json(200, oauth.resource_metadata(issuer))
+        if path == "/.well-known/oauth-protected-resource/mcp/":
+            return self._json(200, oauth.resource_metadata(issuer, trailing=True))
+        if path == "/.well-known/oauth-authorization-server":
+            return self._json(200, oauth.server_metadata(issuer))
+        return self.send_error(404)
+
+    def _authorize_get(self, issuer):
+        """GET /oauth/authorize: the AI's request checked (oauth.OAuth.authorize; its client document fetched off the
+        session's lock), a flow cookie of its own set, and Belong's page shown. A refusal shows on Belong's page,
+        except one a known AI's own address may get back (Warden.exit_ai_redirect first)."""
+        from urllib.parse import parse_qs, urlsplit
+        if issuer is None:
+            return self._auth_page(400, error=NO_HTTPS)
+        if SESSION.oauth is None:
+            return self._auth_page(503, error=NO_ACCOUNTS)
+        query = urlsplit(self.path).query
+        try:
+            raw = parse_qs(query, keep_blank_values=True, strict_parsing=True) if query else {}
+        except ValueError:
+            raw = None
+        if raw is None or any(len(v) != 1 for v in raw.values()):
+            return self._auth_page(400, error=oauth.BAD_REQUEST)
+        params = {k: v[0] for k, v in raw.items()}
+        try:
+            key, cookie = SESSION.oauth.authorize(params, issuer, self._peer())
+        except oauth.PageError as e:
+            return self._auth_page(400, error=str(e))
+        except oauth.RedirectError as e:
+            with SESSION.lock:
+                url = SESSION.ai_error_redirect(e.url, params.get("redirect_uri"), issuer)
+            if url is None:
+                return self._auth_page(400, error=oauth.BAD_REQUEST)
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            return
+        secure = self._secure()
+        jar = parse_cookies(self.headers.get("Cookie", ""))
+        prefix = flow_cookie("", secure)
+        held = [n for n in jar if n.startswith(prefix)]
+        flags = "; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if secure else "")
+        self._extra_cookies = [f"{n}=; Max-Age=0{flags}" for n in held[:max(0, len(held) - oauth.FLOW_COOKIES_MAX + 1)]]
+        self._extra_cookies.append(f"{flow_cookie(key, secure)}={cookie}; Max-Age={oauth.PENDING_SECONDS}{flags}")
+        return self._auth_page(200, request=key)
+
+    def _flow_post(self, step: str):
+        """POST /oauth/flow/<step>: one step of Belong's page (flow_step) for the pending sign-in this browser's flow
+        cookie started; Connect also needs Sec-Fetch-Site or Origin to say it came from this page."""
+        body = self._read_json()
+        if body is None:
+            return
+        if step not in FLOW_STEPS:
+            return self._json(404, {"error": "No such step."})
+        if step == "approve" and not self._same_origin():
+            return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+        if SESSION.oauth is None:
+            return self._json(503, {"error": NO_ACCOUNTS})
+        key = body.get("request") if isinstance(body.get("request"), str) else ""
+        secure = self._secure()
+        cookie = parse_cookies(self.headers.get("Cookie", "")).get(flow_cookie(key, secure)) if key else None
+        pending = SESSION.oauth.pending(key, cookie)
+        if pending is None:
+            return self._json(400, {"error": oauth.EXPIRED})
+        if not _flow_allowed(key):
+            return self._json(429, {"error": "Too many tries. Wait a minute, then try again."})
+        with SESSION.lock:
+            who = self._browser(SESSION)
+            try:
+                out = flow_step(SESSION, who, step, key, cookie, pending, body)
+            except passkeys.PasskeyError as e:
+                return self._json(400, {"error": str(e)})
+            except Refused as e:
+                return self._json(e.code, {"error": str(e)})
+            except DemoError as e:
+                return self._json(400, {"error": str(e)})
+            SESSION.changes += 1
+            SESSION.persist_accounts()
+        if step in ("approve", "deny"):
+            flags = "; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if secure else "")
+            self._extra_cookies = [f"{flow_cookie(key, secure)}=; Max-Age=0{flags}"]
+        return self._json(200, out)
+
+    def _form(self):
+        """An OAuth request's form (application/x-www-form-urlencoded, parameters of the type ignored, at most
+        OAUTH_BODY_MAX, read strictly): {name: [values]}. OAuthError otherwise."""
+        from urllib.parse import parse_qs
+        length = self._body_length()
+        if length is None or length > OAUTH_BODY_MAX:
+            if length and length <= MAX_BODY:
+                self.rfile.read(length)
+            raise oauth.OAuthError(400, "invalid_request", "too long")
+        raw = self.rfile.read(length) if length else b""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/x-www-form-urlencoded":
+            raise oauth.OAuthError(400, "invalid_request", "send a form")
+        try:
+            return parse_qs(raw.decode("utf-8"), keep_blank_values=True, strict_parsing=True) if raw else {}
+        except (ValueError, UnicodeDecodeError):
+            raise oauth.OAuthError(400, "invalid_request", "not a form")
+
+    def _oauth_json(self, code: int, obj) -> None:
+        self._extra_headers = list(getattr(self, "_extra_headers", ())) + [("Pragma", "no-cache")]
+        if code == 429:
+            self._extra_headers.append(("Retry-After", "60"))
+        return self._json(code, obj)
+
+    def _oauth_post(self, path: str):
+        """/oauth/register, /oauth/token, /oauth/revoke and /mcp: called by an AI's servers, never reading a cookie."""
+        issuer = self._issuer()
+        if issuer is None or SESSION.oauth is None:
+            return self._drop_body(404, {"error": NO_HTTPS if issuer is None else NO_ACCOUNTS})
+        if path in ("/mcp", "/mcp/"):
+            return self._mcp_post(issuer)
+        if path == "/oauth/register":
+            length = self._body_length()
+            if length is None or length > OAUTH_BODY_MAX:
+                return self._drop_body(400, {"error": "invalid_client_metadata"})
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                out = SESSION.oauth.register(body)
+            except ValueError:
+                return self._oauth_json(400, {"error": "invalid_client_metadata"})
+            except oauth.OAuthError as e:
+                return self._oauth_json(e.status, e.body())
+            return self._oauth_json(201, out)
+        try:
+            form = self._form()
+            if path == "/oauth/revoke":
+                SESSION.oauth.revoke(form)
+                return self._oauth_json(200, {})
+            return self._oauth_json(200, SESSION.ai_token(form, issuer))
+        except oauth.OAuthError as e:
+            if path == "/oauth/revoke":
+                return self._oauth_json(200, {})
+            return self._oauth_json(e.status, e.body())
+
+    def _mcp_post(self, issuer: str):
+        """/mcp: an Origin, when sent, must be this server's own (or the dev-only BELONG_MCP_ORIGINS); a bearer access
+        token for this address is needed (else 401 with the challenge that starts sign-in); then mcp_answer."""
+        origin = self.headers.get("Origin")
+        allowed = {o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip()}
+        if origin is not None and origin.strip() != issuer and origin.strip() not in allowed:
+            return self._drop_body(403, {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Origin not allowed"}})
+        length = self._body_length()
+        if length is None or length > MAX_BODY:
+            return self._drop_body(413, {"jsonrpc": "2.0", "id": None,
+                                         "error": {"code": -32600, "message": "Too large"}})
+        raw = self.rfile.read(length) if length else b""
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth[:7].lower() == "bearer " else None
+        grant = SESSION.oauth.check_access(token, issuer) if token else None
+        if grant is None:
+            challenge = (f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp", '
+                         f'scope="{" ".join(oauth.SCOPES)}"' + (', error="invalid_token"' if token else ""))
+            self._extra_headers = [("WWW-Authenticate", challenge)]
+            return self._json(401, {"error": "Sign in to Belong from your AI."})
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return self._json(415, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Send JSON"}})
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            return self._json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        code, reply = mcp_answer(message)
+        if reply is None:
+            return self._send(code, b"", "application/json")
+        return self._json(code, reply)
 
     def _badges(self, phone, body) -> None:
         """The badge dashboard (GET with body None, else one action): for one of this browser's own account phones, its
@@ -1675,6 +2143,14 @@ class _Handler(BaseHTTPRequestHandler):
             if found.kind != "account":
                 return fail(404 if found.kind == "none" else 401,
                             "No such phone." if found.kind == "none" else "Sign in first.")
+            if name == "disconnect_ai":
+                try:
+                    session.disconnect_ai(found.slot, body.get("id"))
+                except DemoError as e:
+                    return fail(400, str(e))
+                session.changes += 1
+                session.persist_accounts()
+                return self._json(*view(session, who, phone))
             deleted = False
             if name == "delete":
                 if body.get("confirm") is not True:
@@ -1784,8 +2260,8 @@ class _Handler(BaseHTTPRequestHandler):
         code, out = view(session, who, phone)
         if name == "take_over":
             out["slot"] = result
-        if name in ("door_challenge", "client_sign_in", "sms_start"):
-            out["door"] = result  # the compute puzzle, the client's sign-in token, or the sign-up code
+        if name == "sms_start":
+            out["door"] = result  # the sign-up code
         return self._json(code, out)
 
     def _presenter(self, name: str, body: dict, who: Browser):
@@ -1836,12 +2312,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif name == "verify":
                 session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"),
                                body.get("username"))
-            elif name == "sms_start":
-                return session.sms_start(slot, body.get("number"), asker=asker)
-            elif name == "door_challenge":
-                return session.door_challenge(slot)
             else:
-                return session.client_sign_in(slot, body.get("client_id"))
+                return session.sms_start(slot, body.get("number"), asker=asker)
         except (DemoError, MailError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)  # opened, then its email refused: nothing is kept
@@ -1924,6 +2396,10 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
         print("The account key doesn't match this database: restore the key, or delete the database to start fresh.",
               file=sys.stderr, flush=True)
         raise SystemExit(78)
+    # The person's own AIs: their client documents fetched under cimd.py's rules (the server's one outbound fetch), and
+    # connections made at a name this server no longer answers to stop counting.
+    session.oauth.fetch = cimd.Fetcher()
+    session.hosts = allowed_hosts
     print(f"Accounts: {path} ({store.count()} accounts)", flush=True)
     if environ.get("BELONG_REQUIRE_PASSWORD") and out.resolve() in path.parents:
         print("Warning: the accounts' database is under out/, which a deploy may delete. Set BELONG_DB.", flush=True)

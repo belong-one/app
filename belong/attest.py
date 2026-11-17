@@ -34,8 +34,8 @@ WARDEN_FILES = [
     "matching/__init__.py",   # isolation rules for matching code
     "matching/contract.py",   # the only shapes the Matchmaker may hand the Warden
     "matching/marketboard.py",
-    "doors.py",           # who may open an account: the doors' fixed rules (compute puzzle, text message codes)
-    "clients.py",         # the registered AI clients, a fixed list
+    "doors.py",           # who may open an account: the door's fixed rules (text message codes), the compute puzzle
+    "clients.py",         # the known AIs, a fixed list from their companies' own documents
     "banned.py",          # words that aren't allowed in a username, a first name or a badge, and how a text is read
 ]
 # The Matchmaker agent: also open source. The Warden agent still treats it as hostile,
@@ -59,6 +59,9 @@ ACCOUNT_FILES = [
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
     "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
     "admin_people.py",  # Belong staff's person tools: their own password, sessions and caps
+    "oauth.py",  # the person's own AI: Belong as its authorization server (codes, tokens, renewal, known AIs)
+    "jws.py",  # a known AI's signed client assertion, checked against its company's published keys
+    "cimd.py",  # the one fetch Belong's server makes: an AI's own client document, under fixed rules
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).
@@ -87,12 +90,12 @@ POLICY = {
     "holders_only_settle_days": LIST_MIN_AGE_DAYS,
     "badge_board_data": "opaque tokens only",
     "badge_tick_minutes": 15,
-    # Who may enter (doors.py, clients.py; Warden.account_problem): an account through a door, verified or not.
+    # Who may enter (doors.py; Warden.account_problem): an account through a door, verified or not.
     "accounts": {
-        "doors": ["a registered AI client (clients.py), known by its id and where its sign-in returns, never by its "
-                  "name", "a compute puzzle for any other client (hashcash, difficulty set by Belong)",
-                  "a code by text message for Belong's own app and Belong by email (simulated; a keyed hash of the "
-                  "number kept, one account per number)"],
+        "doors": ["a code by text message, checked once on Belong's own pages, whichever app or AI the person comes "
+                  "from (simulated; a keyed hash of the number kept, one account per number; a number is never a way "
+                  "to sign in)", "accounts opened before through a registered AI client or a compute puzzle keep "
+                  "their door; neither opens an account now"],
         "verified": "after the ID check (simulated), one verified account per identity document; the check's age band "
                     "and gender replace the stated ones, and every live listing is re-checked with them",
         "facts": "age band and gender: stated at sign-up, or the ID check's once verified; every listing is held to "
@@ -115,6 +118,24 @@ POLICY = {
         "actions": "verify by hand, remove verification, set a Free account's own daily allowance; each a receipt, "
                    "and the person's own receipts and chat say so",
         "never": "listings, matches, hidden details, badges, messages, connected AIs, phone number, email, account id",
+    },
+    # The person's own AI (oauth.py, jws.py, cimd.py, clients.py; Warden.exit_ai_consent, exit_connected_ais,
+    # exit_ai_redirect, exit_ai_token; leaks A19).
+    "connected_ais": {
+        "authorization": "OAuth 2.1 with Belong as the authorization server, one issuer per address the server answers "
+                         "to; PKCE S256 only; exact sign-in addresses (any port on this computer only); iss on every "
+                         "return; client documents (fetched under cimd.py's rules) or stateless registrations",
+        "access_tokens": "15 minutes, never stored, each checked against its connection and address on every call",
+        "renewal_tokens": "only SHA-256 hashes kept, every spent one too; a new one on every use; any reuse disconnects "
+                          "and tells the person; ends after 90 days unused or a year",
+        "known": "only a known AI's signing document with an assertion signed by its company's published key "
+                 "(clients.py lists none yet); never a name, an id or a redirect alone",
+        "consent": "who (a known AI by name, any other by its address, its own name marked as its own), where its "
+                   "sign-in returns, one line per thing it may do; never account management",
+        "settings": "Connected AIs on the person's own phone; Disconnect ends a connection at its next call; logging out "
+                    "of every device and deleting the account end them all",
+        "accounts": "a live connection keeps an account; one a token event leaves with no way in waits 30 days",
+        "sign_up_caps": "accounts opened on an AI's sign-in page have caps of their own",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "

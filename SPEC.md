@@ -40,17 +40,21 @@ Both people must say yes before they are introduced.
 
 ### Accounts and doors (`belong/doors.py`, `belong/clients.py`)
 
-Nobody needs an ID check to use Belong, dating included. An account is opened through one of three **doors**
-(`schema.DOORS`), each a weak gate whose cost or key bounds how many accounts one actor can make. The door is kept
-on the account (`Person.door`, on the account's record, which the board keeps with each listing and the Warden's entry
-check reads), and never shown to anyone, never on a listing, never in an output or a request to the Matchmaker AI. The
-Matchmaker can read it on the board, as it can every account fact; it never decides anything with it:
+Nobody needs an ID check to use Belong, dating included. Every new account is opened through one **door**
+(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages: a weak gate whose key
+bounds how many accounts one actor can make. The door is kept on the account (`Person.door`, on the account's record,
+which the board keeps with each listing and the Warden's entry check reads), and never shown to anyone, never on a
+listing, never in an output or a request to the Matchmaker AI. The Matchmaker can read it on the board, as it can every
+account fact; it never decides anything with it:
 
 | Door | Who uses it | What it costs, and its key |
 |---|---|---|
-| `known_client` | A registered AI client: the AI front ends of Google, Anthropic, OpenAI and xAI, a published, fixed list (`clients.REGISTERED_CLIENTS`, pure data) | The client's own sign-in. A client is known by its id and the exact hosts its sign-in returns to, never by the name it gives itself, and its user only by the subject in a token that client's sign-in signed (`ClientDoor.check`), never by what a caller says. One account per client user: a keyed hash of the client id and its subject for that user. In the demo no OAuth runs: the demo plays the client and signs its tokens itself (`ClientDoor.sign_in`), so anyone who can open the demo can get one, and this door is a real gate only once a client's own sign-in signs them |
-| `proof_of_work` | Any other AI or client | A compute puzzle (hashcash): Belong hands out a challenge it signs with its own key (random nonce, difficulty in bits, expiry; nothing kept), the client finds a counter so that sha256(challenge + ":" + counter) starts with that many zero bits. Each solved challenge opens one account only (kept as spent until it expires), and one handed out easier than today's difficulty is refused. Difficulty 20 bits by default, about a second or a few in a browser |
-| `sms` | Belong's own front ends: the app and Belong by email | A code by text message. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker, so nobody cancels another's. Codes, puzzles and every daily limit run on real time, never the demo's clock |
+| `sms` | Everyone: the app, Belong by email, and Belong's sign-in page for a person's own AI | A code by text message, checked once. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker. A number is never a way to sign in. |
+
+`schema.DOORS` also keeps `known_client` and `proof_of_work`, the ways accounts were opened before, so those accounts
+still enter; neither opens an account now. The compute puzzle (`doors.ProofOfWork`, hashcash: a challenge Belong signs,
+a counter so that sha256(challenge + ":" + counter) starts with that many zero bits, each solved challenge taken once,
+difficulty `pow_bits`) stays for the check an AI that isn't a known one will pay before each new listing.
 
 Through a door the age and gender are **stated**, not checked: account facts exactly as the ID check's would be
 (held to every listing by the Warden, never asked again), only unverified. Signing up with an age outside 18 to 99
@@ -58,9 +62,25 @@ or without one of the three genders is refused before the door's proof is used u
 also open an account straight through the ID check (`schema.ID_CHECK`), which only a verified person has passed.
 
 Simulated in the demo: no text message is sent (the phone shows the code, labelled "Demo only: no text message is
-sent"), no OAuth runs (the connector mockup, `/connector`, stands for a registered client, and its "Other AI"
-solves a real puzzle in the browser), no payment is taken and no document is read. The compute puzzle and every
-limit are real.
+sent"), no payment is taken and no document is read. The compute puzzle and every limit are real.
+
+### Your own AI (`belong/oauth.py`, `belong/jws.py`, `belong/cimd.py`, `belong/clients.py`)
+
+A person can add Belong to their own AI as a connector (MCP, `https://NAME/mcp`). Belong is the OAuth 2.1
+authorization server, one issuer per name the server answers to (`BELONG_HOSTS`; plain http only on this computer):
+protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
+a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
+addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
+passkey or this browser's session, or sign up (first name, age, gender, username, and a phone number confirmed once by
+a code; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
+do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
+connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
+a connection ends after 90 days unused or a year. A connection is **known** only when its client is a known AI's
+signing document (`clients.KNOWN_AIS`, from each company's own documentation; none listed yet) and every token request
+carries an assertion signed with that company's published key (`jws.verify`). Settings, Connected AIs lists the
+account's own connections, each with Disconnect. A live connection keeps an account reachable; one a token event leaves
+with no way in waits 30 days. The AI's tools come next: until then `/mcp` answers with an empty list. TRUST.md #1, #67,
+#110 to #115.
 
 ### Verification (the Belong Verified Account)
 
@@ -134,16 +154,16 @@ model calls cost money. Free's allowance keeps everyday use free.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
 `out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, age band, gender, door,
-verified or not, plan, settings and confirmed email address, with the number, client user and identity document as
-keyed hashes (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
+verified or not, plan, settings and confirmed email address, with the number and identity document as
+keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
 matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
 and e1, e2, ... for accounts made by email; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
 30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
-session, "Log out of every device" all of them, and an account nobody can sign back into (no session, passkey or
-confirmed address) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
+into (no session, passkey, confirmed address or live connection of an AI) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
 listing through the Warden. A phone link is never a key: every label goes through `accounts.resolve_phone`, the
 presenter's view is filtered to the browser's own accounts and take-overs (`DemoSession.presenter_view`), a take-over
 belongs to the browser that made it, and a kept account's mailbox opens only with its session. Only Belong's own
@@ -332,7 +352,7 @@ it (TRUST.md #89 to #92). A match through it tells both people they both hold th
 Person
   id, verified: bool, age_band, created_at, gender   # gender: one of GENDERS; age band and gender stated at
                                                      #   sign-up, or the ID check's once verified
-  door                       # one of DOORS ("known_client", "proof_of_work", "sms") or ID_CHECK; read only by
+  door                       # one of DOORS ("sms"; "known_client", "proof_of_work" for accounts opened before) or ID_CHECK; read only by
                              #   the Warden's entry check, never shown. One record per owner, every version kept
                              #   (Marketboard.person_as_of), so audits read the person as they were
 

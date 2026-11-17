@@ -1034,7 +1034,7 @@ async function saveProfile(slot) {
 function signOut(slot) {
   const p = S.phones[slot];
   if (!keptAccount(p)) { Object.assign(local[slot], { signedOut: true, menu: false, view: null }); renderPhone(slot); return; }
-  if (unreachable(p)) return openView(slot, "ask", { ask: "logout" });
+  if (unreachable(p) && !connectedAis(p).length) return openView(slot, "ask", { ask: "logout" });
   accountStep(slot, "logout");
 }
 // Kept accounts: the server keeps this account, and this browser holds its session in a cookie no page script reads.
@@ -1042,6 +1042,9 @@ const keptAccount = p => !!(p && p.signin);
 const passkeysOf = p => (p.signin && p.signin.passkeys) || [];
 // No passkey and no confirmed address: once its last session ends, nobody can sign back into it.
 const unreachable = p => !passkeysOf(p).length && !(p.email && p.email.confirmed);
+// The account's own connected AIs (server.Browser.phone_view, Warden-checked): a live one keeps it reachable after this
+// browser logs out; logging out of every device disconnects them too.
+const connectedAis = p => Array.isArray(p.connected_ais) ? p.connected_ais : [];
 // Why passkeys can't be used here, or "" when they can: the server has no cryptography package, or this isn't a secure
 // connection to the site's own name (https, or localhost on this computer).
 function passkeysOff(p) {
@@ -1378,7 +1381,7 @@ const SCREENS = {
         "This account has no passkey or email address, so logging out deletes it. Add a passkey first to keep it.",
         "Log out and delete", "logout"],
       logout_all: ["Log out of every device?",
-        `Every browser signed in to this account is logged out, this one too.${n ? ` Your ${n === 1 ? "passkey still signs" : "passkeys still sign"} in: if a device that has one is lost, remove it in Settings first.`
+        `Every browser signed in to this account is logged out, this one too${connectedAis(p).length ? ", and your AIs are disconnected" : ""}.${n ? ` Your ${n === 1 ? "passkey still signs" : "passkeys still sign"} in: if a device that has one is lost, remove it in Settings first.`
           : lost ? " This account has no passkey or email address, so it is deleted too. Add a passkey first to keep it." : ""}`,
         lost ? "Log out and delete" : "Log out everywhere", "logout_all"],
       delete: ["Delete your account?",
@@ -1626,11 +1629,33 @@ function accountSettings(slot, p, L) {
         ${list.map(row).join("")}
         ${off ? `<p class="caption secondary" style="margin:0">${esc(off)}</p>`
           : `<div><button class="btn secondary sm" onclick="addPasskey('${slot}')">Add a passkey</button></div>`}
-        ${unreachable(p) ? `<p class="caption secondary" style="margin:0">Without a passkey or a confirmed email address, this account is deleted when you log out.</p>` : ""}</div>
+        ${unreachable(p) && !connectedAis(p).length ? `<p class="caption secondary" style="margin:0">Without a passkey or a confirmed email address, this account is deleted when you log out.</p>` : ""}</div>
+      ${connectedAisSettings(slot, p, L)}
       <p class="eyebrow group-title">Account</p>
       <div class="card md stack">
         <div><button class="btn ghost sm" onclick="openView('${slot}','ask',{ask:'logout_all'})">Log out of every device</button></div>
         <div><button class="btn ghost sm danger-text" onclick="openView('${slot}','ask',{ask:'delete'})">Delete account</button></div></div>`;
+}
+
+// Connected AIs in Settings (oauth.py; SPEC §2, "Your own AI"): the AIs this account connected, each with where its
+// sign-in returns and two days, and Disconnect (its next call fails); the address to add Belong at in an AI.
+function connectedAisSettings(slot, p, L) {
+  const rows = connectedAis(p);
+  const row = a => L.aiAsk === a.id
+    ? `<div class="pk-row" role="alertdialog" aria-labelledby="ai-ask-${slot}"><span class="pop-label" id="ai-ask-${slot}">Disconnect ${esc(a.label)}?</span>
+        <div class="pop-actions"><button class="btn secondary sm" onclick="local['${slot}'].aiAsk=null; renderPhone('${slot}')">Cancel</button>
+          <button class="btn destructive sm" onclick="disconnectAi('${slot}','${esc(a.id)}')">Disconnect</button></div></div>`
+    : `<div class="pk-row"><div class="row"><span class="pop-text"><span class="pop-label">${esc(a.label)}</span>
+        <span class="pop-note">${a.returns_to === "this computer" ? "On this computer" : `Signs in through ${esc(a.returns_to)}`}, connected ${dayText(a.connected_on)}${a.last_used_on !== a.connected_on ? `, last used ${dayText(a.last_used_on)}` : ""}</span></span>
+        <button class="btn ghost sm" onclick="local['${slot}'].aiAsk='${esc(a.id)}'; renderPhone('${slot}')">Disconnect</button></div></div>`;
+  return `<p class="eyebrow group-title">Connected AIs</p>
+      <div class="card md stack">
+        ${rows.length ? rows.map(row).join("") : `<p class="body-s secondary" style="margin:0">No AIs connected.</p>`}
+        ${p.connector ? `<p class="caption secondary" style="margin:0">Add Belong in your AI at <span class="mono-s">${esc(p.connector)}</span></p>` : ""}</div>`;
+}
+async function disconnectAi(slot, id) {
+  if (await call("account/disconnect_ai", { slot, id })) { local[slot].aiAsk = null; toast("Disconnected."); }
+  renderPhone(slot);
 }
 
 // Belong by email in Settings (mail.py, SPEC §6.3): their own address, shown to them alone. It counts once they type
@@ -3007,7 +3032,7 @@ function insideCard(l) {
 }
 // Their account as matching reads it, for the presenter alone (never on a phone): verified or not, the way in it came
 // through (simulated doors), their plan, and whether this listing matches verified people only.
-const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };
+const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };  // the first two: accounts opened before
 function accountRow(a) {
   if (!a) return "";
   return `<div class="frow"><span class="k">Account</span><span>${a.verified ? "Verified" : "Not verified"} · through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${a.verified_only ? " · verified people only" : ""}</span></div>`;

@@ -228,7 +228,7 @@ function draw() {
   cleared = new Set();
   $("app").innerHTML = `<div class="layout">
     <form class="card" id="create" novalidate onsubmit="event.preventDefault(); create()">
-      <div class="label-row"><h2 class="heading-s">New badge</h2>${tip("c-note", "About issuing", "A badge is never shown to anyone: a listing can ask for it, so it matches only people who hold it too. You see how many people hold each badge, never who. Counts update once a day. Your badges end if your account is deleted. Belong doesn't check who issues a badge, and people are told so when they accept it.")}</div>
+      <h2 class="heading-s" style="margin-top:0">New badge</h2>
       <div class="form-row">${tipLabel("c-name", "Name", "Names aren't unique: its number tells it apart.")}<input class="input" id="c-name" maxlength="40" aria-describedby="c-name-hint"></div>
       <div class="form-row">${tipLabel("c-issuer", "Issuer name", "Shown when someone accepts it, such as your club or company. Never your own name.")}<input class="input" id="c-issuer" maxlength="60" aria-describedby="c-issuer-hint"></div>
       <div class="form-row">${tipLabel("c-desc", "Description", "A sentence or two shown when someone accepts it.")}<textarea class="textarea" id="c-desc" maxlength="200" rows="3" aria-describedby="c-desc-hint"></textarea></div>

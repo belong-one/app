@@ -1225,12 +1225,11 @@ class Dashboard(Served):
         status, out = late.post("/api/badge_preview", {"slot": "A", "code": code})
         self.assertEqual((status, out.get("error")), (400, "That code doesn't work."))
 
-    def test_the_page_is_served_and_says_counts_never_people(self):
+    def test_the_page_is_served(self):
         b = self.browser()
         status, page = b.get("/badges")
         self.assertEqual(status, 200)
         self.assertIn("Badge dashboard", page)
-        self.assertIn("Counts update once a day.", page)
         self.assertIn("Don't put a person's name here.", page)
         self.assertEqual(page.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
 

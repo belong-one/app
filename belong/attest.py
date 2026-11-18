@@ -206,21 +206,40 @@ def file_sha256(rel: str) -> str:
     return digest
 
 
-def policy() -> dict:
+# While text messages and the ID check are off (BELONG_VERIFY unset, the default; switches.py, TRUST.md #122), the
+# published policy says what is in force then, not what would be with them on.
+ACCOUNTS_WITHOUT_VERIFY = {
+    "doors": ["a compute puzzle the server signs and the browser solves, each usable once, under the caps on new "
+              "accounts; Belong never asks for a phone number or an identity document",
+              "accounts opened before through a text message code or a registered AI client keep their door"],
+    "verified": "none: no ID check runs, no account is verified and no Verified mark is shown; verification stored "
+                "before is kept untouched and unused",
+    "facts": "age band and gender: stated at sign-up; every listing is held to them",
+}
+PERSON_ACTIONS_WITHOUT_VERIFY = ("set a Free account's own daily allowance; a receipt, and the person's own receipts "
+                                 "and chat say so")
+
+
+def policy(verify: bool = False) -> dict:
     """The published policy as it is now: POLICY, and the number and digest of Belong staff's added words
     (banned.extra_digest), which live in an unpublished file, so the Warden's word check can still be confirmed by
-    anyone holding a copy of the list."""
-    return {**POLICY, "banned_extra": extra_digest()}
+    anyone holding a copy of the list. With text messages and the ID check off (`verify` false, the default), the
+    account doors, verification and staff actions are the ones in force then."""
+    out = {**POLICY, "banned_extra": extra_digest()}
+    if not verify:
+        out["accounts"] = dict(ACCOUNTS_WITHOUT_VERIFY)
+        out["person_tools"] = {**POLICY["person_tools"], "actions": PERSON_ACTIONS_WITHOUT_VERIFY}
+    return out
 
 
-def measurements() -> dict:
+def measurements(verify: bool = False) -> dict:
     files = {rel: file_sha256(rel) for rel in PUBLISHED}
     warden = WARDEN_FILES + WARDEN_DATA
     return {
         "warden": _combined({rel: files[rel] for rel in warden}),
         "matchmaker": _combined({rel: files[rel] for rel in MATCHMAKER_FILES}),
         "accounts": _combined({rel: files[rel] for rel in ACCOUNT_FILES}),
-        "policy": hashlib.sha256(json.dumps(policy(), sort_keys=True).encode()).hexdigest(),
+        "policy": hashlib.sha256(json.dumps(policy(verify), sort_keys=True).encode()).hexdigest(),
         "open_source_files": files,
         "groups": {"warden": warden, "matchmaker": MATCHMAKER_FILES, "accounts": ACCOUNT_FILES},
     }
@@ -232,14 +251,14 @@ def _combined(files: dict) -> str:
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
-def attestation(nonce: str) -> dict:
+def attestation(nonce: str, verify: bool = False) -> dict:
     """The document a verifier asks for. `nonce` is chosen by the verifier, so an old
     document can't be replayed (in production it is inside the signed payload)."""
     return {
         "nonce": str(nonce)[:128],
         "issued_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "measurements": measurements(),
-        "policy": policy(),
+        "measurements": measurements(verify),
+        "policy": policy(verify),
         "signed_by": None,
         "status": ("SIMULATED: prototype. Measurements are real file hashes, but nothing proves this "
                    "code is what is running: this document is unsigned, and a signed one is still to come."),

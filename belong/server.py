@@ -1719,7 +1719,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _trust_get(self, what: str):
         q = self._query()
         if what == "attestation":
-            return self._json(200, attest.attestation(q.get("nonce", "")))
+            return self._json(200, attest.attestation(q.get("nonce", ""), SESSION.verify_on))
         if what == "source":
             m = attest.measurements()
             return self._json(200, {"open_source": m["open_source_files"], "warden_measurement": m["warden"],

@@ -537,6 +537,21 @@ process.stdout.write(JSON.stringify([off, on]));""")
         self.assertIn('data-way="verified">Get verified</button>', on)
 
 
+class TheAttestation(unittest.TestCase):
+    def test_the_published_policy_says_what_is_in_force(self):
+        from belong import attest
+        off = attest.attestation("n")["policy"]
+        text = json.dumps({"accounts": off["accounts"], "actions": off["person_tools"]["actions"]}).lower()
+        self.assertNotIn("text message code, checked", text)
+        self.assertNotIn("after the id check", text)
+        self.assertNotIn("verify by hand", text)
+        self.assertIn("compute puzzle", off["accounts"]["doors"][0])
+        on = attest.attestation("n", verify=True)["policy"]
+        self.assertIn("text message", on["accounts"]["doors"][0])
+        self.assertIn("verify by hand", on["person_tools"]["actions"])
+        self.assertNotEqual(attest.measurements()["policy"], attest.measurements(verify=True)["policy"])
+
+
 class Pages(unittest.TestCase):
     def test_the_trust_page_promises_no_id_check_while_off(self):
         page = (WEB / "trust.html").read_text()

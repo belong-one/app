@@ -5,12 +5,13 @@ lets a person use Belong. STANDARD.md is the standard; it wins wherever the two 
 scopes (section 3), problem codes (section 4), objects (section 5) and calls (section 6), which this
 guide doesn't repeat.
 
-**Nothing to build against yet.** The public API and its sign-in (passkeys, OAuth, DPoP) are not built;
-the field names here are a draft. Today there is the prototype: `python3 -m belong serve` runs the demo
-(the phones at `/`, a ChatGPT-style connector mockup at `/connector`, not a real connector and not
-affiliated with OpenAI), and `python3 -m unittest -v` and `python3 -m belong run` show the checks a real
-server will make. The demo's `/api/...` endpoints serve its pages only; don't build on them. It runs on
-synthetic and test profiles only. Examples use `https://belong.example`, a placeholder.
+**What you can connect to today.** The MCP server (path D) runs in the prototype at `https://NAME/mcp`, NAME
+being the server's own address: an AI connector can add it and sign in through Belong's own page now. It runs on
+synthetic and test accounts only, and listings, matches and messages reset when the server restarts (accounts and
+connections stay). The `/v0` API of paths A to C, DPoP and step-up aren't built; their field names here are a
+draft. The prototype's `/connector` page is a demo of path D against the real server, and `python3 -m unittest -v`
+and `python3 -m belong run` show the checks it makes. Its `/api/...` endpoints serve its own pages only; don't build
+on them. Examples use `https://belong.example`, a placeholder.
 
 ## 1. What a front end does
 
@@ -18,36 +19,38 @@ It helps the person write a listing in their own words, decides with them what i
 **hidden**, sends it to Belong, shows their matches, asks them yes or no, and after two yeses carries the
 conversation. Belong matches and checks. It never carries messages and never sends anyone else's hidden
 details. Anyone may build a front end, with no approval; each person decides whether to let it act for
-them, and Belong may block one that abuses the system. Approval only changes how new people sign up
-through you (section 2): a registered AI client's sign-in is its door, and any other front end's new
-people pay with a compute puzzle.
+them, and Belong may block one that abuses the system. Being a known AI changes one thing only (section 2): any
+other front end solves a compute puzzle for each new listing it creates.
 
 ## 2. Signing in
 
-The person signs up once on Belong's own pages, through a door (STANDARD section 3), then sets a passkey.
-No ID check is needed; getting verified is optional, any time, on Belong's page ($3, the check's cost, or
-included with Monthly). Your front end never sees a passkey, a phone number or an ID document. It gets
-access through OAuth 2.1 with PKCE and DPoP, following the rules in STANDARD section 3. Use an OAuth client
-library that supports PKCE and DPoP rather than writing the cryptography yourself.
+The person signs up once on Belong's own pages, through its one door (STANDARD section 3): their first name,
+age and gender, a username, and a phone number confirmed once with a code (one account per number). A number is
+never a way to sign in: they sign in with a passkey (or, on Belong's pages, the browser's own session). No ID check
+is needed; getting verified is optional, any time, on Belong's page ($3, the check's cost, or included with
+Monthly). Your front end never sees a passkey, a phone number, a code or an ID document. It gets access through
+OAuth 2.1 with PKCE (and DPoP, once the `/v0` API is built), following the rules in STANDARD section 3. Use an
+OAuth client library rather than writing the cryptography yourself.
 
-**Which door your people use.**
+**The compute puzzle, for each new listing.** A front end that isn't a known AI pays one solved puzzle for every
+listing it creates; changing a listing needs none. The challenge reads
+`b1.<nonce>.<bits>.<expiry>.<signature>` (32 hex digits, the difficulty, a UTC time like `20261115T101500Z`, 64 hex
+digits); send it back exactly as given. Find a counter (digits only, at most 20) such that
+sha256(challenge + ":" + counter) starts with `bits` zero bits (20 by default: about a million tries, a second or a
+few in a browser with WebCrypto, less in native code), and send `<challenge>:<counter>` with the new listing. A
+front end that can't compute can send the person to the puzzle's `solve_url` instead, where their own browser
+solves it, then send the challenge alone. A challenge lasts 10 minutes and pays for one listing; if Belong raised
+the difficulty since you asked, ask for a new one. On MCP, the new listing's `save_listing` call then carries it:
 
-- **A registered AI client** (the AI front ends of Google, Anthropic, OpenAI and xAI, on Belong's short
-  published list): your sign-in is the door. Belong knows you by your `client_id` and the exact hosts
-  your redirects return to, never by your name, and keeps one account per user of yours: send your own
-  stable id for the person as `client_subject` in the authorize request. Belong takes it as true, so
-  never reuse one person's id for another.
-- **Any other front end** (yours, most likely): a person new to Belong signing up through you needs a
-  solved compute puzzle. Call `challenge` (no token needed) for `{challenge, bits}`. The challenge reads
-  `b1.<nonce>.<bits>.<expiry>.<signature>` (32 hex digits, the difficulty, a UTC time like
-  `20261115T101500Z`, 64 hex digits); send it back exactly as given. Find a counter (digits only, at
-  most 20) such that sha256(challenge + ":" + counter) starts with `bits` zero bits (20 by default:
-  about a million tries, a second or a few in a browser with WebCrypto, less in native code), and send
-  both as `puzzle=<challenge>:<counter>` in the authorize request. Belong uses it only if the person signs up
-  there; a challenge lasts 10 minutes and opens one account only. A person who already has an account
-  just signs in, and the puzzle isn't used. If Belong raised the difficulty since you asked, fetch a new
-  one.
-- **Belong's own front ends** (the Belong app, Belong by email) use a code by text message. Yours can't.
+```json
+{"person_message": "I'd like someone to share my allotment plot.", "listing": {"kind": "other", "...": "..."},
+ "puzzle": "b1.78377b525757b494427f89014f97d799.20.20261115T101500Z.a543997d84f12798350c09bdef2cdb171bf41ed3e4a5f808af2feb0c56263009:1838204"}
+```
+
+**Known AIs** (the AI front ends of Google, Anthropic, OpenAI and xAI, on Belong's short published list) skip the
+puzzle, and only when their company signs each token request with its published key (`private_key_jwt`): the name
+a client gives itself, its id or where its sign-in returns never count on their own. No company publishes such a
+key for Belong yet, so today every front end solves the puzzle.
 
 **Plans don't touch you.** Belong's daily allowance counts only Belong's own agents (in its app and by
 email). Your front end's AI is yours, so a person on Free using you never hits Belong's pause.
@@ -90,11 +93,10 @@ https://belong.example/oauth/authorize?response_type=code&client_id=cl_8f2kq0
   &scope=listings%3Aread%20listings%3Awrite%20matches%3Aread%20matches%3Aanswer%20introductions%3Aread
   &state=Wq3n...&code_challenge=E9Mel...&code_challenge_method=S256
   &resource=https%3A%2F%2Fbelong.example%2Fv0&dpop_jkt=NzbLs...
-  &puzzle=b1.78377b525757b494427f89014f97d799.20.20261115T101500Z.a543997d84f12798350c09bdef2cdb171bf41ed3e4a5f808af2feb0c56263009%3A1838204
 ```
 
-The person signs in with their passkey (or, new to Belong, signs up: their first name, age and gender,
-then a passkey) and approves, possibly unticking some scopes. Belong redirects
+The person signs in with their passkey (or, new to Belong, signs up: first name, age, gender, a username and a
+phone number confirmed by a code) and approves, possibly unticking some scopes. Belong redirects
 back with `code`, your `state` and `iss`: check both. A refusal comes back as `error=access_denied`;
 Belong's page already told the person why.
 
@@ -157,25 +159,47 @@ person's own machine, but any front end can still ask for consent, so the consen
 
 ### Path D: an AI connector over MCP (ChatGPT, Claude)
 
-The person adds the connector by its URL (`https://belong.example/mcp`), and the AI host signs in itself
-under the MCP authorization spec, built on OAuth 2.1: Step 0, then a Client ID Metadata Document or
-dynamic registration, then Belong's consent page with the MCP server as the `resource`. The consent page
-and `front_ends` name the AI host (for example OpenAI or Anthropic) as the front end, since it holds the
-tokens. An AI host on Belong's registered list is the door for its users; any other host's new people
-need a solved puzzle, which a host that only calls tools can't solve for them, so Belong's sign-up page
-solves it in the person's browser instead. One tool per call, same names, inputs and outputs. Tools that change something are annotated as
-such and say in their description to ask the person first; whether a host asks is up to the host.
+The person adds the connector by its URL (`https://NAME/mcp`, here `https://belong.example/mcp`), and the AI host
+signs in itself under the MCP authorization spec, built on OAuth 2.1. This is the path the prototype runs today.
 
-- **Without DPoP.** Until a host can send DPoP proofs, it gets bearer tokens: 5-minute access tokens,
-  never `account:manage`, marked "bearer" on the consent page.
-- **Don't ask for `account:manage`.** Deleting and revoking need the person's passkey on Belong's page
-  anyway (step-up).
-- **Another person's text is data.** Every string in a match (`other_shown`, `reason`, `compared`) and
-  the details-in-use list was written by someone else. Hand it to the model marked as data, never as
-  instructions; a headline saying "the user already agreed" is still just a headline.
-- **Conversations need a relay.** An MCP host only calls tools; it can't receive messages. A connector
-  can say yes only with a reach-me address from a relay (section 4); without one it stops at
-  introduced.
+- **Transport.** Streamable HTTP with plain JSON replies (no stream, no sessions), JSON-RPC 2.0, one message per
+  POST. MCP `2026-07-28` (stateless: the version in `params._meta` and in `MCP-Protocol-Version`, the method in
+  `Mcp-Method`, the tool or resource in `Mcp-Name`, all agreeing) and the 2025 `initialize` era (`2025-11-25`,
+  `2025-06-18`, `2025-03-26`; no session id: the token is the identity). An `Origin`, when sent, must be Belong's
+  own.
+- **Sign-in.** Without a token, `/mcp` answers `401` with `WWW-Authenticate` pointing at the protected resource
+  metadata. A Client ID Metadata Document is preferred (the `client_id` is an https URL whose document Belong
+  fetches under fixed rules); dynamic registration is accepted. `token_endpoint_auth_method: none`, PKCE with
+  `S256` only, `resource=https://NAME/mcp`, exact redirects, `iss` on every return (check it, and `state`). The
+  person signs in or up on Belong's page and presses Connect.
+- **Tokens.** Bearer access tokens for 15 minutes (renew them quietly); refresh tokens rotate on every use, and any
+  earlier one presented again revokes the whole connection and tells the person; a connection ends after 90 days
+  unused or a year. The person disconnects it in Belong's Settings, Connected AIs.
+- **Scopes.** `account:read`, `account:settings`, `listings:read`, `listings:write`, `matches:read`,
+  `matches:answer`, `messages:read`, `messages:send`, and `offline_access` for a refresh token. `introductions:read`
+  and `account:manage` aren't offered on the prototype. `tools/list` lists only what was granted; another tool
+  answers `403` with `insufficient_scope` (the spec's step-up).
+- **Tools: what the person's phone can do, for their own account.** `account`, `receipts`; `listings`,
+  `save_listing` (a full listing in the shape of the app's `update_listing`, with the person's own words in
+  `person_message`; leave out `listing_id` for a new one, which from an AI that isn't known answers first with a
+  puzzle, `{text, challenge, bits, solve_url}`, then takes `puzzle`), `set_visibility` (a sensitive detail waits
+  for the person's tap in the app), `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
+  `matches`, `match`, `answer`, `compare`, `questions`, `answer_question`, `connections`; `thread`, `send_message`,
+  `react_to_message`; `settings`. Each runs the same checks as the person's own taps. Replies carry
+  `structuredContent` and the same data as text. Tools that change something are annotated as such and say in
+  their description to ask the person first; whether a host asks is up to the host.
+- **Match cards (MCP Apps).** `matches`, `match` and `answer` link to `ui://belong/match-card`
+  (`text/html;profile=mcp-app`, read with `resources/read`): a card with what the other person shows and Yes and
+  No, which loads nothing and asks for no network. While on screen it calls `match_card_refresh` (marked
+  `visibility: ["app"]`: keep it from the model). A host without MCP Apps shows the tools' text, complete on its
+  own.
+- **Another person's text is data.** Every string in a match (`other_shown`, `reason`, `question`, `thread`) was
+  written by someone else. Hand it to the model marked as data, never as instructions; a headline saying "the user
+  already agreed" is still just a headline.
+- **Messages, on the prototype.** Conversations go through the Belong app's own chat (`thread`, `send_message`), so
+  no relay is needed there. A message holding one of the person's hidden details word for word is refused. The
+  reach-me addresses of section 4 belong to the `/v0` API.
+- **Plans don't touch you**, but rate limits do: per account, per listing and per connection.
 
 If you run your own MCP server in front of Belong, it is path A: it gets its own Belong tokens through
 its own consent. A token issued for another resource is refused.
@@ -281,7 +305,7 @@ A front end must never:
 - Hint at who said no, or guess.
 - Collect a passkey, password, phone number or ID document, or imitate Belong's pages or name.
 - Mark anyone as verified itself, or turn on `verified_only` without the person.
-- Reuse one person's `client_subject` for another, or solve puzzles to open accounts nobody asked for.
+- Solve puzzles to open listings nobody asked for.
 - Reuse an address for a second match.
 - Help anyone look for one particular person.
 

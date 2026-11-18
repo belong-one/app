@@ -16,8 +16,8 @@ COUNTER_MAX = 20
 
 class ThePuzzle(unittest.TestCase):
     def test_the_example_puzzle_is_a_challenge_as_belong_hands_it_out_and_a_counter(self):
-        found = re.findall(r"[?&]puzzle=([^&\s]+)", GUIDE)
-        self.assertTrue(found, "the authorize example sends a puzzle")
+        found = re.findall(r"[?&]puzzle=([^&\s]+)", GUIDE) + re.findall(r'"puzzle": "([^"]+)"', GUIDE)
+        self.assertTrue(found, "an example sends a puzzle with a new listing")
         for value in found:
             challenge, sep, counter = unquote(value).rpartition(":")
             self.assertEqual(sep, ":", value)

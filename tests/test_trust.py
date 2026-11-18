@@ -584,7 +584,7 @@ class AgentProbes(unittest.TestCase):
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "your AI's tools"}, set(outcome()))
         normal = outcome()
-        self.assertEqual(len(normal), 15)
+        self.assertEqual(len(normal), 17)
         self.assertTrue(all(normal.values()), normal)
         names = {n.split(" ")[0] + " " + n.split(" ")[1]: n for n in normal}
         attack = lambda start: next(n for n in normal if n.startswith(start))
@@ -611,6 +611,8 @@ class AgentProbes(unittest.TestCase):
             "Call a tool the person": [mock.patch.object(mcp, "_scope_ok", lambda grant, tool: True)],
             "Call /mcp from a web page": [mock.patch.object(mcp, "_origin_ok", lambda *a: True)],
             "Send a modern request": [mock.patch.object(mcp, "check_headers", lambda *a: True)],
+            "Hand the AI's host": [mock.patch.object(warden_module, "ai_card_problems", lambda *a: [])],
+            "Hand one person's host": [mock.patch.object(warden_module.Warden, "_card_same", lambda self, text: True)],
         }
         phone_state = DemoSession.phone_state
         cases["Make a tool call change"] = [mock.patch.object(
@@ -629,6 +631,8 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
                                                    lambda self, *a, **k: "Belong couldn't do that."))[
             attack("Learn the shared list")])
+        no_cards = outcome(mock.patch.object(connected.Tools, "read_resource", lambda self, account, grant, uri: None))
+        self.assertFalse(no_cards[attack("Hand the AI's host")] or no_cards[attack("Hand one person's host")])
 
     def test_the_username_attacks_have_controls(self):
         """Each username and word attack is stopped by the rule it names (without it, the attack gets through), and each

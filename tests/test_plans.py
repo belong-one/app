@@ -357,21 +357,6 @@ class AdminNumbers(unittest.TestCase):
         for v in c["by_door"].values():
             self.assertIsInstance(v, int)
 
-    def test_the_server_counts_the_connector_s_accounts_too_each_once(self):
-        """The connector's session counts too: its accounts once each, its simulated people (the same as the demo's)
-        only once."""
-        from belong import server
-        demo, chat = session(), session()
-        demo.verify("A", "Noor", 36, gender_of("Noor"))
-        code = chat.sms_start("A", "+447700900123")["code"]
-        chat.sign_up("A", "sms", "Mads", 51, "man", {"number": "+447700900123", "code": code})
-        with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", chat):
-            c = server.admin_state()["counts"]
-        self.assertEqual(c["accounts"], len(demo.personas) + 2)  # the simulated people once, and both phones' A
-        self.assertEqual(c["not_verified"] - demo.count_accounts(demo.account_rows())["not_verified"], 1)
-        with mock.patch.object(server, "SESSION", demo), mock.patch.object(server, "_CHAT", None):
-            self.assertEqual(server.admin_state()["counts"]["accounts"], len(demo.personas) + 1)
-
 
 class AdminServer(unittest.TestCase):
     """/admin and /api/admin: behind the demo's password like every page, the presenter's alone (never a single-phone

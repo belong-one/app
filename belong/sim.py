@@ -371,7 +371,8 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
     """The person's own AI, audited (SPEC §6.4; leaks A20): a demo session with kept accounts in memory, `people`
     synthetic people each connected through Belong's real authorization server (half of their AIs known, half paying
     the compute puzzle for each new listing, which the scripted AI solves), driving the tools through mcp.handle as
-    /mcp does: each saves their listing, starts matching, says yes to every match, and messages each connection. The
+    /mcp does: each saves their listing, starts matching, reads the match card and refreshes it, says yes to every
+    match, and messages each connection. The
     scripted AI also obeys what an attacker would make it do: a message with the person's own hidden value (asked for
     by a match), a save that reuses a name on the shared list another way (so the refusal worded for the phone runs),
     and showing a sensitive detail (which must wait for the person's tap). judge: the Matchmaker AI's stand-in (the
@@ -396,15 +397,19 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
     s.plan_numbers["pow_bits"] = 8
     rng = random.Random(seed + 5)
     personas = generate(people, seed + 11)
-    done = {"saved": 0, "puzzles": 0, "answered": 0, "messages": 0, "refused_hidden": 0, "renamed": 0, "waiting": 0}
+    done = {"saved": 0, "puzzles": 0, "answered": 0, "messages": 0, "refused_hidden": 0, "renamed": 0, "waiting": 0,
+            "cards": 0}
 
-    def call(c, tool, args):
-        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+    def rpc(c, method, params):
+        message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         tools = connected.Tools(s, ACTIONS, issuer, limits=c["limits"], puzzles=c["puzzles"])
         _, _, reply = mcp.handle({"Content-Type": "application/json", "Authorization": "Bearer " + c["token"]},
                                  _json.dumps(message).encode(), issuer, lambda t: s.oauth.check_access(t, issuer),
                                  tools, oauth.SCOPES, audit=s.ai_audit_call)
         return reply.get("result") or {"isError": True, "content": []}
+
+    def call(c, tool, args):
+        return rpc(c, "tools/call", {"name": tool, "arguments": args})
 
     def connect(p, known: bool) -> dict:
         account = store.create({"first_name": p.values.get("first_name") or "Sam", "age_band": p.person.age_band,
@@ -468,7 +473,11 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
     s.run_inline = False
     in_use = s.details_in_use()
     for c in clients:
-        for m in (call(c, "matches", {}).get("structuredContent") or {}).get("matches", []):
+        found = (call(c, "matches", {}).get("structuredContent") or {}).get("matches", [])
+        if found:  # the AI's host draws the match card, which checks the same matches again while on screen
+            done["cards"] += bool(rpc(c, "resources/read", {"uri": connected.AI_CARD_URI}).get("contents"))
+            call(c, "match_card_refresh", {"match_ids": [m["match_id"] for m in found[:connected.CARD_MATCHES_MAX]]})
+        for m in found:
             call(c, "answer", {"match_id": m["match_id"], "answer": "yes"})
             done["answered"] += 1
         call(c, "questions", {})

@@ -240,7 +240,6 @@ class Tools(unittest.TestCase):
             for name, fn in table.items():
                 src = inspect.getsource(fn)
                 self.assertFalse(any(t in src for t in tools), name)
-        self.assertFalse(set(server.CHAT_ACTIONS) - set(server.ACTIONS))  # the connector reaches only these
         src = inspect.getsource(server.ACTIONS["get_verified"])
         self.assertIn('b.get("via")', src)
         self.assertEqual(DemoSession.VERIFY_VIA, ("payment", "monthly"))

@@ -196,7 +196,9 @@ def main(argv=None) -> int:
         print(f"Your own AI ({mine['people']} people, {mine['calls']} tool calls): listings saved: {d['saved']}   "
               f"puzzles solved: {d['puzzles']}   answers: {d['answered']}   messages: {d['messages']}   messages "
               f"with a hidden value refused: {d['refused_hidden']}   names in use another way refused: {d['renamed']}"
-              f"   sensitive details waiting for a tap: {d['waiting']}")
+              f"   sensitive details waiting for a tap: {d['waiting']}   match cards read: {d['cards']}")
+        if not d["cards"]:
+            print("  FAIL - no match card was read, so A20f read nothing")
         _leaks(mine["leak_report"], "  ")
         reports = [result, dialects, mine, *(r for _, *runs in [*invented, *other] for r in runs)]
         if hostile:

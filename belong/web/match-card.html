@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belong match</title>
+<style>
+/*{{tokens}}*/
+/*{{dark}}*/
+/*{{components}}*/
+body { background: transparent; background-image: none; padding: 0; }
+.matches { display: grid; gap: var(--space-3); padding: var(--space-1); }
+.card { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
+  padding: var(--space-5); }
+.top { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.top h2 { flex: 1 1 auto; }
+.close { margin: 0 0 var(--space-2); }
+.facts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.wishes-label { margin: var(--space-3) 0 var(--space-1); }
+.reason { margin: var(--space-3) 0 0; color: var(--text-secondary); }
+.actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
+.actions .btn { flex: 1 1 0; }
+.state { margin: var(--space-4) 0 0; color: var(--text-secondary); }
+.said { margin: var(--space-2) 0 0; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main class="matches" id="matches" aria-live="polite"></main>
+<script>
+"use strict";
+/* The match card a host that supports MCP Apps draws (TRUST.md #119). It fetches nothing and reaches no network: what it
+   shows is only the tools' own results the host hands it (matches, match, answer, match_card_refresh), written with
+   textContent. Yes and No call the answer tool through the host; while it is on screen it asks the host for the same
+   matches again (match_card_refresh), sparingly, and stops after a while. */
+const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_gender", "wants_age"];
+const BADGE_WORDS = ["Verified", "Not verified"];
+const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed" };
+const FIRST_WAIT = 60000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, MOST = 10;
+let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false;
+const pending = new Map();
+const cards = new Map();
+const order = [];
+
+function send(message) { window.parent.postMessage(message, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  send({ jsonrpc: "2.0", id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); return m ? { about: m[1], name: m[2] } : null; };
+const isDetail = v => !!v && typeof v === "object" && !Array.isArray(v);
+const plain = v => Array.isArray(v) ? v.map(String).join(", ") : String(v);
+function orList(values) {
+  const v = [].concat(values || []).map(String);
+  return v.length < 2 ? v.join("") : v.slice(0, -1).join(", ") + " or " + v[v.length - 1];
+}
+
+function facts(shown) {
+  const out = { facts: [], wishes: [] };
+  for (const [k, v] of Object.entries(shown || {})) {
+    if (SKIP.includes(k) || v === null || v === undefined || v === "") continue;
+    const d = detailParts(k);
+    if (!d || !isDetail(v)) { out.facts.push(plain(v)); continue; }
+    const values = d.about === "me" ? [].concat(v.values || []).map(String).join(", ") : orList(v.values);
+    if (d.about === "them") out.wishes.push(cap(d.name) + ": " + values + (v.required === false ? " (ideally)" : ""));
+    else out.facts.push(cap(d.name) + ": " + values);
+  }
+  return out;
+}
+
+function draw(m) {
+  const card = el("article", "card");
+  card.setAttribute("aria-label", "Match");
+  if (m.close) card.append(el("p", "caption text-ai close", "Close match"));
+  const shown = m.other_shown || {};
+  const top = el("div", "top");
+  top.append(el("h2", "heading-l", typeof shown.first_name === "string" && shown.first_name ? shown.first_name : "Someone"));
+  if (BADGE_WORDS.includes(m.verified)) top.append(el("span", "badge", m.verified));
+  card.append(top);
+  const f = facts(shown);
+  if (f.facts.length) {
+    const row = el("div", "facts");
+    f.facts.forEach(t => row.append(el("span", "tag", t)));
+    card.append(row);
+  }
+  if (f.wishes.length) {
+    card.append(el("p", "caption secondary wishes-label", "What they'd like"));
+    const row = el("div", "facts");
+    f.wishes.forEach(t => row.append(el("span", "tag", t)));
+    card.append(row);
+  }
+  if (typeof m.reason === "string" && m.reason) card.append(el("p", "body-s reason", m.reason));
+  if (m.state === "pending") {
+    const actions = el("div", "actions");
+    const yes = el("button", "btn", "Yes");
+    const no = el("button", "btn secondary", "No");
+    yes.type = no.type = "button";
+    yes.addEventListener("click", () => answer(m.match_id, "yes", [yes, no]));
+    no.addEventListener("click", () => answer(m.match_id, "no", [yes, no]));
+    actions.append(yes, no);
+    card.append(actions);
+  } else if (STATES[m.state]) {
+    card.append(el("p", "body-s state", STATES[m.state]));
+  }
+  return card;
+}
+
+function render() {
+  const root = document.getElementById("matches");
+  root.replaceChildren(...order.filter(id => cards.has(id)).map(id => draw(cards.get(id))));
+  notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth,
+                                            height: document.documentElement.scrollHeight });
+}
+
+function take(result) {
+  const data = result && !result.isError ? result.structuredContent || {} : {};
+  const list = Array.isArray(data.matches) ? data.matches : data.match ? [data.match] : [];
+  let changed = false;
+  for (const m of list.slice(0, MOST)) {
+    if (!m || typeof m.match_id !== "string") continue;
+    if (!cards.has(m.match_id)) order.push(m.match_id);
+    if (JSON.stringify(cards.get(m.match_id)) !== JSON.stringify(m)) changed = true;
+    cards.set(m.match_id, m);
+  }
+  return changed;
+}
+
+async function answer(id, said, buttons) {
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    const result = await request("tools/call", { name: "answer", arguments: { match_id: id, answer: said } });
+    if (result && !result.isError) {
+      if (!take(result) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
+    } else {
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  } catch (e) {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+  render();
+}
+
+function open() { return order.filter(id => cards.has(id) && cards.get(id).state !== "closed"); }
+function stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; }
+function later() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (stopped || !open().length || document.visibilityState !== "visible") return;
+  if (Date.now() - shownAt >= STOP_AFTER) { stop(); return; }
+  timer = setTimeout(refresh, wait);
+}
+async function refresh() {
+  timer = null;
+  const ids = open();
+  if (stopped || !ids.length || Date.now() - shownAt >= STOP_AFTER) return;
+  try {
+    const result = await request("tools/call", { name: "match_card_refresh", arguments: { match_ids: ids } });
+    const before = new Set(ids);
+    const changed = take(result);
+    const back = new Set(((result && result.structuredContent && result.structuredContent.matches) || []).map(m => m.match_id));
+    let gone = false;
+    before.forEach(id => { if (result && !result.isError && !back.has(id)) { cards.set(id, { ...cards.get(id), state: "closed" }); gone = true; } });
+    wait = changed || gone ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
+    if (changed || gone) render();
+  } catch (e) {
+    wait = Math.min(wait * 2, LONGEST_WAIT);
+  }
+  later();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && shownAt && !stopped) refresh();
+  else if (timer) { clearTimeout(timer); timer = null; }
+});
+
+function theme(context) {
+  if (context && (context.theme === "dark" || context.theme === "light")) document.documentElement.dataset.theme = context.theme;
+}
+
+window.addEventListener("message", event => {
+  if (event.source !== window.parent) return;
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id !== undefined && m.method === undefined) {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.error) p.reject(m.error); else p.resolve(m.result);
+    return;
+  }
+  if (m.method === "ui/notifications/tool-result") {
+    take(m.params);
+    if (!shownAt) shownAt = Date.now();
+    render();
+    later();
+  } else if (m.method === "ui/notifications/host-context-changed") {
+    theme(m.params);
+  } else if (m.method === "ui/resource-teardown") {
+    stop();
+    if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
+  }
+});
+
+request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belong match card", version: "1" },
+                           appCapabilities: {} })
+  .then(r => { theme(r && r.hostContext); notify("ui/notifications/initialized", {}); })
+  .catch(() => {});
+</script>
+</body>
+</html>

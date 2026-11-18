@@ -92,9 +92,9 @@ function render(state) {
     `<dt class="head">Verification</dt><dt>Verified</dt><dd>${esc(fmt(c.verified))}</dd>` +
     `<dt>Not verified</dt><dd>${esc(fmt(c.not_verified))}</dd>`;
   // With kept accounts, those are counted from the database (each count under 20 said only as "fewer than 20"),
-  // and the simulated people and the connector's accounts, which nothing keeps, separately.
+  // and the simulated people, which nothing keeps, separately.
   $("counts").innerHTML = state.stored
-    ? block("Kept accounts", state.stored) + block("Simulated people and the connector", state.counts)
+    ? block("Kept accounts", state.stored) + block("Simulated people", state.counts)
     : block("Accounts", state.counts);
 }
 

@@ -1218,7 +1218,6 @@ class SaveDraft(unittest.TestCase):
         from belong import server
         from tests.test_dating import PAGE
         self.assertIn("save_draft", server.ACTIONS)
-        self.assertIn("save_draft", server.CHAT_ACTIONS)
         self.assertIn('api("save_draft"', PAGE)
         self.assertNotIn("Edit details", PAGE)
         # Shown or hidden still on its way goes to the server first, as before a message to the agent.
@@ -1675,41 +1674,10 @@ class ListsOnThePages(_Node, unittest.TestCase):
         import re
         from pathlib import Path
         web = Path(__file__).resolve().parent.parent / "belong" / "web"
-        for name in ("orList", "detailValues"):
-            helper = lambda page: re.search(rf"^const {name} = .*$", (web / page).read_text(), flags=re.M).group(0)
-            self.assertEqual(helper("chat.html"), helper("demo.html"), name)
-        for page in ("demo.html", "chat.html"):
+        helper = lambda page: re.search(r"^const detailParts = .*$", (web / page).read_text(), flags=re.M).group(0)
+        self.assertEqual(helper("match-card.html"), helper("demo.html"))  # one rule for about:name, the card's too
+        for page in ("demo.html", "match-card.html"):
             self.assertNotIn('join(" or ")', (web / page).read_text(), page)
-
-    def test_the_connector_reads_a_detail_by_whom_it_is_about(self):
-        """The connector's own listing card and its match card read a detail both must share, or a wish, as
-        "a, b or c", and the person's own values as "a, b": one helper (detailValues), as on the phone."""
-        fields = [{"key": "city", "label": "City", "value": "Ghent", "visibility": "shown", "enabled": True},
-                  {"key": "both:venue", "label": "Venue", "value": ["hall", "yard", "roof"], "visibility": "shown",
-                   "enabled": True, "compare": "same", "steps": [], "required": True},
-                  {"key": "them:tempo", "label": "Tempo", "value": ["slow", "medium"], "visibility": "shown",
-                   "enabled": True, "compare": "steps", "steps": ["slow", "medium", "quick"], "required": False},
-                  {"key": "me:tools", "label": "Tools", "value": ["saw", "drill"], "visibility": "shown", "enabled": True,
-                   "compare": "same", "steps": [], "required": True}]
-        view = {"first_name": "Mira", "city": "Ghent",
-                "both:venue": {"values": ["hall", "yard", "roof"], "compare": "same", "steps": [], "required": True},
-                "me:tools": {"values": ["saw", "drill"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const esc", "const cap", "const val", "const orList", "const detailParts", "const isDetail",
-                           "const detailValues", "const shownOf", "const verifiedBadge", "function listingCard",
-                               "function introCard"), f"""
-const matchingStatus = () => "";
-const ME = {{ listings: [{{ title: "a workshop", intros: [{{ intro_id: "i1", status: "pending",
-  view: {{ fields: {json.dumps(view)}, reason: "" }} }}] }}] }};
-const card = listingCard({{ id: "x", listed: false, title: "t", ready: false,
-  draft: {{ intent_text: "x", fields: {json.dumps(fields)} }} }});
-console.log(JSON.stringify([card, introCard("i1")]));""", page="chat.html")
-        card, match = out
-        self.assertIn("<dt>Venue</dt><dd>hall, yard or roof</dd>", card)
-        self.assertIn("<dt>Tools</dt><dd>saw, drill</dd>", card)
-        self.assertIn("<dt>Tempo</dt><dd>slow or medium (ideally)</dd>", card)
-        self.assertIn("Venue: hall, yard or roof", match)
-        self.assertIn("Tools: saw, drill", match)
-
 
 class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
     """A reissue the Warden had to reduce has no reason (warden._reduced_views): the card shows no empty line."""

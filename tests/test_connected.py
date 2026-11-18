@@ -234,7 +234,8 @@ class Rules(unittest.TestCase):
 
     def test_descriptions_and_annotations(self):
         for t in connected.TABLE:
-            self.assertEqual(set(t), {"name", "description", "inputSchema", "annotations", "scope"})
+            self.assertEqual(set(t) - {"_meta"}, {"name", "description", "inputSchema", "annotations", "scope"})
+            self.assertLessEqual(set(t.get("_meta", {})), {"ui"})  # only the match card's link (MCP Apps)
             if t["name"] in connected.WRITES:
                 self.assertTrue(t["description"].endswith(connected.ASK) or connected.ASK in t["description"],
                                 t["name"])

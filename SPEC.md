@@ -79,7 +79,7 @@ a connection ends after 90 days unused or a year. A connection is **known** only
 signing document (`clients.KNOWN_AIS`, from each company's own documentation; none listed yet) and every token request
 carries an assertion signed with that company's published key (`jws.verify`). Settings, Connected AIs lists the
 account's own connections, each with Disconnect. A live connection keeps an account reachable; one a token event leaves
-with no way in waits 30 days. What the AI can do with a connection is §6.4. TRUST.md #1, #67, #107 to #118.
+with no way in waits 30 days. What the AI can do with a connection is §6.4. TRUST.md #1, #67, #107 to #119.
 
 ### Verification (the Belong Verified Account)
 
@@ -167,7 +167,7 @@ listing through the Warden. A phone link is never a key: every label goes throug
 presenter's view is filtered to the browser's own accounts and take-overs (`DemoSession.presenter_view`), a take-over
 belongs to the browser that made it, and a kept account's mailbox opens only with its session. Only Belong's own
 pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked), and new accounts are capped an hour,
-in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests, the connector's mockup) the
+in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests) the
 demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
 
 ### Passkeys (`belong/passkeys.py`)
@@ -191,8 +191,8 @@ signed up stays signed in after a reload or a restart. The sign-in screen offers
 "Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
 of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
 (no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
-Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests,
-the connector's test phone) none of this shows and Log out only leaves the phone. On the VM the database is
+Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests)
+none of this shows and Log out only leaves the phone. On the VM the database is
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.
 
@@ -204,7 +204,7 @@ app's text message and ID check, and Belong by email's sign-up link), checked be
 shape, then one sentence ("That username isn't available.") for a name in use or held back, a reserved name (Belong's
 names and staff roles, read through look-alikes, digits for letters, spaced and doubled letters), a shape of one of
 Belong's ids or a run of 7 or more digits, or a word that isn't allowed. While it is typed the page asks
-`/api/username/check` (bound to one of the browser's phones, a live sign-up link or the connector's sign-up), which
+`/api/username/check` (bound to one of the browser's phones or a live sign-up link; Belong's sign-in page for an AI has its own step under the same limit), which
 answers only "available", "not_available" or "invalid" (the shape), rate-limited per address (IPv6 by /64) and
 browser. **Only the person sees it**: it is read from the store only for the account's own phone
 (`server.Browser.phone_view`: `username`, `username_needed`, `username_next_change`), never kept in a session's state,
@@ -214,7 +214,7 @@ back 30 days for that account alone to take back (a take-back isn't a change), a
 keyed hashes (`username_holds`). A change is written in the main chat. A kept account made before usernames opens on
 "Choose your username" each time until it saves one. Signing in can name the username ("Use your username"): the
 passkey options are the same as without it (no credential hint), and only a passkey of that account signs in; never a
-password. Store-less sessions (tests, the connector's mockup) check a username and keep none. Simulated people have
+password. Store-less sessions (tests) check a username and keep none. Simulated people have
 none. TRUST.md #98, #99, #101, #102.
 
 ### Words that aren't allowed (`belong/banned.py`)
@@ -779,7 +779,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
   (a full `update_listing` call through `agent_llm.build_draft`, the AI acting as their agent, the person's own words in
   `person_message`), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
-  `matches`, `match`, `answer`, `compare` ("See what else you have in common", both opt-ins), `questions`,
+  `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `compare` ("See what else you have in common", both opt-ins), `questions`,
   `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
   `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
@@ -810,7 +810,22 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   6 starts and 6 pauses an hour, 12 saves of a live listing; per connection: 10 new listings a day.
 - **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
   connector's own instructions and `account`'s note say so.
-- **Try it.** `python3 tools/mcp_try.py` against a local server, or the MCP Inspector (README).
+- **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri: "ui://belong/match-card"`,
+  one fixed card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in) listed by
+  `resources/list` and read by `resources/read` with a valid token. A host that supports the extension draws it with the
+  tool's result: the other person's first name and shown details, the reason, the verified badge, "Close match", and
+  Yes and No (the card calls `answer` through the host). While on screen it calls `match_card_refresh` (marked
+  `visibility: ["app"]`, so hosts keep it from the model; at most 10 of the person's own matches, 20 calls a minute), at
+  once when it becomes visible, then after 60 seconds, doubling while nothing changes up to 5 minutes, and stops 15
+  minutes after it was shown, when it is closed or hidden, or on teardown. It sets its own policy that loads and
+  connects nothing, writes only text, and asks the host for no network (`_meta.ui` holds only `prefersBorder`). Every
+  read passes `Warden.exit_ai_card` (the same text for everyone, nothing of the reader's view, no way to reach out);
+  leaks.py audits it again (A20f). Hosts without the extension read the tools' own text, complete on its own.
+- **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that
+  plays an AI and does everything else for real (registration, Belong's sign-in page, tokens, `/mcp`, the match card in
+  a sandboxed frame with the page as its host); only its replies are played, by Belong's own agent turning a message
+  into one tool call (`/api/connector/think`, `connector_demo.py`), and it solves the compute puzzle for each new listing
+  itself (README).
 
 ### 6.3 Belong by email (simulated in the demo)
 

@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belong connector</title>
+<meta name="description" content="A demo of Belong's real connection: an AI chat signs in through Belong, calls its MCP tools and shows match cards.">
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/theme-dark.css">
+<link rel="stylesheet" href="/ds/belong.css">
+<style>
+  /* A chat window plays an AI app that has added Belong as a connector. Everything it does with Belong is real (the
+     registration, Belong's sign-in page, the tokens, /mcp and the match card); only its replies are played. */
+  html, body { height: 100%; }
+  body { background-image: none; }
+  .layout { background: var(--surface-app); color: var(--text-primary); display: grid; grid-template-columns: minmax(0, 1fr); height: calc(100vh - 61px); }
+  .layout.with-phone { grid-template-columns: minmax(0, 1fr) 420px; }
+  .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-6);
+         border-bottom: 1px solid var(--border-subtle); }
+  .bar h1 { flex: 1 1 auto; }
+  .log { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--space-6); }
+  .col { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); }
+  .me { align-self: flex-end; max-width: 75%; background: var(--surface-raised); padding: var(--space-2) var(--space-4);
+        border-radius: 18px; white-space: pre-wrap; }
+  .ai { align-self: flex-start; max-width: 85%; white-space: pre-wrap; }
+  .tool { align-self: flex-start; margin: 0 0 calc(-1 * var(--space-3)); }
+  .card-frame { width: 100%; max-width: 560px; height: 260px; border: 0; background: transparent; display: block; }
+  .compose { display: flex; gap: var(--space-2); align-items: flex-end; max-width: 720px; width: 100%;
+             margin: 0 auto; padding: var(--space-3) var(--space-6) var(--space-5); }
+  .compose textarea { flex: 1 1 auto; resize: none; min-height: 0; max-height: 160px; }
+  .phone { border-left: 1px solid var(--border-subtle); min-width: 0; background: var(--surface-card); }
+  .phone iframe { width: 100%; height: 100%; border: 0; display: block; }
+  @media (max-width: 1100px) { .layout.with-phone { grid-template-columns: minmax(0, 1fr); } .phone { display: none; } }
+  @media (max-width: 600px) { .bar, .log, .compose { padding-left: var(--space-4); padding-right: var(--space-4); } }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<div class="layout" id="layout" data-theme="dark">
+  <main class="chat">
+    <header class="bar">
+      <h1 class="heading-s">Your AI</h1>
+      <button class="btn sm" id="connect" type="button">Connect Belong</button>
+    </header>
+    <div class="log" id="log"><div class="col" id="col" aria-live="polite"></div></div>
+    <form class="compose" id="compose">
+      <textarea class="textarea" id="box" rows="1" placeholder="Message" aria-label="Message" disabled></textarea>
+      <button class="btn secondary sm" id="send" type="submit" disabled>Send</button>
+    </form>
+  </main>
+  <aside class="phone" id="phone" hidden><iframe id="phone-frame" title="Belong on your phone" src="about:blank"></iframe></aside>
+</div>
+<script>
+"use strict";
+const ORIGIN = location.origin, MCP = ORIGIN + "/mcp", REDIRECT = ORIGIN + "/connector/callback";
+const VERSION = "2026-07-28", META = "io.modelcontextprotocol/protocolVersion", APPS = "2026-01-26";
+const SCOPE = "account:read account:settings listings:read listings:write matches:read matches:answer messages:read " +
+              "messages:send offline_access";
+const CARD = "ui://belong/match-card";
+const $ = id => document.getElementById(id);
+// Tokens, the tool list and the card live in this page's memory only: a reload means connecting again.
+let T = null, signin = null, tools = [], cardText = null, rpcId = 1, watch = null, busy = false;
+const ctx = { listing_id: null, pending: null, said: [] };
+const frames = new Map();
+const seen = new Set();
+
+function b64url(bytes) {
+  let s = "";
+  bytes.forEach(b => { s += String.fromCharCode(b); });
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function line(cls, text) {
+  const p = document.createElement("div");
+  p.className = cls;
+  p.textContent = text;
+  $("col").append(p);
+  $("log").scrollTop = $("log").scrollHeight;
+  return p;
+}
+const say = text => line("ai body-m", text);
+const toolLine = name => line("tool caption text-ai", "Belong · " + name);
+
+// -- connecting: registration, Belong's own sign-in page in a window of its own, the code swapped for tokens ----------
+async function connect() {
+  if (T) return disconnect();
+  const popup = window.open("about:blank", "belong-signin", "width=480,height=760");
+  try {
+    const reg = await fetch("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "Connector demo", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none",
+                             grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) });
+    const client = await reg.json();
+    if (!reg.ok) throw new Error(client.error_description || client.error || "registration");
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+    const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+    signin = { verifier, state, clientId: client.client_id };
+    // Should the sign-in open in this same tab, what finishing needs waits in its own storage until the page is back.
+    try { sessionStorage.setItem("belong-connector-signin", JSON.stringify(signin)); } catch (e) { /* none */ }
+    const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT,
+      code_challenge: challenge, code_challenge_method: "S256", state, resource: MCP, scope: SCOPE });
+    if (popup) popup.location = "/oauth/authorize?" + q;
+    else location.assign("/oauth/authorize?" + q);
+  } catch (e) {
+    if (popup) popup.close();
+    say("Belong couldn't be reached.");
+  }
+}
+
+async function tokenCall(form) {
+  const r = await fetch("/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                                          body: new URLSearchParams(form) });
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.error || "token");
+  return out;
+}
+function keep(out, clientId) {
+  T = { access: out.access_token, refresh: out.refresh_token || (T && T.refresh), clientId,
+        until: Date.now() + (out.expires_in || 900) * 1000 };
+}
+async function renew() {
+  if (!T || !T.refresh) throw new Error("signed out");
+  keep(await tokenCall({ grant_type: "refresh_token", refresh_token: T.refresh, client_id: T.clientId, resource: MCP }),
+       T.clientId);
+}
+
+async function signedIn(data) {
+  const s = signin;
+  signin = null;
+  try { sessionStorage.removeItem("belong-connector-signin"); } catch (e) { /* none */ }
+  if (!s || data.state !== s.state || data.iss !== ORIGIN) return;
+  if (data.error || !data.code) { say("Not connected."); return; }
+  try {
+    keep(await tokenCall({ grant_type: "authorization_code", code: data.code, redirect_uri: REDIRECT,
+                           client_id: s.clientId, code_verifier: s.verifier, resource: MCP }), s.clientId);
+    tools = (await rpc("tools/list", {})).tools || [];
+    const card = await rpc("resources/read", { uri: CARD });
+    cardText = card.contents[0].text;
+    const me = await call("account", {});
+    $("connect").textContent = "Disconnect";
+    $("connect").className = "btn secondary sm";
+    $("box").disabled = $("send").disabled = false;
+    $("box").focus();
+    say(me.structuredContent ? `Connected to Belong as ${me.structuredContent.first_name}. What are you looking for?`
+                             : "Connected to Belong. What are you looking for?");
+    showPhone();
+  } catch (e) {
+    T = null;
+    say("Not connected.");
+  }
+}
+
+async function disconnect() {
+  const t = T;
+  T = null;
+  clearInterval(watch);
+  $("connect").textContent = "Connect Belong";
+  $("connect").className = "btn sm";
+  $("box").disabled = $("send").disabled = true;
+  $("phone").hidden = true;
+  $("layout").classList.remove("with-phone");
+  if (t && t.refresh) {
+    await fetch("/oauth/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: t.refresh, token_type_hint: "refresh_token", client_id: t.clientId }) });
+  }
+  say("Disconnected.");
+}
+
+// The same account's Belong phone beside the chat, when this browser holds it (its own session).
+async function showPhone() {
+  try {
+    const r = await fetch("/api/connector/phone", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ token: T.access }) });
+    const out = await r.json();
+    if (!out.label) return;
+    $("phone-frame").src = "/demo?phone=" + encodeURIComponent(out.label);
+    $("phone").hidden = false;
+    $("layout").classList.add("with-phone");
+  } catch (e) { /* the chat works without it */ }
+}
+
+// -- MCP over HTTP, the modern era: stateless, the version, method and name in the headers as in the body -----------
+async function rpc(method, params, again) {
+  if (T && Date.now() > T.until - 60000) await renew();
+  const named = method === "tools/call" ? params.name : method === "resources/read" ? params.uri : null;
+  const headers = { "Content-Type": "application/json", "Accept": "application/json", "Authorization": "Bearer " + T.access,
+                    "MCP-Protocol-Version": VERSION, "Mcp-Method": method };
+  if (named) headers["Mcp-Name"] = named;
+  const r = await fetch("/mcp", { method: "POST", headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params: { ...params, _meta: { [META]: VERSION } } }) });
+  if (r.status === 401 && !again) { await renew(); return rpc(method, params, true); }
+  const out = await r.json();
+  if (out.error) throw new Error(out.error.message || "error");
+  return out.result;
+}
+const call = (name, args) => rpc("tools/call", { name, arguments: args });
+const firstText = result => ((result.content || []).find(c => c.type === "text") || {}).text || "";
+
+// -- the match card: the real ui://belong/match-card in a sandboxed frame, this page acting as its MCP Apps host -----
+function showCard(name, args, result) {
+  if (!cardText) return;
+  const data = result.structuredContent || {};
+  const ids = (data.matches || (data.match ? [data.match] : [])).map(m => m.match_id);
+  ids.forEach(id => seen.add(id));
+  const frame = document.createElement("iframe");
+  frame.className = "card-frame";
+  frame.title = "Belong match";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.srcdoc = cardText;
+  frames.set(frame, { name, args, result, ids: new Set(ids) });
+  $("col").append(frame);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function toCard(frame, message) { frame.contentWindow.postMessage(message, "*"); }
+function update(result) {
+  const id = result.structuredContent && result.structuredContent.match && result.structuredContent.match.match_id;
+  frames.forEach((f, frame) => { if (f.ids.has(id)) toCard(frame, { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result }); });
+}
+async function fromCard(frame, f, m) {
+  const reply = out => toCard(frame, { jsonrpc: "2.0", id: m.id, ...out });
+  if (m.method === "ui/initialize") {
+    reply({ result: { protocolVersion: APPS, hostInfo: { name: "Connector demo", version: "1" },
+                      hostCapabilities: { serverTools: {} }, hostContext: { theme: "dark", displayMode: "inline" } } });
+  } else if (m.method === "ui/notifications/initialized") {
+    toCard(frame, { jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: f.args } });
+    toCard(frame, { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: f.result });
+  } else if (m.method === "ui/notifications/size-changed") {
+    const h = Number(m.params && m.params.height);
+    if (h > 0) frame.style.height = Math.min(Math.ceil(h), 1200) + "px";
+  } else if (m.method === "tools/call") {
+    const name = m.params && m.params.name;
+    const tool = tools.find(t => t.name === name);
+    const seenBy = tool && tool._meta && tool._meta.ui && tool._meta.ui.visibility || ["model"];
+    if (!tool || !seenBy.includes("app")) return reply({ error: { code: -32601, message: "Not for the card" } });
+    try {
+      const result = await call(name, m.params.arguments || {});
+      reply({ result });
+      if (name === "answer") { update(result); pendingFrom(result); }
+    } catch (e) {
+      reply({ error: { code: -32603, message: "Belong couldn't be reached" } });
+    }
+  } else if (m.id !== undefined) {
+    reply({ error: { code: -32601, message: "Not supported" } });
+  }
+}
+window.addEventListener("message", e => {
+  if (e.origin === ORIGIN && e.data && e.data.type === "belong-connector-callback") return signedIn(e.data);
+  for (const [frame, f] of frames) {
+    if (e.source === frame.contentWindow && e.data && e.data.jsonrpc === "2.0") return fromCard(frame, f, e.data);
+  }
+});
+
+function pendingFrom(result) {
+  const data = result.structuredContent || {};
+  const list = data.matches || (data.match ? [data.match] : []);
+  const open = list.find(m => m.state === "pending");
+  if (open) ctx.pending = open.match_id;
+  else if (list.some(m => m.match_id === ctx.pending)) ctx.pending = null;
+}
+
+// -- the played AI: Belong's own agent turns a message into one tool call, which this page makes over MCP ---------------
+// An AI Belong doesn't know pays a compute puzzle for each new listing. This one can run code, so it solves it itself
+// (SHA-256 of challenge:counter with enough leading zero bits) and sends challenge:counter, in short chunks.
+function zeroBits(bytes) {
+  let n = 0;
+  for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+  return n;
+}
+async function solvePuzzle(name, args, puzzle) {
+  const note = say("Solving Belong's compute puzzle for a new listing.");
+  const enc = new TextEncoder(), BATCH = 4096;
+  for (let start = 0; ; start += BATCH) {
+    const digests = await Promise.all(Array.from({ length: BATCH }, (_, i) =>
+      crypto.subtle.digest("SHA-256", enc.encode(`${puzzle.challenge}:${start + i}`))));
+    const hit = digests.findIndex(d => zeroBits(new Uint8Array(d)) >= puzzle.bits);
+    if (hit >= 0) {
+      note.textContent = "Solved Belong's compute puzzle.";
+      return run(name, { ...args, puzzle: `${puzzle.challenge}:${start + hit}` });
+    }
+  }
+}
+
+async function run(name, args) {
+  toolLine(name);
+  const result = await call(name, args);
+  if (result.isError) {
+    const text = firstText(result);
+    if (name === "save_listing" && text.startsWith("{")) {
+      try { return solvePuzzle(name, args, JSON.parse(text)); } catch (e) { /* not a puzzle */ }
+    }
+    return say(text || "Belong couldn't do that.");
+  }
+  const data = result.structuredContent || {};
+  if (name === "save_listing") {
+    ctx.listing_id = data.listing.listing_id;
+    const note = (data.listing.notes || [])[0];
+    return say(data.listing.can_start_matching ? "Your listing is ready. Say start when you'd like matching to begin."
+                                               : note || "Saved. Tell me a little more.");
+  }
+  if (name === "start_matching") {
+    if (data.listing && data.listing.live) { watchMatches(); return say("Matching has started."); }
+    return say("Belong couldn't start it yet.");
+  }
+  if (name === "matches") {
+    if (!(data.matches || []).length) return say("No matches yet.");
+    showCard(name, args, result);
+    return pendingFrom(result);
+  }
+  if (name === "answer") { update(result); pendingFrom(result); return say("Done."); }
+  if (name === "listings") return say((data.listings || []).map(l => l.title).join("\n") || "No listings yet.");
+  if (name === "account") return say(`${data.first_name}, ${data.plan || "free"} plan.`);
+  return say("Done.");
+}
+
+// While a listing is live, the AI looks for new matches now and then, and shows each new one as a card.
+function watchMatches() {
+  clearInterval(watch);
+  watch = setInterval(async () => {
+    if (!T || busy) return;
+    try {
+      const result = await call("matches", ctx.listing_id ? { listing_id: ctx.listing_id } : {});
+      const fresh = ((result.structuredContent || {}).matches || []).filter(m => !seen.has(m.match_id));
+      if (!fresh.length) return;
+      toolLine("matches");
+      showCard("matches", {}, { ...result, structuredContent: { matches: fresh } });
+      pendingFrom({ structuredContent: { matches: fresh } });
+    } catch (e) { /* tried again next time */ }
+  }, 30000);
+}
+
+async function send(e) {
+  e.preventDefault();
+  const text = $("box").value.trim();
+  if (!text || !T || busy) return;
+  busy = true;
+  $("box").value = "";
+  line("me body-m", text);
+  try {
+    const r = await fetch("/api/connector/think", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ text, context: ctx }) });
+    const plan = await r.json();
+    if (plan.keep) ctx.said = [...ctx.said, text].slice(-12);
+    if (plan.tool) await run(plan.tool, plan.arguments || {});
+    else say(plan.say || "Tell me what you're looking for.");
+  } catch (err) {
+    say("Belong couldn't be reached.");
+  } finally {
+    busy = false;
+  }
+}
+
+// Back from Belong's sign-in in this same tab: finish it, and keep nothing in storage.
+(function () {
+  let back = null, started = null;
+  try {
+    back = JSON.parse(sessionStorage.getItem("belong-connector-callback") || "null");
+    started = JSON.parse(sessionStorage.getItem("belong-connector-signin") || "null");
+    sessionStorage.removeItem("belong-connector-callback");
+    sessionStorage.removeItem("belong-connector-signin");
+  } catch (e) { /* nothing kept */ }
+  if (back && started) { signin = started; signedIn(back); }
+})();
+$("connect").addEventListener("click", connect);
+$("compose").addEventListener("submit", send);
+$("box").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }
+});
+</script>
+</body>
+</html>

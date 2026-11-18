@@ -930,8 +930,8 @@ class DemoSession:
 
     def admin_state(self, counts: dict = None) -> dict:
         """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
-        door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes
-        over the connector's session too). Counts only, never a name, an id or a person."""
+        door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes).
+        Counts only, never a name, an id or a person."""
         return {"numbers": dict(self.plan_numbers),
                 "ranges": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in plans.NUMBERS.items()},
                 "counts": counts if counts is not None else self.count_accounts(self.account_rows())}

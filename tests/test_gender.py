@@ -91,8 +91,6 @@ class SignUp(unittest.TestCase):
         names = re.findall(r'name: "[^"]+", age: \d+(, gender: "(\w+)")?', presets)
         self.assertTrue(names)
         self.assertTrue(all(g in GENDERS for _, g in names), names)
-        chat = (Path(__file__).resolve().parent.parent / "belong" / "web" / "chat.html").read_text()
-        self.assertIn("gender: L.form.gender", chat)  # the connector's sign-up asks the same three facts
 
 
 class TheSignUpForm(_Page, unittest.TestCase):

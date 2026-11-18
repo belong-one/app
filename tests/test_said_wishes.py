@@ -421,9 +421,8 @@ class WithAModelAgent(unittest.TestCase):
         self.assertFalse(rows_of(s.slots["A"].listing().draft)["them:oven type"]["required"])
         self.assertIn(WISH_IDEALLY.format(name="oven type (about them)"), post.requests[1]["messages"][-1]["content"])
 
-    def test_the_connector_holds_to_it_too(self):
-        """The connector's messages go through the same route as the phone's."""
-        self.assertIn("agent", server.CHAT_ACTIONS)
+    def test_the_phones_agent_action_holds_to_it_too(self):
+        """A message through the phone's own action goes through the same route."""
         client = ScriptedClient(reply(tool(BAKER)), reply(text("Saved.")))
         s = self.session(ClaudeAgent(client=client))
         server.ACTIONS["agent"](s, {"slot": "A", "text": GHENT})

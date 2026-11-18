@@ -6,13 +6,15 @@ a cookie that proves it without containing it.
 
   /, /demo                  two-person demo (belong/web/demo.html)
   /welcome                  landing page (belong/web/landing.html)
-  /connector (and /chat)    mockup: one person using Belong inside a ChatGPT-style chat, through a connector
-                            (belong/web/chat.html), on its own demo session
+  /connector (and /chat)    a demo of the real connection (belong/web/connector.html): a chat window plays an AI
+                            that registers, sends you to Belong's sign-in page, swaps the code for tokens and calls
+                            /mcp with them, drawing matches with the real match card; only its replies are played
+                            (/api/connector/think, connector_demo.py), and the same account's phone sits beside it
   /trust                    trust page (belong/web/trust.html)
   /oauth/authorize          Belong's sign-in and consent page for a person's own AI (belong/web/authorize.html), open
                             without the demo password like every path below
   /mcp                      the MCP endpoint for a person's own AI: a bearer access token, else 401 with the challenge
-                            that starts sign-in (its tools come in the next step)
+                            that starts sign-in; its tools are what the person's phone can do (connected.py)
   /inspector                batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
   /admin                    the admin panel (belong/web/admin.html), presenter only: the numbers behind plans and
@@ -24,8 +26,7 @@ a cookie that proves it without containing it.
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
                             single-phone page), that phone's state alone (sms_start adds "door": the sign-up code).
                             A "slot" must be a phone that exists: A,
-                            B, someone taken over, or someone who signed up by email (E1, E2, ...; the connector's
-                            session: A or B only)
+                            B, someone taken over, or someone who signed up by email (E1, E2, ...)
 
 Kept accounts (belong/accounts.py, SPEC §2 "Signing in"): serve() alone opens the accounts' database (open_accounts:
 BELONG_DB, else out/belong.db; the key from BELONG_ACCOUNT_KEY, else out/account.key) and says which. Then a "slot" in
@@ -68,7 +69,7 @@ The admin panel (presenter only: never from a single-phone page, ?phone=). That 
 demo's password is the one credential, and a single-phone link is a view, not a permission, so whoever has the
 password can open the panel (TRUST.md, limit 34):
   GET  /api/admin                       every number with its range, and counts of accounts by door, by plan and
-                                        verified or not, over the demo's phones and the connector's session
+                                        verified or not, over the demo's phones and the kept accounts
                                         (admin_state)
   POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
                                         each change a receipt in the log, and kept in out/admin.json (git-ignored) by
@@ -116,6 +117,10 @@ anywhere else none of it answers):
   POST /oauth/revoke                    RFC 7009, always 200
   POST /mcp                             bearer token; GET and DELETE answer 405
   POST /api/account/disconnect_ai       {slot, id}: Settings, Connected AIs (the account's session, like any phone)
+  The /connector demo (behind the demo password like every page): GET /connector/callback hands the code back to the
+  page that opened the sign-in; POST /api/connector/think {text, context} turns a typed message into one tool call
+  (a tool name and arguments, never a result); POST /api/connector/phone {token} names this browser's own phone for
+  the account that access token stands for, or none.
   Cross-origin headers only for the origins in BELONG_MCP_ORIGINS (empty by default; the MCP Inspector on this
   computer).
 
@@ -144,7 +149,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accounts, admin_people, attest, banned, cimd, connected, mcp, oauth, passkeys, places, probe, usernames
+from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, mcp, oauth, passkeys, places,
+               probe, usernames)
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
@@ -156,8 +162,9 @@ FILES = {
     "/": (WEB / "demo.html", "text/html; charset=utf-8"),
     "/demo": (WEB / "demo.html", "text/html; charset=utf-8"),
     "/welcome": (WEB / "landing.html", "text/html; charset=utf-8"),
-    "/connector": (WEB / "chat.html", "text/html; charset=utf-8"),
-    "/chat": (WEB / "chat.html", "text/html; charset=utf-8"),
+    "/connector": (WEB / "connector.html", "text/html; charset=utf-8"),
+    "/chat": (WEB / "connector.html", "text/html; charset=utf-8"),
+    "/connector/callback": (WEB / "connector-callback.html", "text/html; charset=utf-8"),
     "/trust": (WEB / "trust.html", "text/html; charset=utf-8"),
     "/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
     "/inspector": (WEB / "index.html", "text/html; charset=utf-8"),
@@ -178,24 +185,6 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 # How many synthetic people the demo starts with (BELONG_PEOPLE; tests use DemoSession's own 300).
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
 SESSION = DemoSession(people=PEOPLE)
-# The chat mockup's own session: one person, matched against the synthetic people, so it never
-# touches the two phones. Made on first use.
-_CHAT = None
-CHAT_ACTIONS = {"reset", "verify", "sms_start", "sign_up", "get_verified", "subscribe", "end_plan", "new_listing", "open_listing", "prefill", "visibility", "agent", "save_draft", "offers", "submit", "match", "answer", "set_active", "delete_listing",
-                "decide", "set_prefs", "message", "react", "update_profile"}
-
-
-def chat_session() -> DemoSession:
-    global _CHAT
-    if _CHAT is None:
-        _CHAT = DemoSession(people=PEOPLE)
-        _CHAT.assistant_slots = {"A"}  # the connector user
-        _CHAT.plan_numbers.update(SESSION.plan_numbers)  # the admin panel's numbers hold there too
-    return _CHAT
-
-
-def chat_state(session: DemoSession) -> dict:
-    return {"me": session.phone_state("A"), "agent_status": session.agent_status}
 
 # action -> function(session, body)
 ACTIONS = {
@@ -1085,30 +1074,22 @@ def save_admin(path: Path, numbers: dict = None, banned_extra: list = None) -> N
 
 
 def admin_state() -> dict:
-    """The admin panel's numbers and counts, the counts over every session: the demo's phones and the connector's
-    (the only place the registered-client and compute-puzzle doors are used), each account once. Each session's
-    accounts are read under its own lock, one at a time."""
+    """The admin panel's numbers and counts: the demo's phones and simulated people, each account once, and the kept
+    accounts counted from the database (floored)."""
     with SESSION.lock:
         rows, state = SESSION.account_rows(), SESSION.admin_state(counts={})
         if SESSION.store is not None:
             # A kept account is counted only from the database below, never exactly here, even while it is seated
-            # on a phone: "counts" holds the simulated people (and the connector's accounts) alone.
+            # on a phone: "counts" holds the simulated people alone.
             rows = {k: v for k, v in rows.items() if k[0] == "simulated"}
-    chat = _CHAT
-    if chat is not None:
-        with chat.lock:
-            more = chat.account_rows()
-        state = {**state, "counts": DemoSession.count_accounts(rows, more)}
-    else:
-        state = {**state, "counts": DemoSession.count_accounts(rows)}
+    state = {**state, "counts": DemoSession.count_accounts(rows)}
     store = SESSION.store
     if store is not None:
         # The kept accounts, counted from the database, each count under COUNT_FLOOR said only as "fewer than 20", so
         # watching the counts around one person's sign-up says nothing about their door, plan or verification. The
-        # simulated people, and the connector's session, which keeps nothing.
+        # simulated people keep nothing.
         state["stored"] = floored(store.counts())
         state["simulated"] = len(SESSION.personas)
-        state["connector"] = "not stored"
     state["banned_extra"] = banned_rows_shown()  # Belong staff's added words, masked
     return state
 
@@ -1124,14 +1105,11 @@ def floored(counts):
 
 
 def admin_post(body: dict) -> dict:
-    """The admin panel's change (DemoSession.set_plan_numbers), for the demo and the connector's session alike, then
-    kept in the file when the server runs with one."""
+    """The admin panel's change (DemoSession.set_plan_numbers), then kept in the file when the server runs with
+    one."""
     with SESSION.lock:
         changed = SESSION.set_plan_numbers(body.get("numbers"))
         numbers = dict(SESSION.plan_numbers)
-    if _CHAT is not None:
-        with _CHAT.lock:
-            _CHAT.set_plan_numbers(numbers)
     if changed and _admin_path is not None:
         save_admin(_admin_path, numbers=numbers)
     return {**admin_state(), "changed": changed}
@@ -1592,13 +1570,6 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
             return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
-        if path == "/api/chat/state":
-            session = chat_session()
-            with session.lock:
-                _match_if_due(session)
-                # ?full=1: the test phone beside the chat (person B in the same session) needs the
-                # phone-demo state; the chat itself only ever gets person A's.
-                return self._json(200, session.state() if "full=1" in self.path else chat_state(session))
         if path.startswith("/ds/"):
             return self._design_file(path.removeprefix("/ds/"))
         if path.startswith("/api/trust/"):
@@ -1706,6 +1677,19 @@ class _Handler(BaseHTTPRequestHandler):
                 _PROBE_SLOTS.release()
         if path in ADMIN_PEOPLE_POSTS:
             return self._admin_people(path)
+        if path in ("/api/connector/think", "/api/connector/phone"):
+            body = self._read_json()
+            if body is None:
+                return
+            if self._query().get("phone") is not None:
+                return self._json(403, {"error": "Only the connector's page can do that."})
+            if path == "/api/connector/think":
+                with SESSION.lock:
+                    words, model = connector_demo.words(SESSION), SESSION.llm
+                    in_use = SESSION.details_in_use() if model is not None else None
+                return self._json(200, connector_demo.think(body.get("text"), body.get("context"), words, model,
+                                                            in_use))
+            return self._connector_phone(body)
         if path in ("/api/admin", "/api/admin/badges", "/api/admin/banned"):
             length = self._body_length()
             if length is None:
@@ -1792,16 +1776,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._passkey_post(name, body, self._query().get("phone"))
         session, shape = SESSION, lambda s: s.state()
         phone = self._query().get("phone")
-        if phone is not None and not path.startswith("/api/chat/"):
+        if phone is not None:
             # A single-phone page: every answer is that phone alone, as its GET is, never the other phones or the
             # presenter's view; and it acts only for that phone.
             shape = lambda s: {"phones": {phone: s.phone_state(phone)} if phone in s.slots else {}}
-        if path.startswith("/api/chat/"):
-            name = path.removeprefix("/api/chat/")
-            if name not in CHAT_ACTIONS:
-                return self.send_error(404)
-            session, path = chat_session(), "/api/" + name
-            shape = (lambda x: x.state()) if "full=1" in self.path else chat_state
         action = ACTIONS.get(path.removeprefix("/api/"))
         if not path.startswith("/api/") or action is None:
             return self.send_error(404)
@@ -1817,14 +1795,11 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json(400, {"error": "Bad request."})
         body["_peer"] = self._peer()  # the server's own, whatever the request said
-        if path.removeprefix("/api/") in PRESENTER_ONLY and (phone is not None or session is not SESSION):
+        if path.removeprefix("/api/") in PRESENTER_ONLY and phone is not None:
             return self._json(403, {"error": "Only the presenter's page can do that."})
-        if session is SESSION and session.store is not None:
+        if session.store is not None:
             return self._kept_post(path.removeprefix("/api/"), action, body, phone)
-        if session is not SESSION:
-            # The chat is person A; the optional test phone beside it is person B.
-            body["slot"] = body.get("slot") if body.get("slot") in ("A", "B") else "A"
-        elif "slot" in body:
+        if "slot" in body:
             if phone is not None and body["slot"] != phone:
                 with session.lock:
                     return self._json(400, {"error": "This page is another phone.", **shape(session)})
@@ -2063,6 +2038,22 @@ class _Handler(BaseHTTPRequestHandler):
         if reply is None:
             return self._send(status, b"", "application/json")
         return self._json(status, reply)
+
+    def _connector_phone(self, body: dict):
+        """POST /api/connector/phone {token}: which of this browser's own phones holds the account the /connector page's
+        access token stands for (that account's own session in this browser), so the page can show that phone beside
+        the chat; {"label": null} for anything else. Never another browser's phone or any account's details."""
+        issuer = self._issuer()
+        token = body.get("token")
+        if issuer is None or SESSION.oauth is None or not isinstance(token, str) or len(token) > 2000:
+            return self._json(200, {"label": None})
+        grant = SESSION.oauth.check_access(token, issuer)
+        if grant is None:
+            return self._json(200, {"label": None})
+        with SESSION.lock:
+            who = self._browser(SESSION)
+            label = _flow_label(who, grant["account_id"])
+        return self._json(200, {"label": label})
 
     def _puzzle_page(self):
         """GET /puzzle?t=<ticket>: the person's own browser solves the compute puzzle their AI was given for a new

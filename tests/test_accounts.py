@@ -519,8 +519,7 @@ class Endpoints(unittest.TestCase):
         for gone in ("door_challenge", "client_sign_in"):
             self.assertNotIn(gone, server.ACTIONS)
             self.assertNotIn(gone, server.ANONYMOUS)
-        self.assertTrue(server.CHAT_ACTIONS <= set(server.ACTIONS))
-        self.assertTrue({"sms_start", "sign_up", "get_verified"} <= server.CHAT_ACTIONS)
+        self.assertFalse(hasattr(server, "CHAT_ACTIONS"))  # the old connector mockup's own session is gone
         self.assertIn("sms", server.MAIL_POSTS)
 
     def test_the_actions_open_an_account_through_the_door(self):

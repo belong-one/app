@@ -978,10 +978,8 @@ class WithoutAModelAgent(_Session, unittest.TestCase):
         self.assertEqual(self.offers(s), {})  # both would be refused, so neither is offered
 
     def test_the_phones_save_keeps_a_change_and_the_answers_go_to_the_server(self):
-        """The phone's Save draft (and a closed sheet) reaches keep_change; its answers to offers, answer_offers. Both
-        work for the chat page's test phone too."""
+        """The phone's Save draft (and a closed sheet) reaches keep_change; its answers to offers, answer_offers."""
         from belong import server
-        self.assertIn("offers", server.CHAT_ACTIONS)
         s, mine = self.session(SOFA)
         server.ACTIONS["save_draft"](s, {"slot": "A", "listing_id": mine.id,
                                          "draft": kept(mine.draft, {"me:colour": ["blue"]})})

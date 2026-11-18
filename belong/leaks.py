@@ -146,7 +146,10 @@ Audits:
                               values only on their own listings, other people's words only under the keys marked for
                               them, no token or client id; each refusal one of the tools' own words (its own
                               copy) and never a text of the shared list of details in use; each puzzle exactly its
-                              shape; and no message the AI sent holds the sender's own hidden value word for word
+                              shape; and no message the AI sent holds the sender's own hidden value word for word;
+                              every match card read (A20f) is one same text for everyone, under its own policy that
+                              loads and connects nothing, with no way to reach out and nothing of the reader's view
+                              or anyone's hidden value in it
 """
 from __future__ import annotations
 
@@ -1595,6 +1598,7 @@ _A20_SHAPES = {
     "withdraw": {"withdrawn": ("is", True)},
     "matches": {"matches": ("each", "listings/*/intros", _A20_MATCH)},
     "match": {"match": ("one", "listings/*/intros", _A20_MATCH)},
+    "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH)},
     "answer": {"answered": ("is", True), "match": ("one", "listings/*/intros", _A20_MATCH)},
     "compare": {"match": ("one", "listings/*/intros", {"match_id": ("=", "intro_id"),
                                                        "compared": ("=", "reveal_chosen"),
@@ -1833,13 +1837,65 @@ def _a20_listed(details_lists) -> set:
     return out
 
 
+_A20_CARD = ("ui://belong/match-card", "text/html;profile=mcp-app")
+_A20_CARD_POLICY = re.compile(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">')
+_A20_CARD_OUT = ("http://", "https://", "fetch(", "xmlhttprequest", "websocket", "eventsource", "sendbeacon",
+                 "importscripts", "@import", "url(", "src=", "href=", "<link", "<iframe", "<img", "<object", "<embed",
+                 "<form", "<base", "innerhtml", "outerhtml", "document.write", "window.open", "document.cookie",
+                 "localstorage", "sessionstorage", "indexeddb", "eval(")
+
+
+def _a20_card_problems(result, view, every_hidden: set, texts_seen: set) -> list:
+    """A20f, one match card read: exactly the card (its address and media type, a border asked for and nothing else in
+    _meta, so no csp), the one text every read got, a policy of its own first in the page that loads and connects
+    nothing, no way to reach out or write markup, and nothing of the reader's view (6 characters or more, with a
+    letter, but the badge words and the fixed choices) nor any hidden value in it."""
+    contents = result.get("contents") if isinstance(result, dict) else None
+    if not isinstance(contents, list) or len(contents) != 1 or not isinstance(contents[0], dict) or \
+            set(result) != {"contents"}:
+        return ["not one card"]
+    c = contents[0]
+    text = c.get("text")
+    if (c.get("uri"), c.get("mimeType")) != _A20_CARD or not isinstance(text, str):
+        return ["not the card"]
+    out = []
+    if c.get("_meta") != {"ui": {"prefersBorder": True}} or set(c) != {"uri", "mimeType", "text", "_meta"}:
+        out.append("more than the card's fields (a csp would open the network)")
+    texts_seen.add(text)
+    if len(texts_seen) > 1:
+        out.append("a card text unlike another read's")
+    policy = _A20_CARD_POLICY.search(text)
+    rules = {r.strip().split(" ")[0]: r.strip() for r in policy.group(1).split(";")} if policy else {}
+    if policy is None or "<script" in text[:policy.start()] or rules.get("default-src") != "default-src 'none'" or \
+            rules.get("connect-src") != "connect-src 'none'" or "http" in policy.group(1):
+        out.append("no policy of its own that loads and connects nothing")
+    low = text.lower()
+    out += [f"a way to reach out ({w})" for w in _A20_CARD_OUT if w in low]
+    plain = set(BADGE.values()) | _A20_CHOICES
+    mine = {(view or {}).get("name")} | _a20_others(view) | set(every_hidden)
+    for l in (view or {}).get("listings") or []:
+        mine |= _a20_texts((l.get("draft") or {}).get("intent_text")) | {
+            x for f in (l.get("draft") or {}).get("fields") or [] for x in _a20_texts(f.get("value"))}
+    for v in mine:
+        if isinstance(v, str) and len(v.strip()) >= 6 and any(ch.isalpha() for ch in v) and v not in plain and \
+                canonical(v) not in plain and v.strip() in text:
+            out.append("a value of the reader's view or someone's hidden value")
+            break
+    return out
+
+
 def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
     """A20, for every connected AI's tool call as the audit hook recorded it."""
     out = []
     listed = _a20_listed(details_lists)
+    cards: set = set()
     for n, c in enumerate(calls or ()):
         tool, args, result, view = c.get("tool"), c.get("args") or {}, c.get("result"), c.get("view")
         where = f"connected AI call {n} ({tool})"
+        if tool == "resources/read":
+            out += [f"{where}: its match card {p} (A20f)" for p in _a20_card_problems(result, view, every_hidden,
+                                                                                         cards)]
+            continue
         if not isinstance(result, dict) or not isinstance(result.get("content"), list) or \
                 not all(isinstance(x, dict) and x.get("type") == "text" and isinstance(x.get("text"), str)
                         for x in result["content"]):

@@ -147,7 +147,8 @@ class Transport(unittest.TestCase):
 
     def test_tools_are_listed_and_called_only_within_the_connections_scopes(self):
         status, _, reply, _ = post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        self.assertEqual([t["name"] for t in reply["result"]["tools"]], ["account", "listings"])
+        self.assertEqual([t["name"] for t in reply["result"]["tools"]], ["account", "listings", "card_only"])
+        self.assertEqual(reply["result"]["tools"][2]["_meta"], {"ui": {"visibility": ["app"]}})  # the host hides it
         self.assertFalse(any("scope" in t for t in reply["result"]["tools"]))
         status, extra, reply, tools = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                             "params": {"name": "send_message", "arguments": {}}})

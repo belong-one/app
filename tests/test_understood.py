@@ -921,7 +921,6 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         self.assertEqual(s.slots["A"].listing().choices["religion"], SHOWN)
         from belong import server
         self.assertIn("visibility", server.ACTIONS)
-        self.assertIn("visibility", server.CHAT_ACTIONS)
 
     def test_the_phone_sends_editor_choices_before_a_message(self):
         """demo.html: the changes the phone sends first (run with node)."""

@@ -328,13 +328,6 @@ class Server(unittest.TestCase):
         self.assertEqual(self.post("/api/hand_back", {"slot": pid})[0], 200)
         self.assertNotIn(pid, self.session.slots)
 
-    def test_the_connector_session_stays_two_people(self):
-        pid = next(p for p in self.session.personas if p in self.session.board)
-        with mock.patch.object(server, "_CHAT", DemoSession(seed=7, agent=None)):
-            self.assertEqual(self.post("/api/chat/take_over", {"persona_id": pid})[0], 404)
-            self.assertEqual(self.post("/api/chat/hand_back", {"slot": pid})[0], 404)
-            self.assertEqual(set(server._CHAT.slots), {"A", "B"})
-
 
 if __name__ == "__main__":
     unittest.main()

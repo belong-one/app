@@ -71,14 +71,16 @@ their region, and plain Python.
   `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on
   screen). A non-loopback address over plain http offers no sign-in: it needs https (Caddy). Moving to another
   name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
-  Listings still reset when the server restarts. TRUST.md #107 to #118.
-- **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
-  app through a connector, in dark mode: connecting, drafting, going live and
-  matches, all in the conversation. Saying yes and going live always need the person's own tap.
-  It runs on its own demo session, separate from the phones, and isn't affiliated with OpenAI.
-  "Test with a phone" opens person B on a phone beside the chat, in the same session, so you
-  can match yourself across the chat and a phone. Ask the same agent for something different
-  ("I'm also looking for...") and it starts a separate listing; every live listing has its card.
+  Listings still reset when the server restarts. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
+  from your own AI" under "Run it online". TRUST.md #107 to #119.
+- **Connector (demo of the real flow).** `/connector` is a plain chat window playing an AI app that has added Belong
+  as a connector, with everything real but the AI's replies: Connect registers it (dynamic client registration with
+  `/connector/callback` as its sign-in address), opens Belong's own sign-in page, swaps the code for tokens at
+  `/oauth/token` and calls `/mcp` with them. Each message goes to `/api/connector/think`, where Belong's own agent
+  turns it into one tool call (a tool name and arguments, never a result), and the page makes that call over MCP. It
+  is an AI Belong doesn't know, so it solves the compute puzzle for each new listing itself. Matches show as the real
+  match card in a sandboxed frame, the page acting as its MCP Apps host, and the same account's Belong phone sits beside
+  the chat and updates along with it. It stays behind the demo password; tokens live in the page's memory only.
 - **Admin.** `/admin` (linked from the presenter panel) holds every number behind plans and doors
   (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
@@ -386,6 +388,56 @@ key>"`. That key can only run [belong-update](deploy/belong-update), which repla
 restarts it; it never runs anything from the upload as root and never touches `.env`. Without the
 setup, upload a new archive and run step 3 again (`.env` is kept).
 
+### Use Belong from your own AI
+
+Belong's MCP server runs inside the same server at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`, today
+`34-66-86-34.sslip.io`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
+`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page (a passkey or this browser's session, or a new
+account with a made-up number while text messages are simulated). Listings still reset when the server restarts; an
+account and its connected AIs stay.
+
+- **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
+  in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists the tools, reads your account and starts a
+  listing (solving the compute puzzle itself). Or the MCP Inspector:
+  `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers for that origin only;
+  never on the VM), `npx @modelcontextprotocol/inspector`, transport Streamable HTTP, URL
+  `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on screen).
+  The Inspector draws MCP Apps cards, so a match card can be looked at there. `/connector` shows the same flow in
+  the browser.
+- **Claude** (web, Desktop and mobile; custom connectors need a plan that has them): Settings, Connectors, *Add custom
+  connector*, URL `https://NAME/mcp`, advanced settings left empty, then Connect: Belong's page opens; sign in or up
+  and press Connect. Turn Belong on in a chat from its tools menu. **Claude Code:**
+  `claude mcp add --transport http belong https://NAME/mcp`, then `/mcp` to sign in. Claude Code runs on your own
+  computer, so Belong never treats it as a known AI: it solves a compute puzzle for each new listing.
+- **ChatGPT:** with developer mode on (Settings, Apps and Connectors, Advanced), create a connector with the URL
+  `https://NAME/mcp` and OAuth as its authentication. OpenAI's own help pages describe the current menus.
+- **Gemini, Grok and others:** any client that supports remote MCP servers with OAuth can add `https://NAME/mcp` the same
+  way; each is an AI Belong doesn't know and solves a compute puzzle for each new listing (untested).
+- **Match cards.** Where the AI app supports MCP Apps (Claude and ChatGPT say they do), a match shows as Belong's card
+  with what the other person shows and Yes and No, checking for changes while it is on screen; elsewhere the same reply
+  arrives as text. The Belong app always updates too.
+- **Disconnect** from Belong itself: Settings, Connected AIs.
+
+**Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
+only the compute puzzle, and only once its company signs each token request; no company publishes the keys for that
+yet, so today every AI solves the puzzle for a new listing.
+
+### Moving from sslip.io to belong.one
+
+1. DNS at the registrar: an `A` record for `belong.one` (and `www` if wanted) pointing at the VM's static external IP,
+   and an `AAAA` record only if the VM has IPv6.
+2. Caddy gets a certificate for every name on its address line by itself once DNS points at the VM: in
+   `/etc/caddy/Caddyfile`, change the first line to `belong.one, 34-66-86-34.sslip.io {` (both names while people
+   move), then `sudo systemctl reload caddy`.
+3. In `/etc/belong/env` (root only; setup.sh never overwrites it) set `BELONG_HOSTS=belong.one,34-66-86-34.sslip.io`:
+   the first name is the one Settings shows for adding Belong to an AI, and each listed name answers as its own
+   issuer. Then `sudo systemctl restart belong`. Later, drop the old name from both files.
+
+What a move costs: accounts stay (they are on the VM, not tied to a name). A passkey made at one name never works at
+another, so people add a new one after signing in another way. Connected AIs must be added again at the new address:
+the OAuth issuer and the token audience are the name, so tokens from the old one don't work at the new one (a
+connection made at the old name keeps working there while it is listed).
+
 ### Or on Google Cloud Run
 
 The [Dockerfile](Dockerfile) runs the same server in a container. Google builds it from this
@@ -475,6 +527,7 @@ belong/                                    [open] = published as open source
                           and the account a call acts for
   connected.py     the tools a person's own AI calls: the phone's own      §6.4
                           actions, replies from the phone's own view
+  connector_demo.py  /connector's played AI: a message as one tool call    §6.4
   accounts.py      [open] kept accounts (SQLite), signed-in browsers,     §2
                           passkey challenges, which phone a browser holds
   passkeys.py      [open] passkeys checked strictly (WebAuthn: CBOR,      §2
@@ -484,7 +537,9 @@ belong/                                    [open] = published as open source
   server.py        web server (loopback only unless hosted; optional password)
   web/             demo.html, trust.html, index.html (inspector), mail.html (mailboxes),
                    admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
-                   (a new listing's compute puzzle, in the person's browser), nav.js (menu)
+                   (a new listing's compute puzzle, in the person's browser), match-card.html (the match
+                   card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the
+                   /connector demo), nav.js (menu)
     ds/            the Belong design system: tokens.css (generated by
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust

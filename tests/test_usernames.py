@@ -338,8 +338,6 @@ class OverHTTP(Served):
         other.sign_up("A", "Mia")
         code, seen = other.get("/api/state")
         self.assertNotIn(name, json.dumps(seen))
-        code, chat = other.get("/api/chat/state?full=1")
-        self.assertNotIn(name, json.dumps(chat))
 
     def test_existing_accounts_are_asked_until_they_pick(self):
         b = self.browser()

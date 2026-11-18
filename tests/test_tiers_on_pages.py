@@ -1,7 +1,7 @@
 """Accounts, verification and plans on the pages (SPEC §2, §5): the phone's sign-up through a code by text message (shown
 on screen as the demo's own, never sent) or straight through the ID check; the plan screen; Settings' "Always verified
-people only" and the listing's own switch; the Warden's badge on matches; a paused agent's chats; the connector's two
-AI-client doors (a registered client, or a compute puzzle solved in the browser); the mail page's sign-up link; and each
+people only" and the listing's own switch; the Warden's badge on matches (the phone's and the match card's); a paused
+agent's chats; the connector demo, a real client of Belong's sign-in page; the mail page's sign-up link; and each
 account's tier shown to the presenter alone. Each page is run with node on real states from a DemoSession."""
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from tests.test_demo import _Page
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
 PAGE = (WEB / "demo.html").read_text()
-CHAT = (WEB / "chat.html").read_text()
+CONNECTOR = (WEB / "connector.html").read_text()
+CARD = (WEB / "match-card.html").read_text()
 MAIL = (WEB / "mail.html").read_text()
 INSPECTOR = (WEB / "index.html").read_text()
 NUMBER = {"A": "+44 7700 900123", "B": "+44 7700 900456"}
@@ -253,8 +254,9 @@ class Badges(OnThePhone):
         out = self.run_page('console.log(JSON.stringify([verifiedBadge({ verified: "Verified by me" }), '
                             'verifiedBadge({ verified: "<b>x</b>" }), verifiedBadge({}), verifiedBadge({ verified: "Verified" })]));')
         self.assertEqual(out, ["", "", "", '<span class="badge ">Verified</span>'])
-        for page in (PAGE, CHAT):  # never coral, mint or the agent's colour
-            self.assertIn("verifiedBadge(", page)
+        self.assertIn("verifiedBadge(", PAGE)  # never coral, mint or the agent's colour
+        self.assertIn(f"const BADGE_WORDS = {json.dumps(list(BADGE.values()))};", CARD)  # the match card's too
+        self.assertIn('el("span", "badge", m.verified)', CARD)
         for card in ("verifiedBadge(i.view)", "verifiedBadge(o.view)"):
             self.assertIn(card, PAGE)
 
@@ -311,20 +313,19 @@ def node(code: str):
 
 
 class Connector(unittest.TestCase):
-    """The connector mockup: every account opens the same way, whichever AI the person comes from, with a code by text
-    message (its real counterpart is Belong's /oauth/authorize page); no AI is known by a name or a door of its own."""
+    """The connector demo: a real client of Belong's own sign-in page (registration, PKCE, the code swapped at
+    /oauth/token, /mcp with its bearer token), so every account opens the same way as from any AI; it calls no phone
+    action and holds no door of its own."""
 
-    def test_it_calls_only_the_connectors_actions(self):
-        called = set(re.findall(r'api\("(\w+)"', CHAT))
-        self.assertLessEqual({"sms_start", "sign_up", "new_listing"}, called)
-        self.assertLessEqual(called, server.CHAT_ACTIONS)
-        self.assertNotIn('api("verify"', CHAT)  # an AI's account is never the ID check's way in
-
-    def test_it_signs_up_through_the_text_message_door_only(self):
-        self.assertIn('door: "sms"', CHAT)
+    def test_it_uses_only_the_real_connection(self):
+        self.assertEqual(re.findall(r'api\("(\w+)"', CONNECTOR), [])  # no phone action
+        for path in ('"/oauth/register"', '"/oauth/authorize?"', '"/oauth/token"', '"/oauth/revoke"', '"/mcp"',
+                     '"/api/connector/think"', '"/api/connector/phone"'):
+            self.assertIn(path, CONNECTOR)
+        self.assertIn('code_challenge_method: "S256"', CONNECTOR)
         for gone in ('door: "known_client"', 'door: "proof_of_work"', "DEMO_CLIENT", "client_sign_in",
-                     "door_challenge", "Other AI"):
-            self.assertNotIn(gone, CHAT)
+                     "door_challenge", "/api/chat/", "sign_up", "sms_start"):
+            self.assertNotIn(gone, CONNECTOR)
 
 
 class MailSignUp(unittest.TestCase):

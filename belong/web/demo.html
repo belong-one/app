@@ -720,14 +720,11 @@ function cur(slot) {
                                   seenChat: 0, sending: null, applyScenario: false };
 }
 
-// Opened as the chat's test phone (/demo?session=chat&phone=B), this page is person B in the chat
-// mockup's session, so you can match yourself across the chat and a phone.
-const IN_CHAT = new URLSearchParams(location.search).get("session") === "chat";
 // A single-phone page acts for its own phone only, and each answer is that phone alone, as its state is.
-const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : SINGLE ? `/api/${action}?phone=${encodeURIComponent(VIEW[0])}` : `/api/${action}`;
+const apiUrl = action => SINGLE ? `/api/${action}?phone=${encodeURIComponent(VIEW[0])}` : `/api/${action}`;
 // A single-phone page asks for its own phone only (not the presenter's view and its leak audit).
-const STATE_URL = IN_CHAT ? "/api/chat/state?full=1" : SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
-if (IN_CHAT || window.top !== window) document.documentElement.classList.add("embedded");
+const STATE_URL = SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
+if (window.top !== window) document.documentElement.classList.add("embedded");
 // An invite link to a private badge (<origin>/#badge=CODE, from the badge dashboard): the code is taken off the address
 // at once (a fragment never reaches the server, and this keeps it out of the history too) and held in this page's
 // memory only, until a phone signed in here can show what it offers (offerBadgeLink).
@@ -737,7 +734,7 @@ function takeBadgeLink() {
   if (!hash.startsWith("#badge=")) return false;
   const m = /^#badge=([A-Za-z0-9-]{1,40})$/.exec(hash);
   history.replaceState(null, "", location.pathname + location.search);
-  if (m && !IN_CHAT) badgeLink = m[1];
+  if (m) badgeLink = m[1];
   return !!badgeLink;
 }
 takeBadgeLink();
@@ -1027,7 +1024,7 @@ function menuGo(slot, view) { Object.assign(local[slot], { view, menu: false });
 async function saveProfile(slot) {
   if (await api("update_profile", { slot, name: local[slot].pname })) { local[slot].pname = undefined; renderPhone(slot); toast("Profile saved"); }
 }
-// Without kept accounts (and on the connector's test phone), logging out just leaves this phone; nothing is deleted.
+// Without kept accounts, logging out just leaves this phone; nothing is deleted.
 // With them (the phone's state carries "signin": accounts.py, SPEC §2 "Signing in"), Log out ends this browser's
 // session on the server. An account with no passkey and no confirmed email can't be signed back into, so logging out
 // deletes it: Belong asks first.

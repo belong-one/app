@@ -1982,6 +1982,7 @@ AI_REPLY_SHAPES = {
     "withdraw": {"withdrawn": _Const(True)},
     "matches": {"matches": _Each("listings.*.intros", _AI_MATCH)},
     "match": {"match": _One("listings.*.intros", _AI_MATCH)},
+    "match_card_refresh": {"matches": _Each("listings.*.intros", _AI_MATCH)},
     "answer": _AI_ANSWERED,
     "compare": {"match": _One("listings.*.intros", {"match_id": _V("intro_id"), "compared": _V("reveal_chosen"),
                                                     "in_common": _V("reveal_result")})},
@@ -2264,6 +2265,71 @@ def ai_puzzle_problems(reply, issued: dict, ticket: str) -> list:
     return out
 
 
+# The match card a host that supports MCP Apps draws (TRUST.md #119): one fixed text for everyone, read with resources/read.
+# What a person's data reaches it as is only the tools' own Warden-checked results, which the host hands it; the card
+# itself must reach no network (a Content-Security-Policy of its own that allows nothing to load or connect, and none of
+# the ways a page fetches, links or loads) and carry nothing of the reading account's view. leaks.py (A20f) checks every
+# read again with its own code.
+AI_CARD_URI = "ui://belong/match-card"
+AI_CARD_MIME = "text/html;profile=mcp-app"
+AI_CARD_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+               "connect-src 'none'; form-action 'none'; base-uri 'none'")
+_AI_CARD_REACH = ("http:", "https:", "//", "fetch(", "xmlhttprequest", "websocket", "eventsource", "sendbeacon",
+                  "importscripts", "@import", "url(", "<link", "<img", "<iframe", "<object", "<embed", "<form",
+                  "<base", "<a ", "src=", "href=", "action=", "window.open", "location.", "document.cookie",
+                  "localstorage", "sessionstorage", "indexeddb", "innerhtml", "outerhtml", "insertadjacenthtml",
+                  "document.write", "eval(", "new function")
+
+
+def _ai_card_values(view) -> set:
+    """What a card must never hold of the reading account's view: their first name, every value and description on
+    their own drafts, and every word of other people their view holds (matches and conversations)."""
+    if not isinstance(view, dict):
+        return set()
+    out = {view.get("name")} | _ai_others_words(view)
+    for listing in view.get("listings") or []:
+        draft = listing.get("draft") if isinstance(listing, dict) else None
+        if isinstance(draft, dict):
+            out |= _ai_strings(draft.get("intent_text")) | {x for f in draft.get("fields") or [] if isinstance(f, dict)
+                                                            for x in _ai_strings(f.get("value"))}
+    return {v for v in out if isinstance(v, str)}
+
+
+def ai_card_problems(result, view) -> list:
+    """Why a match card read can't go to the AI ([] when it can): exactly one content of its fixed shape (the card's
+    address, its media type, its text, and _meta.ui asking for a border and nothing else, so no csp that would open the
+    host's network to it); its text sets the card's own policy that allows nothing to load or connect and holds none of
+    the ways a page reaches out or writes markup; and it holds none of the reading account's own values or other people's
+    words in their view (_ai_card_values: 6 characters or more, with a letter, but the Warden's own badge words and the
+    built-ins' fixed choices)."""
+    if not isinstance(result, dict) or set(result) != {"contents"} or not isinstance(result["contents"], list) or \
+            len(result["contents"]) != 1:
+        return ["not one content"]
+    c = result["contents"][0]
+    if not isinstance(c, dict) or set(c) != {"uri", "mimeType", "text", "_meta"}:
+        return ["not the card's fields"]
+    out = []
+    if c["uri"] != AI_CARD_URI or c["mimeType"] != AI_CARD_MIME:
+        out.append("address or media type")
+    if c["_meta"] != {"ui": {"prefersBorder": True}}:
+        out.append("_meta")
+    text = c["text"]
+    if not isinstance(text, str) or not 0 < len(text) <= 200_000:
+        return out + ["text"]
+    policy = f'<meta http-equiv="Content-Security-Policy" content="{AI_CARD_CSP}">'
+    if text.count(policy) != 1 or text.find(policy) > text.find("<script") > -1 or text.find(policy) > 2000:
+        out.append("its own policy, first")
+    low = text.replace(policy, "").lower()
+    out += [f"reaches out: {w}" for w in _AI_CARD_REACH if w in low]
+    fixed = set(BADGE.values()) | {canonical(x) for x in (*MATCH_KINDS, *FORMATS, *TRAVEL, *GENDERS)}
+    for v in _ai_card_values(view):
+        v = v.strip()
+        if len(v) >= 6 and any(ch.isalpha() for ch in v) and v not in fixed and canonical(v) not in fixed and v in text:
+            out.append("holds a value of the account's view")
+            break
+    return out
+
+
 def ai_holder_ok(view, account_id) -> bool:
     """Is this view the phone view of the account the AI's token stands for (mcp.py passes that account, from the
     checked token)? Every reply, refusal and message check of a connected AI's tool starts here."""
@@ -2527,6 +2593,22 @@ class Warden:
         if ai_puzzle_problems(reply, issued, self.ai_puzzle_ticket(grant_id, issued["challenge"])):
             return None
         return dict(reply)
+
+    def exit_ai_card(self, account_id, result, view):
+        """A match card read by the person's own AI's host (TRUST.md #119): a copy if the view is the token's account's
+        and the read is exactly the fixed card that reaches no network and holds nothing of that view
+        (ai_card_problems), and the same text as every card this Warden let out before; else None and nothing goes."""
+        if not ai_holder_ok(view, account_id) or ai_card_problems(result, view) or \
+                not self._card_same(result["contents"][0]["text"]):
+            return None
+        return json.loads(json.dumps(result))
+
+    def _card_same(self, text: str) -> bool:
+        """Is this the same card text as every one let out before (the first one fixes it)?"""
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if getattr(self, "_card_digest", None) is None:
+            self._card_digest = digest
+        return hmac.compare_digest(self._card_digest, digest)
 
     def exit_ai_text(self, account_id, text, view, recently_shown=()):
         """A message the person's AI sends to someone they're connected with (TRUST.md #109): the text as it is unless

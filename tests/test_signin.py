@@ -104,7 +104,8 @@ class Served(unittest.TestCase):
         self.patches = [mock.patch.object(server, "SESSION", self.session),
                         mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
-                        mock.patch.object(server, "LIMITS", accounts.Limits())]
+                        mock.patch.object(server, "LIMITS", accounts.Limits()),
+                        mock.patch.object(server, "AI_LIMITS", accounts.Limits())]
         for p in self.patches:
             p.start()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
@@ -686,7 +687,6 @@ class Admin(Served):
         out = b.get("/api/admin")[1]
         self.assertEqual(out["stored"]["accounts"], "fewer than 20")
         self.assertEqual(out["stored"]["by_door"]["sms"], "fewer than 20")
-        self.assertEqual(out["connector"], "not stored")
         self.assertIn("counts", out)
         text = json.dumps(out)
         for secret in ["Odile"] + [r[0] for r in self.store._db.execute("SELECT id FROM accounts")]:
@@ -700,28 +700,15 @@ class Admin(Served):
         b.sign_up("A")
         b.post("/api/subscribe", {"slot": "A"})
         after = watcher.get("/api/admin")[1]
-        for k in ("counts", "stored", "simulated", "connector"):
+        for k in ("counts", "stored", "simulated"):
             self.assertEqual(before[k], after[k], k)
 
     def test_admin_counts_unchanged_without_store(self):
         plain = DemoSession(seed=7, agent=None)
-        with mock.patch.object(server, "SESSION", plain), mock.patch.object(server, "_CHAT", None):
+        with mock.patch.object(server, "SESSION", plain):
             out = server.admin_state()
         # Belong staff's added words, masked, are the panel's own settings (never counts of anyone).
         self.assertEqual(set(out), {"numbers", "ranges", "counts", "banned_extra"})
-
-
-class Connector(Served):
-    def test_connector_accounts_are_not_stored(self):
-        chat = DemoSession(seed=7, agent=None)
-        chat.assistant_slots = {"A"}
-        with mock.patch.object(server, "_CHAT", chat):
-            b = self.browser()
-            status, _ = b.post("/api/chat/verify", {"slot": "A", "name": "Cleo", "age": 30, "gender": "woman"})
-            self.assertEqual(status, 200)
-        self.assertEqual(self.store.count(), 0)
-        self.assertIsNone(chat.store)
-        self.assertFalse(any(n.startswith("belong_a_") for n in b.jar))  # nothing to log out of on the server
 
 
 try:

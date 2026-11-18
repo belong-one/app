@@ -215,7 +215,7 @@ class TheName(unittest.TestCase):
         marks = [(page.name, tag, attrs) for page in _pages()
                  for tag, attrs in _wordmarks(page.read_text(encoding="utf-8"))]
         self.assertGreaterEqual(len(marks), 6, marks)
-        self.assertLessEqual({"nav.js", "demo.html", "chat.html", "trust.html"}, {page for page, _, _ in marks}, marks)
+        self.assertLessEqual({"nav.js", "demo.html", "trust.html"}, {page for page, _, _ in marks}, marks)
         logos = {"/ds/logo/belong-wordmark-ink.svg", "/ds/logo/belong-wordmark-small-ink.svg"}
         for page, tag, attrs in marks:
             self.assertEqual(tag, "img", page)
@@ -224,6 +224,9 @@ class TheName(unittest.TestCase):
         for src in logos | {"/ds/logo/belong-icon.svg"}:
             self.assertTrue((WEB / src.removeprefix("/")).is_file(), src)
         for page in sorted(WEB.glob("*.html")):
+            if page.name == "match-card.html":  # drawn inside a person's AI, it loads nothing at all (TRUST.md #119)
+                self.assertNotIn("<link", page.read_text(encoding="utf-8"))
+                continue
             self.assertIn('<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">',
                           page.read_text(encoding="utf-8"), page.name)
         demo = (WEB / "demo.html").read_text(encoding="utf-8")

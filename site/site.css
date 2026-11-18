@@ -87,3 +87,10 @@ p, li { text-wrap: pretty; }
 .bmark .f { fill: var(--accent-default); }
 .bmark .w { fill: var(--surface-card); }
 .bmark .l { fill: none; stroke: var(--accent-default); stroke-width: 1.8; }
+
+/* Round arrow buttons, to step to the one before or after (the landing page's examples, the private badges story). */
+.ways-step { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: var(--text-tertiary); cursor: pointer; transition: color var(--duration-fast) var(--ease-standard); }
+.ways-step:hover { color: var(--text-primary); }
+.ways-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ways-step svg { width: 18px; height: 18px; }

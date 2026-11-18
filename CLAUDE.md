@@ -93,7 +93,8 @@ and tested) before changing code.
 
 - In text the name is **Belong**, with no full stop: page copy, shown attributes, page titles, agent
   messages, docs and comments. "Belong." with its full stop is the logo only: the wordmark, and the
-  phone's tab labels "Belong." and "Found.", which keep the logo style (both the user's choice). A
+  phone's tab labels "Belong." and "Found.", which keep the logo style (both the user's choice), and the Use page's
+  "Belong. App" card title (also the user's choice). A
   sentence that ends on the name takes its normal stop ("the people who run Belong."). Text that
   mentions a tab drops the stop too ("Open chat in Found"). `tests/test_copy.py` fails on the logo's
   stop inside a sentence (followed by a lowercase word, or straight away by other punctuation or a

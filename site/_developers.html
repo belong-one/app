@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build on Belong</title>
+<meta name="description" content="Build on Belong: wrap your own app around Belong, tailor its listings, add your own badges if you like, and what it costs.">
+<link rel="stylesheet" href="ds/tokens.css">
+<link rel="stylesheet" href="ds/belong.css">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="badges.css">
+<link rel="stylesheet" href="doc.css">
+<link rel="icon" type="image/svg+xml" href="ds/logo/belong-icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!--#include _gate.html-->
+<style>
+  /* The developer page: tools/build_site.py fills in {{title}}, {{toc}} and {{body}} from developers.md. Where to
+     start, how to wrap an app around Belong, the private badges story (site/_badges.html) as an example of it, what it
+     costs, then the technical part.
+     Linked from the footer, not the top bar. */
+  .dev-head { padding-top: var(--space-16); }
+  .dev-head h1 { font-size: var(--font-size-display-l); margin: 0 0 var(--space-4); }
+  .dev-head .intro { font: var(--text-body-l); color: var(--text-secondary); max-width: 46ch; margin: 0; }
+  #start { padding-top: var(--space-10); }
+  .start { display: block; text-decoration: none; color: var(--text-primary);
+    transition: border-color var(--duration-base) var(--ease-standard); }
+  .start:hover { color: var(--text-primary); border-color: var(--border-accent); }
+  .start h3 { margin: 0 0 var(--space-2); font: var(--text-heading-s); }
+  /* Wrapping an app around Belong: numbered steps in two columns, each a line and a link to the Use page. */
+  .wrap-steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6) var(--space-10); }
+  .wrap-steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; }
+  .wrap-steps li::before { content: counter(step); font: var(--text-label); color: var(--text-accent); padding-top: 4px; }
+  .wrap-steps h3 { font: var(--text-heading-s); margin: 0 0 var(--space-1); }
+  .wrap-steps p { margin: 0; font: var(--text-body-s); color: var(--text-secondary); }
+  .wrap-steps .optional { font: var(--text-caption); color: var(--text-tertiary); margin-left: var(--space-2); font-weight: 400; }
+  /* Cost: what's free and the two things an issuer can pay for. */
+  .costs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); }
+  .costs b { display: block; font: var(--text-heading-m); margin-bottom: var(--space-1); }
+  .costs p { margin: 0; font: var(--text-body-s); color: var(--text-secondary); }
+  @media (max-width: 760px) { .wrap-steps, .costs { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) {
+    .dev-head { padding-top: var(--space-10); }
+    .dev-head .intro { font: var(--text-body-m); }
+    #start { padding-top: var(--space-6); }
+  }
+</style>
+</head>
+<body>
+
+<header class="site-top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
+    <nav aria-label="Site">
+      <a href="use.html">Usage</a>
+      <a href="signin.html">Sign in</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap dev-head">
+    <h1>Build on Belong</h1>
+    <p class="intro">An organization or group creates its own badges, decides who holds them, and can build its own app around Belong.</p>
+  </div>
+
+  <section id="start" class="section" aria-labelledby="start-title">
+    <div class="wrap">
+      <h2 id="start-title" class="display-m">Start building</h2>
+      <div class="grid three">
+        <a class="card md start" href="use.html#private-badges"><h3>Private badges</h3><p>Create badges and decide who holds them.</p></a>
+        <a class="card md start" href="#connect-from-an-app-website-or-script"><h3>Connect an app</h3><p>OAuth 2.1 with PKCE and DPoP. No approval needed.</p></a>
+        <a class="card md start" href="use.html#connect-from-an-ai-assistant"><h3>Connect an AI</h3><p>Claude, ChatGPT or any MCP client.</p></a>
+        <a class="card md start" href="#calls"><h3>Every call</h3><p>Inputs, outputs and scopes.</p></a>
+        <a class="card md start" href="#rules-for-an-agent-acting-for-a-person"><h3>Rules for agents</h3><p>What a front end must and must never do.</p></a>
+        <a class="card md start" href="#guarantees"><h3>Guarantees</h3><p>What Belong promises every person.</p></a>
+      </div>
+    </div>
+  </section>
+
+  <section id="wrap" class="section" aria-labelledby="wrap-title">
+    <div class="wrap">
+      <h2 id="wrap-title" class="display-m">Wrap an app around Belong</h2>
+      <p class="intro">Your app, your name and your design. Belong does the matching and keeps hidden details hidden.</p>
+      <ol class="wrap-steps">
+        <li><div><h3>Register your app</h3><p>No approval and no developer account. <a href="#connect-from-an-app-website-or-script">How</a></p></div></li>
+        <li><div><h3>Sign people in with Belong</h3><p>They sign in on Belong's own page. Your app never sees a passkey, phone number or code.</p></div></li>
+        <li><div><h3>Tailor the listings</h3><p>Ask people what they need in your own words, and set the parts of each listing your app decides itself. <a href="#listings">Listings</a></p></div></li>
+        <li><div><h3>Show matches your way</h3><p>In your own design, with yes or no. <a href="#matches-and-answers">Matches</a></p></div></li>
+        <li><div><h3>Carry the conversation</h3><p>After two yeses, people talk in your app. Belong never carries the messages. <a href="#conversations-after-an-introduction">Conversations</a></p></div></li>
+        <li><div><h3>Add your own badges<span class="optional">Optional</span></h3><p>Decide who holds them, and which listings reach only holders. <a href="use.html#private-badges">Private badges</a></p></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="build" class="section" aria-labelledby="private-title">
+    <div class="wrap">
+      <h2 id="private-title" class="display-m">Private badges</h2>
+      <!--#include _badges.html-->
+    </div>
+  </section>
+
+  <section id="cost" class="section" aria-labelledby="cost-title">
+    <div class="wrap">
+      <h2 id="cost-title" class="display-m">Cost</h2>
+      <div class="costs">
+        <div><b>Free to build</b><p>Connecting an app or an AI, matching, answering matches and conversations. People using your app use none of Belong's daily allowance; rate limits apply.</p></div>
+        <div><b>Free to issue</b><p>Create badges and hand them out. Check your own members, or pay to use Belong's checks.</p></div>
+        <div><b>Shown private badges</b><p>Pay to let holders show your private badge, for a set term. Each holder still chooses whether to show it.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap build">
+    <aside class="build-side">
+      <p class="label">On this page</p>
+      <nav aria-label="On this page">{{toc}}</nav>
+      <a class="raw" href="developers.md">This part as plain text</a>
+    </aside>
+    <article class="doc" aria-labelledby="reference">
+      <p class="eyebrow">For developers</p>
+      <h2 id="reference" class="title">{{title}}</h2>
+      {{body}}
+    </article>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="48" height="14"></a>
+  </div>
+</footer>
+<!--#include _glide.html-->
+</body>
+</html>

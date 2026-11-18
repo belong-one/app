@@ -313,9 +313,14 @@ pause button. `python3 tools/build_site.py` builds it into `out/site` with the d
 copied in, so it loads nothing from any other host. It never links to the demo, which is internal, or to the source
 repository. Locally, `python3 -m http.server 8100 -d out/site` (or the `site` preview in `.claude/launch.json`).
 
-**It deploys itself.** Every merge to `main` that passes the tests is built and published with GitHub Pages
-([ci.yml](.github/workflows/ci.yml), the `site` job). One-time setup: Settings > Pages > Source: *GitHub
-Actions*.
+**It deploys itself.** Every merge to `main` that passes the tests is built and pushed, as plain files, to the
+public repo `belong-one/website`, whose GitHub Pages serves it at https://belong.one
+([ci.yml](.github/workflows/ci.yml), the `site` job); this repo stays private. `site/CNAME` carries the domain.
+One-time setup, in this repo's Settings > Secrets and variables > Actions: the secret `WEBSITE_DEPLOY_KEY` (the
+private half of an SSH key pair whose public half is a deploy key with write access on `belong-one/website`), and the
+variables `WEBSITE_REPO` (`belong-one/website`), `PUBLISH_NAME` and `PUBLISH_EMAIL` (the work account the published
+commit is made as). Until `WEBSITE_REPO` is set the job is skipped. On `belong-one/website`, Settings > Pages
+publishes the `main` branch with the domain belong.one.
 
 `tests/test_site.py` holds the built pages and the plain text to the same rules as the app's pages: the name without
 its stop and the design system's logo, "shown" and "hidden" only, colors from the tokens alone, motion only without

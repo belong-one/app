@@ -183,8 +183,12 @@ layer (`OpenAIJudge(post=stub)`); tests/__init__.py forces BELONG_MATCHMAKER=rul
 
 ## Working together
 
-The shared code is the private GitHub repo `superfoundry/belong`. Work on a branch and open a pull
-request; GitHub runs every test and the leak audit (`.github/workflows/ci.yml`), and only a passing
-change can be merged. A merge to `main` deploys to the demo VM by itself (README, "Run it online").
+The shared code is the private GitHub repo `belong-one/app` (it replaced `superfoundry/belong`). Work on a
+branch and open a pull request; GitHub runs every test and the leak audit (`.github/workflows/ci.yml`), and only a
+passing change can be merged. A merge to `main` deploys to the demo VM by itself (README, "Run it online") and
+publishes the website: the built `site/` goes to the public repo `belong-one/website`, which serves belong.one.
+Never edit `belong-one/website` by hand; each publish replaces it. Push only as the work account (kktsuper): this
+clone's pre-push hook refuses any other identity, and branches made before the 2026-11-04 history rewrite stay
+local.
 Never push straight to `main`, never put a key or the demo password in the repo or a workflow, and
 each person keeps their own `.env`.

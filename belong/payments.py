@@ -251,11 +251,9 @@ class Payments:
         open_row = self.store.open_identity_for(account_id)
         if open_row is not None:
             return self._identity_state(open_row, "go")
-        for p in reversed(self.store.payments_of(account_id)):
-            if (p["kind"] == "monthly" and p["state"] == "live") or (p["kind"] == "fee" and p["state"] == "paid"):
-                ident = self.store.identity_for(p["ref"])
-                if ident is None or ident["state"] not in ("failed", "canceled", "expired", "applied"):
-                    return self._identity_for_cover(p, origin, back)
+        cover = self.cover_of(account_id)
+        if cover is not None:
+            return self._identity_for_cover(cover, origin, back)
         fee = self._numbers()["verification_fee_usd"]
         if fee == 0:
             ref = self.store.new_payment("fee", "paid", self._now(), account_id=account_id, amount_cents=0,
@@ -264,6 +262,16 @@ class Payments:
         ref = self.store.new_payment("fee", "creating", self._now(), account_id=account_id, amount_cents=100 * fee,
                                      currency="usd")
         return {"redirect": self._checkout("fee", ref, origin, back)}
+
+    def cover_of(self, account_id) -> dict | None:
+        """The live Monthly or paid fee that covers this account's next ID check, if any (then Get verified costs
+        nothing more)."""
+        for p in reversed(self.store.payments_of(account_id)):
+            if (p["kind"] == "monthly" and p["state"] == "live") or (p["kind"] == "fee" and p["state"] == "paid"):
+                ident = self.store.identity_for(p["ref"])
+                if ident is None or ident["state"] not in ("failed", "canceled", "expired", "applied"):
+                    return p
+        return None
 
     def start_monthly(self, account_id: str, origin: str, back: str) -> dict:
         row = self.store.get(account_id)

@@ -2954,7 +2954,7 @@ async function setSetting(slot, key, on) {
 // The plan screen's actions (simulated payment and ID check): the ID check on Free, Monthly (its ID check included),
 // and back to Free. Each is the server's to refuse; it says why.
 async function getVerified(slot) {
-  if (await api("get_verified", { slot, via: "payment" }) && !(lastReply && lastReply.payment)) toast("Your account is verified.");
+  if (await api("get_verified", { slot, via: S.phones[slot].plan === "monthly" ? "monthly" : "payment" }) && !(lastReply && lastReply.payment)) toast("Your account is verified.");
   renderPhone(slot);
 }
 async function subscribe(slot) {

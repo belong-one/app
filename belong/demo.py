@@ -912,6 +912,17 @@ class DemoSession:
                 "plan_notice": "held" if held else kind,
                 **({"subscribe": True} if st.plan == "free" and not held else {})}
 
+    def _check_covered(self, slot: str, st: _Slot) -> bool:
+        """Would Get verified charge nothing more? Monthly includes the ID check; with Stripe on, a live Monthly or a
+        paid fee not yet used covers it too (payments.Payments.cover_of)."""
+        if st.person is None:
+            return False
+        if st.plan == "monthly":
+            return True
+        account_id = self.account_of.get(slot)
+        return self.payments is not None and account_id is not None and \
+            self.payments.cover_of(account_id) is not None
+
     def _usage_state(self, st: _Slot) -> dict:
         """Their own plan's numbers for their phone: what their agents used today, the allowance, and whether they're
         paused; own_limit: the allowance is their own, set for their account by Belong (Free only). Never anyone
@@ -5514,10 +5525,12 @@ class DemoSession:
                 "account": st.person is not None, "id_verified": bool(st.person and st.person.verified),
                 "plan": st.plan if st.person else None, "name": st.name,
                 # Their own agents' use today against their plan's allowance (_usage_state), and what the plans cost
-                # (the same for everyone; simulated payment).
+                # (the same for everyone), the ID check's fee left out when nothing more would be charged for it
+                # (_check_covered).
                 "usage": self._usage_state(st) if st.person else None,
                 "prices": {"monthly_usd": self.plan_numbers["monthly_price_usd"],
-                           "verification_usd": self.plan_numbers["verification_fee_usd"]},
+                           "verification_usd": None if self._check_covered(slot, st)
+                           else self.plan_numbers["verification_fee_usd"]},
                 "age_band": st.person.age_band if st.person else None,
                 "gender": st.person.gender if st.person else None,  # an account fact, like the age band
                 # Whether that gender is one they chose because their ID document gave none (stated, not checked).

@@ -865,3 +865,49 @@ class Audits(unittest.TestCase):
         a = s.stripe_audit()
         self.assertTrue(stripe_kept_problems({**a, "outputs": [{"text": "go to https://verify.stripe.com/x"}]}))
         self.assertTrue(stripe_kept_problems({**a, "outputs": [[{"payload": {"id": "cs_test_abc123"}}]]}))
+
+
+class AdminCounts(unittest.TestCase):
+    def test_a_free_id_check_isnt_counted_as_a_fee_paid(self):
+        store = AccountStore(":memory:")
+        _STORES.append(store)
+        now = Clock().now()
+        store.new_payment("signup_fee", "paid", now, browser_hash="b" * 64, amount_cents=0, currency="usd")
+        store.new_payment("fee", "spent", now, browser_hash="c" * 64, amount_cents=0, currency="usd")
+        store.new_payment("signup_fee", "paid", now, browser_hash="d" * 64, amount_cents=300, currency="usd")
+        self.assertEqual(store.payment_counts(), {"fees_paid": 1, "monthly_live": 0})
+
+    def test_no_store_method_is_defined_twice(self):
+        # A later definition in a class body silently replaces an earlier one (as a merge once did here).
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(accounts))
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            names = [n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and not any(isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter")
+                                 for d in n.decorator_list)]
+            self.assertEqual(sorted(set(n for n in names if names.count(n) > 1)), [], cls.name)
+
+
+class PlanPrice(unittest.TestCase):
+    def test_get_verified_names_no_fee_once_something_covers_the_check(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        self.assertEqual(s.phone_state(slot)["prices"]["verification_usd"], s.plan_numbers["verification_fee_usd"])
+        s.payments.start_monthly(acc, ORIGIN, BACK)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=1_800_000_000)
+        self.assertEqual(s.payments.handle_event(raw, header), 200)
+        self.assertFalse(s.slots[slot].person.verified)
+        self.assertIsNone(s.phone_state(slot)["prices"]["verification_usd"])  # Monthly includes it
+
+    def test_a_paid_fee_not_yet_used_covers_it(self):
+        s, fake = world()
+        slot, acc = opened(s)
+        s.payments.start_verification(acc, ORIGIN, BACK)
+        fake.pay(last(fake.checkouts))
+        raw, header = fake.event("checkout.session.completed", {"id": last(fake.checkouts)}, t=1_800_000_000)
+        self.assertEqual(s.payments.handle_event(raw, header), 200)
+        self.assertFalse(s.slots[slot].person.verified)
+        self.assertIsNone(s.phone_state(slot)["prices"]["verification_usd"])

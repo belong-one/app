@@ -1081,14 +1081,6 @@ class AccountStore:
                 "SELECT * FROM payments WHERE kind='identity' AND state IN ('creating', 'open', 'verified') AND "
                 "created_on<? ORDER BY rowid", (cutoff,))]
 
-    def payment_counts(self) -> dict:
-        """Counts only, for the admin panel: fees paid and live Monthly subscriptions. Never a ref or an id."""
-        with self._lock:
-            fees = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind IN ('fee', 'signup_fee') AND state IN "
-                                    "('paid', 'spent')").fetchone()[0]
-            live = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind='monthly' AND state='live'").fetchone()[0]
-        return {"fees_paid": fees, "monthly_live": live}
-
     def mark_gender_stated(self, account_id: str) -> None:
         """A gender the person chose themselves because their document gave none (payments.py): kept as stated."""
         self._write("UPDATE accounts SET gender_stated=1 WHERE id=?", (account_id,))

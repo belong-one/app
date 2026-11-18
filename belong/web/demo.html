@@ -3151,7 +3151,8 @@ function insideCard(l) {
 const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };  // the first two: accounts opened before
 function accountRow(a) {
   if (!a) return "";
-  return `<div class="frow"><span class="k">Account</span><span>${S.room && S.room.verify === false ? "" : `${a.verified ? "Verified" : "Not verified"} · `}through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${a.verified_only ? " · verified people only" : ""}</span></div>`;
+  const off = S.room && S.room.verify === false;
+  return `<div class="frow"><span class="k">Account</span><span>${off ? "" : `${a.verified ? "Verified" : "Not verified"} · `}through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${!off && a.verified_only ? " · verified people only" : ""}</span></div>`;
 }
 // The shared list of details in use, as the Warden built it today: what every person's agent is given (phones
 // never are). Entries only: it holds no counts and nothing hidden.

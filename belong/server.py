@@ -343,7 +343,7 @@ def admin_people_post(session: DemoSession, path: str, body: dict, token, peer: 
         if name == "search":
             return 200, admin_people.search(session, body.get("q")), None
         if name == "open":
-            return 200, {"card": admin_people.open_card(session, body.get("username"))}, None
+            return 200, {"card": staff_card(session, admin_people.open_card(session, body.get("username")))}, None
         account_id = admin_people.account_of(session, body.get("username"))
         try:
             if name in ("verify", "unverify") and body.get("confirm") is not True:
@@ -361,7 +361,22 @@ def admin_people_post(session: DemoSession, path: str, body: dict, token, peer: 
             raise admin_people.Refused(400, str(e))
         session.changes += 1
         session.persist_accounts()
-        return 200, {"said": said, "card": admin_people.open_card(session, body.get("username"), receipt=False)}, None
+        return 200, {"said": said, "card": staff_card(session, admin_people.open_card(session, body.get("username"),
+                                                                                        receipt=False))}, None
+
+
+# A card's parts that only text messages and the ID check give: left out of what is sent while they are off.
+CARD_VERIFY_KEYS = ("verified", "verified_by", "facts", "gender_facts")
+
+
+def staff_card(session: DemoSession, card: dict) -> dict:
+    """The card the Warden let out (Warden.exit_admin_person, its fixed shape), as sent to Belong staff's page: whole
+    while text messages and the ID check are on; while they are off, without whether or how the account is verified
+    or how its facts were checked (the account keeps them; only what is sent leaves them out)."""
+    if session.verify_on or not isinstance(card, dict):
+        return card
+    return {k: v for k, v in card.items() if k not in CARD_VERIFY_KEYS}
+
 
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 

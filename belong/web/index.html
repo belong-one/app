@@ -145,7 +145,7 @@ const DOOR_NAMES = { known_client: "registered AI client", proof_of_work: "compu
 // speaks of verification: the way in alone.
 const verifyShown = () => !(DEMO && DEMO.verify === false);
 const accountCell = p => `${!verifyShown() ? "" : p.verified ? '<span class="pill ok">Verified</span>' : '<span class="pill">Not verified</span>'}
-  ${p.door ? `<div class="note">through ${esc(DOOR_NAMES[p.door] || p.door)}</div>` : ""}${p.verified_only ? '<div class="note">verified people only</div>' : ""}`;
+  ${p.door ? `<div class="note">through ${esc(DOOR_NAMES[p.door] || p.door)}</div>` : ""}${verifyShown() && p.verified_only ? '<div class="note">verified people only</div>' : ""}`;
 let RUN = null;
 function render(d) {
   RUN = d;

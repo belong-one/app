@@ -760,7 +760,10 @@ class DemoSession:
         self.admin_replies = getattr(self, "admin_replies", [])[-1000:]
         self._seed_badge(seed)
         for p in self.personas.values():
-            self.warden.admit(p.person, draft_listing(p, self.clock.now()), self.board, history=True)
+            seeded = draft_listing(p, self.clock.now())
+            if not self.verify_on:  # verified people only is never on while the ID check is off (switches.py)
+                seeded = replace(seeded, verified_only=False)
+            self.warden.admit(p.person, seeded, self.board, history=True)
         self.events = []
         self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": [],
                         "asks": []}
@@ -3889,7 +3892,7 @@ class DemoSession:
                        exactness=exactness, fields=tuple(fields), updated_at=self.clock.now(),
                        version=version, confirmed_shown=tuple(confirmed), owner_id=st.person_id,
                        notify_close=mine.prefs["notify_close"], notify_questions=mine.prefs["notify_questions"],
-                       verified_only=mine.prefs["verified_only"], holders_only=self._token_of(mine.badge),
+                       verified_only=mine.prefs["verified_only"] and self.verify_on, holders_only=self._token_of(mine.badge),
                        active=self.board.listing(mine.id).active if mine.id in self.board else True)
 
     # -- 4. the Matchmaker runs ---------------------------------------------------
@@ -5583,6 +5586,10 @@ class DemoSession:
             i["view"] = unbadged(i.get("view"))
         for c in out.get("opportunities") or []:
             c["view"] = unbadged(c.get("view"))
+        # Their receipts, less the Warden's checks of verification (its badge, verified people only): the Warden keeps
+        # every receipt as it is; only what the phone and its AI are sent leaves those out.
+        out["receipts"] = [r for r in out.get("receipts") or []
+                           if not (isinstance(r, dict) and "verif" in str(r.get("check", "")))]
         return out
 
     def _phone_view_all(self, st: _Slot, slot: str, effects: bool = True) -> dict:
@@ -5695,7 +5702,8 @@ class DemoSession:
                 inside.append({"slot": name(st.slot), "name": st.name, "title": self._live_title(l),
                                "intent_text": l.intent_text, "fields": rows,
                                "account": {"verified": bool(person.verified), "door": person.door,
-                                           "plan": st.plan, "verified_only": bool(l.verified_only)}})
+                                           "plan": st.plan, "verified_only": bool(l.verified_only)}
+                               if self.verify_on else {"door": person.door, "plan": st.plan}})
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
                len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),

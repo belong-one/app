@@ -292,15 +292,15 @@ class FilledInNeverAsked(unittest.TestCase):
 
     def test_no_agent_is_told_to_ask_and_each_is_told_it_is_known(self):
         self.assertNotIn("ask plainly", SYSTEM_PROMPT)
-        self.assertIn("Their first name, age band and gender are account facts, known from sign-up or their ID check",
+        self.assertIn("Their first name, age band and gender are account facts, known from their account",
                       SYSTEM_PROMPT)
-        self.assertIn("account facts (from sign-up, or their ID check once verified)", who_line("Ken", "35-39", "man"))
+        self.assertIn("account facts (from their account)", who_line("Ken", "35-39", "man"))
         self.assertIn("gender man", who_line("Ken", "35-39", "man"))
         self.assertIn("an account fact: never ask", profile_so_far({"kind": "dating", "intent_text": "x", "fields": [
             {"key": "gender", "value": "man", "visibility": SHOWN, "enabled": True}]}))
         self.assertIn("never ask for them", main_agent.MAIN_SYSTEM)
         self.assertIn("never ask for them", your_info.INFO_SYSTEM)
-        self.assertIn("account facts (from sign-up, or their ID check once verified)", your_info.INFO_SYSTEM)
+        self.assertIn("account facts (from their account)", your_info.INFO_SYSTEM)
         # The same prompt goes to everyone: none says the facts were checked, which isn't true of an unverified account.
         for prompt in (SYSTEM_PROMPT, main_agent.MAIN_SYSTEM, your_info.INFO_SYSTEM, who_line("Ken", "35-39", "man")):
             self.assertNotRegex(prompt, r"(?i)(come|are) from (their|the) ID check")

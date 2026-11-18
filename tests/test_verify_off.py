@@ -184,6 +184,16 @@ class VerifiedPeopleOnly(unittest.TestCase):
         s.set_prefs("A", lid, {"verified_only": True})
         self.assertFalse(s.slots["A"].listing(lid).prefs["verified_only"])
 
+    def test_no_seeded_listing_goes_on_the_board_with_it_while_off(self):
+        off, on = session(people=300), session(verify=True, people=300)
+        self.assertEqual([l.id for l in off.board.listings() if l.verified_only], [])
+        self.assertTrue(any(l.verified_only for l in on.board.listings()))  # the seed asks for it; only off drops it
+        # A synthetic person taken over keeps it off, and their phone says nothing of it.
+        pid = next(l.owner for l in off.board.listings() if l.owner not in ("A", "B"))
+        slot = off.take_over(pid)
+        self.assertFalse(off.slots[slot].listings[0].prefs["verified_only"])
+        self.assertEqual(has_verification(off.phone_state(slot)), [])
+
     def test_with_it_on_the_listing_may_ask_for_it(self):
         s = session(verify=True)
         s.verify("A", "Ines", 34, "woman")
@@ -205,6 +215,29 @@ class WhatAPhoneIsSent(unittest.TestCase):
         sealed = s.intros[intro["intro_id"]]
         self.assertIn(sealed.a_view["verified"], BADGE.values())
         self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
+
+    def test_receipts_leave_out_the_checks_of_verification_and_the_warden_keeps_them(self):
+        s = session()
+        kayakers(s)
+        sent = [r["check"] for r in s.phone_state("A")["receipts"]]
+        self.assertTrue(sent)
+        self.assertEqual([c for c in sent if "verif" in c], [])
+        self.assertTrue(any(r["check"] == "verified_badge" for r in s.slots["A"].receipts))
+        on = session(verify=True)
+        on.verify("A", "Ines", 34, "woman")
+        go_live(on, "A", "Ines")
+        on.verify("B", "Noor", 34, "woman")
+        go_live(on, "B", "Noor")
+        on.run_matchmaker()
+        self.assertTrue(any(r["check"] == "verified_badge" for r in on.phone_state("A")["receipts"]))
+
+    def test_the_wardens_refusal_of_a_claim_names_no_id_check(self):
+        from belong.badges import badge_text_problems
+        from belong.schema import name_problems, vouching_problems
+        for problems in (vouching_problems("ID verified"), name_problems("verified"),
+                         badge_text_problems("Official Belong", 40)):
+            self.assertTrue(problems)
+            self.assertNotIn("ID check", " ".join(problems))
 
     def test_with_it_on_the_phone_shows_them(self):
         s = session(verify=True)
@@ -355,8 +388,19 @@ class AdminPanel(unittest.TestCase):
         self.assertNotIn("verification_fee_usd", live["numbers"])
         self.assertNotIn("verified", live["counts"])
 
+    def test_a_persons_card_is_sent_without_verification(self):
+        card = {"username": "ines_k", "door": "Compute puzzle", "verified": True, "verified_by": "staff",
+                "facts": "Checked", "gender_facts": "Checked", "plan": "Free"}
+        with mock.patch.object(server.SESSION, "verify_on", False):
+            self.assertEqual(server.staff_card(server.SESSION, card),
+                             {"username": "ines_k", "door": "Compute puzzle", "plan": "Free"})
+        with mock.patch.object(server.SESSION, "verify_on", True):
+            self.assertEqual(server.staff_card(server.SESSION, card), card)
+
     def test_the_admin_page_and_script(self):
         page = (WEB / "admin.html").read_text()
+        self.assertNotIn("ID check", switches.strip_verify(page, False))
+        self.assertIn("the ID check and text messages are simulated", switches.strip_verify(page, True))
         self.assertNotIn("verify it by hand", switches.strip_verify(page, False))
         self.assertIn("verify it by hand", switches.strip_verify(page, True))
         script = (WEB / "admin.js").read_text()
@@ -509,9 +553,21 @@ class Pages(unittest.TestCase):
         inspector = (WEB / "index.html").read_text()
         self.assertIn("const verifyShown = () => !(DEMO && DEMO.verify === false);", inspector)
         page = (WEB / "demo.html").read_text()
-        self.assertIn('S.room && S.room.verify === false ? ""', page)
+        self.assertIn('const off = S.room && S.room.verify === false;', page)
+        self.assertIn('${off ? "" : `${a.verified ? "Verified"', page)
+        self.assertIn("verifyShown() && p.verified_only", inspector)
+        self.assertIn('!off && a.verified_only ? " · verified people only"', page)
         s = session()
         self.assertIs(s.room_state()["verify"], False)
+        kayakers(s)
+        accounts = [r["account"] for r in s.room_state()["inside"]]
+        self.assertTrue(accounts)
+        for a in accounts:
+            self.assertEqual(set(a), {"door", "plan"})
+        on = session(verify=True)
+        on.verify("A", "Ines", 34, "woman")
+        go_live(on, "A", "Ines")
+        self.assertIn("verified_only", on.room_state()["inside"][0]["account"])
 
     def test_the_website_off_and_on(self):
         with tempfile.TemporaryDirectory() as d:
@@ -524,11 +580,13 @@ class Pages(unittest.TestCase):
         for name, text in off_pages.items():
             self.assertNotRegex(text, r"#/?(no)?verify", name)
             for words in ("Get verified", "ID check", "Verified account", "verified or not", "verified people only",
-                          'id="up-number"', "phone number or code", "text you a code"):
+                          'id="up-number"', "phone number or code", "text you a code", "SMS"):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn('id="up-number"', on_pages["signin.html"])
         self.assertIn("Get verified", on_pages["account.html"])
         self.assertIn("verified or not", on_pages["use.md"])
+        self.assertIn("Email or SMS", on_pages["use.html"])
+        self.assertIn("<h2>Email</h2>", off_pages["use.html"])
 
 
 if __name__ == "__main__":

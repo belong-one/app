@@ -104,7 +104,7 @@ def badge_text_problems(text, limit: int, check_words: bool = True) -> list:
     joined = "".join(re.findall(r"\w+", f))
     bad = [w for fw, w in _FOLDED_WORDS.items() if fw in words or (len(fw) >= _INSIDE_MIN and fw in joined)]
     if bad:
-        out.append(f"{text!r} would look like Belong, the Warden or the ID check speaks for it")
+        out.append(f"{text!r} would look like Belong or the Warden speaks for it")
     return out
 
 

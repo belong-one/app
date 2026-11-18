@@ -619,7 +619,7 @@ def name_problems(name) -> list[str]:
     if name in RESERVED_NAMES or name.removesuffix("s") in RESERVED_NAMES:
         out.append("that name is a built-in detail; use the built-in one")
     if any(w in TRUST_WORDS or w.removesuffix("s") in TRUST_WORDS for w in name.split()):
-        out.append("that name would look like something the ID check or Belong vouches for")
+        out.append("that name would look like something Belong vouches for")
     out += [_sensitive_advice(c) for c in sorted(sensitive_categories(name, in_detail=True))]
     # A name is shown wherever the detail is, so it is held to the same contact rules as a value.
     out += [f"that name looks like contact details ({rule})" for rule in contact_problems(name)]
@@ -692,7 +692,7 @@ SHOWN_FREE_TEXT = ("first_name", "headline", "seeking", "offering", "topics", "p
 def vouching_problems(text) -> list[str]:
     """Why this text would pass for something the ID check or Belong vouches for. Empty list = fine."""
     if isinstance(text, str) and _VOUCHING.search(canonical(text)):
-        return [f"{text!r} would look like something the ID check or Belong vouches for"]
+        return [f"{text!r} would look like something Belong vouches for"]
     return []
 
 

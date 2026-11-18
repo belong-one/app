@@ -105,8 +105,8 @@ def who_line(first_name: str, age_band: str, gender: str = "") -> str:
     """The line of the system prompt about the person, from their account: what their agent never asks. True for any
     account: stated at sign-up, or checked by the ID check once verified (SPEC §2)."""
     known = f"first name {first_name}, age band {age_band}" + (f", gender {gender}" if gender in GENDERS else "")
-    return (f"\nThe person you work for: {known}. These are account facts (from sign-up, or their ID check once "
-            "verified): they're known, so never ask for them.\n")
+    return (f"\nThe person you work for: {known}. These are account facts (from their account): "
+            "they're known, so never ask for them.\n")
 
 # One open detail, as the agent writes it. Every property is required and nothing else is allowed, so the
 # schema is valid in both providers' strict modes; the caps (how many, how long) are checked in build_draft
@@ -387,7 +387,7 @@ age" is about one age band either side of theirs (age band 35-39: "30-49"), "ear
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Ask only for what they gave nothing about; until they give ages they're open to \
 people one age band either side of their own.
-- Their first name, age band and gender are account facts, known from sign-up or their ID check (below): never ask for any of them, and \
+- Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
 that's how people looking for a woman or a man find them. They can keep it hidden if they ask (list "gender" as \
 hidden in fields), but a hidden gender can't help others find them (a hidden detail never decides a match), so then \
@@ -1371,7 +1371,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                             f"sexuality or intimacy). Take that out; if it matters, add it as a hidden sensitive field.")
     # Nor does it claim what only the ID check vouches for ("ID verified"): the Warden's own rule, at entry.
     for problem in shown_claim_problems([Field(k, values[k], SHOWN, False) for k in own if shown(k)]):
-        problems.append(f"{problem}. Take that out: only the ID check vouches for anyone.")
+        problems.append(f"{problem}. Take that out: nothing shown may claim to be checked or vouched for.")
     # What matching reads from the description: only what the shown details don't say (with the headline,
     # if it's shown; it always is on a non-dating listing).
     parsed = parse_intent(intent, merged.get("headline", "") if shown("headline") else "")

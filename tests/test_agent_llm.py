@@ -148,7 +148,7 @@ class Drafting(unittest.TestCase):
             "always shown": det("noise tolerance", "quiet", about="them", compare="steps",
                                 steps=("quiet", "moderate", "lively"), visibility=HIDDEN),
             "built-in detail": det("seeking", "a band"),
-            "ID check or Belong vouches for": det("verified status", "yes please"),
+            "Belong vouches for": det("verified status", "yes please"),
             "use the hidden religion detail (religion)": det("diet", "halal"),
             "use the hidden health detail (health)": det("condition", "asthma", visibility=HIDDEN),
             "contact details": det("instrument", "drums @inkpot"),

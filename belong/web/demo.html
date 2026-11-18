@@ -92,7 +92,7 @@
   /* Base layer: the profile, full screen. Its bottom padding follows the sheet's height (set after each
      draw), so the whole profile scrolls clear of the chat. */
   .profile-pane { position: absolute; inset: 0; overflow-y: auto; padding: var(--space-4) var(--space-4) var(--space-16); }
-  /* Top layer: the agent chat as a sheet. Drag its top edge to any height; minimised, it keeps the agent's
+  /* Top layer: the agent chat as a sheet. Drag its top edge to any height; minimized, it keeps the agent's
      last message so the profile has the screen. */
   .chat-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 62%; max-height: calc(100% - var(--space-12));
                 display: flex; flex-direction: column;
@@ -101,14 +101,14 @@
                 transition: height var(--duration-slow) var(--ease-standard); }
   .chat-sheet.min { height: auto; }
   /* By the user's choice, a new listing starts as the agent's chat, the whole screen: no profile behind it yet and
-     nothing to minimise to. Its header says when the profile appears. */
+     nothing to minimize to. Its header says when the profile appears. */
   .chat-sheet.full { height: 100%; max-height: none; border-top: 0; border-radius: 0; box-shadow: none; }
   .chat-sheet.dragging { transition: none; user-select: none; }
   .sheet-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); width: 100%;
                 padding: var(--space-4) var(--space-4) var(--space-3); cursor: grab; flex-shrink: 0; touch-action: none;
                 border-bottom: 1px solid var(--border-subtle); }
   .chat-sheet.dragging .sheet-head { cursor: grabbing; }
-  /* Minimised: the agent's latest message, up to three lines; tapping it opens the chat. */
+  /* Minimized: the agent's latest message, up to three lines; tapping it opens the chat. */
   .peek { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 0 var(--space-4) var(--space-3); cursor: pointer; }
   .peek .bubble { margin: 0; }
   .peek .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -202,7 +202,7 @@
   button.info-row:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
   .info-chev { transform: rotate(-45deg); margin: 0 var(--space-1) 0 0; }
   .info-row .text-btn { flex-shrink: 0; }
-  /* Room below Your info for its agent's chat sheet, minimised to a message, so the last item scrolls clear of it. */
+  /* Room below Your info for its agent's chat sheet, minimized to a message, so the last item scrolls clear of it. */
   .profile-pane.info-pane { padding-bottom: calc(4 * var(--space-16)); }
   .hidden-band .info-row { border-top-color: var(--border-default); }
   .info-chat { margin-top: var(--space-6); border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-card); overflow: hidden; }
@@ -246,7 +246,7 @@
   @keyframes fade-in { from { opacity: 0; } }
   @keyframes rise { from { transform: translateY(100%); } }
   /* While a new profile is put together (once, before it's first shown): the phone's own status line in the agent's
-     colour, with three lines, a profile taking shape, pulsing on the system's motion tokens. */
+     color, with three lines, a profile taking shape, pulsing on the system's motion tokens. */
   .assembling { display: flex; align-items: center; gap: var(--space-3); max-width: 86%; margin: var(--space-2) 0;
                 padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); border-bottom-left-radius: var(--radius-sm);
                 background: var(--accent-ai-muted); color: var(--text-ai); font: var(--text-body-s); }
@@ -256,7 +256,7 @@
   .assembling .lines span:nth-child(2) { width: 15px; animation-delay: var(--duration-base); }
   .assembling .lines span:nth-child(3) { width: 19px; animation-delay: calc(2 * var(--duration-base)); }
   @keyframes assemble { 0%, 100% { opacity: .35; transform: scaleX(.55); } 50% { opacity: 1; transform: scaleX(1); } }
-  /* A change the person made on their profile, as their agent was told it: a short line in the agent's colour. */
+  /* A change the person made on their profile, as their agent was told it: a short line in the agent's color. */
   .change-line { margin: var(--space-2) 0; text-align: center; font: var(--text-caption); color: var(--text-ai); }
   /* Without a model agent: the other parts that still say what the person changed, each offered with one tap, in a
      cream highlight panel under the hello, on its white. */
@@ -320,7 +320,7 @@
   /* The sign-in screen's way back into an account made before. */
   .signin-body .returning { margin-bottom: var(--space-6); }
   .toggle-row.disabled { opacity: .5; cursor: default; }
-  /* A paused listing is greyed out; its settings stay usable. */
+  /* A paused listing is grayed out; its settings stay usable. */
   .listing-card.paused > :not(.gear):not(.gear-pop) { opacity: .45; filter: grayscale(1); }
   .gear:focus-visible { outline: 2px solid var(--focus-ring); }
   .listing-open { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; }
@@ -649,7 +649,7 @@ function heldLine(i) {
   return `<p class="body-s secondary held-line" style="margin: var(--space-3) 0 0">${said}</p>`;
 }
 // Whether the person a match shows passed the ID check: only the Warden's own words on the view (schema.BADGE, stamped
-// at exit), never anything a person wrote, as a plain badge (never coral, mint or the agent's colour). Nothing on a
+// at exit), never anything a person wrote, as a plain badge (never coral, mint or the agent's color). Nothing on a
 // view that carries none (one emptied of everything).
 const BADGE_WORDS = ["Verified", "Not verified"];
 const verifiedBadge = view => view && BADGE_WORDS.includes(view.verified) ? badge("", view.verified) : "";
@@ -1102,7 +1102,7 @@ async function addPasskey(slot) {
   const n = passkeysOf(S.phones[slot]).length;
   if (await call("passkey/register/finish", { slot, rawId: b64u(cred.rawId), label: n ? `Passkey ${n + 1}` : "Passkey",
       response: { clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject) } })) {
-    toast("Passkey added. Give it a name you'll recognise.");
+    toast("Passkey added. Give it a name you'll recognize.");
     if (local[slot].view === "ask") openView(slot, "settings");
   }
 }
@@ -1136,7 +1136,7 @@ const SCREENS = {
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
     // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
-    // here, labelled so), their age and gender as they say them. Or straight through the ID check, verified at once
+    // here, labeled so), their age and gender as they say them. Or straight through the ID check, verified at once
     // (simulated: nothing is charged and no document is read). One coral button at each step.
     const way = (L.signup || {}).way === "verified" ? "verified" : "sms", sent = way === "sms" && (L.signup || {}).sent;
     const fee = usd((p.prices || {}).verification_usd);
@@ -1211,7 +1211,7 @@ const SCREENS = {
 
   profile(slot, p, L) {
     // Base layer: the open listing's profile, a work in progress, as a match will see it.
-    // Top layer: your agent's chat for this listing, which minimises when you tap its header.
+    // Top layer: your agent's chat for this listing, which minimizes when you tap its header.
     // Until the profile is first shown (profileShown), the chat is the whole screen, with nothing behind it.
     const l = curListing(slot), c = cur(slot);
     if (!l) return "";
@@ -1247,7 +1247,7 @@ const SCREENS = {
     // Each item a row to tap, as highlighted text on a listing is: it opens a sheet to edit, hide or remove it.
     const row = i => `<button class="info-row" data-key="${esc(i.key)}" data-vis="${i.visibility}" onclick="openInfoEdit('${slot}',this.dataset.key,this.dataset.vis)">
         <span class="grow"><span class="label tertiary">${esc(i.label)}</span><span>${esc(i.values.join(", "))}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>`;
-    // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimised to its latest message.
+    // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimized to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
@@ -2034,10 +2034,10 @@ function checklist(c, l) {
 
 // The profile in the person's own words: a few short sentences in the first person ("I'd prefer to meet
 // online"), led by their headline when it's shown, each detail a part they can tap to change, and the details that
-// don't read as a sentence as labelled facts. Only shown details (hidden ones keep their own well), and for dating,
+// don't read as a sentence as labeled facts. Only shown details (hidden ones keep their own well), and for dating,
 // who they'd like to meet as matching reads it (lookingFor). A detail that's needed and missing is a blank to fill
 // in with the agent. Wording that depends on a side (rate or budget) is used only when the shown details say which
-// side they're on; otherwise the detail is a labelled fact. An open detail is a sentence of its own, from its name
+// side they're on; otherwise the detail is a labeled fact. An open detail is a sentence of its own, from its name
 // and whose it is (detailSentence), so any name its agent chose reads the same way.
 // Each entry: the field, the words before it (null: no sentence, a fact) and after it, and lowercase for a
 // choice word (In person, Online) inside a sentence. Every value makes a plain sentence, as a person says it.
@@ -2213,7 +2213,7 @@ function editorHtml(slot, c) {
     </div>`;
 }
 
-// Your info's agent, in the same chat sheet as a listing's (chatHtml): its header opens or minimises it, and minimised
+// Your info's agent, in the same chat sheet as a listing's (chatHtml): its header opens or minimizes it, and minimized
 // it shows the agent's latest message.
 function infoChatHtml(slot, p, L) {
   const chat = p.info_chat || [], sending = L.infoSending, busy = p.info_busy || sending, min = L.infoChatMin !== false, paused = agentsPaused(p);
@@ -2244,7 +2244,7 @@ function chatHtml(slot, l, c) {
   const liveAt = l.chat.map(m => !!m.live).lastIndexOf(true);
   const lastUpdate = l.chat.map(m => !!m.draft_updated).lastIndexOf(true);
   const lastAgent = [...l.chat].reverse().find(m => m.from === "agent");
-  // Before the profile is first shown (profileShown), the chat is the whole screen and can't be minimised: its
+  // Before the profile is first shown (profileShown), the chat is the whole screen and can't be minimized: its
   // header says when the profile appears, and while it's put together the phone says so in its own words.
   const full = !c.revealed, holding = full && !!c.revealAt;
   const head = full ? `<div class="sheet-head static"><span class="eyebrow">Your agent</span>
@@ -2253,7 +2253,7 @@ function chatHtml(slot, l, c) {
       onpointerdown="sheetDown(event,'${slot}')" onkeydown="sheetKey(event,'${slot}')"><span class="handle" aria-hidden="true"></span>
       <span class="eyebrow">Your agent</span><span class="chevron" aria-hidden="true"></span></button>`;
   if (!full && c.chatMin) {
-    // Minimised: just the agent's latest message, or that it's working on the profile, so the profile has the screen.
+    // Minimized: just the agent's latest message, or that it's working on the profile, so the profile has the screen.
     const peek = busy ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Updating your profile</div>`
       : lastAgent ? `<div class="bubble agent"><span class="clamp">${esc(lastAgent.text)}</span></div>` : "";
     return `<div class="chat-sheet min">${head}${peek ? `<button class="peek" onclick="toggleChat('${slot}')" aria-label="Open the chat with your agent">${peek}</button>` : ""}</div>`;
@@ -2280,7 +2280,7 @@ function chatHtml(slot, l, c) {
 // least, and until this phone's saves have finished), then, if it's still ready, the chat slides down to its header
 // and the profile is there. From then on the listing has a profile for good (the server's has_profile, so a reload or
 // another device shows it too, even once its draft stops being ready): opened, a listing that is live, has had a
-// profile, or is ready shows it straight away, with the chat minimised. A reply that changed nothing (a question
+// profile, or is ready shows it straight away, with the chat minimized. A reply that changed nothing (a question
 // first) leaves the chat as it is, there to be answered.
 const REVEAL_HOLD = 1500;  // ms
 const draftReady = (c, l) => canSave(c, { ...l, listed: false });
@@ -2313,14 +2313,14 @@ function revealWhenSaved(slot, id) {
 
 function toggleChat(slot) {
   const c = cur(slot);
-  if (!c.revealed) return;  // no profile on screen yet: nothing to minimise to
+  if (!c.revealed) return;  // no profile on screen yet: nothing to minimize to
   c.chatMin = !c.chatMin;
   if (!c.chatMin) c.seenChat = curListing(slot).chat.length;
   renderPhone(slot);
 }
 // The sheet's height: dragged by its top edge (touch or mouse), nudged with the arrow keys, remembered per
-// listing. A tap (no real movement) opens or minimises it. Dragged low enough, it minimises.
-const SHEET_MIN_OPEN = 180;  // px: dragged below this, the chat minimises to its last message
+// listing. A tap (no real movement) opens or minimizes it. Dragged low enough, it minimizes.
+const SHEET_MIN_OPEN = 180;  // px: dragged below this, the chat minimizes to its last message
 function sheetBounds(slot) {
   const screen = document.querySelector(`#phone-${slot} .screen.split`);
   return { max: screen ? screen.clientHeight - 48 : 600 };
@@ -2366,12 +2366,12 @@ function sheetKey(e, slot) {
   renderPhone(slot);
   document.querySelector(`#phone-${slot} .sheet-head`)?.focus();
 }
-// The chat slides to its new height (opening, minimising, settling after a drag) instead of jumping. The phone
+// The chat slides to its new height (opening, minimizing, settling after a drag) instead of jumping. The phone
 // redraws its whole screen, so the move is played from the height it had before to the one it has now.
 function slideSheet(slot, sheet, from) {
   const to = sheet.offsetHeight;
   if (Math.abs(to - from) < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const settle = sheet.style.height;  // where it rests: its own height (minimised, the default) or one it was dragged to
+  const settle = sheet.style.height;  // where it rests: its own height (minimized, the default) or one it was dragged to
   sheet.style.transition = "none";
   // It starts where it was, even from taller than the sheet may rest (the whole screen, before the profile is shown):
   // its max-height comes back once it's there.
@@ -2508,7 +2508,7 @@ function fieldRow(slot, f) {
   const open = detailParts(f.key);
   if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${f.key === "gender" && S.phones[slot] && S.phones[slot].gender_stated ? "stated by you" : S.phones[slot] && S.phones[slot].id_verified ? "from your ID check" : "from your account"}</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
-  // apostrophe): one step about you or what you both share, neighbouring steps for what you'd like in them.
+  // apostrophe): one step about you or what you both share, neighboring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
     const on = [].concat(f.value || []).includes(o);
     return `<button class="${on ? "on" : ""}" aria-pressed="${on}" onclick="${open.about === "them" ? "toggleStep" : "pickStep"}(${at},${n})">${esc(o)}</button>`;
@@ -2574,7 +2574,7 @@ function toggleChip(slot, i, n) {
 function pickStep(slot, i, n) {
   const f = cur(slot).draft.fields[i]; f.value = [f.steps[n]]; renderPhone(slot);
 }
-// What you'd like in them is a run of neighbouring steps: a step next to the run adds to it, one at its end
+// What you'd like in them is a run of neighboring steps: a step next to the run adds to it, one at its end
 // comes off, and any other starts a new run.
 function toggleStep(slot, i, n) {
   const f = cur(slot).draft.fields[i];

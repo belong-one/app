@@ -21,7 +21,7 @@ is refused. No door opens an account with one any more; it is kept for the check
 
 The ID check (IdCheck) makes an account verified: one verified account per identity document (a keyed hash of it).
 
-Simulated in the demo: no text message is sent (the phone shows the code, labelled as such) and no document is read;
+Simulated in the demo: no text message is sent (the phone shows the code, labeled as such) and no document is read;
 the compute puzzle and every limit here are real. Fixed rules only, standard library only.
 """
 from __future__ import annotations

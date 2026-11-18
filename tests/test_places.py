@@ -147,28 +147,28 @@ class Distances(unittest.TestCase):
         self.assertIsNone(km_between("Johannesburg", "Kenya", "Pretoria", "South Africa"))
         self.assertEqual(km_between("Qwertyburg", "Kenya", "qwertyburg ", "kenya"), 0.0)  # still the same name
 
-    def test_placed_reads_only_the_shown_city_and_country_and_replaces_any_centre_given(self):
+    def test_placed_reads_only_the_shown_city_and_country_and_replaces_any_center_given(self):
         shown = roommate("pa", "Johannesburg", "South Africa")
-        self.assertAlmostEqual(placed(shown).centre[0], resolve("Johannesburg").lat)
+        self.assertAlmostEqual(placed(shown).center[0], resolve("Johannesburg").lat)
         hidden_city = replace(shown, fields=tuple(fld("city", "Johannesburg", HIDDEN) if f.key == "city" else f
                                                   for f in shown.fields))
-        self.assertEqual(placed(hidden_city).centre, ())
-        self.assertEqual(placed(replace(hidden_city, centre=(1.0, 2.0))).centre, ())
-        self.assertEqual(placed(roommate("pb", "Qwertyburg", "Kenya")).centre, ())
+        self.assertEqual(placed(hidden_city).center, ())
+        self.assertEqual(placed(replace(hidden_city, center=(1.0, 2.0))).center, ())
+        self.assertEqual(placed(roommate("pb", "Qwertyburg", "Kenya")).center, ())
 
 
 class TheWardenAndMatchingUseIt(unittest.TestCase):
-    def test_the_warden_puts_the_centre_on_and_never_takes_the_listings_own(self):
+    def test_the_warden_puts_the_center_on_and_never_takes_the_listings_own(self):
         w, board = warden(), Marketboard()
-        claimed = replace(roommate("pa", "Lima", "Peru"), centre=(48.85, 2.35))  # says it is in Paris
+        claimed = replace(roommate("pa", "Lima", "Peru"), center=(48.85, 2.35))  # says it is in Paris
         self.assertTrue(w.admit(person("pa"), claimed, board).accepted)
-        self.assertEqual(board.listing("pa").centre, resolve("Lima", "Peru").centre)
-        hidden = replace(roommate("pb", "Lima", "Peru"), centre=(48.85, 2.35))
+        self.assertEqual(board.listing("pa").center, resolve("Lima", "Peru").center)
+        hidden = replace(roommate("pb", "Lima", "Peru"), center=(48.85, 2.35))
         hidden = replace(hidden, fields=tuple(fld("country", "Peru", HIDDEN) if f.key == "country" else f
                                               for f in hidden.fields))
         self.assertTrue(w.admit(person("pb"), hidden, board).accepted)
-        self.assertEqual(board.listing("pb").centre, ())
-        self.assertEqual(ShownView(replace(hidden, centre=(1.0, 2.0))).centre, ())  # a hidden country: no centre
+        self.assertEqual(board.listing("pb").center, ())
+        self.assertEqual(ShownView(replace(hidden, center=(1.0, 2.0))).center, ())  # a hidden country: no center
 
     def test_travel_distance_between_cities_of_any_country(self):
         far = "Up to 100 km"
@@ -183,11 +183,11 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
         self.assertEqual(pairs(roommate("pa", "Saigon", "Vietnam"),
                                roommate("pb", "Ho Chi Minh City", "Vietnam"))[2], {frozenset(("pa", "pb"))})  # 0 km
 
-    def test_within_reach_reads_the_centre_only_from_shown_places(self):
+    def test_within_reach_reads_the_center_only_from_shown_places(self):
         a, b = placed(roommate("pa", "Johannesburg", "South Africa", "Up to 100 km")), \
             placed(roommate("pb", "Pretoria", "South Africa", "Up to 100 km"))
         self.assertEqual(within_reach(ShownView(a), ShownView(b)), "city")
-        self.assertIsNone(within_reach(ShownView(replace(a, centre=())), ShownView(b)))
+        self.assertIsNone(within_reach(ShownView(replace(a, center=())), ShownView(b)))
 
     def test_narrowing_looks_in_every_square_in_reach(self):
         from belong.matching.narrow import _squares_within
@@ -249,7 +249,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
         self.assertEqual(audit("Pretoria", "You're both in Pretoria."), ["A12"])  # near, but not one city
 
     def test_matching_never_reads_the_list(self):
-        """The listings carry their centres; matching runs with the list's reader switched off."""
+        """The listings carry their centers; matching runs with the list's reader switched off."""
         far = "Up to 100 km"
         w, board = warden(), Marketboard()
         for l in (roommate("pa", "Johannesburg", "South Africa", far), roommate("pb", "Pretoria", "South Africa", far)):

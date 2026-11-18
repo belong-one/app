@@ -1,4 +1,4 @@
-# Belong's world city list: every city of 15,000 people or more, with its country, approximate centre,
+# Belong's world city list: every city of 15,000 people or more, with its country, approximate center,
 # population and a few other names. Built by tools/make_gazetteer.py from GeoNames (https://www.geonames.org,
 # cities15000 and countryInfo), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Rebuild,
 # don't edit. Columns (tab-separated): see tools/make_gazetteer.py.

@@ -2,7 +2,7 @@
 
 Reads places.tsv once, the first time a place is asked about. That file is built from GeoNames
 (https://www.geonames.org, the cities15000 dump and countryInfo, licensed CC BY 4.0) by
-tools/make_gazetteer.py: every city of 15,000 people or more, with its country, approximate centre,
+tools/make_gazetteer.py: every city of 15,000 people or more, with its country, approximate center,
 population and a few Latin-script other names people type ("Lisboa", "NYC"), read only with a country. Data only: nothing in it is
 about a person.
 
@@ -18,11 +18,11 @@ about a person.
   - countries_named(text): the countries a person's own words name by those same names and codes, for the app's
     agent check that a country it saves is one the person gave (agent_llm.own_country): a name in any case, a code
     only typed in capitals in words that aren't all capitals ("us", "can" or "IN" in a shouted line are words), and
-    never a country's name that is only part of a longer name (a longer country's, or a capitalised name it is
+    never a country's name that is only part of a longer name (a longer country's, or a capitalized name it is
     joined to).
-  - centre(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
+  - center(city, country) and km_between(...): a distance is only ever read in the country shown with each city,
     as before: no country, or a city the list doesn't know there, is no distance, never a guess.
-  - placed(listing): a listing with the centre of its shown city in its shown country on it (Listing.centre), the
+  - placed(listing): a listing with the center of its shown city in its shown country on it (Listing.center), the
     plain data matching reads, so nothing in belong/matching ever opens this file. The Warden puts it on every
     listing it admits (Warden.admit), whatever the listing came with.
 
@@ -53,7 +53,7 @@ class Place:
     population: int
 
     @property
-    def centre(self) -> tuple:
+    def center(self) -> tuple:
         return (self.lat, self.lon)
 
 
@@ -122,9 +122,9 @@ def countries_named(text) -> set:
     another name a country goes by that the list doesn't have is not read as it.
 
     A country's name that is only part of a longer name is not that country: a run inside a longer country's name
-    (the longest run wins), and, in a text with small letters, a run joined by a space alone to a capitalised word
+    (the longest run wins), and, in a text with small letters, a run joined by a space alone to a capitalized word
     on either side that is neither a city nor a country the list knows, unless that word starts the text or a
-    sentence (where any word is capitalised). So a state, region or street named after a country is no country."""
+    sentence (where any word is capitalized). So a state, region or street named after a country is no country."""
     if not isinstance(text, str) or not text.strip():
         return set()
     data, found = _data(), set()
@@ -147,7 +147,7 @@ def countries_named(text) -> set:
                 runs.append((i, i + size, hit[0]))
 
     def joined(t: int, before: bool) -> bool:
-        """Whether token t is a capitalised word joined by a space alone to the run beside it, and no place itself."""
+        """Whether token t is a capitalized word joined by a space alone to the run beside it, and no place itself."""
         if t < 0 or t >= len(tokens):
             return False
         m, other = tokens[t], tokens[t + 1] if before else tokens[t - 1]
@@ -217,17 +217,17 @@ def shared_by(text) -> list:
     return list(dict.fromkeys(p.country for p in candidates(text)))
 
 
-def centre(city, country_text) -> Optional[tuple]:
-    """A city's approximate centre, read in the country given with it, or None (no country, or not known there)."""
+def center(city, country_text) -> Optional[tuple]:
+    """A city's approximate center, read in the country given with it, or None (no country, or not known there)."""
     if not (isinstance(country_text, str) and country_text.strip()):
         return None
     place = resolve(city, country_text)
-    return place.centre if place else None
+    return place.center if place else None
 
 
 def distance_km(a: Place, b: Place) -> float:
-    """Great-circle distance between two places' centres."""
-    return km_apart(a.centre, b.centre)
+    """Great-circle distance between two places' centers."""
+    return km_apart(a.center, b.center)
 
 
 def km_between(city_a, country_a, city_b, country_b) -> Optional[float]:
@@ -238,22 +238,22 @@ def km_between(city_a, country_a, city_b, country_b) -> Optional[float]:
         return None
     if (a, ca) == (b, cb):
         return 0.0
-    pa, pb = centre(city_a, country_a), centre(city_b, country_b)
+    pa, pb = center(city_a, country_a), center(city_b, country_b)
     if pa is None or pb is None:
         return None
     return km_apart(pa, pb)
 
 
 def placed(listing: Listing) -> Listing:
-    """The listing with the centre of the city it shows, read in the country it shows (Listing.centre), or none:
-    a hidden city or country, or a place the list doesn't know there, gives no centre. Whatever centre it came with
+    """The listing with the center of the city it shows, read in the country it shows (Listing.center), or none:
+    a hidden city or country, or a place the list doesn't know there, gives no center. Whatever center it came with
     is replaced."""
     city, where = listing.get("city"), listing.get("country")
     at = ()
     if city is not None and where is not None and city.visibility == SHOWN == where.visibility \
             and isinstance(city.value, str) and isinstance(where.value, str):
-        at = centre(city.value, where.value) or ()
-    return listing if listing.centre == at else replace(listing, centre=at)
+        at = center(city.value, where.value) or ()
+    return listing if listing.center == at else replace(listing, center=at)
 
 
 def canonical_place(city, country_text) -> tuple:

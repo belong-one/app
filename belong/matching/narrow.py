@@ -8,12 +8,12 @@
   2. Where, by travel distance (in person only). Two cities are in reach when the distance
      between them is within *both* people's shown "travel" (same city = 0 km; no travel
      given = the same city only). A distance is used only between two cities in the country
-     both people show, each city's centre read in that country: the listing's centre
-     (Listing.centre), put on it outside matching from the world city list (places.placed,
-     at the Warden's entry check), so nothing here reads a file. A city with no centre (one
+     both people show, each city's center read in that country: the listing's center
+     (Listing.center), put on it outside matching from the world city list (places.placed,
+     at the Warden's entry check), so nothing here reads a file. A city with no center (one
      the list doesn't know there, or a listing that shows no country) is only in reach of a
      city of the same name. In the same country, someone who gives no city is open to
-     anywhere in it. Listings are grouped by their centre's square of the map (one degree a
+     anywhere in it. Listings are grouped by their center's square of the map (one degree a
      side), and each looks only in the squares its travel distance reaches.
   3. What, by meaning. Dating, which has rules of its own, is compared with dating (the kind the
      listing shows, else the one read from its description: matcher.understood, the same reading
@@ -70,9 +70,9 @@ class ShownView:
         self.person_id = listing.person_id
         self.intent_text = listing.intent_text
         self.exactness = listing.exactness
-        # Where its shown city is (Listing.centre), only while both its city and its country are shown.
-        at = listing.centre
-        self.centre = tuple(at) if self._shown.get("city") and self._shown.get("country") and _point(at) else ()
+        # Where its shown city is (Listing.center), only while both its city and its country are shown.
+        at = listing.center
+        self.center = tuple(at) if self._shown.get("city") and self._shown.get("country") and _point(at) else ()
 
     def get(self, key: str):
         return self._shown.get(key)
@@ -184,9 +184,9 @@ def within_reach(av: ShownView, bv: ShownView):
     city, or within both people's travel distance), "country" if they share a country and at least
     one is open to anywhere in it (no city given), else None. Shown fields only.
 
-    A distance needs both people to show the same country, and each city's centre is read in that
-    country (ShownView.centre), so a Cambridge in one country is never near a London in another.
-    Without both countries, or a centre, a city is only in reach of a city of the same name."""
+    A distance needs both people to show the same country, and each city's center is read in that
+    country (ShownView.center), so a Cambridge in one country is never near a London in another.
+    Without both countries, or a center, a city is only in reach of a city of the same name."""
     a_city, b_city = _place(av.get("city")), _place(bv.get("city"))
     a_country, b_country = _place(av.get("country")), _place(bv.get("country"))
     if a_country and b_country and a_country != b_country:
@@ -194,9 +194,9 @@ def within_reach(av: ShownView, bv: ShownView):
     if a_city and b_city:
         if a_city == b_city:
             return "city"
-        if not (a_country and b_country and av.centre and bv.centre):
-            return None  # no shown country or no known centre: only the same city
-        return "city" if km_apart(av.centre, bv.centre) <= min(travel_km(av), travel_km(bv)) else None
+        if not (a_country and b_country and av.center and bv.center):
+            return None  # no shown country or no known center: only the same city
+        return "city" if km_apart(av.center, bv.center) <= min(travel_km(av), travel_km(bv)) else None
     if a_country and b_country:
         return "country"
     return None
@@ -227,7 +227,7 @@ _POSTED: dict = {}
 
 def _places_posted(p: ParsedIntent, view: ShownView) -> list:
     """The place groups a listing belongs to (steps 1-2)."""
-    key = (p.kind == "dating", p.remote_ok, view.get("format"), view.get("city"), view.get("country"), view.centre)
+    key = (p.kind == "dating", p.remote_ok, view.get("format"), view.get("city"), view.get("country"), view.center)
     try:
         return _cached(_POSTED, key, lambda _: _places_of(p, view))
     except TypeError:  # a value that can't be a key (not a string): work it out each time
@@ -241,8 +241,8 @@ def _places_of(p: ParsedIntent, view: ShownView) -> list:
     if IN_PERSON in modes:
         if city:
             out.append(("city", city))
-            if country and view.centre:
-                out.append(("square", country, *_square(view.centre)))
+            if country and view.center:
+                out.append(("square", country, *_square(view.center)))
         if country:
             out.append(("country", country))
             if not city:
@@ -254,7 +254,7 @@ def _places_of(p: ParsedIntent, view: ShownView) -> list:
 
 def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
     """The place groups a listing looks in: its own city and the squares of the map in its shown country its own
-    travel distance reaches from its centre (the other person's distance is checked by the filter; a city the list
+    travel distance reaches from its center (the other person's distance is checked by the filter; a city the list
     knows by two names is 0 km from itself, so its own square is always one), anyone in its country who
     is open to anywhere in it (or, with no city, everyone in its country), and online if it
     meets online. Together they hold everyone it could meet."""
@@ -265,8 +265,8 @@ def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
         if city:
             limit = travel_km(view)
             out.append(("city", city))
-            if country and view.centre:
-                out += [("square", country, *sq) for sq in _squares_within(view.centre, limit)]
+            if country and view.center:
+                out += [("square", country, *sq) for sq in _squares_within(view.center, limit)]
             if country:
                 out.append(("anywhere in", country))
         elif country:

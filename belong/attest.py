@@ -73,7 +73,7 @@ WARDEN_DATA = [
     "banned_words.txt",  # the words that aren't allowed, encoded so they don't sit in clear (banned.py)
     "ordinary_words.txt",  # names, places and sentences an added word must never refuse
 ]
-# Everything published for anyone to read and scrutinise: the code of both agents (OPEN_SOURCE), and the Warden's data.
+# Everything published for anyone to read and scrutinize: the code of both agents (OPEN_SOURCE), and the Warden's data.
 OPEN_SOURCE = WARDEN_FILES + MATCHMAKER_FILES + ACCOUNT_FILES
 PUBLISHED = OPEN_SOURCE + WARDEN_DATA
 

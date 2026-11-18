@@ -61,7 +61,7 @@ Through a door the age and gender are **stated**, not checked: account facts exa
 or without one of the three genders is refused before the door's proof is used up. The demo's sign-up form can
 also open an account straight through the ID check (`schema.ID_CHECK`), which only a verified person has passed.
 
-Simulated in the demo: no text message is sent (the phone shows the code, labelled "Demo only: no text message is
+Simulated in the demo: no text message is sent (the phone shows the code, labeled "Demo only: no text message is
 sent"), no payment is taken and no document is read. The compute puzzle and every limit are real.
 
 ### Your own AI (`belong/oauth.py`, `belong/jws.py`, `belong/cimd.py`, `belong/clients.py`)
@@ -188,7 +188,7 @@ demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
 
 A signed-in account adds **passkeys** (WebAuthn) in Settings, and any browser signs in to it with one on phone A or B
 (`/api/passkey/...`: `register`, `signin` and `confirm`, each `options` then `finish`, plus `rename` and `remove`).
-Belong asks for no attestation and keeps only the credential id, the public key (normalised), its key type and
+Belong asks for no attestation and keeps only the credential id, the public key (normalized), its key type and
 algorithm (ES256, RS256, EdDSA), the counter, the days it was added and last used, and the person's own name for it;
 the passkey's user name is "Belong account". User verification is required. The site's address (rpId) is the allowed
 name the request came to, never an IP address, over https or at localhost. Challenges (`accounts.Challenges`) are in
@@ -248,11 +248,11 @@ use for themselves or their community are never entries. TRUST.md #100.
 
 ### Badges (`belong/badges.py`)
 
-A **private badge** is something an organisation, group or developer issues and a person holds: it says what they are,
+A **private badge** is something an organization, group or developer issues and a person holds: it says what they are,
 and a listing can ask for it (holders only, §5). Built: the store, invites, the batches, holders only, the badge
 dashboard and the phone's screens for badges (the product: site content, BADGES.md). A badge has a random 7-digit number
 (never reused: a deleted badge keeps a number-only row), a name (at most 40 characters), a description (200) and the
-organisation name its issuer typed (60; never the issuer's own first name), all held to the rules for what people write
+organization name its issuer typed (60; never the issuer's own first name), all held to the rules for what people write
 and to none of Belong's, the Warden's or the ID check's words however spelled (`badge_text_problems`, `folded`). They
 live in the account store's database: the issuer only as a keyed hash of its account id, invite codes only as keyed
 hashes, holdings only as a keyed hash of the badge number and the account id (so one person's badges can't be joined
@@ -440,7 +440,7 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
   otherwise the country they gave before stays if there is one, else it is left out and the agent asks. A region or
   country written into the city itself is read the same way. The Belong standard checks the data it receives, so a
   country another front end sends is that person's claim; confirming it with them is the front end's job;
-  The Warden puts the shown city's centre on every listing it admits (`Listing.centre`, `places.placed`), the
+  The Warden puts the shown city's center on every listing it admits (`Listing.center`, `places.placed`), the
   plain data matching reads, so nothing in matching opens a file;
 - what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
   `topics`, `pay`;
@@ -482,7 +482,7 @@ off a detail it kept from before that the check refuses under the new descriptio
 model agent's save and the phone's Save draft also run the description's own rules, the full-name floor
 included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5).
 
-**One normaliser** (`schema.canonical`): every comparison, count, crowd, reveal and the shared list
+**One normalizer** (`schema.canonical`): every comparison, count, crowd, reveal and the shared list
 compare text ignoring case, width, accents on Latin letters, spacing and "-", "_" or "/" between
 words. Phrase matching and text ranking read words the same way, in any script (`text.letter_words`),
 and places also drop every accent (`schema.plain_place`). Values are stored as written.
@@ -503,9 +503,9 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   reissues ignore badges, and a yes counts (a close match is passed on) only while both still hold every badge in it;
   one that doesn't count reads on both phones as a yes still waiting (`demo.match_status`).
   Holders-only listings feed neither the shared list nor the Demand.
-- **Where.** In person, two cities are in reach when the distance between their centres (`Listing.centre`,
+- **Where.** In person, two cities are in reach when the distance between their centers (`Listing.center`,
   from the world city list, each read in the country its listing shows) is within both people's `travel`;
-  a distance needs both to show the same country, and a city with no centre only meets a city of the same
+  a distance needs both to show the same country, and a city with no center only meets a city of the same
   name. The Warden's "near one another" reason and an opportunity's "near *city*" use the same list and the
   same rule (`places.km_between`, within the longest travel distance).
 - **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
@@ -641,7 +641,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   rule-based agent's save runs it over open details read with the description (`detail_save_problems`),
   and the description it writes is checked at entry (and by Save draft, when the person saves). Names are
   kept out in three layers, the AI only ever stricter:
-  1. The Warden's fixed floor (`warden.full_name_pairs`): two capitalised words in a row in the
+  1. The Warden's fixed floor (`warden.full_name_pairs`): two capitalized words in a row in the
      middle of a sentence look like a full name, in the description and the shown free text, also
      with lower-case name particles between them ("van", "dos", "de la") or after an initial's full
      stop ("K. Mensah"). No typed list of places, languages or titles: a word is never part of a name
@@ -659,7 +659,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
      nothing and the person is told why (in fixed words, even if it saves something else or its provider
      refuses to go on), and the same request sent again in that turn is refused too. It can only refuse,
      never let through what the floor refuses;
-     when the floor refuses two capitalised words that are really a place, a title or a thing, it is
+     when the floor refuses two capitalized words that are really a place, a title or a thing, it is
      told which two, rewords them and tells the person, and the rules check the new text. The
      rule-based agent has no model: it relies on the floor.
   3. The Matchmaker AI (§3, §8.3) says per listing whether it seems to hunt one particular person, asked

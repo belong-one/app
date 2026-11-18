@@ -68,7 +68,7 @@ CLOSE_EXACTNESS = 0.2
 def phrase_tokens(text: str) -> list:
     """Content words of a short phrase, in any script (text.letter_words: compared the way every value
     is, so "Café" and "cafe" agree, and a phrase in Japanese or Cyrillic has words too), crudely
-    normalised on Latin words so 'painter', 'painters' and 'paint' agree, as do 'planner' and 'plan'.
+    normalized on Latin words so 'painter', 'painters' and 'paint' agree, as do 'planner' and 'plan'.
     No word stands in for another: two words for one thing are the judge's to read (hybrid.py)."""
     found = _TOKENS.get(text)
     if found is None:  # the same few phrases come up for every pair they're in
@@ -242,7 +242,7 @@ def _topic_words(topics) -> set:
 def nearly(wanted, offered, wanted_topics=(), offered_topics=(), own_offer=None, common=frozenset()) -> bool:
     """Is `offered` nearly what `wanted` asks for? The two must share what they are about: a word or stem in
     their phrases (never the wanted option's main noun alone, _head), or one of the broader topics each
-    person's agent wrote for the listing (someone wanting a watercolour teacher and someone teaching oil
+    person's agent wrote for the listing (someone wanting a watercolor teacher and someone teaching oil
     painting might both list "painting"). With `own_offer` (the wanting person's own "you are"), roles must
     line up, by one rule: an offered option whose main noun is the wanting person's own and not the one they
     look for is the same thing they are, never nearly what they want (someone coaching who looks for someone
@@ -314,7 +314,7 @@ def _index_keys(tokens) -> set:
 
 def index_words(view) -> tuple:
     """What narrowing indexes a listing under (narrow.shortlists, step 3), read with the same
-    tokenisation the decisions below use, so any two listings that intent_met or nearly() could
+    tokenization the decisions below use, so any two listings that intent_met or nearly() could
     accept share at least one key:
       want: the words of each option in what it's looking for ("seeking"), and its topics;
       have: the words of what it is ("offering"), its topics, and what it shows about itself (about():

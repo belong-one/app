@@ -13,7 +13,7 @@ diffs cleanly:
     = <ISO code> <ISO3 code> <English name>                       one line per country
     <name> <ascii name, if it reads differently> <ISO code> <lat> <lon> <population> <other|names>
 
-Other names: at most OTHER_NAMES per city, shortest first, in Latin script, capitalised as names are (GeoNames'
+Other names: at most OTHER_NAMES per city, shortest first, in Latin script, capitalized as names are (GeoNames'
 lower-case entries are machine transliterations), without digits, each reading differently from the city's own
 names (places.key). Then, since cities15000 doesn't say which other names are current and which historic, only
 those of a city of OTHER_NAME_MIN people or more, or sharing a word (of three letters or more) with its own name, are
@@ -33,7 +33,7 @@ OTHER_NAMES = 80
 OTHER_NAME_MIN = 100_000
 NAME_MAX = 40
 HEADER = """\
-# Belong's world city list: every city of 15,000 people or more, with its country, approximate centre,
+# Belong's world city list: every city of 15,000 people or more, with its country, approximate center,
 # population and a few other names. Built by tools/make_gazetteer.py from GeoNames (https://www.geonames.org,
 # cities15000 and countryInfo), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Rebuild,
 # don't edit. Columns (tab-separated): see tools/make_gazetteer.py.

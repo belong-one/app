@@ -1,12 +1,12 @@
 """Private badges (SPEC §2, "Badges"): kept in the account store, issued by Verified accounts. OPEN SOURCE.
 
-A private badge is something an organisation, group or developer issues and a person holds: it says what they are, and
+A private badge is something an organization, group or developer issues and a person holds: it says what they are, and
 a listing can ask for it ("holders only", SPEC §5). Everything about a badge lives here, in the same SQLite database as
 the accounts (accounts.AccountStore: the folder 0700, the files 0600, deleted rows overwritten, the write-ahead log
 emptied after every delete):
 
   badges         its number (random, 7 digits, never reused: a deleted badge leaves a row with only its number), its
-                 name, short description and the organisation name its issuer typed (never the issuer's own first
+                 name, short description and the organization name its issuer typed (never the issuer's own first
                  name), its version (one more on each edit), its status, its days, and the latest floored holder count
                  (one snapshot a day, no history). Its issuer only as a keyed hash of their account id.
   badge_invites  an invite's random id (the issuer's handle), the issuer's own label for it, its terms (single use, a

@@ -146,7 +146,7 @@ one short question before saving, and "both" makes two listings, each with its o
 or OpenAI agent is told to ask, and to reuse the names and scales on the shared list when it means
 the same thing (instructions, not something the code can check; a name on the list can't be reused
 with another meaning). The rule-based agent asks when its own readers see two readings, and never
-records a kind or an age range it only guessed. It also writes only words it recognises into
+records a kind or an age range it only guessed. It also writes only words it recognizes into
 anything shown (words on the shared list, a known place, a fixed choice), and a value about you only
 when you say it about yourself ("I'm an intermediate player", "I like hiking", "my level is…"),
 never from a wish, a description of someone else (including a value of someone's: "a seasoned crew's
@@ -154,7 +154,7 @@ coach"), a value after a comma that starts another clause ("I'm a thrower, a gla
 only "thrower"), the object of something you do ("I'm leading a weekend group") or a denial ("not", "hardly",
 "far from", "neither … nor", "doubt", also over a clause that depends on it: "I don't think I'm…"):
 the rest of what you type stays in
-your description, and it asks when it doesn't recognise what you want ("What would you like a
+your description, and it asks when it doesn't recognize what you want ("What would you like a
 partner for?"). The Warden lets what the agent understood in only as fixed choices (no listing can
 ask for anyone under 18), and the details it names on the spot only in a fixed form: short plain
 words, no contact details, no claim to be "verified", nothing that singles out one person, and
@@ -162,13 +162,13 @@ nothing sensitive (religion, health, politics, income and intimacy go only in th
 categories). What you'd like in the other person, and what you both need to share, is always shown.
 Nobody can use it to find one particular person, in three layers where the AI only ever adds a refusal.
 The Warden's fixed floor refuses handles, contact details, an ex, clues that together narrow to one
-person, and two capitalised words in a row in the middle of a sentence, which look like a full name (also with
+person, and two capitalized words in a row in the middle of a sentence, which look like a full name (also with
 "van", "de la" or another lower-case name particle between them, or after an initial), unless one of them
 is part of the city or country your listing shows or of a place on the shared list, written out whole, the
 pronoun I, a word in capitals, a month or a weekday (no list of places, languages or titles). A live listing
 keeps the listed places it was accepted with, so a later list never refuses its next update. The Claude or OpenAI agent
 also judges from your words and the context (a first name alone, a nickname, a name in lower case): it
-saves nothing it judges singles someone out and tells you why, and when the floor refuses two capitalised
+saves nothing it judges singles someone out and tells you why, and when the floor refuses two capitalized
 words that are really a place or a title, it rewords them and says so. The rule-based agent has no model
 and relies on the floor; so does Save draft on the phone, which runs the same rules. The Matchmaker AI
 (below) may also decline to match a listing it judges is hunting one person, which can only leave pairs
@@ -180,7 +180,7 @@ saw or met, "the" and a clock time) together with how they look, three or more d
 scar, birthmark, tattoo or piercing described with where it is or what it shows. A character that shows
 nothing never hides any of these rules. A looks word counts only where it describes a person, never a thing. The rule reads
 English sentences with a few words for looks, marks, workplaces, homes, meeting someone and people;
-anything else is left to the model agent's judgement (its instructions, untested against a live model),
+anything else is left to the model agent's judgment (its instructions, untested against a live model),
 and the rule-based agent has only the rule (TRUST.md limit 26).
 Matching uses these details first. Your description is never shown to anyone and is never part of a
 reason, but matching does read it: to tell dating from the rest, for who and what ages a dating
@@ -349,7 +349,7 @@ only the person's own phone starts one: a connected AI's tools offer no plan cha
 everything below stays simulated.
 
 **What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
-month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labelled "Demo only:
+month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
 no text message is sent") and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
 forgets them, except what the accounts' database holds (one account per number and document). The server keeps
@@ -500,12 +500,37 @@ no `cryptography`, so there are no passkeys (TRUST.md §5, limit 35). The server
 and `BELONG_HOSTS` (both in the commands above): without the key it stops at start (exit 78), and without the host
 every page answers 421.
 
+## The website
+
+`site/` is the public website, two pages by choice: the landing page (`index.html`, short and visual, for anyone)
+and the Use page (`use.html`): the ways to use Belong first, then everything an AI agent or developer needs to
+connect. That technical part is Markdown, `site/use.md`, made into the page through `site/_page.html`; the Markdown
+itself is published beside it, with `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
+HTML on the Belong design system, with its logo files, and runs nothing on the visitor's side but the hero scene's
+pause button. `python3 tools/build_site.py` builds it into `out/site` with the design system's files, fonts and logo
+copied in, so it loads nothing from any other host. It never links to the demo, which is internal, or to the source
+repository. Locally, `python3 -m http.server 8100 -d out/site` (or the `site` preview in `.claude/launch.json`).
+
+**It deploys itself.** Every merge to `main` that passes the tests is built and pushed, as plain files, to the
+public repo `belong-one/website`, whose GitHub Pages serves it at https://belong.one
+([ci.yml](.github/workflows/ci.yml), the `site` job); this repo stays private. `site/CNAME` carries the domain.
+The published commit is made as kktsuper, under GitHub's no-reply address. One-time setup, in this repo's
+Settings > Secrets and variables > Actions: the secret `WEBSITE_DEPLOY_KEY`, the private half of an SSH key pair
+whose public half is a deploy key with write access on `belong-one/website`. Until it is set the job publishes
+nothing. On `belong-one/website`, Settings > Pages publishes the `main` branch with the domain belong.one.
+
+`tests/test_site.py` holds the built pages and the plain text to the same rules as the app's pages: the name without
+its stop and the design system's logo, "shown" and "hidden" only, colors from the tokens alone, motion only without
+reduced motion, never overclaiming privacy, none of the demo's examples,
+no link to the demo or the repository, every local link working, and nothing loaded from elsewhere. It checks there
+are exactly the two pages.
+
 ## Layout
 
 ```text
 belong/                                    [open] = published as open source
   schema.py        [open] data model: built-in fields, open-detail     SPEC §4
-                          rules, the one normaliser, comparisons,
+                          rules, the one normalizer, comparisons,
                           sensitive words, follow-up menu
   warden.py        [open] entry + exit checks, sealed outputs, the     §7
                           shared list, hash-chained receipts

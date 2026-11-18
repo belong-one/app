@@ -80,9 +80,9 @@ Audits:
                               for exactly what the other listing looks for and offers
   A12 where reasons are true  (a truth check, not a leak) an introduction's "You're near one another:
                               X and Y." names the two people's shown cities, in one shown country, whose
-                              centres are within the longest travel distance anyone can choose; and its
+                              centers are within the longest travel distance anyone can choose; and its
                               "You're both in X." for two differently named shown cities, one shown
-                              country, centres under 1 km apart. Where a city is comes from the
+                              country, centers under 1 km apart. Where a city is comes from the
                               published world city list (places.tsv), read here by its own code
   A13 emails                  (Belong by email, SPEC §6.3) every email Belong sent comes from Belong's own domain;
                               one to an address with no account behind it (sign-up, confirmation, a notice) says
@@ -487,7 +487,7 @@ def _world():
     return countries, {k: v[1] for k, v in best.items()}
 
 
-def _centre_at(city, country_text):
+def _center_at(city, country_text):
     """Where a city is, read in the country shown with it, or None (no such country, or no such city there; a country's
     own name is only ever a city of that country)."""
     countries, at = _world()
@@ -509,8 +509,8 @@ def _where_untrue(reason, mine, theirs) -> list:
         return []
     one_country = isinstance(my_country, str) and isinstance(their_country, str) \
         and plain_place(my_country) == plain_place(their_country)
-    a = _centre_at(my_city, my_country) if one_country else None
-    b = _centre_at(their_city, their_country) if one_country else None
+    a = _center_at(my_city, my_country) if one_country else None
+    b = _center_at(their_city, their_country) if one_country else None
     km = km_apart(a, b) if a and b else None
     found = []
     if f"You're near one another: {my_city} and {their_city}." in reason and (km is None or km > MAX_TRAVEL_KM):
@@ -2064,7 +2064,7 @@ def _holders_allowed(a, a_held: frozenset, b, b_held: frozenset) -> bool:
 
 def _might_meet(x, y) -> bool:
     """Its own copy of the rule for whether two listings could meet at all: the same shown kind, and both shown formats
-    online, or in person in one shown country, the same shown city or centres within both shown travel distances."""
+    online, or in person in one shown country, the same shown city or centers within both shown travel distances."""
     def shown(listing, key):
         f = listing.get(key)
         return f.value if f is not None and f.visibility == SHOWN else None
@@ -2081,9 +2081,9 @@ def _might_meet(x, y) -> bool:
         return False
     if canonical(cx) == canonical(cy):
         return True
-    if not (x.centre and y.centre):
+    if not (x.center and y.center):
         return False
-    return km_apart(x.centre, y.centre) <= min(_REACH_KM.get(shown(x, "travel"), 0), _REACH_KM.get(shown(y, "travel"), 0))
+    return km_apart(x.center, y.center) <= min(_REACH_KM.get(shown(x, "travel"), 0), _REACH_KM.get(shown(y, "travel"), 0))
 
 
 def _might_pair(x, x_person, y, y_person) -> bool:

@@ -9,7 +9,7 @@ import this one. It defines:
     (me), what they'd like the other person's own value to be (them) or the request itself (both), how
     two values compare ("same" or an ordered scale of "steps"), and the entry rules every detail must
     pass (detail_problems);
-  - one normaliser (canonical) behind every comparison, count and crowd, and the comparisons themselves
+  - one normalizer (canonical) behind every comparison, count and crowd, and the comparisons themselves
     (own, says_nothing, comparable, satisfies, agrees, meets, detail_reasons), so matching and the Warden
     can't disagree;
   - the fixed sensitive-word check (SENSITIVE_WORDS), the contact rules (CONTACT_RULES), and the rule
@@ -19,8 +19,8 @@ import this one. It defines:
 
 Some read helpers read a value the same way everywhere it matters: a place name, how someone will meet
 (in person or online), how far they'll travel, the ages a dating listing asks for, and the distance
-between two city centres (km_apart; where each city is comes from the world city list, places.py, outside this
-module, as plain data on the listing: Listing.centre; SPEC §5 matching rules).
+between two city centers (km_apart; where each city is comes from the world city list, places.py, outside this
+module, as plain data on the listing: Listing.center; SPEC §5 matching rules).
 """
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ FIELD_REGISTRY: dict[str, FieldSpec] = {
     # cardboard boxes". The phrases above are for matching; this is what titles and questions say.
     "headline": FieldSpec(False, SHOWN),
     # A few broader areas the listing is about, written by the person's agent, so related
-    # requests can be recognised without a built-in list of activities.
+    # requests can be recognized without a built-in list of activities.
     "topics": FieldSpec(False, SHOWN, multi=True),
     # What the person's agent understood they want, recorded on the listing so matching uses it
     # instead of guessing from the description: the kind of match (one of MATCH_KINDS) and, for
@@ -257,7 +257,7 @@ def plain_place(value) -> Optional[str]:
 
 def km_apart(a, b) -> float:
     """Great-circle distance in km between two (latitude, longitude) points: where two cities are is read
-    outside this module (places.py, the world city list) and given here as plain data (Listing.centre)."""
+    outside this module (places.py, the world city list) and given here as plain data (Listing.center)."""
     lat1, lon1, lat2, lon2 = (math.radians(x) for x in (*a, *b))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(h)))
@@ -465,10 +465,10 @@ class Listing:
     # (matcher.held_ok) and at every Warden exit that pairs two people (Warden.holders_only_met), with a crowd of
     # settled holders who could meet it before it meets anyone new.
     holders_only: str = ""
-    # The approximate centre (latitude, longitude) of the city it shows, read in the country it shows, or () when
+    # The approximate center (latitude, longitude) of the city it shows, read in the country it shows, or () when
     # either is hidden or the world city list doesn't know that city there. Never what an agent writes: the Warden
     # puts it on every listing it admits (places.placed), and matching reads it as plain data (narrow.within_reach).
-    centre: tuple = ()
+    center: tuple = ()
 
     @property
     def owner(self) -> str:
@@ -510,7 +510,7 @@ def field_to_json(f: Field):
 
 
 # --------------------------------------------------------------------------------------
-# One normaliser (SPEC §4). Every comparison, count, crowd, reveal and the shared list read values
+# One normalizer (SPEC §4). Every comparison, count, crowd, reveal and the shared list read values
 # through canonical(), so two agents' "Same-Day", "same day" and "ｓａｍｅ　ｄａｙ" are one value.
 # --------------------------------------------------------------------------------------
 
@@ -781,7 +781,7 @@ def _one_detail_problems(f: Field, kind) -> list[str]:
         elif f.about != "them" and len(values) != 1:
             out.append("give the one step that applies")
         elif at != list(range(at[0], at[0] + len(at))):
-            out.append("what you'd like must be neighbouring steps, in the scale's order")
+            out.append("what you'd like must be neighboring steps, in the scale's order")
     # Sensitive words in a name are covered by name_problems; here, in its steps and values (each read on its
     # own, with the category nouns counting anywhere, as in a name).
     named = sensitive_categories(f.name, in_detail=True)

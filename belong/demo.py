@@ -4607,9 +4607,9 @@ class DemoSession:
         def run(tool, args):
             return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
 
-        reply, meter, modelled = None, None, llm is not None and hasattr(llm, "main_respond")
+        reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")
         try:
-            if modelled:
+            if modeled:
                 # What the model's own calls use, for their plan's allowance; a listing's turn it starts counts on its
                 # own (agent_message opens a meter of its own).
                 with usage.metering() as meter:
@@ -4642,7 +4642,7 @@ class DemoSession:
                         entry["listings"] = list(dict.fromkeys(opened))
                     st.main_chat.append(entry)
                     # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
-                    self._charge(st, meter.tokens if modelled and meter is not None else usage.estimate(text, reply),
+                    self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
                                  st.main_chat)
 
     def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:

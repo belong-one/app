@@ -396,7 +396,7 @@ class Ceremonies(unittest.TestCase):
             self.sign_in(auth, stored, raw_signature=True)
 
     def test_stored_alg_decides(self):
-        """The algorithm comes from what was stored, with its key type checked again: a stored Ed25519 key relabelled
+        """The algorithm comes from what was stored, with its key type checked again: a stored Ed25519 key relabeled
         ES256, or with a key type that doesn't fit, signs nothing."""
         auth = Authenticator(passkeys.EDDSA)
         stored = self.stored(auth)

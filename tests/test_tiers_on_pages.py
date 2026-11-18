@@ -256,7 +256,7 @@ class Badges(OnThePhone):
         out = self.run_page('console.log(JSON.stringify([verifiedBadge({ verified: "Verified by me" }), '
                             'verifiedBadge({ verified: "<b>x</b>" }), verifiedBadge({}), verifiedBadge({ verified: "Verified" })]));')
         self.assertEqual(out, ["", "", "", '<span class="badge ">Verified</span>'])
-        self.assertIn("verifiedBadge(", PAGE)  # never coral, mint or the agent's colour
+        self.assertIn("verifiedBadge(", PAGE)  # never coral, mint or the agent's color
         self.assertIn(f"const BADGE_WORDS = {json.dumps(list(BADGE.values()))};", CARD)  # the match card's too
         self.assertIn('if (m.verified === BADGE_WORDS[0]) who.append(el("span", "caption tertiary", m.verified));', CARD)
         for card in ("verifiedBadge(i.view)", "verifiedBadge(o.view)"):
@@ -331,7 +331,7 @@ class Connector(unittest.TestCase):
 
 
 class MailSignUp(unittest.TestCase):
-    """The sign-up link's page: a code by text message (the demo shows it, labelled), or the ID check; no coral."""
+    """The sign-up link's page: a code by text message (the demo shows it, labeled), or the ID check; no coral."""
 
     def test_both_ways_and_the_code_shown_as_the_demos(self):
         block = re.findall(r"<script>(.*?)</script>", MAIL, flags=re.S)[0]  # the page's pure helpers

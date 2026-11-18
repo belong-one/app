@@ -59,7 +59,7 @@ class RoomHasNoWayOut(unittest.TestCase):
 
 
     def test_matching_never_opens_a_file_not_even_the_world_city_list(self):
-        """Where a city is reaches matching as plain data on the listing (Listing.centre, put on by the Warden from
+        """Where a city is reaches matching as plain data on the listing (Listing.center, put on by the Warden from
         places.py): matching runs, distances included, with every way to open a file switched off."""
         import builtins
         import io

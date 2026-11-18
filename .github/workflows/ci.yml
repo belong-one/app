@@ -1,5 +1,6 @@
 # Every pull request and every push to main: all tests, then the 300-person simulation with its
-# leak audit (exit 1 on any leak). A merge to main then deploys to the VM, only if both pass.
+# leak audit (exit 1 on any leak). A merge to main then deploys the app to the VM and publishes the website to
+# belong-one/website (belong.one), only if both pass.
 name: Tests and deploy
 
 on:
@@ -48,3 +49,39 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           git archive --format=tar.gz HEAD | ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes "deploy@$VM_HOST"
+
+  # The public website (site/), built by tools/build_site.py and pushed as plain files to the public repo
+  # belong-one/website, whose GitHub Pages serves them at belong.one (Settings > Pages there: the main branch, the
+  # domain belong.one). This repo stays private. The one setting is the secret WEBSITE_DEPLOY_KEY, whose public half
+  # is a deploy key that can write to that one repo only; until it is set, the job says so and stops. Each publish
+  # replaces the repo with one commit, made as the work account under GitHub's no-reply address. Like the app, only a
+  # main that passed every test goes out.
+  site:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: website
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the site
+        run: python3 tools/build_site.py --out _site
+      - name: Publish it to the website repo
+        env:
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then echo "No WEBSITE_DEPLOY_KEY secret yet, so the website is not published."; exit 0; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/website_key && chmod 600 ~/.ssh/website_key
+          # GitHub's own SSH host keys, read over HTTPS from its published list, so the push can't go anywhere else.
+          curl -fsS https://api.github.com/meta \
+            | python3 -c 'import json, sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' \
+            > ~/.ssh/known_hosts
+          cd _site
+          touch .nojekyll
+          git init -q -b main
+          git config user.name kktsuper
+          git config user.email 305319783+kktsuper@users.noreply.github.com
+          git add -A
+          git commit -q -m "The website, built from belong-one/app at ${GITHUB_SHA::7}"
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/website_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            git push -q --force git@github.com:belong-one/website.git main

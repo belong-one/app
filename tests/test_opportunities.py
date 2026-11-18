@@ -697,7 +697,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         self.assertIn('aria-label="Your info"', html[:html.index('class="screen')])
         self.assertNotIn('role="switch"', section)
         self.assertNotIn(SECRET, html)
-        # Coral is the one action colour: every button in the section is secondary or ghost.
+        # Coral is the one action color: every button in the section is secondary or ghost.
         self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])
 
     def test_tapping_an_info_row_opens_its_edit_sheet(self):
@@ -732,7 +732,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
         band = html[html.index('class="hidden-band info-hidden"'):]
         self.assertIn("Acme Bindery", band)
         self.assertIn("Used for matching, never shown", band)
-        # Its agent in the same chat sheet as a listing's: minimised to its latest message, opening to the chat.
+        # Its agent in the same chat sheet as a listing's: minimized to its latest message, opening to the chat.
         self.assertIn('<div class="chat-sheet min">', html)
         self.assertIn('<span class="eyebrow">Your agent</span>', html)
         opened = self.page(self.on, "var out = infoChatHtml('A', S.phones.A, { infoChatMin: false });")

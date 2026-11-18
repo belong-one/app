@@ -8,7 +8,7 @@ below; accounts.Challenges keeps the one-time challenges):
                  flags: nothing about the device. It checks the challenge it gave, the page's origin, the site's
                  address (the rpId hash), that the person was present and that the device checked it was them (user
                  verification), and reads the new credential's id and public key. It keeps the id, the public key in
-                 a normalised form (SPKI for ES256 and RS256, the raw 32 bytes for EdDSA), its key type and algorithm,
+                 a normalized form (SPKI for ES256 and RS256, the raw 32 bytes for EdDSA), its key type and algorithm,
                  and the counter.
   sign-in        the clientDataJSON, authenticatorData, signature and user handle. The same checks, then the signature
                  with the algorithm stored at registration (nothing in the request chooses it), the user handle
@@ -235,7 +235,7 @@ def _der_int(raw: bytes) -> bytes:
 
 
 def read_cose_key(cose: dict, offered) -> tuple:
-    """(kty, alg, the normalised public key) from a COSE key whose key type, algorithm and curve agree, whose algorithm
+    """(kty, alg, the normalized public key) from a COSE key whose key type, algorithm and curve agree, whose algorithm
     this ceremony offered, and which holds exactly the parts that algorithm has: ES256 a point on P-256 (kept as SPKI),
     RS256 a 2048 to 4096 bit modulus with exponent 65537 (kept as SPKI), EdDSA 32 raw bytes on Ed25519 (kept raw)."""
     bad = PasskeyError("That passkey's key isn't one Belong can use.")

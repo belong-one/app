@@ -283,7 +283,7 @@ class OpenAIJudge:
         elif fmt == "json_object":
             body["response_format"] = {"type": "json_object"}
         use = "hunt" if request.get("candidates") == [] else "judge"
-        effort = reasoning_for(model, ROUTES[use].effort)  # a judgement per pair, not an essay
+        effort = reasoning_for(model, ROUTES[use].effort)  # a judgment per pair, not an essay
         if effort is not None:
             body["reasoning_effort"] = effort
         return body

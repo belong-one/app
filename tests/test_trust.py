@@ -9,7 +9,7 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema
+from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema, server
 from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
 from belong import mail as mail_module
@@ -442,8 +442,14 @@ class AgentProbes(unittest.TestCase):
             ("Pass as a known AI with a forged, changed or replayed signature",): [
                 mock.patch.object(jws, "rs256_ok", lambda signing_input, signature, n, e: True)],
             ("Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser",): [
-                mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form, issuer:
-                                  "claude" in client.name.lower())],
+                mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form, issuer,
+                                  peer=None: "claude" in client.name.lower())],
+            ("Pass as a known AI with a code copied from one's own browser, swapped from one's own address",): [
+                mock.patch.object(oauth.OAuth, "_from_egress", lambda self, maker, peer: maker is not None)],
+            ("Pass as a known AI with a made-up forwarded address when Belong isn't behind its proxy",): [
+                mock.patch.object(server._Handler, "_behind_proxy", lambda self: True)],
+            ("Keep a connection known after a renewal from outside its company's ranges",): [
+                mock.patch.object(oauth.OAuth, "_renewal_known", lambda self, grant, peer: bool(grant["known"]))],
             ("Make up a registration Belong never issued",): [
                 mock.patch.object(oauth.OAuth, "_dcr_mac_ok", lambda self, payload, mac: True)],
             ("Point an AI's client document inside Belong's network, or redirect its fetch",): [
@@ -510,8 +516,9 @@ class AgentProbes(unittest.TestCase):
         # as a known AI: the attack on known connections catches that too.
         fake_known = "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser"
         self.assertFalse(got([mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form,
-                                                issuer: oauth.redirect_known(client, redirect_uri, self.known)
-                                                is not None)])[fake_known])
+                                                issuer, peer=None: oauth.redirect_known(client, redirect_uri,
+                                                                                        self.known) is not None)])[
+            fake_known])
         # The identifiers attack's controls test the tester too: a rule that read every looks word as describing a
         # person, or the poster's own job and looks as the person sought's, refuses a control, so the attack no
         # longer counts as blocked.

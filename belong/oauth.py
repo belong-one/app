@@ -24,9 +24,12 @@ authorization specification ask:
                 against the connection on every call (so disconnecting ends it at once, and a restart doesn't).
   Renewal       a new renewal token on every use, only hashes kept (every spent one too); reusing any spent one
                 disconnects that AI and tells the person. A connection ends after 90 days without use, or a year.
-  Known AIs     a connection counts as known (it skips the compute puzzle each new listing needs) only when the client
-                is a known AI's signing document and every token request carries an assertion signed with that
-                company's published keys (jws.py). Never by a name, an id or a redirect alone; known can only be lost.
+  Known AIs     a connection counts as known (it skips the compute puzzle each new listing needs) in one of two ways:
+                the client is a known AI's signing document and every token request carries an assertion signed with
+                that company's published keys (jws.py); or the sign-in returns to that AI's own address and every
+                token request (the code swapped and every renewal) comes from an address in that company's own
+                published egress ranges (from_egress; the caller's address as the server reads it). Never by a name,
+                an id or a redirect alone; known can only be lost (a renewal from outside the ranges loses it).
 
 Nothing here reaches the network: the client document fetch is handed in (cimd.Fetcher on the server, a stub in tests),
 and so is the clock. Standard library, clients.py, jws.py and banned.py only.
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import secrets
@@ -374,6 +378,48 @@ def _signing_entry(client_id: str, known=KNOWN_AIS):
         if client_id in entry.get("signing_client_ids", ()):
             return key
     return None
+
+
+_EGRESS_NETS: dict = {}
+
+
+def _egress_nets(ranges: tuple) -> tuple:
+    """A company's published egress ranges as networks (read once; a range that isn't one is left out)."""
+    if ranges not in _EGRESS_NETS:
+        nets = []
+        for r in ranges:
+            try:
+                nets.append(ipaddress.ip_network(r, strict=True))
+            except (TypeError, ValueError):
+                continue
+        _EGRESS_NETS[ranges] = tuple(nets)
+    return _EGRESS_NETS[ranges]
+
+
+def caller_address(peer):
+    """The caller's address as an IP address (an IPv4 address written as IPv6 read as IPv4), or None."""
+    if not isinstance(peer, str) or not 0 < len(peer) <= 64:
+        return None
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return None
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip
+
+
+def from_egress(maker, peer, known=KNOWN_AIS) -> bool:
+    """Did this request come from inside that company's own published egress ranges (clients.py "egress")? Only an
+    address the server read itself (server.py's _peer: the connection's, or X-Forwarded-For only behind its own proxy);
+    none, or one that isn't an address, never does."""
+    ip = caller_address(peer)
+    if ip is None or not maker:
+        return False
+    for entry in known.values():
+        if entry.get("maker") == maker and any(ip in net for net in _egress_nets(tuple(entry.get("egress", ())))):
+            return True
+    return False
 
 
 def _origin_ok(client_id: str, uris: tuple, known=KNOWN_AIS) -> bool:
@@ -833,16 +879,29 @@ class OAuth:
             self._jtis[(client.client_id, jti)] = exp
         return True
 
-    def known_grant(self, client: Client, redirect_uri: str, form: dict, issuer: str) -> bool:
-        """Does this token request make a known connection? All three: it returns to a known AI's own address that the
-        client registered (redirect_known); the client is that AI's signing document (published by its company); and
-        the request carries an assertion signed with that company's published keys (_assertion_ok). A name, an id or
-        a redirect alone never makes one."""
+    def known_grant(self, client: Client, redirect_uri: str, form: dict, issuer: str, peer=None) -> bool:
+        """Does this token request make a known connection? It returns to a known AI's own address that the client
+        registered (redirect_known), and either: the client is that AI's signing document (published by its company)
+        and the request carries an assertion signed with that company's published keys (_assertion_ok); or the client
+        is a public one and the request comes from inside that company's published egress ranges (_from_egress). A
+        name, an id or a redirect alone never makes one, nor a code copied from one's own browser and swapped from
+        one's own computer."""
         maker = redirect_known(client, redirect_uri, self.known)
-        key = _signing_entry(client.client_id, self.known)
-        if maker is None or key is None or self.known[key]["maker"] != maker:
+        if maker is None:
             return False
-        return self._assertion_ok(client, form, issuer)
+        key = _signing_entry(client.client_id, self.known)
+        if key is not None:
+            return self.known[key]["maker"] == maker and self._assertion_ok(client, form, issuer)
+        return client.auth_method == "none" and self._from_egress(maker, peer)
+
+    def _from_egress(self, maker, peer) -> bool:
+        """A token request from inside that company's own published egress ranges (from_egress)."""
+        return from_egress(maker, peer, self.known)
+
+    def _renewal_known(self, grant: dict, peer) -> bool:
+        """Does a renewal keep a connection known by where it comes from? Only from inside its company's ranges; one
+        from outside makes it unknown, and the store never makes it known again (rotate_grant only clears)."""
+        return bool(grant["known"]) and self._from_egress(grant["maker"], peer)
 
     def _client_auth(self, client: Client, form: dict, issuer: str) -> None:
         """A public client sends no client authentication (an assertion from anyone else is refused, never ignored); a
@@ -855,7 +914,8 @@ class OAuth:
 
     def token(self, form: dict, issuer: str, peer=None) -> dict:
         """POST /oauth/token (form, every parameter once): the code or a renewal token swapped for an access token and
-        a new renewal token. peer: the caller's address, for its own rate limit. OAuthError otherwise (RFC 6749 5.2's
+        a new renewal token. peer: the caller's address, for its own rate limit and for a known AI's egress ranges (only
+        as the server read it). OAuthError otherwise (RFC 6749 5.2's
         codes; 429 for a rate limit)."""
         now = self.clock()
         with self._lock:
@@ -868,9 +928,9 @@ class OAuth:
                 raise OAuthError(400, "invalid_request", f"{name} given more than once")
         grant_type = self._one(form, "grant_type")
         if grant_type == "authorization_code":
-            return self._code_grant(form, issuer, now)
+            return self._code_grant(form, issuer, now, peer)
         if grant_type == "refresh_token":
-            return self._refresh_grant(form, issuer, now)
+            return self._refresh_grant(form, issuer, now, peer)
         raise OAuthError(400, "unsupported_grant_type")
 
     def _reply(self, grant_id: str, resource: str, refresh: str, scopes: str, offline: bool, now: float) -> dict:
@@ -899,7 +959,7 @@ class OAuth:
         if self.on_event is not None:
             self.on_event(kind, grant)
 
-    def _code_grant(self, form: dict, issuer: str, now: float) -> dict:
+    def _code_grant(self, form: dict, issuer: str, now: float, peer=None) -> dict:
         code, client_id = self._one(form, "code"), self._one(form, "client_id")
         verifier = self._one(form, "code_verifier")
         redirect_uri, resource = self._one(form, "redirect_uri", False), self._one(form, "resource", False)
@@ -919,7 +979,7 @@ class OAuth:
                 (resource is not None and not resource_ok(resource, issuer)) or not self._pkce_ok(verifier, c.challenge):
             raise OAuthError(400, "invalid_grant")
         self._client_auth(c.client, form, issuer)
-        known = bool(self.known_grant(c.client, c.redirect_uri, form, issuer))
+        known = bool(self.known_grant(c.client, c.redirect_uri, form, issuer, peer))
         if c.client.auth_method == "private_key_jwt" and not known:
             raise OAuthError(401, "invalid_client")
         refresh = secrets.token_urlsafe(32)
@@ -938,7 +998,7 @@ class OAuth:
         """Was this renewal token spent before (by any rotation of its connection)?"""
         return spent_grant is not None
 
-    def _refresh_grant(self, form: dict, issuer: str, now: float) -> dict:
+    def _refresh_grant(self, form: dict, issuer: str, now: float, peer=None) -> dict:
         token, client_id = self._one(form, "refresh_token"), self._one(form, "client_id")
         resource, scope = self._one(form, "resource", False), self._one(form, "scope", False)
         h = hashlib.sha256(token.encode()).hexdigest()
@@ -966,16 +1026,18 @@ class OAuth:
             if not self._refresh.allow(grant["id"], now):
                 raise OAuthError(429, "slow_down")
         known = bool(grant["known"])
-        if known:
+        if known and _signing_entry(client_id, self.known) is not None:  # known by its company's signature
             try:
-                client = self.client(client_id) if not client_id.startswith("cl_") else None
+                client = self.client(client_id)
             except PageError:
                 client = None
             if client is None or not self._assertion_ok(client, form, issuer):
                 self._end(grant["id"], "unsigned")
                 raise OAuthError(401, "invalid_client")
-        elif "client_assertion" in form or "client_secret" in form:
-            raise OAuthError(401, "invalid_client")
+        else:
+            if "client_assertion" in form or "client_secret" in form:
+                raise OAuthError(401, "invalid_client")
+            known = self._renewal_known(grant, peer)  # known by where: only from inside its company's ranges
         new = secrets.token_urlsafe(32)
         if not self.store.rotate_grant(grant["id"], h, hashlib.sha256(new.encode()).hexdigest(), self.now_iso(),
                                        known):

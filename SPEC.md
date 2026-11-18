@@ -75,9 +75,11 @@ passkey or this browser's session, or sign up (first name, age, gender, username
 a code; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
 do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
 connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
-a connection ends after 90 days unused or a year. A connection is **known** only when its client is a known AI's
-signing document (`clients.KNOWN_AIS`, from each company's own documentation; none listed yet) and every token request
-carries an assertion signed with that company's published key (`jws.verify`). Settings, Connected AIs lists the
+a connection ends after 90 days unused or a year. A connection is **known** (`clients.KNOWN_AIS`, from each company's
+own documentation) when its client is a known AI's signing document (none listed yet) and every token request carries
+an assertion signed with that company's published key (`jws.verify`), or when its sign-in returns to that AI's own
+address and every token request comes from inside that company's own published egress ranges (`oauth.from_egress`,
+the caller's address as the server reads it); a renewal from outside makes it unknown for good. Settings, Connected AIs lists the
 account's own connections, each with Disconnect. A live connection keeps an account reachable; one a token event leaves
 with no way in waits 30 days. What the AI can do with a connection is §6.4. TRUST.md #1, #67, #107 to #119.
 
@@ -784,7 +786,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
   `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
   `insufficient_scope`. Not offered: Your info, the main agent, suggestions and opportunities, badges, username, email,
-  passkeys, log out, delete, Connected AIs, plans and the ID check.
+  passkeys, log out, delete, Connected AIs, plans and the ID check. `start_matching` follows the phone's button
+  (`agent.ready`, defined by `agent.still_needs`): a draft that isn't ready is refused naming what it still needs
+  (`schema.START_NEEDS`'s fixed phrases), which every listing the AI reads carries as `still_needed` while it can't
+  start; an entry the Warden refuses comes back with its own reasons, as the phone shows them.
 - **Only the phone's own view goes out.** The account comes only from the checked token (`mcp.account_of`). Ids are
   read against that account's own view, so another account's read as missing. Each reply is a projection of
   `phone_state(slot, effects=False)` (reading for a tool changes nothing on the phone) checked by

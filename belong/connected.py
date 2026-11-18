@@ -34,6 +34,7 @@ from pathlib import Path
 from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
+from .schema import NEED_WHO_TO_MEET
 from .warden import AI_BLOCKED, AI_CARD_MIME, AI_CARD_URI, AI_DATA_NOTICE, AI_NOTE, AI_PUZZLE_TEXT
 
 ASK = " Only after the person asked for this in this conversation."
@@ -45,6 +46,17 @@ BAD_ARGS = "Belong couldn't do that."
 NOT_SAFE = "Belong couldn't send that safely."
 CONFIRM = "Confirm on Belong."
 HIDDEN_IN_TEXT = "That includes something you keep hidden. Make it shown first, or send it from Belong yourself."
+
+
+def not_ready(needs) -> str:
+    """Start matching refused as the phone's button is (agent.ready), naming what is still needed (schema.START_NEEDS's
+    phrases; Warden.AI_ERROR_TEMPLATES, leaks A20)."""
+    return "Matching can't start yet. Still needed: " + "; ".join(needs) + "."
+
+
+def refused_entry(problems) -> str:
+    """The Warden's entry check refused the listing: its own reasons, as the phone shows them (demo.html)."""
+    return "The Warden didn't accept this listing: " + " ".join(problems)
 PUZZLE_CREDIT_SECONDS = 10 * 60
 CARD_MATCHES_MAX = 10  # matches one card refresh may ask for
 _CARD = {"ui": {"resourceUri": AI_CARD_URI}}
@@ -99,8 +111,8 @@ TABLE = [
           "people only." + ASK,
           {"listing_id": _ID, "close_matches": {"type": "boolean"}, "questions": {"type": "boolean"},
            "verified_only": {"type": "boolean"}}, ("listing_id",), _OWN),
-    _tool("start_matching", "listings:write", "Start matching a listing (or save changes to a live one): the Warden's "
-          "entry check decides." + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS),
+    _tool("start_matching", "listings:write", "Start matching a listing (or save changes to a live one): only once it "
+          "has what still_needed lists, then the Warden's entry check decides." + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS),
     _tool("pause_listing", "listings:write", "Pause or resume a live listing." + ASK,
           {"listing_id": _ID, "active": {"type": "boolean"}}, ("listing_id", "active"), _OWN),
     _tool("withdraw", "listings:write", "Delete a listing: off the board for good." + ASK, {"listing_id": _ID},
@@ -268,6 +280,8 @@ def listing_item(l: dict) -> dict:
                      "can_start_matching": "ready", "entry": "entry", "options": "prefs", "offers": "offers",
                      "waiting_for_your_tap": "show_requests"})
     draft = l.get("draft")
+    if not l.get("listed") and l.get("needs"):  # while it can't start: what it still needs (agent.still_needs)
+        item.update(_pick(l, {"still_needed": "needs"}))
     if isinstance(draft, dict):
         item.update(_pick(draft, {"description": "intent_text", "exactness": "exactness", "notes": "notes"}))
         item["fields"] = [_pick(f, _FIELD) for f in draft.get("fields") or []
@@ -538,9 +552,18 @@ class Tools:
             act["set_prefs"](s, {**body, "listing_id": args["listing_id"], "prefs": prefs})
         elif tool == "start_matching":
             listing = _listing(view, args["listing_id"])
+            needs = self._start_needs(listing)
+            if needs:
+                return self._refused(account_id, tool, not_ready(needs), view, args)
             if listing.get("listed") and not self.limits.allow([("live_save", args["listing_id"])]):
                 return self._refused(account_id, tool, TOO_MANY, view, args)
             act["submit"](s, {**body, "listing_id": args["listing_id"], "listing": listing.get("draft") or {}})
+            after = s.phone_state(slot, effects=False)
+            entry = _listing(after, args["listing_id"]).get("entry") or {}
+            if entry.get("accepted") is False:
+                problems = [p for p in entry.get("problems") or [] if isinstance(p, str) and p]
+                return self._refused(account_id, tool, refused_entry(problems) if problems else AI_BLOCKED, after,
+                                     args)
         elif tool == "pause_listing":
             act["set_active"](s, {**body, "listing_id": args["listing_id"], "active": args["active"]})
         elif tool == "withdraw":
@@ -596,6 +619,16 @@ class Tools:
             return {"content": [{"type": "text", "text": t} for t in texts], "isError": True}
         args["listing_id"] = out["listing_id"]  # the reply is that listing (a new one's id)
         return None
+
+    @staticmethod
+    def _start_needs(listing: dict) -> list:
+        """What Start matching still needs, by the phone's own rule (demo.html canSave, agent.ready): a draft that
+        isn't ready can't start; a live listing may be saved without them, except a dating one nobody can match (no
+        one it would like to meet)."""
+        needs = [n for n in listing.get("needs") or [] if isinstance(n, str)]
+        if listing.get("listed"):
+            return [n for n in needs if n == NEED_WHO_TO_MEET]
+        return needs
 
     @staticmethod
     def _known(grant: dict) -> bool:

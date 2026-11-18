@@ -419,8 +419,14 @@ account and its connected AIs stay.
 - **Disconnect** from Belong itself: Settings, Connected AIs.
 
 **Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
-only the compute puzzle, and only once its company signs each token request; no company publishes the keys for that
-yet, so today every AI solves the puzzle for a new listing.
+only the compute puzzle for a new listing. A connection is known in one of two ways: its company signs each token
+request (no company publishes the keys for that yet), or its sign-in returns to that AI's own address and every token
+request comes from inside the company's own published egress ranges (Anthropic's outbound addresses for Claude,
+OpenAI's `chatgpt-connectors.json` for ChatGPT; the sources and the day they were read are in `clients.py`). A renewal
+from outside the ranges makes a connection unknown for good. Claude Code, Gemini, Grok and every other AI solve the
+puzzle. Belong reads the caller's address from the connection, or from `X-Forwarded-For` only behind its own proxy
+(`BELONG_BEHIND_PROXY=1`, as on the VM), and the ranges change: refresh them in `clients.py` from those sources from
+time to time.
 
 ### Moving from sslip.io to belong.one
 

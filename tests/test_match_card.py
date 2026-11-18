@@ -218,6 +218,24 @@ console.log(JSON.stringify({ initialized: posted.some(m => m.method === "ui/noti
         self.assertEqual(got["refresh"], {"name": "match_card_refresh", "arguments": {"match_ids": ["i1"]}})
         self.assertTrue(got["sized"])
 
+    def test_a_result_with_no_matches_draws_one_line_and_sizes_itself(self):
+        got = self.run_card(r"""
+const init = posted.find(m => m.method === "ui/initialize");
+host({ jsonrpc: "2.0", id: init.id, result: {} });
+await tick();
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { matches: [] } } });
+const empty = texts(root);
+const sizes = posted.filter(m => m.method === "ui/notifications/size-changed").map(m => m.params);
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { matches: [
+  { match_id: "i3", state: "pending", other_shown: { first_name: "Pia" } }] } } });
+console.log(JSON.stringify({ empty, sizes, line: root.children[0].tag, after: texts(root), timers: timers.length }));
+""")
+        self.assertEqual(got["empty"], ["No matches yet."])
+        self.assertEqual(got["line"], "article")  # once a match comes, only the match
+        self.assertNotIn("No matches yet.", got["after"])
+        self.assertEqual(got["sizes"], [{"width": 320, "height": 240}])
+        self.assertEqual(got["timers"], 1)  # nothing to refresh while there is no match
+
     def test_it_stops_on_teardown_and_writes_only_text(self):
         got = self.run_card(r"""
 const init = posted.find(m => m.method === "ui/initialize");

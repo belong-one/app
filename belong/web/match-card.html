@@ -23,6 +23,7 @@ body { background: transparent; background-image: none; padding: 0; }
 .actions .btn { flex: 1 1 0; }
 .state { margin: var(--space-4) 0 0; color: var(--text-secondary); }
 .said { margin: var(--space-2) 0 0; color: var(--text-secondary); }
+.none { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
 </style>
 </head>
 <body>
@@ -117,7 +118,9 @@ function draw(m) {
 
 function render() {
   const root = document.getElementById("matches");
-  root.replaceChildren(...order.filter(id => cards.has(id)).map(id => draw(cards.get(id))));
+  const drawn = order.filter(id => cards.has(id)).map(id => draw(cards.get(id)));
+  /* A result with no matches still draws one line, so the host never shows an empty frame. */
+  root.replaceChildren(...(drawn.length ? drawn : [el("p", "body-s none", "No matches yet.")]));
   notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth,
                                             height: document.documentElement.scrollHeight });
 }

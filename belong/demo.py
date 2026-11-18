@@ -5301,6 +5301,8 @@ class DemoSession:
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
                 "ready": self._ready(mine.draft), "has_profile": self._has_profile(mine),
+                # What Start matching still needs (agent.still_needs, the rule _ready is): fixed phrases, never words.
+                "needs": agent.still_needs(mine.draft),
                 # What their phone offers to change too, after a change they made themselves (keep_change).
                 "offers": [{"key": o["key"], "label": agent.part_label(o["key"]),
                             "after": ", ".join(o["after"]) if isinstance(o["after"], list) else o["after"]}

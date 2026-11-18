@@ -1305,11 +1305,12 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         # A city we know: fill in its country, shown or hidden as the person chose for it, else as the city is (a hidden
         # city never puts where it is on show), and say so. Until the person chooses the country's shown or hidden
         # themselves, it follows the city's (agent.country_follows_city).
-        fill_gaps(draft, {"country": country},
-                  {"country": ((current or {}).get("choices") or {}).get("country", by["city"].get("visibility", SHOWN))})
-        by = {f["key"]: f for f in draft["fields"]}
-        draft[FROM_CITY] = True
-        notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
+        # A country the agent cleared on purpose stays empty (fill_gaps), and then nothing says it was filled.
+        if "country" in fill_gaps(draft, {"country": country}, {"country": ((current or {}).get("choices") or {}).get(
+                "country", by["city"].get("visibility", SHOWN))}):
+            by = {f["key"]: f for f in draft["fields"]}
+            draft[FROM_CITY] = True
+            notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
     elif city and no_country:
         shared = places.shared_by(city)  # a name more than one country's cities have: never a guess, the agent asks
         if shared:

@@ -596,7 +596,7 @@ class MatchingRuns(unittest.TestCase):
             lid = who.data("save_listing", kiln())["listing"]["listing_id"]
             who.data("start_matching", {"listing_id": lid})
         self.assertEqual(a.data("matches")["matches"], [])  # nothing ran matching yet
-        with mock.patch.object(server, "MATCH_EVERY", 0), mock.patch.dict(server._last_match, {}):
+        with mock.patch.object(server, "MATCH_EVERY", 0), mock.patch.dict(server._last_match, {}, clear=True):
             a.tick = b.tick = server._match_if_due
             self.assertTrue(a.data("matches")["matches"])  # the call itself ran it, no page open
             self.assertTrue(b.data("matches")["matches"])

@@ -846,12 +846,17 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   "Verified", up to three shown details and the reason on one line, "Close match", a small Yes and No), or "No matches
   yet."; a result with nothing in it draws that line alone, a refused call never. If the host hands it no result within
   2 seconds of loading, the card asks for its matches itself. Yes and No call `answer` through the host, waiting up to 8
-  seconds; if the host doesn't run it, the card sends the person's own message instead (`ui/message`, "Yes to <first
-  name> (match <id>).") for their AI to act on, and the row says "Sent to your AI"; a refusal from Belong sends nothing.
+  seconds; if the host refuses to run it (an error), the card sends the person's own message instead (`ui/message`,
+  "Yes to match <id>.", fixed words and Belong's id alone, never anything the other person wrote) for their AI to act
+  on, and the row says "Sent to your AI"; a host that is only slow gets no message, its late result still lands, and
+  the row's buttons stay off while the answer is out; a refusal from Belong sends nothing.
   While on screen it calls `match_card_refresh` (marked `visibility: ["app"]`, so hosts keep it from the model; no
   arguments; all the person's own matches and live listings; 20 calls a minute), at once when it becomes visible, then
   after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown, when it is
-  closed or hidden, or on teardown; a card opened from one match keeps to it. It sets its own policy that loads and
+  closed or hidden, or on teardown; one call at a time, 15 seconds each before it counts as refused. A card opened
+  from one match keeps to it (its own first look stands in only until the tool's result comes), and one opened by a
+  `matches` call for one listing or state keeps to those (`ui/notifications/tool-input`). The address names the
+  text, so after a change a host still holding the old address gets nothing until it lists the tools again. It sets its own policy that loads and
   connects nothing, writes only text, and asks the host for no network (`_meta.ui` holds only `prefersBorder`). Every
   read passes `Warden.exit_ai_card` (an address that names its text, the same text for everyone, nothing of the
   reader's view, no way to reach out); leaks.py audits it again (A20f). Hosts without the extension read the tools' own

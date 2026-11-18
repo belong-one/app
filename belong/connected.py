@@ -84,7 +84,8 @@ def card_text() -> str:
 
 
 # The card's address names its text (Warden.ai_card_uri), made once at load from the files: a changed card gets a new
-# address, so an app that keeps cards by address never draws an old one.
+# address, so an app that keeps cards by address never draws an old one. The trade-off: an app still holding an old
+# address (from before a deploy) reads nothing there (read_resource) until it lists the tools again.
 AI_CARD_URI = ai_card_uri(card_text())
 _CARD = {"ui": {"resourceUri": AI_CARD_URI}}
 _CARD_AND_APP = {"ui": {"resourceUri": AI_CARD_URI, "visibility": ["model", "app"]}}

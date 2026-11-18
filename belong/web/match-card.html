@@ -22,46 +22,53 @@ body { background: transparent; background-image: none; padding: 0; }
 .who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .said { margin: 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; gap: var(--space-2); }
-.actions .btn[aria-busy="true"] { opacity: 0.6; }
 .state { color: var(--text-secondary); white-space: nowrap; }
 .none { margin: 0; padding: var(--space-2) 0 var(--space-3); color: var(--text-tertiary); }
 .head + .none { border-top: 1px solid var(--border-subtle); }
 </style>
 </head>
 <body>
-<main class="matches" id="matches" aria-live="polite"></main>
+<main class="matches" id="matches"></main>
 <script>
 "use strict";
 /* The match card a host that supports MCP Apps draws (TRUST.md #119). It fetches nothing and reaches no network: what it
    shows is only the tools' own results the host hands it (matches, match, answer, match_card_refresh), written with
    textContent. A matches result heads each of the person's live listings (named from what it shows, and whether it is
-   matching) with
-   that listing's matches under it, one row each: first name, Verified, up to three shown details and the reason on one
-   line, and a small Yes and No. Yes and No call the answer tool through the host; a host that doesn't run it in time
-   gets the answer as the person's own message to their AI instead (ui/message). While it is on screen the card asks
-   the host for all the person's matches and live listings again (match_card_refresh), from every 30 seconds, slower
-   while nothing changes, and stops after a while. */
+   matching) with that listing's matches under it, one row each: first name, Verified, up to three shown details and
+   the reason on one line, and a small Yes and No. Yes and No call the answer tool through the host; a host that refuses
+   to run it gets the answer as the person's own message to their AI instead (ui/message), in fixed words and the
+   match's id alone, never anything another person wrote. A host that is only slow gets nothing more: its answer still
+   lands when it comes. While it is on screen the card asks the host for the person's matches and live listings again
+   (match_card_refresh), from every 30 seconds, slower while nothing changes, and stops after a while. It keeps to what
+   it began with: one match, or the listing and state its matches call asked for. */
 const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_gender", "wants_age"];
 const BADGE_WORDS = ["Verified", "Not verified"];
 const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed", sent: "Sent to your AI" };
 const NONE = "No matches yet.";
-const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK = 2000, ANSWER_WAIT = 8000;
+const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK = 2000, ANSWER_WAIT = 8000,
+      REFRESH_WAIT = 15000;
+const LATE = new Error("no answer yet");
 let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false, listed = false, whole = false;
-let listings = [];
+let real = false, selfStarted = false, refreshing = false, focusAfter = null, filter = {}, listings = [];
 const pending = new Map();
 const cards = new Map();
 const order = [];
+const answering = new Map();  /* match id -> "yes" or "no", while its answer call is out */
 
 function send(message) { window.parent.postMessage(message, "*"); }
 function request(method, params) {
   const id = nextId++;
   send({ jsonrpc: "2.0", id, method, params });
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  const p = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  p.id = id;
+  return p;
 }
-/* A host that never answers counts as one that refused. */
-function requestWithin(method, params, ms) {
-  return Promise.race([request(method, params),
-                       new Promise((resolve, reject) => setTimeout(() => reject(new Error("no answer")), ms))]);
+/* A call the host hasn't answered within ms rejects with LATE; forget drops its answer should it come after all. */
+function within(p, ms, forget) {
+  return Promise.race([p, new Promise((resolve, reject) => setTimeout(() => {
+    if (forget) pending.delete(p.id);
+    reject(LATE);
+  }, ms))]);
 }
 function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
 
@@ -76,6 +83,7 @@ const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); 
 const isDetail = v => !!v && typeof v === "object" && !Array.isArray(v);
 const plain = v => Array.isArray(v) ? v.map(String).join(", ") : String(v);
 const firstName = shown => typeof shown.first_name === "string" && shown.first_name ? shown.first_name : "";
+const word = v => typeof v === "string" && v ? v : undefined;
 
 /* What the other person shows about themselves (never what they'd like in someone), up to three. */
 function facts(shown) {
@@ -96,13 +104,17 @@ function listingName(l) {
   return f ? f.values : "Your listing";
 }
 
-function draw(m) {
+/* One row. Its Yes and No say whom they answer, and stay off while that match's answer is out. */
+function draw(m, focusable) {
   const row = el("article", "match");
-  row.setAttribute("aria-label", "Match");
   const shown = m.other_shown || {};
+  const name = firstName(shown) || "Someone";
+  row.setAttribute("aria-label", name);
+  row.setAttribute("tabindex", "-1");
+  focusable.set(m.match_id, row);
   const main = el("div");
   const who = el("div", "who");
-  who.append(el("span", "label", firstName(shown) || "Someone"));
+  who.append(el("span", "label", name));
   if (m.verified === BADGE_WORDS[0]) who.append(el("span", "caption tertiary", m.verified));  /* the Warden's word alone */
   if (m.close) who.append(el("span", "caption text-ai", "Close match"));
   main.append(who);
@@ -111,12 +123,17 @@ function draw(m) {
   row.append(main);
   if (m.state === "pending") {
     const actions = el("div", "actions");
-    const yes = el("button", "btn sm", "Yes");
-    const no = el("button", "btn secondary sm", "No");
-    yes.type = no.type = "button";
-    yes.addEventListener("click", () => answer(m.match_id, "yes", yes, [yes, no]));
-    no.addEventListener("click", () => answer(m.match_id, "no", no, [yes, no]));
-    actions.append(yes, no);
+    const out = answering.get(m.match_id);
+    for (const [said, label, cls] of [["yes", "Yes", "btn secondary sm"], ["no", "No", "btn ghost sm"]]) {
+      const b = el("button", cls, label);
+      b.type = "button";
+      b.setAttribute("aria-label", label + " to " + name);
+      if (out) b.disabled = true;
+      if (out === said) b.setAttribute("aria-busy", "true");
+      b.addEventListener("click", () => answer(m.match_id, said));
+      focusable.set(m.match_id + ":" + said, b);
+      actions.append(b);
+    }
     row.append(actions);
   } else if (STATES[m.state]) {
     row.append(el("span", "caption state", STATES[m.state]));
@@ -124,27 +141,36 @@ function draw(m) {
   return row;
 }
 
+function focused() {
+  const f = document.activeElement;
+  return f && typeof f.getAttribute === "function" ? f.getAttribute("data-key") : null;
+}
+
 function render() {
   const root = document.getElementById("matches");
+  const keep = focusAfter || focused();
+  focusAfter = null;
+  const focusable = new Map();
   const ids = order.filter(id => cards.has(id));
   const placed = new Set();
   const drawn = [];
   for (const l of listings) {
     const block = el("section", "block");
-    block.setAttribute("aria-label", "Listing");
+    const title = listingName(l);
+    block.setAttribute("aria-label", title);
     const head = el("div", "head");
-    head.append(el("h2", "label", listingName(l)));
+    head.append(el("h2", "label", title));
     head.append(el("span", "caption tertiary", l.active === false ? "Paused" : "Matching"));
     block.append(head);
     const mine = ids.filter(id => cards.get(id).listing_id === l.listing_id);
-    mine.forEach(id => { placed.add(id); block.append(draw(cards.get(id))); });
-    if (!mine.length) block.append(el("p", "caption none", NONE));
+    mine.forEach(id => { placed.add(id); block.append(draw(cards.get(id), focusable)); });
+    if (!mine.length && !filter.state) block.append(el("p", "caption none", NONE));  /* a state asked for isn't none */
     drawn.push(block);
   }
   const rest = ids.filter(id => !placed.has(id));
   if (rest.length) {
     const block = el("section", "block");
-    rest.forEach(id => block.append(draw(cards.get(id))));
+    rest.forEach(id => block.append(draw(cards.get(id), focusable)));
     drawn.push(block);
   }
   /* A result that lists nothing still draws one line, so the host never shows an empty frame; a refused call (isError)
@@ -154,13 +180,28 @@ function render() {
     block.append(el("p", "caption none", NONE));
     drawn.push(block);
   }
+  focusable.forEach((e, key) => e.setAttribute("data-key", key));
   root.replaceChildren(...drawn);
+  /* Focus stays where it was: on the same button, or on its row once the row has no buttons. */
+  if (keep) {
+    const same = focusable.get(keep);
+    const back = same && !same.disabled ? same : focusable.get(keep.split(":")[0]);
+    if (back && typeof back.focus === "function") back.focus();
+  }
   notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth,
                                             height: document.documentElement.scrollHeight });
 }
 
+/* Whether a match or listing is one the card keeps to: a card begun from one match takes no new one from a refresh,
+   and one begun from a matches call for one listing or one state takes no other. */
+function ours(m, fromRefresh) {
+  if (cards.has(m.match_id)) return true;
+  if (fromRefresh && !whole) return false;
+  return (!filter.listing_id || m.listing_id === filter.listing_id) && (!filter.state || m.state === filter.state);
+}
+
 /* One tool result into the card: a matches (or refresh) result is the whole picture, a match or answer result one
-   match. A card that began from one match keeps to the matches it has. Returns whether anything changed. */
+   match. Returns whether anything changed. */
 function take(result, fromRefresh) {
   if (!result || result.isError) return false;
   const data = result.structuredContent || {};
@@ -169,50 +210,50 @@ function take(result, fromRefresh) {
   let changed = false;
   if (all && whole && !listed) { listed = true; changed = true; }
   if (Array.isArray(data.listings) && (whole || !fromRefresh)) {
-    const next = data.listings.filter(l => l && typeof l.listing_id === "string");
+    const next = data.listings.filter(l => l && typeof l.listing_id === "string" &&
+                                           (!filter.listing_id || l.listing_id === filter.listing_id));
     if (JSON.stringify(next) !== JSON.stringify(listings)) { listings = next; changed = true; }
   }
   for (const m of all ? data.matches : data.match ? [data.match] : []) {
-    if (!m || typeof m.match_id !== "string") continue;
-    if (!cards.has(m.match_id)) {
-      if (fromRefresh && !whole) continue;
-      order.push(m.match_id);
-    }
+    if (!m || typeof m.match_id !== "string" || !ours(m, fromRefresh)) continue;
+    if (!cards.has(m.match_id)) order.push(m.match_id);
     if (JSON.stringify(cards.get(m.match_id)) !== JSON.stringify(m)) changed = true;
     cards.set(m.match_id, m);
   }
   return changed;
 }
 
-async function answer(id, said, pressed, buttons) {
-  buttons.forEach(b => { b.disabled = true; });
-  pressed.setAttribute("aria-busy", "true");
-  const before = cards.get(id) || {};
-  let ran = false;
+/* An answer call's result: Belong took it (true) or refused it (false, so the person can try again). */
+function settle(id, said, result) {
+  if (!result || result.isError) return false;
+  if (!take(result, false) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
+  return true;
+}
+
+async function answer(id, said) {
+  if (answering.has(id)) return;
+  answering.set(id, said);
+  focusAfter = id + ":" + said;
+  render();
+  const call = request("tools/call", { name: "answer", arguments: { match_id: id, answer: said } });
+  let refused = null;
   try {
-    const result = await requestWithin("tools/call", { name: "answer", arguments: { match_id: id, answer: said } },
-                                       ANSWER_WAIT);
-    ran = true;
-    if (result && !result.isError) {
-      if (!take(result, false) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
-    } else {
-      buttons.forEach(b => { b.disabled = false; });  /* Belong refused it: the person can try again */
-    }
+    settle(id, said, await within(call, ANSWER_WAIT, false));
   } catch (e) {
-    ran = false;
+    if (e === LATE) call.then(r => { if (settle(id, said, r)) render(); }, () => {});  /* slow, not refused */
+    else refused = e;
   }
-  if (!ran) {
-    /* The host didn't run the card's call: the answer goes as the person's own message, for their AI to send. */
-    const name = firstName(before.other_shown || {});
-    const text = (said === "yes" ? "Yes to " : "No to ") + (name ? name + " " : "") + "(match " + id + ").";
+  if (refused && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    /* The host refused to run the card's call: the answer goes as the person's own message, for their AI to send. Fixed
+       words and Belong's id for the match only: what another person wrote never reaches the AI as the person's words. */
+    const text = (said === "yes" ? "Yes to match " : "No to match ") + id + ".";
     try {
-      await requestWithin("ui/message", { role: "user", content: [{ type: "text", text }] }, ANSWER_WAIT);
-      cards.set(id, { ...before, state: "sent" });
-    } catch (e2) {
-      buttons.forEach(b => { b.disabled = false; });
-    }
+      await within(request("ui/message", { role: "user", content: [{ type: "text", text }] }), ANSWER_WAIT, true);
+      cards.set(id, { ...cards.get(id), state: "sent" });
+    } catch (e2) { /* nothing sent: the person can try again */ }
   }
-  pressed.removeAttribute("aria-busy");
+  answering.delete(id);
+  focusAfter = id + ":" + said;
   render();
 }
 
@@ -224,11 +265,13 @@ function later() {
   if (Date.now() - shownAt >= STOP_AFTER) { stop(); return; }
   timer = setTimeout(refresh, wait);
 }
+/* One refresh at a time; a host that doesn't answer in time counts as one that refused, and the wait grows. */
 async function refresh() {
   timer = null;
-  if (stopped || Date.now() - shownAt >= STOP_AFTER) return;
+  if (stopped || refreshing || Date.now() - shownAt >= STOP_AFTER) return;
+  refreshing = true;
   try {
-    const result = await request("tools/call", { name: "match_card_refresh", arguments: {} });
+    const result = await within(request("tools/call", { name: "match_card_refresh", arguments: {} }), REFRESH_WAIT, true);
     if (result && !result.isError) {
       const back = new Set(((result.structuredContent || {}).matches || []).map(m => m && m.match_id));
       let gone = false;
@@ -248,6 +291,7 @@ async function refresh() {
   } catch (e) {
     wait = Math.min(wait * 2, LONGEST_WAIT);
   }
+  refreshing = false;
   later();
 }
 document.addEventListener("visibilitychange", () => {
@@ -270,7 +314,18 @@ window.addEventListener("message", event => {
     if (m.error) p.reject(m.error); else p.resolve(m.result);
     return;
   }
-  if (m.method === "ui/notifications/tool-result") {
+  if (m.method === "ui/notifications/tool-input") {
+    const args = (m.params || {}).arguments || {};
+    filter = { listing_id: word(args.listing_id), state: word(args.state) };
+  } else if (m.method === "ui/notifications/tool-result") {
+    if (!real && selfStarted) {
+      /* The card's own first look stands in only until the tool's result comes: that result says what it keeps to. */
+      whole = listed = false;
+      listings = [];
+      cards.clear();
+      order.length = 0;
+    }
+    real = true;
     take(m.params, false);
     if (!shownAt) shownAt = Date.now();
     render();
@@ -284,7 +339,8 @@ window.addEventListener("message", event => {
 });
 
 /* At load the card draws itself once the host is ready: if the host hands it no result soon, it asks for the person's
-   matches and live listings itself, so it never sits as an empty frame. */
+   matches and live listings itself, so it never sits as an empty frame; a host that doesn't answer that either is
+   asked again later, and the card draws nothing it doesn't know. */
 request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belong match card", version: "1" },
                            appCapabilities: {} })
   .then(r => {
@@ -293,7 +349,7 @@ request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belo
     setTimeout(() => {
       if (shownAt || stopped) return;
       shownAt = Date.now();
-      whole = true;
+      whole = selfStarted = true;
       refresh();
     }, FIRST_LOOK);
   })

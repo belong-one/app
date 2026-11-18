@@ -1573,9 +1573,11 @@ def still_needs(draft) -> list:
     """What this draft still needs before it can go live, as schema.START_NEEDS's fixed phrases, in that order ([] when
     it can): what it's for (dating: who they'd like to meet; anything else: both phrases, who they're looking for and
     what they are to them, since matching compares the two), and where unless it can meet online. The one rule behind
-    ready (so DemoSession._ready, which the server holds every Start matching to) and what the person's own AI is told
-    and refused with (connected.py). The phone's canSave checks the same things in its own script, on the draft as
-    edited on screen: a change here is made there too."""
+    ready (so DemoSession._ready, which tells the phone whether a draft is ready and has its profile) and what the
+    person's own AI is told and refused with (connected.Tools._start_needs, the one place the server holds Start
+    matching to it). The phone's canSave checks the same things in its own script, on the draft as edited on screen,
+    and offers Start matching only then: a change here is made there too. DemoSession.submit itself doesn't check it:
+    the Warden's entry check decides what goes live."""
     if not draft:
         return [NEED_SEEKING, NEED_OFFERING, NEED_PLACE]
     shown = {f["key"]: f["value"] for f in draft.get("fields", [])
@@ -1595,8 +1597,8 @@ def still_needs(draft) -> list:
 
 
 def ready(draft) -> bool:
-    """Can this draft go live: nothing still_needs lists. One rule for Start matching on the server (DemoSession._ready,
-    which demo.html canSave mirrors on screen), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
+    """Can this draft go live: nothing still_needs lists. One rule for offering Start matching (DemoSession._ready, which
+    demo.html canSave mirrors on screen), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
     model agent is told after a save (agent_llm._summary), and for the person's own AI (connected.py)."""
     return bool(draft) and not still_needs(draft)
 
@@ -1744,6 +1746,20 @@ def _same_place(a, b, within=None) -> bool:
     return ra is not None and ra == places.resolve(b, within)
 
 
+def _restated(after, before, outer) -> bool:
+    """Is `after` the outermost place `before` was, written another way? An outermost place (one that sits within
+    nothing, schema.WITHIN) is one the world list names every one of, so where it reads `before` but can't read `after`
+    as any one of them, `after` is another way of writing a place, never shown to be another one: it doesn't count as
+    a change. A name read inside a longer one (places.countries_named) counts as the place it names."""
+    if outer in WITHIN or not (isinstance(after, str) and isinstance(before, str)):
+        return False
+    was = places.country(before)
+    if was is None or places.country(after) is not None:
+        return False
+    named = places.countries_named(after)
+    return not named or named == {was[0]}
+
+
 def _depth(key) -> int:
     n = 0
     while key in WITHIN and n < len(WITHIN):
@@ -1755,7 +1771,8 @@ def outside_its_place(new: dict, old, facts: dict) -> set:
     """The built-ins of `old` that must not carry over to `new` (facts: what would carry) because where they sit no
     longer fits (schema.WITHIN). One that sits within another: the one it sits within had a value and the new draft's
     is another, or empty after carrying (its own outer one changed, or it was cleared); outer ones first, so a change of
-    country leaves out the city and with it the neighborhood. And the other way: an outer one the new draft left empty,
+    country leaves out the city and with it the neighborhood, but the same country written in a way the list can't
+    tell from it doesn't (_restated). And the other way: an outer one the new draft left empty,
     when the new draft gives another inner one that the world list places in another outer one (a city of another
     country); where the list can't tell, it carries over as before."""
     out = set()
@@ -1777,7 +1794,7 @@ def outside_its_place(new: dict, old, facts: dict) -> set:
             after = before if outer in facts and outer not in out else None
         around = WITHIN.get(outer)
         context = (_value_at(new, around) or _value_at(old, around)) if around else None
-        if after in (None, "", []) or not _same_place(after, before, context):
+        if after in (None, "", []) or not (_same_place(after, before, context) or _restated(after, before, outer)):
             out.add(key)
     return out
 

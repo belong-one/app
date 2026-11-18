@@ -54,6 +54,14 @@ class WithinAnother(unittest.TestCase):
         self.assertNotIn("city", got)
         self.assertNotIn("neighborhood", got)
 
+    def test_the_same_country_written_another_way_keeps_the_city_and_neighborhood(self):
+        for again in ("België", "Belgique", "Kingdom of Belgium"):  # names the list doesn't know, or names in a longer one
+            got = values(save([("country", [again], SHOWN)], self.first))
+            self.assertEqual((got.get("city"), got.get("neighborhood")), ("Gent", "Patershol"), again)
+        got = values(save([("country", ["Republic of Chile"], SHOWN)], self.first))  # read as another country
+        self.assertNotIn("city", got)
+        self.assertNotIn("neighborhood", got)
+
     def test_a_city_of_another_country_doesnt_keep_the_old_country(self):
         got = values(save([("city", ["Rotterdam"], SHOWN)], self.first))
         self.assertEqual((got["city"], got["country"]), ("Rotterdam", "The Netherlands"))
@@ -101,6 +109,19 @@ class ClearedOnPurpose(unittest.TestCase):
         again = save([("city", ["Ghent"], SHOWN)], kept(again, {"neighborhood": HIDDEN}))
         row = next(f for f in again["fields"] if f["key"] == "neighborhood")
         self.assertEqual(row["visibility"], HIDDEN)  # left alone, the person's own hidden stands
+
+    def test_a_cleared_country_isnt_filled_from_the_city_nor_said_to_be(self):
+        first = kept(save([("city", ["Tartu"], SHOWN), ("country", ["Estonia"], SHOWN)]))
+        args = {"kind": "other", "intent_text": "Looking for someone to play chess with.", "exactness": 0.6,
+                "fields": [{"key": k, "values": v, "visibility": SHOWN}
+                           for k, v in (("city", ["Tartu"]), ("country", []), ("seeking", ["a chess partner"]),
+                                        ("offering", ["a chess partner"]))],
+                "details": [], "suggestions": [], "separate_listing": False, "about_me": [], "singles_out": False}
+        draft, problems, notes = build_draft(args, "Noor", "30-34", current=first)
+        self.assertFalse(problems)
+        self.assertNotIn("country", values(draft))
+        self.assertFalse(draft.get(agent.FROM_CITY))
+        self.assertFalse(any("Saved the country" in n for n in notes), notes)  # the agent is told nothing untrue
 
     def test_a_cleared_detail_is_never_filled_in(self):
         draft = {"kind": "other", "fields": [], agent.CLEARED: ["travel"]}

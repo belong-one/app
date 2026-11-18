@@ -429,6 +429,10 @@ MAIL_POSTS = {"send", "sms", "signup"}
 # only in memory.
 LIMITS = Limits()
 AI_LIMITS = Limits()  # the AI sign-in page's own caps (Browser.may_open_account(ai=True))
+# Starts of a sign-up through Stripe (a payments row, a Checkout and a hold in payments.PendingSignups each), counted per
+# connection's address before any account opens, so one caller can't fill the holds or flood Stripe
+# (Browser.may_start_signup).
+SIGNUP_STARTS = Limits(per_peer=accounts.SIGNUP_STARTS_PER_HOUR)
 # What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
 ANONYMOUS = {"sign_up", "verify", "sms_start"}
 OPENS = {"sign_up", "verify"}  # of those, what opens an account
@@ -651,6 +655,14 @@ class Browser:
             ok = LIMITS.allowed(self.peer, self.store.count(ai=False), n["accounts_per_hour"], n["accounts_max"])
         if not ok:
             raise DemoError(Limits.REFUSED)
+
+    def may_start_signup(self) -> None:
+        """A sign-up through Stripe starting from this connection's address: refused past SIGNUP_STARTS_PER_HOUR in an
+        hour (and past payments.PENDING_CAP an hour across the server), else counted now, whether or not an account
+        opens later."""
+        if not SIGNUP_STARTS.allowed(self.peer, 0, payments.PENDING_CAP, 1):
+            raise DemoError(Limits.REFUSED)
+        SIGNUP_STARTS.record(self.peer)
 
     def next_label(self) -> str:
         """The next email-style label (e1, e2, ...) this browser holds no account under."""
@@ -1106,6 +1118,8 @@ def admin_state() -> dict:
         # watching the counts around one person's sign-up says nothing about their door, plan or verification. The
         # simulated people keep nothing.
         state["stored"] = floored(store.counts())
+        if SESSION.payments is not None:  # Stripe's part, counts only: fees paid and live Monthly subscriptions
+            state["payments"] = floored(store.payment_counts())
         state["simulated"] = len(SESSION.personas)
     state["banned_extra"] = banned_rows_shown()  # Belong staff's added words, masked
     return state
@@ -2346,6 +2360,8 @@ class _Handler(BaseHTTPRequestHandler):
                     email = (body.get("email") or "").strip() or None
                     if email and not mail_address(email):
                         raise DemoError("That doesn't look like an email address.")
+                    if not isinstance(body.get("pay_ref"), str):
+                        who.may_start_signup()
                 except DemoError as e:
                     return fail(400, str(e))
                 typed = {"name": first, "age_band": band, "gender": gender, "username": username, "email": email}

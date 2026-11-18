@@ -718,6 +718,19 @@ class Payments:
             if row is not None and row["state"] in ("creating", "open", "verified"):
                 self._fail(row, None)
 
+    def _owed_after_checkout(self, cs_id: str, today: str) -> None:
+        """A deleted account's Checkout that Stripe would no longer expire (paid there before Belong heard, so its row
+        still said open): what it made at Stripe is queued too, its subscription canceled and its customer deleted.
+        A failed fetch raises, so the expire is tried again later."""
+        cs = self.stripe.get_checkout(cs_id)
+        if cs.get("id") != cs_id or cs.get("livemode") is not False or cs.get("status") != "complete":
+            return
+        sub, customer = cs.get("subscription"), cs.get("customer")
+        if isinstance(sub, str) and sub.startswith("sub_"):
+            self.store.queue_due(sub, "cancel", today)
+        if isinstance(customer, str) and customer.startswith("cus_"):
+            self.store.queue_due(customer, "delete_customer", today)
+
     def _sweep(self) -> None:
         now, today = self._now(), self._today()
         tomorrow = date.fromordinal(today.toordinal() + REDACT_POLL_DAYS).isoformat()
@@ -762,6 +775,7 @@ class Payments:
                     except StripeError as e:
                         if e.status != 400:
                             raise
+                        self._owed_after_checkout(stripe_id, today.isoformat())
                     self.store.due_done(stripe_id)
             except StripeError as e:
                 if e.status == 404:

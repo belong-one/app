@@ -32,6 +32,7 @@ class Served(unittest.TestCase):
                         mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
+                        mock.patch.object(server, "SIGNUP_STARTS", accounts.Limits(per_peer=accounts.SIGNUP_STARTS_PER_HOUR)),
                         mock.patch.object(server, "sweep_soon", lambda session: None)]
         for p in self.patches:
             p.start()
@@ -112,6 +113,32 @@ class Served(unittest.TestCase):
         phone = out["phones"]["A"]
         self.assertTrue(phone["account"] and phone["id_verified"] and phone["gender_stated"])
         self.assertEqual((phone["gender"], phone["name"]), ("nonbinary", "Odile"))
+
+    def test_sign_up_starts_are_capped_per_address(self):
+        """Each start writes a payments row, a Checkout and a hold before any account opens, so they count against the
+        address: one caller looping can't fill the holds for everyone or flood Stripe."""
+        b = Browser(self.port)
+        form = {"slot": "A", "name": "Odile", "age": 34, "gender": "woman", "username": "odile_zq12"}
+        for _ in range(accounts.SIGNUP_STARTS_PER_HOUR):
+            status, out = b.post("/api/verify", form)
+            self.assertEqual(status, 200, out)
+        checkouts = len(self.fake.checkouts)
+        for browser in (b, Browser(self.port)):  # a fresh cookie doesn't get round it
+            status, out = browser.post("/api/verify", form)
+            self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
+        self.assertEqual(len(self.fake.checkouts), checkouts)
+        self.assertEqual(len(self.session.payments.pending._held), accounts.SIGNUP_STARTS_PER_HOUR)
+
+    def test_the_admin_panel_counts_payments_floored(self):
+        b = Browser(self.port)
+        b.sign_up("A")
+        b.post("/api/subscribe", {"slot": "A"})
+        cs = list(self.fake.checkouts)[-1]
+        self.fake.pay(cs)
+        b.post("/api/pay_return", {"slot": "A", "ref": self.session.store.payment_for_stripe(cs)["ref"]})
+        self.assertEqual(self.session.store.payment_counts(), {"fees_paid": 0, "monthly_live": 1})
+        self.assertEqual(server.admin_state()["payments"],
+                         {"fees_paid": "fewer than 20", "monthly_live": "fewer than 20"})
 
     def signup_paid(self, b, gender="woman"):
         form = {"slot": "A", "name": "Odile", "age": 34, "gender": gender, "username": "odile_zq" + str(len(gender))}

@@ -301,10 +301,10 @@ panel only. Once Belong revokes it, it is never made again in that database.
 |---|---|---|---|
 | Person | App | Their own data, their matches | Intent, listing, yes/no |
 | Personal agent (A, B…) | Outside the room | Its person's data; the shared list of details in use (§6) | Drafts intent + listing (person approves); relays follow-up answers |
-| KYC provider | Third party, only for people who choose to get verified | ID documents | `verified: bool`, `age_band`, `gender` only |
+| KYC provider | Third party (Stripe Identity in its sandbox with Stripe keys, else simulated), only for people who choose to get verified | ID documents | `verified: bool`, `age_band`, `gender` only |
 | Text-message provider | Third party (simulated: nothing is sent) | The phone number and the code it delivers | Nothing to Belong; Belong keeps a keyed hash of the number |
-| Registered AI client | The person's AI front end (Google, Anthropic, OpenAI, xAI) | What the person writes there | Its id, where its sign-in returns to, and its subject for that user (kept as a keyed hash) |
-| Payment provider | Third party (simulated: nothing is charged) | Payment details | That a payment went through; nothing reaches the board |
+| The person's own AI | The person's AI front end (Claude, ChatGPT or another), connected through Belong's sign-in page (§6.4) | What the person writes there; through its tools, what the person's own phone shows | Tool calls for that one account, each what the person's own tap could do |
+| Payment provider | Third party (Stripe Checkout in its sandbox with Stripe keys, else simulated; nothing real is charged) | Payment details | That a payment went through; nothing reaches the board |
 | Warden agent | Boundary (entry + exit) | Inputs at entry, proposals at exit, the Marketboard (to build the shared list) | Accept/reject; sanitized outputs; the shared list; tamper-proof check receipts (no content) |
 | Matchmaker agent | Inside the room | Everything on the Marketboard | Proposals (internal only); fixed-menu follow-up questions; with the Matchmaker AI, requests to its judge |
 | Matchmaker AI (judge) | OpenAI's API (the demo's profiles are synthetic), treated as hostile | Per pair the hard rules allow: both listings' shown details and descriptions, names, ids and hidden texts taken out, under request-local labels | Verdicts to the Matchmaker only (match / close / no each way, a fit, listings that seem to hunt one person), read strictly |

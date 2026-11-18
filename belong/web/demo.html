@@ -446,8 +446,6 @@
   .paused-line + .composer-bar { border-top: 0; }
   /* The plan screen: the plan they're on has the coral line's deeper border. */
   .plan-card.current { border: 1px solid var(--border-accent); }
-  /* Looks like a link; not clickable yet (bring-your-own-agent isn't built). */
-  .connect-agent { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
 
   .bubble { max-width: 86%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); margin: var(--space-2) 0;
             white-space: pre-wrap; font: var(--text-body-s); }
@@ -1182,7 +1180,6 @@ const SCREENS = {
       <div class="signin-foot">
         ${primary}
         <p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>
-        <p class="caption" style="margin: var(--space-2) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
       </div></div>`;
   },
 
@@ -1376,8 +1373,7 @@ const SCREENS = {
       <p class="eyebrow group-title">Email</p>
       ${emailSettings(slot, p, L)}
       <p class="eyebrow group-title">Your agent</p>
-      <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>
-        <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>
+      <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p></div>
       ${keptAccount(p) ? accountSettings(slot, p, L) : ""}`;
   },
 
@@ -1396,7 +1392,7 @@ const SCREENS = {
           : lost ? " This account has no passkey or email address, so it is deleted too. Add a passkey first to keep it." : ""}`,
         lost ? "Log out and delete" : "Log out everywhere", "logout_all"],
       delete: ["Delete your account?",
-        `Your account, its sessions and passkeys are deleted now, and every listing comes off the board. The people you were introduced to see that you left.${n ? " Belong asks for your passkey first." : ""} The public log of the Warden's checks stays: its listing ids lead nowhere. This can't be undone.`,
+        `Your account, its sessions and passkeys are deleted now, and every listing comes off the board.${connectedAis(p).length ? " Your AIs are disconnected." : ""}${p.plan === "monthly" ? " Your Monthly plan is canceled." : ""} The people you were introduced to see that you left.${n ? " Belong asks for your passkey first." : ""} The public log of the Warden's checks stays: its listing ids lead nowhere. This can't be undone.`,
         "Delete account", "delete"],
     };
     const [title, note, act, step] = kinds[L.ask] || kinds.delete;

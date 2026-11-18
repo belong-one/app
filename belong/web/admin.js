@@ -93,8 +93,11 @@ function render(state) {
     `<dt>Not verified</dt><dd>${esc(fmt(c.not_verified))}</dd>`;
   // With kept accounts, those are counted from the database (each count under 20 said only as "fewer than 20"),
   // and the simulated people, which nothing keeps, separately.
+  const paid = state.payments ? `<dt class="head">Payments</dt><dd></dd>` +
+    `<dt>Fees paid</dt><dd>${esc(fmt(state.payments.fees_paid))}</dd>` +
+    `<dt>Live Monthly subscriptions</dt><dd>${esc(fmt(state.payments.monthly_live))}</dd>` : "";
   $("counts").innerHTML = state.stored
-    ? block("Kept accounts", state.stored) + block("Simulated people", state.counts)
+    ? block("Kept accounts", state.stored) + paid + block("Simulated people", state.counts)
     : block("Accounts", state.counts);
 }
 

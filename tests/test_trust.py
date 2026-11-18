@@ -48,6 +48,19 @@ def _lenient_reading(any_label: bool):
     return read
 
 
+class EveryPromiseCitesARealTest(unittest.TestCase):
+    def test_each_test_name_trust_md_cites_exists(self):
+        """Every `test_...` name in TRUST.md is a test in tests/ (or a function of that name in belong/), so no
+        promise is left citing a test that was renamed or removed."""
+        root = attest.PKG.parent
+        cited = set(re.findall(r"`(test_[A-Za-z0-9_]+)`", (root / "TRUST.md").read_text(encoding="utf-8")))
+        defined = set()
+        for path in list((root / "tests").glob("*.py")) + list(attest.PKG.rglob("*.py")):
+            defined |= {n.name for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertEqual(sorted(cited - defined), [])
+
+
 class OpenSourceBoundary(unittest.TestCase):
     def test_the_warden_never_depends_on_the_matchmaker(self):
         """Both are open source, but the Warden must stand on its own: it treats the

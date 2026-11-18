@@ -112,6 +112,23 @@ accountStep("A", "delete");""")
         self.assertIn('role="alertdialog"', out["out"])
         self.assertEqual(out["calls"], [["/api/account/delete", {"slot": "A", "confirm": True}]])
 
+    def test_delete_says_what_else_ends_for_this_account(self):
+        """The ask is true of the account as it is now: connected AIs are disconnected and a Monthly plan is canceled
+        (store.delete), said only when there is one; and connecting your own AI is never shown as coming soon."""
+        then = 'openView("A", "ask", {ask: "delete"}); var out = phone("A");'
+        plain = self.page({"A": self.kept()}, then)["out"]
+        self.assertNotIn("Your AIs are disconnected", plain)
+        self.assertNotIn("Monthly", plain)
+        both = {**self.kept(), "plan": "monthly", "connected_ais": [{"id": "c1", "label": "Claude"}]}
+        out = self.page({"A": both}, then)["out"]
+        self.assertIn("Your AIs are disconnected.", out)
+        self.assertIn("Your Monthly plan is canceled.", out)
+        settings = self.page({"A": self.kept()}, 'menuGo("A", "settings"); var out = phone("A");')["out"]
+        title = self.page({"B": {**self.blank, "signin": ON}},
+                          'local.B.signin = true; renderPhone("B"); var out = phone("B");')["out"]
+        for html in (settings, title):
+            self.assertNotIn("Coming soon", html)
+
     def test_steps_needing_the_passkey_confirm_first(self):
         """Once the account has a passkey, removing one, adding another and deleting the account start with a passkey
         confirmation, unless this session confirmed in the last 5 minutes."""

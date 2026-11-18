@@ -82,6 +82,7 @@ _COOKIE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _COOKIE_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,256}")
 TOUCH_EVERY = timedelta(hours=1)  # a session's last visit is written at most this often
 PER_CONNECTION_PER_HOUR = 10  # new accounts from one connection's address in an hour
+SIGNUP_STARTS_PER_HOUR = 10  # sign-ups through Stripe started from one connection's address in an hour
 SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_suggestions", "tab_opportunities")
 DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
 PLAN_NAMES = ("free", "monthly")
@@ -786,6 +787,15 @@ class AccountStore:
         return {"accounts": sum(by_door.values()), "by_door": {d: by_door.get(d, 0) for d in DOOR_NAMES},
                 "by_plan": {p: by_plan.get(p, 0) for p in PLAN_NAMES}, "verified": verified.get(1, 0),
                 "not_verified": verified.get(0, 0)}
+
+    def payment_counts(self) -> dict:
+        """Counts only, for the admin panel (floored there): ID check fees paid through Stripe (a $0 fee isn't a
+        payment) and Monthly subscriptions live now. Never a ref, an account, an amount or a day."""
+        with self._lock:
+            fees = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind IN ('fee', 'signup_fee') AND "
+                                    "state IN ('paid', 'spent') AND amount_cents > 0").fetchone()[0]
+            live = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind='monthly' AND state='live'").fetchone()[0]
+        return {"fees_paid": fees, "monthly_live": live}
 
 
     # -- payments and the ID check through Stripe (payments.py has the flows; nothing here calls Stripe) ---------------
@@ -1527,13 +1537,14 @@ def signin_options(c: Challenge) -> dict:
 
 class Limits:
     """At most `per_hour` new stored accounts an hour across the server, `max_total` in all, and
-    PER_CONNECTION_PER_HOUR from one connection's address. The address is held here only, in memory, for an hour, and
+    PER_CONNECTION_PER_HOUR (or per_peer) from one connection's address. The address is held here only, in memory, for an hour, and
     never stored or logged."""
 
     REFUSED = "Belong isn't opening new accounts right now. Try again later."
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, per_peer: int = PER_CONNECTION_PER_HOUR):
         self._clock = clock
+        self._per_peer = per_peer
         self._lock = threading.Lock()
         self._all = deque()
         self._by_peer: dict = {}
@@ -1553,7 +1564,7 @@ class Limits:
             now = self._clock()
             self._trim(now)
             return total < max_total and len(self._all) < per_hour and \
-                len(self._by_peer.get(peer, ())) < PER_CONNECTION_PER_HOUR
+                len(self._by_peer.get(peer, ())) < self._per_peer
 
     def record(self, peer) -> None:
         with self._lock:

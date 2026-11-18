@@ -667,6 +667,26 @@ class Deleting(unittest.TestCase):
                 self.assertEqual(s.store._db.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 0)
 
 
+    def test_a_checkout_paid_before_belong_heard_is_canceled_after_deletion(self):
+        """Monthly paid on Stripe, no return and no webhook yet, so its row still says open: deleting the account still
+        cancels the subscription and deletes the customer (Stripe won't expire a complete Checkout)."""
+        s, fake = world()
+        slot, acc = opened(s)
+        s.payments.start_monthly(acc, ORIGIN, BACK)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        sub = fake.checkouts[cs]["subscription"]
+        self.assertEqual(s.store.payment_for_stripe(cs)["state"], "open")
+        s.delete_account(slot)
+        self.assertEqual(dict(s.store.stripe_due(s._real_now())), {cs: "expire"})
+        s.payments.sweep()
+        s.payments.sweep()
+        self.assertEqual(fake.subscriptions[sub]["status"], "canceled")
+        self.assertEqual(fake.customers, {})
+        self.assertEqual(s.store.stripe_due("2027-01-01T00:00:00Z"), [])
+        self.assertEqual(audit(s), [])
+
+
 class SignUp(unittest.TestCase):
     def test_a_new_account_opens_only_from_its_browser(self):
         s, fake = world()

@@ -3,13 +3,16 @@
     python3 tools/build_site.py                      # into out/site
     python3 tools/build_site.py --out /tmp/site
 
-Copies site/ as it is and adds the Belong design system's files from belong/web/ds (tokens.css, belong.css, the
+Copies site/ as it is, puts each shared piece in place (a line "<!--#include _name.html-->" in a page, or
+"<!--#include _name.md-->" in a Markdown file, becomes that file of site/: the private badges story on the landing
+and developer pages, the sections the Use and developer documents share), and adds the Belong design system's files from belong/web/ds (tokens.css, belong.css, the
 fonts and the logo, so the site loads nothing from any other host) and the touch icon.
 
-The technical part of the Use page is Markdown (site/use.md): it becomes use.html in site/_page.html, read by the
+The technical parts of the Use and developer pages are Markdown (site/use.md, site/developers.md): each becomes its
+page in its own layout (site/_developers.html, or site/_page.html when it has none of its own), read by the
 small Markdown reader below, which knows only what it uses: headings, paragraphs, lists (one level of nesting),
-tables, fenced code, `code`, **bold** and [links](url). The Markdown is published beside it as it is, for AI
-agents to read (site/llms.txt points to it). Pure standard library."""
+tables, fenced code, `code`, **bold** and [links](url). Each Markdown file is published beside its page, shared
+pieces in place, for AI agents to read (site/llms.txt points to them). Pure standard library."""
 from __future__ import annotations
 
 import argparse
@@ -118,6 +121,12 @@ def doc_page(source: Path, template: str) -> str:
     return template.replace("{{title}}", html.escape(title)).replace("{{toc}}", nav).replace("{{body}}", body)
 
 
+def include(page: str) -> str:
+    """The page with each "<!--#include _name.html-->" (or _name.md) line replaced by that shared piece of site/."""
+    return re.sub(r"^[ \t]*<!--#include (_[a-z-]+\.(?:html|md))-->[ \t]*$",
+                  lambda m: (SITE / m.group(1)).read_text(encoding="utf-8").rstrip("\n"), page, flags=re.M)
+
+
 # -- Build ------------------------------------------------------------------------------------------------------
 
 def build(out: Path) -> list[Path]:
@@ -130,11 +139,15 @@ def build(out: Path) -> list[Path]:
             continue
         dst = out / src.relative_to(SITE)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+        if src.suffix in (".html", ".md"):
+            dst.write_text(include(src.read_text(encoding="utf-8")), encoding="utf-8")
+        else:
+            shutil.copyfile(src, dst)
         written.append(dst)
         if src.suffix == ".md":
-            page = dst.with_suffix(".html")
-            page.write_text(doc_page(src, (src.parent / "_page.html").read_text(encoding="utf-8")), encoding="utf-8")
+            page, own = dst.with_suffix(".html"), src.parent / f"_{src.stem}.html"
+            layout = include((own if own.exists() else src.parent / "_page.html").read_text(encoding="utf-8"))
+            page.write_text(doc_page(dst, layout), encoding="utf-8")
             written.append(page)
     for sub in ("fonts", "logo"):
         (out / "ds" / sub).mkdir(parents=True, exist_ok=True)

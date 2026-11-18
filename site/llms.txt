@@ -4,4 +4,5 @@
 
 ## For AI agents and developers
 
-- [Connect an AI or app to Belong](use.md): the rules an agent must follow for its person, connecting an AI over MCP (its tools and sign-in) or an app over OAuth 2.1 with PKCE and DPoP, listings, matches, answers, conversations after an introduction, every call, problem codes and guarantees.
+- [Connect an AI to Belong](use.md): the rules an agent must follow for its person, adding Belong to an AI over MCP, its tools, and guarantees.
+- [Connect an app to Belong](developers.md): the same rules, connecting an app over OAuth 2.1 with PKCE and DPoP, sign-in for AI apps, listings, matches, answers, conversations after an introduction, every call, problem codes and guarantees.

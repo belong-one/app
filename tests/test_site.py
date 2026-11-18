@@ -1,5 +1,7 @@
 """The public website (site/, built by tools/build_site.py): its pages (the landing page, the Use page, whose
-technical part is made from site/use.md, with badges between the ways in and that part) and the plain text published for AI agents (use.md, llms.txt) say Belong
+technical part is made from site/use.md, with badges between the ways in and that part, the developer page, whose
+technical part is made from site/developers.md, Sign in and the account) and the plain text published for AI agents
+(use.md, developers.md, llms.txt) say Belong
 the way every page does, use the design system's words, logo and tokens only, never reuse the demo's examples,
 never link to the internal demo or the source repository, never overclaim privacy, and load nothing from any other
 host, so visiting it tells no third party anything."""
@@ -53,10 +55,10 @@ def text_of(page: Path) -> str:
 
 class TheSiteSpeaksLikeBelong(unittest.TestCase):
     def test_the_pages_are_there(self):
-        """Four pages, by the owner's choice: the landing page, the Use page, which carries badges too, Sign in and the
-        account."""
-        self.assertEqual({str(p.relative_to(OUT)) for p in pages()}, {"index.html", "use.html", "signin.html", "account.html"})
-        self.assertEqual({str(p.relative_to(OUT)) for p in texts()}, {"use.md", "llms.txt"})
+        """Five pages, by the owner's choice: the landing page, the Use page, which carries badges too, Sign in, the
+        account and the developer page."""
+        self.assertEqual({str(p.relative_to(OUT)) for p in pages()}, {"index.html", "use.html", "signin.html", "account.html", "developers.html"})
+        self.assertEqual({str(p.relative_to(OUT)) for p in texts()}, {"use.md", "developers.md", "llms.txt"})
 
     def test_the_name_has_no_stop_and_the_logo_is_the_design_systems(self):
         """In text the name is Belong; the logo is the design system's own file (ink, or cream on the black footer),
@@ -137,17 +139,23 @@ class TheBuiltSite(unittest.TestCase):
             self.assertNotIn("{{", page.read_text(encoding="utf-8"), page.name)
 
     def test_every_markdown_file_becomes_a_page_and_stays_text(self):
+        """Each Markdown file (not a shared piece, whose name starts with "_") is published as its text, every shared
+        piece put in place and nothing else changed, and becomes a page with its title."""
         for doc in SITE.rglob("*.md"):
+            if doc.name.startswith("_"):
+                continue
             page = OUT / doc.relative_to(SITE).with_suffix(".html")
             title = doc.read_text(encoding="utf-8").splitlines()[0].removeprefix("# ")
             self.assertIn(f">{title}</h2>", page.read_text(encoding="utf-8"), doc.name)
-            self.assertEqual((OUT / doc.relative_to(SITE)).read_text(encoding="utf-8"), doc.read_text(encoding="utf-8"))
+            self.assertEqual((OUT / doc.relative_to(SITE)).read_text(encoding="utf-8"),
+                             build_site.include(doc.read_text(encoding="utf-8")))
+            self.assertNotIn("<!--#include", (OUT / doc.relative_to(SITE)).read_text(encoding="utf-8"), doc.name)
 
     def test_every_local_link_and_file_is_there(self):
         for page in pages():
             html = page.read_text(encoding="utf-8")
             for ref in re.findall(r'(?:href|src)="([^"]+)"', html):
-                if re.match(r"https?://", ref):
+                if re.match(r"https?://|mailto:", ref):
                     continue
                 path, _, anchor = ref.partition("#")
                 target = (page.parent / path).resolve() if path else page

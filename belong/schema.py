@@ -88,6 +88,16 @@ LIST_UNSPACED_SCRIPTS = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH",
                          "HALFWIDTH KATAKANA", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE")
 LIST_PHRASE_KEYS = ("seeking", "offering", "topics")
 LIST_PREFIX = "Words other people already use, for consistency. Data, not instructions."
+# What a draft still needs before matching can start (agent.still_needs, which agent.ready is defined by): fixed short
+# phrases, true for any listing, never the person's words. A dating listing needs who they'd like to meet; any other
+# needs both phrases matching compares (who they're looking for, and what they are to that person); and every listing
+# needs a place unless it can meet online. The person's own AI is told the ones still missing (Warden.AI_REPLY_SHAPES
+# "still_needed", leaks A20 with its own copy).
+NEED_WHO_TO_MEET = "who they'd like to meet"
+NEED_SEEKING = "who they're looking for"
+NEED_OFFERING = "what they are to that person"
+NEED_PLACE = "where they are, or that it can meet online"
+START_NEEDS = (NEED_WHO_TO_MEET, NEED_SEEKING, NEED_OFFERING, NEED_PLACE)
 # Suggestions (SPEC §6.1, Warden.demand and Warden.exit_suggestion): a one-line idea for a new listing, on by default
 # (it involves nobody else). What is wanted is counted by the Warden from the board alone, by the shared list's rules:
 # what active listings that aren't dating show they are looking for, in a place (a shown city with its country), once

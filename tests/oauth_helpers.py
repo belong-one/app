@@ -103,11 +103,11 @@ class Server:
         url, _ = self.oauth.approve(key, cookie, account or self.account)
         return parse_qs(urlsplit(url).query)["code"][0], v, url
 
-    def token(self, client_id, redirect="https://agent.example/cb", issuer=ISSUER, **form):
+    def token(self, client_id, redirect="https://agent.example/cb", issuer=ISSUER, peer=None, **form):
         code, v, _ = self.code(client_id, redirect, issuer)
         sent = {"grant_type": "authorization_code", "code": code, "client_id": client_id, "code_verifier": v, **form}
-        return self.oauth.token({k: [x] for k, x in sent.items()}, issuer)
+        return self.oauth.token({k: [x] for k, x in sent.items()}, issuer, peer)
 
-    def refresh(self, client_id, refresh_token, issuer=ISSUER, **form):
+    def refresh(self, client_id, refresh_token, issuer=ISSUER, peer=None, **form):
         sent = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id, **form}
-        return self.oauth.token({k: [x] for k, x in sent.items()}, issuer)
+        return self.oauth.token({k: [x] for k, x in sent.items()}, issuer, peer)

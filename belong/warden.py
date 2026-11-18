@@ -54,7 +54,7 @@ from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AGE_MAX, AGE_MIN, BADGE, COMPAR
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
+                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
                      text_problems)
@@ -1963,7 +1963,7 @@ _AI_LISTING = {"listing_id": _V("id"), "title": _V("title"), "kind": _V("kind"),
                "active": _V("active"), "can_start_matching": _V("ready"), "entry": _V("entry"),
                "options": _V("prefs"), "description": _V("draft.intent_text"), "exactness": _V("draft.exactness"),
                "fields": _Each("draft.fields", _AI_FIELD), "notes": _V("draft.notes"), "offers": _V("offers"),
-               "waiting_for_your_tap": _V("show_requests")}
+               "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs")}
 _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("status"), "close": _V("close"),
              "other_shown": _V("view.fields"), "reason": _V("view.reason"), "verified": _V("view.verified"),
              "held": _V("held"), "compared": _V("reveal_chosen"), "in_common": _V("reveal_result")}
@@ -2172,7 +2172,27 @@ AI_ERROR_TEMPLATES = (
     re.compile(r"Your notification choices couldn't be changed: (?P<problems>.+)\. Nothing else changed\."),
     re.compile(r"Use another name for the detail “(?P<arg>[^”]{1,200})”: other people's agents use "
                r"that name another way\."),
+    # Start matching refused as the phone's button is: what the draft still needs, only schema.START_NEEDS's phrases.
+    re.compile(r"Matching can't start yet\. Still needed: (?P<needs>.+)\."),
+    # The entry check's own reasons about the person's own listing, as the phone shows them.
+    re.compile(r"The Warden didn't accept this listing: (?P<problems>.+)", re.S),
 )
+
+
+def ai_needs_ok(part) -> bool:
+    """A list of what a draft still needs: schema.START_NEEDS's phrases only, each once, joined by "; "."""
+    needs = part.split("; ") if isinstance(part, str) else part
+    return isinstance(needs, list) and 0 < len(needs) == len(set(needs)) and \
+        all(isinstance(n, str) and n in START_NEEDS for n in needs)
+
+
+def _ai_still_needed_ok(x) -> bool:
+    """Every "still_needed" in a reply is such a list."""
+    if isinstance(x, dict):
+        return all((ai_needs_ok(v) if k == "still_needed" else _ai_still_needed_ok(v)) for k, v in x.items())
+    if isinstance(x, list):
+        return all(_ai_still_needed_ok(v) for v in x)
+    return True
 
 
 def _ai_strings(x) -> set:
@@ -2235,8 +2255,9 @@ def ai_error_problems(message, view, args, draft: bool, listed: set) -> list:
             continue
         bad = [name for name, part in m.groupdict().items()
                if not (part.isdigit() or (name == "arg" and part in _ai_strings(args)) or
+                       (name == "needs" and ai_needs_ok(part)) or
                        (name == "problems" and _ai_draft_problem_ok(part, view, args, listed)) or
-                       (name not in ("arg", "problems") and part in texts))]
+                       (name not in ("arg", "problems", "needs") and part in texts))]
         return [f"filled part {b}" for b in bad]
     if draft and _ai_draft_problem_ok(message, view, args, listed):
         return []
@@ -2562,7 +2583,7 @@ class Warden:
         if not ai_holder_ok(view, account_id):
             return None
         spec = AI_REPLY_SHAPES.get(tool)
-        if spec is None or ai_shape_problems(reply, spec, (view,), tool):
+        if spec is None or ai_shape_problems(reply, spec, (view,), tool) or not _ai_still_needed_ok(reply):
             return None
         out = _ai_without_secrets(json.loads(json.dumps(reply)), issued)
         return None if out is _AI_GONE else out

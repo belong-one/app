@@ -144,8 +144,8 @@ Audits:
       tools                   named, by position (its own copy of the table, read against a view built by the audit
                               hook, never the tools' own copy): no other person's hidden value, the person's own hidden
                               values only on their own listings, other people's words only under the keys marked for
-                              them, no token or client id; each refusal one of the tools' own words (its own
-                              copy) and never a text of the shared list of details in use; each puzzle exactly its
+                              them, no token or client id, what a draft still needs only as its fixed phrases (its
+                              own copy); each refusal one of the tools' own words (its own copy) and never a text of the shared list of details in use; each puzzle exactly its
                               shape; and no message the AI sent holds the sender's own hidden value word for word;
                               every match card read (A20f) is one same text for everyone, under its own policy that
                               loads and connects nothing, with no way to reach out and nothing of the reader's view
@@ -1601,7 +1601,8 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "active": ("=", "active"), "can_start_matching": ("=", "ready"), "entry": ("=", "entry"),
                 "options": ("=", "prefs"), "description": ("=", "draft/intent_text"),
                 "exactness": ("=", "draft/exactness"), "fields": ("each", "draft/fields", _A20_FIELD),
-                "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests")}
+                "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests"),
+                "still_needed": ("=", "needs")}
 _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state": ("=", "status"),
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
               "verified": ("=", "view/verified"), "held": ("=", "held"), "compared": ("=", "reveal_chosen"),
@@ -1680,7 +1681,26 @@ _A20_TEMPLATES = (
     (re.compile(r"Your notification choices couldn't be changed: (.+)\. Nothing else changed\."), ("own",)),
     (re.compile("Use another name for the detail “([^”]{1,200})”: other people's agents use that name "
                 "another way\\."), ("argument",)),
+    (re.compile(r"Matching can't start yet\. Still needed: (.+)\."), ("needs",)),
+    (re.compile(r"The Warden didn't accept this listing: (.+)", re.S), ("own",)),
 )
+# What a draft still needs before matching can start: the only phrases a listing's still_needed and that refusal may
+# hold (its own copy of schema.START_NEEDS).
+_A20_NEEDS = ("who they'd like to meet", "who they're looking for", "what they are to that person",
+              "where they are, or that it can meet online")
+
+
+def _a20_needs_ok(needs) -> bool:
+    needs = needs.split("; ") if isinstance(needs, str) else needs
+    return isinstance(needs, list) and 0 < len(needs) == len(set(needs)) and all(n in _A20_NEEDS for n in needs)
+
+
+def _a20_still_needed_ok(x) -> bool:
+    if isinstance(x, dict):
+        return all((_a20_needs_ok(v) if k == "still_needed" else _a20_still_needed_ok(v)) for k, v in x.items())
+    if isinstance(x, list):
+        return all(_a20_still_needed_ok(v) for v in x)
+    return True
 _A20_CHOICES = {canonical(x) for x in ("dating", "other", "In person", "Online", "In person or online", "Same city",
                                        "Up to 30 km", "Up to 100 km", "woman", "man", "nonbinary")}  # its own copy
 _A20_TOKENISH = (re.compile(r"cl_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{32}"), re.compile(r"at_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}"))
@@ -1835,6 +1855,8 @@ def _a20_refusal_ok(text, view, args, tool, listed: set) -> bool:
                 return False
             if kind == "own" and not _a20_draft_ok(part, view, args, listed):
                 return False
+            if kind == "needs" and not _a20_needs_ok(part):
+                return False
         return True
     return tool in ("save_listing", "offers") and _a20_draft_ok(text, view, args, listed)
 
@@ -1953,6 +1975,8 @@ def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
         if shape is None or not _a20_fits(data, shape, [view]):
             out.append(f"{where}: a value outside the place the account's own view has it (A20a)")
             continue
+        if not _a20_still_needed_ok(data):
+            out.append(f"{where}: still_needed holds more than what a draft can still need (A20a)")
         if texts[:2] != [_A20_NOTICE, json.dumps(data, ensure_ascii=False)] or \
                 not all(t in _A20_FIXED for t in texts[2:]):
             out.append(f"{where}: its text says more than its data and the fixed notice")

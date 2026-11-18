@@ -459,6 +459,100 @@ class Wardens(unittest.TestCase):
         self.assertTrue(any("A20e" in f["detail"] for f in audit(s)))
 
 
+class StartNeeds(unittest.TestCase):
+    """Start matching by the phone's own rule (agent.ready, demo.html canSave): the listing the AI reads names what it
+    still needs (agent.still_needs, schema.START_NEEDS's fixed phrases), start_matching refuses a draft that isn't
+    ready with that list, and the Warden's entry refusal comes back with its own reasons."""
+
+    def setUp(self):
+        self.s = new_session(people=30)
+        self.a = Client(self.s, "Odile", known=True)
+
+    def save(self, *fields, kind="other"):
+        args = {"person_message": "I'd like to share a lathe.",
+                "listing": listing_args("Sharing a lathe.", kind=kind, fields=list(fields))}
+        return self.a.data("save_listing", args)["listing"]
+
+    def test_the_listing_names_what_it_still_needs_by_the_phones_rule(self):
+        from belong import agent
+        from belong.schema import NEED_OFFERING, NEED_PLACE, START_NEEDS
+        item = self.save(field("seeking", "a lathe share"))
+        self.assertFalse(item["can_start_matching"])
+        self.assertEqual(item["still_needed"], [NEED_OFFERING, NEED_PLACE])
+        with self.s.lock:
+            draft = self.s.phone_state(self.a.slot, effects=False)["listings"][0]["draft"]
+        self.assertEqual(item["still_needed"], agent.still_needs(draft))
+        self.assertFalse(agent.ready(draft))
+        self.assertLessEqual(set(item["still_needed"]), set(START_NEEDS))
+        self.assertEqual(self.a.data("listings")["listings"][0]["still_needed"], item["still_needed"])
+        ready = self.save(field("seeking", "a lathe share"), field("offering", "a lathe share"),
+                          field("format", "Online"))
+        self.assertTrue(ready["can_start_matching"])
+        self.assertNotIn("still_needed", ready)  # only while it can't start
+        self.assertEqual(audit(self.s), [])
+
+    def test_a_dating_draft_needs_who_they_would_like_to_meet(self):
+        from belong import agent
+        from belong.schema import NEED_WHO_TO_MEET
+        self.assertEqual(agent.still_needs({"kind": "dating", "fields": [
+            {"key": "city", "value": "Porto", "enabled": True, "visibility": "shown"}]}), [NEED_WHO_TO_MEET])
+        self.assertEqual(agent.still_needs({"kind": "dating", "fields": [
+            {"key": "wants_gender", "value": ["woman"], "enabled": True, "visibility": "shown"},
+            {"key": "format", "value": "Online", "enabled": True, "visibility": "shown"}]}), [])
+        self.assertFalse(agent.ready(None))
+
+    def test_start_matching_refuses_a_draft_that_isnt_ready_naming_what_it_needs(self):
+        from belong.schema import NEED_OFFERING, NEED_PLACE
+        lid = self.save(field("seeking", "a lathe share"))["listing_id"]
+        out = self.a.call("start_matching", {"listing_id": lid})
+        self.assertTrue(out["isError"])
+        self.assertEqual(self.a.text(out), connected.not_ready([NEED_OFFERING, NEED_PLACE]))
+        self.assertEqual(self.a.text(out), "Matching can't start yet. Still needed: what they are to that person; "
+                                           "where they are, or that it can meet online.")
+        with self.s.lock:
+            self.assertNotIn(lid, self.s.board)  # the Warden's entry was never asked
+        self.assertEqual(audit(self.s), [])
+
+    def test_the_wardens_entry_refusal_comes_back_with_its_reasons(self):
+        lid = self.save(field("seeking", "a lathe share"), field("offering", "a lathe share"),
+                        field("city", "Porto"), field("country", "Portugal"))["listing_id"]
+        refused = warden_module.EntryResult(False, ["x"], ["Your listing reads like an advert."])
+        with mock.patch.object(warden_module.Warden, "admit", lambda self, *a, **k: refused):
+            out = self.a.call("start_matching", {"listing_id": lid})
+        self.assertTrue(out["isError"])
+        self.assertEqual(self.a.text(out), "The Warden didn't accept this listing: Your listing reads like an advert.")
+        self.assertEqual(audit(self.s), [])
+
+    def test_the_warden_and_a20_hold_still_needed_and_its_refusal_to_the_fixed_phrases(self):
+        from belong import agent
+        w = self.s.warden
+        lid = self.save(field("seeking", "a lathe share"))["listing_id"]
+        with self.s.lock:
+            view = self.s.phone_state(self.a.slot, effects=False)
+        bad = json.loads(json.dumps(view))
+        bad["listings"][0]["needs"] = ["Ribeira"]
+        self.assertIsNone(w.exit_ai_reply(self.a.account, "listings", bad, connected.project("listings", bad, {})))
+        for text in ("Matching can't start yet. Still needed: Ribeira.",
+                     "Matching can't start yet. Still needed: who they're looking for; who they're looking for."):
+            self.assertEqual(w.exit_ai_error(self.a.account, "start_matching", text, view, {"listing_id": lid}),
+                             warden_module.AI_BLOCKED)
+            self.assertFalse(leaks._a20_refusal_ok(text, view, {"listing_id": lid}, "start_matching", set()))
+        good = connected.not_ready(agent.still_needs(view["listings"][0]["draft"]))
+        self.assertEqual(w.exit_ai_error(self.a.account, "start_matching", good, view, {}), good)
+        self.assertTrue(leaks._a20_refusal_ok(good, view, {}, "start_matching", set()))
+        self.assertEqual(leaks._A20_NEEDS, schema_needs())
+        # The Warden's check removed and the phone's list made to carry someone's words: A20 finds it on its own.
+        with mock.patch.object(warden_module, "_ai_still_needed_ok", lambda reply: True), \
+                mock.patch.object(agent, "still_needs", lambda draft: ["Ribeira"]):
+            self.assertEqual(self.a.data("listings")["listings"][0]["still_needed"], ["Ribeira"])
+        self.assertTrue(any("still_needed" in f["detail"] for f in audit(self.s)), audit(self.s))
+
+
+def schema_needs() -> tuple:
+    from belong.schema import START_NEEDS
+    return START_NEEDS
+
+
 class Effects(unittest.TestCase):
     def test_reading_for_a_tool_changes_nothing_on_the_phone(self):
         s = new_session()

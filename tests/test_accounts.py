@@ -235,6 +235,18 @@ class KnownAIs(unittest.TestCase):
                 self.assertTrue(uri.startswith("https://"), uri)
             self.assertIsInstance(entry["signing_client_ids"], tuple)
 
+    def test_each_egress_range_is_its_companys_own_with_its_source_and_day(self):
+        import ipaddress
+        for key, entry in KNOWN_AIS.items():
+            self.assertTrue(entry["egress"], key)
+            self.assertTrue(entry["egress_source"].startswith("https://"), key)
+            self.assertRegex(entry["egress_read_on"], r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+            for r in entry["egress"]:
+                net = ipaddress.ip_network(r, strict=True)
+                self.assertTrue(net.is_global, r)  # never this computer's or a private network's
+        self.assertEqual(KNOWN_AIS["anthropic-claude"]["egress"], ("160.79.104.0/21", "153.61.208.0/20"))
+        self.assertEqual(len(KNOWN_AIS["openai-chatgpt"]["egress"]), 289)
+
     def test_no_signing_document_is_listed_until_its_company_publishes_one(self):
         self.assertEqual([e["signing_client_ids"] for e in KNOWN_AIS.values()], [(), ()])
 

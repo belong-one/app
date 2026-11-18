@@ -453,8 +453,8 @@ class Renewal(unittest.TestCase):
 
 
 class KnownAIs(unittest.TestCase):
-    """A connection is known only when the client is a known AI's signing document and every token request is signed
-    with its company's published key."""
+    """Known by signature: the client is a known AI's signing document and every token request is signed with its
+    company's published key (the other way, by where, is KnownByWhere)."""
 
     def server(self):
         return Server({SIGNING_ID: SIGNING_DOC}, known_ais=KNOWN)
@@ -509,11 +509,64 @@ class KnownAIs(unittest.TestCase):
             out = s.token(cid, redirect)
             self.assertEqual(s.oauth.check_access(out["access_token"], ISSUER)["known"], 0, cid)
 
-    def test_no_real_ai_is_known_today(self):
-        """clients.py lists no signing document yet, so the real list makes no connection known."""
+    def test_no_real_ai_is_known_by_signature_or_from_an_unknown_address(self):
+        """clients.py lists no signing document yet, so the real list makes no connection known without the address."""
         s = Server()
-        out = s.token(s.register(CLAUDE_CB, "Claude"), CLAUDE_CB)
-        self.assertEqual(s.oauth.check_access(out["access_token"], ISSUER)["known"], 0)
+        for peer in (None, "203.0.113.9", "not an address", "127.0.0.1"):
+            out = s.token(s.register(CLAUDE_CB, "Claude"), CLAUDE_CB, peer=peer)
+            self.assertEqual(s.oauth.check_access(out["access_token"], ISSUER)["known"], 0, peer)
+
+
+class KnownByWhere(unittest.TestCase):
+    """The second way to be known (clients.py "egress"): the sign-in returns to the AI's own address AND every token
+    request comes from inside its company's own published egress ranges. Checked against the real list."""
+    CLAUDE_IP, CHATGPT_IP, ELSEWHERE = "160.79.105.17", "52.190.137.20", "198.51.100.7"
+
+    def known(self, s, out) -> int:
+        return s.oauth.check_access(out["access_token"], ISSUER)["known"]
+
+    def test_claude_and_chatgpt_from_their_companys_ranges_are_known(self):
+        s = Server({"https://chatgpt.com/oauth/client.json": {
+            "client_id": "https://chatgpt.com/oauth/client.json", "client_name": "ChatGPT", "redirect_uris": [CHATGPT]}})
+        out = s.token(s.register(CLAUDE_CB, "Claude"), CLAUDE_CB, peer=self.CLAUDE_IP)
+        self.assertEqual(self.known(s, out), 1)
+        self.assertEqual(s.store.grant(s.oauth.check_access(out["access_token"], ISSUER)["id"])["maker"], "Anthropic")
+        out = s.token("https://chatgpt.com/oauth/client.json", CHATGPT, peer=self.CHATGPT_IP)
+        self.assertEqual(self.known(s, out), 1)
+        self.assertEqual(self.known(s, s.token(s.register(CLAUDE_CB), CLAUDE_CB, peer="::ffff:" + self.CLAUDE_IP)), 1)
+
+    def test_each_company_only_from_its_own_ranges(self):
+        s = Server()
+        self.assertEqual(self.known(s, s.token(s.register(CLAUDE_CB), CLAUDE_CB, peer=self.CHATGPT_IP)), 0)
+        cb = "https://chatgpt.com/connector/oauth/abc"
+        self.assertEqual(self.known(s, s.token(s.register(cb), cb, peer=self.CLAUDE_IP)), 0)
+
+    def test_a_copied_code_swapped_from_elsewhere_or_another_redirect_is_unknown(self):
+        s = Server()
+        self.assertEqual(self.known(s, s.token(s.register(CLAUDE_CB, "Claude"), CLAUDE_CB, peer=self.ELSEWHERE)), 0)
+        self.assertEqual(self.known(s, s.token(s.register(name="Claude"), peer=self.CLAUDE_IP)), 0)
+        self.assertEqual(self.known(s, s.token(s.register("http://127.0.0.1/cb", "Claude Code"), "http://127.0.0.1/cb",
+                                               peer=self.CLAUDE_IP)), 0)
+
+    def test_a_renewal_from_outside_makes_it_unknown_for_good(self):
+        s = Server()
+        cid = s.register(CLAUDE_CB, "Claude")
+        out = s.token(cid, CLAUDE_CB, peer=self.CLAUDE_IP)
+        out = s.refresh(cid, out["refresh_token"], peer="160.79.111.250")
+        self.assertEqual(self.known(s, out), 1)
+        out = s.refresh(cid, out["refresh_token"], peer=self.ELSEWHERE)
+        self.assertEqual(self.known(s, out), 0)
+        out = s.refresh(cid, out["refresh_token"], peer=self.CLAUDE_IP)
+        self.assertEqual(self.known(s, out), 0)  # never known again
+        self.assertEqual(s.events, [])  # not a disconnection: it only pays the puzzle from now on
+
+    def test_the_lists_ranges_are_networks_and_the_address_reader_is_strict(self):
+        for entry in oauth.KNOWN_AIS.values():
+            self.assertEqual(len(oauth._egress_nets(tuple(entry["egress"]))), len(entry["egress"]))
+        for bad in (None, "", "160.79.105.17, 1.2.3.4", "160.79.105.17:443", "x" * 80, 3):
+            self.assertIsNone(oauth.caller_address(bad), bad)
+            self.assertFalse(oauth.from_egress("Anthropic", bad))
+        self.assertFalse(oauth.from_egress(None, self.CLAUDE_IP))
 
 
 class StoreAndReachability(unittest.TestCase):

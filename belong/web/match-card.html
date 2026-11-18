@@ -23,6 +23,7 @@ body { background: transparent; background-image: none; padding: 0; }
 .actions .btn { flex: 1 1 0; }
 .state { margin: var(--space-4) 0 0; color: var(--text-secondary); }
 .said { margin: var(--space-2) 0 0; color: var(--text-secondary); }
+.none { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
 </style>
 </head>
 <body>
@@ -37,7 +38,7 @@ const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_ge
 const BADGE_WORDS = ["Verified", "Not verified"];
 const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed" };
 const FIRST_WAIT = 60000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, MOST = 10;
-let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false;
+let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false, listed = false;
 const pending = new Map();
 const cards = new Map();
 const order = [];
@@ -117,7 +118,10 @@ function draw(m) {
 
 function render() {
   const root = document.getElementById("matches");
-  root.replaceChildren(...order.filter(id => cards.has(id)).map(id => draw(cards.get(id))));
+  const drawn = order.filter(id => cards.has(id)).map(id => draw(cards.get(id)));
+  /* A result that lists no matches still draws one line, so the host never shows an empty frame; a refused call
+     (isError) says nothing about the person's matches, so it never draws that line. */
+  root.replaceChildren(...(drawn.length ? drawn : listed ? [el("p", "body-s none", "No matches yet.")] : []));
   notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth,
                                             height: document.documentElement.scrollHeight });
 }
@@ -125,6 +129,7 @@ function render() {
 function take(result) {
   const data = result && !result.isError ? result.structuredContent || {} : {};
   const list = Array.isArray(data.matches) ? data.matches : data.match ? [data.match] : [];
+  if (Array.isArray(data.matches)) listed = true;
   let changed = false;
   for (const m of list.slice(0, MOST)) {
     if (!m || typeof m.match_id !== "string") continue;

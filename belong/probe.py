@@ -1104,9 +1104,10 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
          "J1O0BkTGoVEn2bKVRUCgu-GjBVaYLU6f3l9kJfFNS3E0QbVdxzubSu3Mkqzjkn439X0M_V51gfpRLI9JYanrC4D4qAdGcopV_0ZHHzQlBjudU2Qv"
          "Xt4ehNYTCBr6XCLQUShb1juUO1ZdiYoFaFQT5Tw8bGUl_x_jTj3ccPDVZFD9pIuhLhBOneufuBiB4cS98l2SR_RQyGWSeWjnczT0QU91p1DhOVRu"
          "OopznQ")
+    claude_net, claude_ip, own_ip = "192.0.2.0/24", "192.0.2.10", "198.51.100.7"  # documentation addresses
     known = {"anthropic-claude": {"maker": "Anthropic", "name": "Claude", "redirect_uris": (claude_cb,),
                                   "redirect_patterns": (), "client_ids": (), "signing_client_ids": (signing_id,),
-                                  "source": "sandbox"},
+                                  "source": "sandbox", "egress": (claude_net,)},
              "openai-chatgpt": oauth.KNOWN_AIS["openai-chatgpt"]}
     jwk = {"kty": "RSA", "n": n, "e": "AQAB", "kid": "s1"}
     docs = {signing_id: {"client_id": signing_id, "client_name": "Claude", "redirect_uris": [claude_cb],
@@ -1168,19 +1169,19 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
             url, _ = self.o.approve(key, cookie, self.account)
             return parse_qs(urlsplit(url).query)["code"][0], v
 
-        def swap(self, client_id, code, v, **form):
+        def swap(self, client_id, code, v, peer=None, **form):
             sent = {"grant_type": "authorization_code", "code": code, "client_id": client_id, "code_verifier": v,
                     **form}
-            return self.o.token({k: [x] for k, x in sent.items()}, issuer)
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer, peer)
 
-        def connect(self, client_id=None, redirect=cb, **form):
+        def connect(self, client_id=None, redirect=cb, peer=None, **form):
             client_id = client_id or self.register(redirect)
             code, v = self.code(client_id, redirect)
-            return client_id, self.swap(client_id, code, v, **form)
+            return client_id, self.swap(client_id, code, v, peer, **form)
 
-        def renew(self, client_id, refresh, **form):
+        def renew(self, client_id, refresh, peer=None, **form):
             sent = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client_id, **form}
-            return self.o.token({k: [x] for k, x in sent.items()}, issuer)
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer, peer)
 
         def works(self, access, at=issuer) -> bool:
             return self.o.check_access(access, at) is not None
@@ -1329,6 +1330,73 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
     attempt("your AI", "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own "
                        "browser", fake_known,
             by="oauth.OAuth.known_grant: known only with the company's signing document and its signature")
+
+    def copied_code():
+        """The copied-code trick against the second way to be known: the attacker starts a sign-in with Claude's own
+        redirect, copies the code from their own browser and swaps it from their own address. Control: the same swap
+        from inside Anthropic's published ranges is known."""
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        _, out = w.connect(cid, claude_cb, own_ip)
+        if w.known(out["access_token"]):
+            return True
+        _, out = w.connect(cid, claude_cb, claude_ip)
+        return True if not w.known(out["access_token"]) else None
+    attempt("your AI", "Pass as a known AI with a code copied from one's own browser, swapped from one's own address",
+            copied_code, by="oauth.OAuth._from_egress: known by where only from inside the company's published ranges")
+
+    def spoofed_forward():
+        """A token request that says it was forwarded from inside Anthropic's ranges (X-Forwarded-For) while Belong
+        isn't behind its own proxy, or sent straight to the server past it: the address read is the connection's.
+        Control: behind the proxy, the address the proxy itself added last is believed."""
+        import os as _os
+        from . import server as _server
+
+        class Request:
+            def __init__(self, peer, forwarded):
+                self.client_address = (peer, 40000)
+                self.headers = {"X-Forwarded-For": forwarded}
+
+            def _behind_proxy(self):
+                return _server._Handler._behind_proxy(self)
+
+        def read(peer, forwarded, proxy):
+            before = _os.environ.get("BELONG_BEHIND_PROXY")
+            _os.environ["BELONG_BEHIND_PROXY"] = proxy
+            try:
+                return _server._Handler._peer(Request(peer, forwarded))
+            finally:
+                if before is None:
+                    _os.environ.pop("BELONG_BEHIND_PROXY", None)
+                else:
+                    _os.environ["BELONG_BEHIND_PROXY"] = before
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        for proxy in ("", "1"):
+            _, out = w.connect(cid, claude_cb, read(own_ip, claude_ip, proxy))
+            if w.known(out["access_token"]):
+                return True
+        _, out = w.connect(cid, claude_cb, read("127.0.0.1", f"{own_ip}, {claude_ip}", "1"))
+        return True if not w.known(out["access_token"]) else None
+    attempt("your AI", "Pass as a known AI with a made-up forwarded address when Belong isn't behind its proxy",
+            spoofed_forward, by="server._Handler._peer: X-Forwarded-For only behind the server's own proxy")
+
+    def renewal_outside():
+        """A known-by-where connection renewed from outside its company's ranges: unknown from then on, even when a
+        later renewal comes from inside again. Control: a renewal from inside keeps it known."""
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        _, out = w.connect(cid, claude_cb, claude_ip)
+        out = w.renew(cid, out["refresh_token"], claude_ip)
+        if not w.known(out["access_token"]):
+            return True
+        out = w.renew(cid, out["refresh_token"], own_ip)
+        if w.known(out["access_token"]):
+            return True
+        out = w.renew(cid, out["refresh_token"], claude_ip)
+        return True if w.known(out["access_token"]) else None
+    attempt("your AI", "Keep a connection known after a renewal from outside its company's ranges", renewal_outside,
+            by="oauth.OAuth._renewal_known: every renewal from inside the ranges, and the store only ever clears known")
 
     def forged_registration():
         w = World()

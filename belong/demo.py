@@ -70,6 +70,7 @@ kept for the leak audit (A9, A10).
 """
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import hmac
@@ -501,6 +502,34 @@ class RealClock:
         self._offset += timedelta(**kw)
 
 
+
+# What a connection showed or sent is kept for the leak audit (A19) with its secrets as hashes: an access token's MAC,
+# a renewal token and a code in a return address, each only when it has exactly its issued shape, are replaced by a
+# hash of the same shape, so the audit still reads every shape and the process never holds a working secret (TRUST.md
+# #111). A value of any other shape is kept as it is, for the audit to flag.
+_AI_SECRET_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
+_AI_ACCESS_SHAPE = re.compile(r"(at_[A-Za-z0-9_-]{1,800}\.)([A-Za-z0-9_-]{43})")
+_AI_CODE_IN_URL = re.compile(r"([?&]code=)([A-Za-z0-9_-]{43})(?=&|$)")
+
+
+def _ai_hashed(secret: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(b"belong-audit:" + secret.encode()).digest()).decode()[:43]
+
+
+def _ai_redacted(reply):
+    if isinstance(reply, str):
+        return _AI_CODE_IN_URL.sub(lambda m: m.group(1) + _ai_hashed(m.group(2)), reply)
+    if isinstance(reply, dict) and set(reply) >= {"access_token", "refresh_token"}:
+        out = dict(reply)
+        m = _AI_ACCESS_SHAPE.fullmatch(out["access_token"]) if isinstance(out["access_token"], str) else None
+        if m is not None:
+            out["access_token"] = m.group(1) + _ai_hashed(m.group(2))
+        if isinstance(out["refresh_token"], str) and _AI_SECRET_SHAPE.fullmatch(out["refresh_token"]):
+            out["refresh_token"] = _ai_hashed(out["refresh_token"])
+        return out
+    return reply
+
+
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
                  account_key: bytes = None):
@@ -533,8 +562,8 @@ class DemoSession:
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
         # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
         # to (server.allowed_hosts), so a connection made at a name it no longer answers to stops counting. ai_replies:
-        # what a connection showed or sent (the consent page, Settings' list, the return to the AI, its tokens), the
-        # latest only, for the leak audit (leaks A19); in memory, never shown to anyone.
+        # what a connection showed or sent (the consent page, Settings' list, the return to the AI, its tokens, every
+        # secret as a hash: _ai_redacted), the latest only, for the leak audit (leaks A19); in memory, never shown.
         self.oauth = None
         self.hosts = None
         self.ai_replies = []
@@ -1724,7 +1753,7 @@ class DemoSession:
     # Every output of a connection goes through a Warden exit first and is kept in ai_replies for the leak audit (A19).
 
     def _ai_record(self, kind: str, reply, **more) -> None:
-        self.ai_replies.append({"kind": kind, "reply": copy.deepcopy(reply), **more})
+        self.ai_replies.append({"kind": kind, "reply": _ai_redacted(copy.deepcopy(reply)), **more})
         del self.ai_replies[:-500]
 
     def _host_names(self):
@@ -1821,10 +1850,11 @@ class DemoSession:
             self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer)
         return out
 
-    def ai_token(self, form: dict, issuer: str) -> dict:
+    def ai_token(self, form: dict, issuer: str, peer=None) -> dict:
         """POST /oauth/token: the AI's code or renewal token swapped (oauth.OAuth.token, called without the lock: its
-        token events take it), then the reply as Warden.exit_ai_token lets it out. OAuthError otherwise."""
-        reply = self.oauth.token(form, issuer)
+        token events take it; peer: the caller's address, for its rate limit), then the reply as Warden.exit_ai_token
+        lets it out. OAuthError otherwise."""
+        reply = self.oauth.token(form, issuer, peer)
         with self.lock:
             out = self.warden.exit_ai_token(reply)
             if out is None:
@@ -1984,6 +2014,7 @@ class DemoSession:
         if problems:
             return {"listing_id": mine.id if mine is not None else None, "problems": problems}
         if mine is None:
+            self._under_listing_cap(st)  # before the puzzle and the day's allowance are spent on a save it refuses
             if pay is not None:
                 pay()  # a new listing from an AI Belong doesn't know: its compute puzzle (connected.py), only now
             mine = st.listing(self.new_listing(slot))
@@ -2258,13 +2289,17 @@ class DemoSession:
                     f"Suggestions {'on' if st.tab['suggestions'] else 'off'}, opportunities "
                     f"{'on' if st.tab['opportunities'] else 'off'}.", slots=[slot])
 
+    def _under_listing_cap(self, st) -> None:
+        """DemoError when the person already has MAX_LISTINGS listings and none of them is an untouched draft."""
+        if len(st.listings) >= MAX_LISTINGS and not any(self._untouched(l) for l in st.listings):
+            raise DemoError(f"You can have up to {MAX_LISTINGS} listings.")
+
     def new_listing(self, slot: str) -> str:
         """Start another listing, alongside the person's others, of any kind. It gets its own chat.
         Questions start as the person's settings say (off unless they chose always); close matches start off, and
         Belong offers them once if no match turns up (or, if their settings say always, turns them on then)."""
         st = self._signed_up(slot)
-        if len(st.listings) >= MAX_LISTINGS and not any(self._untouched(l) for l in st.listings):
-            raise DemoError(f"You can have up to {MAX_LISTINGS} listings.")
+        self._under_listing_cap(st)
         # An untouched draft is reused rather than piling up empty listings.
         empty = next((l for l in st.listings if self._untouched(l)), None)
         if empty is not None:

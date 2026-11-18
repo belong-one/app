@@ -85,12 +85,39 @@ class Registration(unittest.TestCase):
                      {"redirect_uris": ["https://u@agent.example/cb"]}, {"redirect_uris": ["x"] * 11},
                      {"redirect_uris": ["https://a.example/cb"], "client_name": "Belong helper"},
                      {"redirect_uris": ["https://a.example/cb"], "client_name": "B3l0ng"},
-                     {"redirect_uris": ["https://a.example/cb"], "token_endpoint_auth_method": "client_secret_basic"},
                      {"redirect_uris": ["https://a.example/cb"], "grant_types": ["client_credentials"]}, [], "x"):
             with self.assertRaises(OAuthError, msg=body):
                 s.oauth.register(body)
         for ok in ("http://127.0.0.1/cb", "http://localhost:33418/cb", "http://[::1]/cb"):
             s.oauth.register({"redirect_uris": [ok]})
+
+    def test_another_auth_method_asked_for_is_registered_as_public(self):
+        s = Server()
+        for method in ("client_secret_post", "client_secret_basic", "private_key_jwt"):
+            out = s.oauth.register({"redirect_uris": ["https://a.example/cb"], "client_name": "Claude",
+                                    "token_endpoint_auth_method": method})
+            self.assertEqual(out["token_endpoint_auth_method"], "none")
+            self.assertNotIn("client_secret", out)
+            self.assertEqual(s.oauth.dcr_client(out["client_id"]).auth_method, "none")
+
+    def test_one_address_never_uses_up_everyones_allowance(self):
+        s = Server()
+        for _ in range(oauth.REGISTER_PER_PEER_PER_MINUTE):
+            s.oauth.register({"redirect_uris": ["https://a.example/cb"]}, "203.0.113.9")
+        with self.assertRaises(OAuthError) as e:
+            s.oauth.register({"redirect_uris": ["https://a.example/cb"]}, "203.0.113.9")
+        self.assertEqual(e.exception.status, 429)
+        s.oauth.register({"redirect_uris": ["https://a.example/cb"]}, "198.51.100.4")
+        junk = {"grant_type": ["nope"]}
+        for n in range(oauth.TOKEN_PER_MINUTE // 10 + 1):  # far past one address's limit (and the old shared one)
+            with self.assertRaises(OAuthError) as e:
+                s.oauth.token(junk, ISSUER, "203.0.113.9")
+            self.assertEqual(e.exception.status, 429 if n >= oauth.TOKEN_PER_PEER_PER_MINUTE else 400)
+        cid = s.register()
+        code, v, _ = s.code(cid)
+        sent = {"grant_type": "authorization_code", "code": code, "client_id": cid, "code_verifier": v}
+        self.assertIn("access_token", s.oauth.token({k: [x] for k, x in sent.items()}, ISSUER, "198.51.100.4"))
+        self.assertGreater(oauth.TOKEN_PER_MINUTE, 10 * oauth.TOKEN_PER_PEER_PER_MINUTE)
 
 
 class Authorize(unittest.TestCase):
@@ -216,7 +243,17 @@ class Consent(unittest.TestCase):
     def test_lines_for_exactly_the_scopes_asked(self):
         s = Server()
         key, cookie, _ = s.authorize(s.register(), scope="matches:read")
-        self.assertEqual(s.oauth.consent_view(s.oauth.pending(key, cookie))["can"], ["See your matches and answer them"])
+        self.assertEqual(s.oauth.consent_view(s.oauth.pending(key, cookie))["can"], ["See your matches"])
+        key, cookie, _ = s.authorize(s.register(), scope="messages:read listings:read account:read")
+        self.assertEqual(s.oauth.consent_view(s.oauth.pending(key, cookie))["can"],
+                         ["See your listings, hidden details included", "Read your messages", "See your account"])
+        key, cookie, _ = s.authorize(s.register(), scope="messages:send matches:read matches:answer")
+        self.assertEqual(s.oauth.consent_view(s.oauth.pending(key, cookie))["can"],
+                         ["See your matches and answer them", "Send messages"])
+        key, cookie, _ = s.authorize(s.register(), scope=" ".join(oauth.SCOPES))
+        self.assertEqual(s.oauth.consent_view(s.oauth.pending(key, cookie))["can"],
+                         ["See and change your listings, hidden details included", "See your matches and answer them",
+                          "Read and send your messages", "See your account and change your settings"])
 
 
 class Codes(unittest.TestCase):
@@ -340,6 +377,17 @@ class Renewal(unittest.TestCase):
         grant = self.s.store.grant_by_refresh(accounts.token_hash(second))
         self.assertEqual(grant["rotations"], 1)
         self.assertIsNotNone(self.s.store.spent_grant(accounts.token_hash(first)))
+
+    def test_a_narrowed_renewal_gives_a_narrower_token(self):
+        less = self.s.refresh(self.cid, self.out["refresh_token"], scope="account:read")
+        self.assertEqual(less["scope"], "account:read")
+        self.assertEqual(self.s.oauth.check_access(less["access_token"], ISSUER)["scopes"], "account:read")
+        # the renewal token keeps the connection's scopes (RFC 6749 6): renewing without scope gives them all again
+        full = self.s.refresh(self.cid, less["refresh_token"])
+        self.assertEqual(set(self.s.oauth.check_access(full["access_token"], ISSUER)["scopes"].split()),
+                         set(oauth.SCOPES))
+        self.assertEqual(set(self.s.oauth.check_access(self.out["access_token"], ISSUER)["scopes"].split()),
+                         set(oauth.SCOPES))
 
     def test_reusing_any_spent_token_disconnects_and_tells_the_person(self):
         for back in (1, 2, 3):

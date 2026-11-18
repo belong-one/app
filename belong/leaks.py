@@ -1465,8 +1465,10 @@ def _admin_reply_problems(replies) -> list:
 # oauth.py or demo).
 # --------------------------------------------------------------------------------------
 
-_AI_LINES = {"See and change your listings, hidden details included", "See your matches and answer them",
-             "Read and send your messages", "See your account and change your settings"}
+_AI_LINES = {"See and change your listings, hidden details included", "See your listings, hidden details included",
+             "Change your listings, hidden details included", "See your matches and answer them", "See your matches",
+             "Answer your matches", "Read and send your messages", "Read your messages", "Send messages",
+             "See your account and change your settings", "See your account", "Change your settings"}
 _AI_MAKERS = {"Anthropic", "OpenAI"}  # its own copy of the known AIs' companies
 _AI_SCOPES = {"account:read", "account:settings", "listings:read", "listings:write", "matches:read", "matches:answer",
               "messages:read", "messages:send", "offline_access"}

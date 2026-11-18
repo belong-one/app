@@ -1780,10 +1780,13 @@ def admin_search_problems(reply) -> list:
 # Settings and the AI itself are given about a connection. Fixed shapes, each checked before it goes; leaks.py (A19)
 # keeps its own copies. Nothing here judges anything: it only refuses what isn't in its shape.
 
-# The consent page's lines, one for each group of scopes the AI asked for (oauth.SCOPE_LINES says the same; a test
-# holds the two together).
-AI_CONSENT_LINES = ("See and change your listings, hidden details included", "See your matches and answer them",
-                    "Read and send your messages", "See your account and change your settings")
+# The consent page's lines, one for each kind of scope the AI asked for, saying exactly the ones it asked for
+# (oauth.SCOPE_LINES says the same; a test holds the two together).
+AI_CONSENT_LINES = ("See and change your listings, hidden details included", "See your listings, hidden details included",
+                    "Change your listings, hidden details included", "See your matches and answer them",
+                    "See your matches", "Answer your matches", "Read and send your messages", "Read your messages",
+                    "Send messages", "See your account and change your settings", "See your account",
+                    "Change your settings")
 AI_CONSENT_KEYS = frozenset({"who", "maker", "self_named", "returns_to", "this_computer", "can"})
 AI_CONNECTED_KEYS = frozenset({"id", "label", "maker", "returns_to", "connected_on", "last_used_on"})
 AI_TOKEN_KEYS = frozenset({"access_token", "token_type", "expires_in", "refresh_token", "scope"})

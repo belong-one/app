@@ -457,6 +457,12 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "_ai_told", lambda self, *a: None)],
             ("Send the AI or the consent page more than their fixed shapes",): [
                 mock.patch.object(warden_module, "ai_redirect_problems", lambda *a: [])],
+            ("Use a narrowed renewal's token for a scope it gave up",): [
+                mock.patch.object(oauth.OAuth, "_issued_scopes", staticmethod(lambda connection, issued: connection))],
+            ("Shut every AI out by flooding the token endpoint from one address",): [
+                mock.patch.object(oauth.OAuth, "_caller", staticmethod(lambda peer: "all"))],
+            ("Keep a working token or sign-in code in the server's memory",): [
+                mock.patch.object(demo_module, "_ai_redacted", lambda reply: reply)],
         })
         presenter_view, mailbox = DemoSession.presenter_view, mail_module.Mailer.mailbox
         cases.update({

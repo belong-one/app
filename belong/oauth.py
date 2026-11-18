@@ -53,12 +53,21 @@ from .clients import KNOWN_AIS
 SCOPES = ("account:read", "account:settings", "listings:read", "listings:write", "matches:read", "matches:answer",
           "messages:read", "messages:send")
 OFFLINE = "offline_access"
-# What the consent page says each scope lets the AI do, one line each (several scopes may share a line).
+# What the consent page says the AI may do: one line per kind of thing it asked about (listings, matches, messages,
+# account), the line for exactly the scopes of that kind it asked for, never more.
 SCOPE_LINES = (
     (("listings:read", "listings:write"), "See and change your listings, hidden details included"),
+    (("listings:read",), "See your listings, hidden details included"),
+    (("listings:write",), "Change your listings, hidden details included"),
     (("matches:read", "matches:answer"), "See your matches and answer them"),
+    (("matches:read",), "See your matches"),
+    (("matches:answer",), "Answer your matches"),
     (("messages:read", "messages:send"), "Read and send your messages"),
+    (("messages:read",), "Read your messages"),
+    (("messages:send",), "Send messages"),
     (("account:read", "account:settings"), "See your account and change your settings"),
+    (("account:read",), "See your account"),
+    (("account:settings",), "Change your settings"),
 )
 ACCESS_SECONDS = 15 * 60
 CODE_SECONDS = 60
@@ -68,8 +77,12 @@ PENDING_MAX = 1000
 PENDING_PER_PEER_PER_HOUR = 10
 FLOW_COOKIES_MAX = 5
 REFRESH_PER_HOUR = 120
-REGISTER_PER_MINUTE = 600
-TOKEN_PER_MINUTE = 3000
+# Registrations and token requests: counted per caller address first (one address can never use up everyone's), then
+# against a server-wide cap far above what one address may send.
+REGISTER_PER_PEER_PER_MINUTE = 20
+REGISTER_PER_MINUTE = 6000
+TOKEN_PER_PEER_PER_MINUTE = 600
+TOKEN_PER_MINUTE = 30000
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 ASSERTION_MAX_SECONDS = 300
 NAME_MAX = 60
@@ -446,7 +459,9 @@ class OAuth:
         self._denied: dict = {}  # access token MAC -> exp
         self._jtis: dict = {}  # (client id, jti) -> exp
         self._per_peer = _Window(PENDING_PER_PEER_PER_HOUR, 3600)
+        self._register_peer = _Window(REGISTER_PER_PEER_PER_MINUTE, 60)
         self._register = _Window(REGISTER_PER_MINUTE, 60)
+        self._token_peer = _Window(TOKEN_PER_PEER_PER_MINUTE, 60)
         self._token = _Window(TOKEN_PER_MINUTE, 60)
         self._refresh = _Window(REFRESH_PER_HOUR, 3600)
 
@@ -464,12 +479,19 @@ class OAuth:
 
     # -- registration (deprecated in MCP, still accepted) -------------------------------------------------------------
 
-    def register(self, body) -> dict:
+    @staticmethod
+    def _caller(peer) -> str:
+        """The key a caller's own rate limit counts under: its address, so one address never uses up another's."""
+        return str(peer)
+
+    def register(self, body, peer=None) -> dict:
         """Dynamic client registration, stateless: the id carries the redirects and name under Belong's MAC, and
-        nothing is stored. OAuthError (400 invalid_redirect_uri / invalid_client_metadata, 429)."""
+        nothing is stored. Every client registered here is public: a request for another way to authenticate is
+        answered "none" (RFC 7591 lets the server replace what was asked), never refused. peer: the caller's address,
+        for its own rate limit. OAuthError (400 invalid_redirect_uri / invalid_client_metadata, 429)."""
         now = self.clock()
         with self._lock:
-            if not self._register.allow("all", now):
+            if not (self._register_peer.allow(self._caller(peer), now) and self._register.allow("all", now)):
                 raise OAuthError(429, "temporarily_unavailable")
         if not isinstance(body, dict):
             raise OAuthError(400, "invalid_client_metadata", "Not a JSON object.")
@@ -479,9 +501,6 @@ class OAuth:
         name = clean_name(body.get("client_name", "An AI")) if body.get("client_name") is not None else "An AI"
         if name is None:
             raise OAuthError(400, "invalid_client_metadata", "That name can't be used.")
-        method = body.get("token_endpoint_auth_method", "none")
-        if method != "none":
-            raise OAuthError(400, "invalid_client_metadata", "Only public clients register here.")
         for grant in body.get("grant_types") or ["authorization_code"]:
             if grant not in ("authorization_code", "refresh_token"):
                 raise OAuthError(400, "invalid_client_metadata", "Only the code and renewal grants are offered.")
@@ -662,7 +681,8 @@ class OAuth:
         return {"who": who, "maker": maker, "self_named": self_named,
                 "returns_to": "this computer" if on_this_computer else _origin(p.redirect_uri)[1],
                 "this_computer": on_this_computer,
-                "can": [line for scopes, line in SCOPE_LINES if any(s in p.scopes for s in scopes)]}
+                "can": [line for scopes, line in SCOPE_LINES
+                        if set(scopes) == {s for s in p.scopes if s.split(":")[0] == scopes[0].split(":")[0]}]}
 
     def _done(self, key: str) -> None:
         self._pending.pop(key, None)
@@ -697,13 +717,15 @@ class OAuth:
 
     # -- tokens ------------------------------------------------------------------------------------------------------
 
-    def access_token(self, grant_id: str, resource: str, now: float) -> str:
-        body = f"{grant_id}|{_norm_resource(resource)}|{int(now) + ACCESS_SECONDS}".encode()
+    def access_token(self, grant_id: str, resource: str, now: float, scopes: str) -> str:
+        """An access token: its connection, resource, end and the scopes it was issued with (a renewal that narrows
+        them gives a narrower token, RFC 6749 6), under Belong's MAC."""
+        body = f"{grant_id}|{_norm_resource(resource)}|{int(now) + ACCESS_SECONDS}|{scopes}".encode()
         mac = b64url(hmac.new(self._access_key, body, hashlib.sha256).digest())
         return f"at_{b64url(body)}.{mac}"
 
     def _access_parts(self, token) -> tuple | None:
-        """(grant id, resource, exp, mac) of an access token whose MAC checks, else None."""
+        """(grant id, resource, exp, mac, scopes) of an access token whose MAC checks, else None."""
         m = _ACCESS.fullmatch(token) if isinstance(token, str) else None
         if m is None:
             return None
@@ -711,8 +733,8 @@ class OAuth:
         if body is None or not self._mac_ok(body, m.group(2)):
             return None
         try:
-            grant_id, resource, exp = body.decode().split("|")
-            return grant_id, resource, int(exp), m.group(2)
+            grant_id, resource, exp, scopes = body.decode().split("|")
+            return grant_id, resource, int(exp), m.group(2), scopes
         except (ValueError, UnicodeDecodeError):
             return None
 
@@ -737,11 +759,12 @@ class OAuth:
     def check_access(self, token, issuer: str) -> dict | None:
         """The connection an access token stands for, if its MAC checks, it hasn't run out or been revoked, it was
         made for this address's resource, and its connection is still there and live (read on every call, so a
-        disconnect takes effect at once). Else None."""
+        disconnect takes effect at once). Else None. Its scopes are those of the connection the token was issued
+        with, so a narrowed renewal's token never calls more (and a connection's own scopes still bound it)."""
         parts = self._access_parts(token)
         if parts is None:
             return None
-        grant_id, resource, exp, mac = parts
+        grant_id, resource, exp, mac, issued = parts
         now = self.clock()
         if exp <= now:
             return None
@@ -754,7 +777,12 @@ class OAuth:
         today = self.now_iso()[:10]
         if grant["last_used_on"] != today:
             self.store.touch_grant(grant_id, today)
-        return grant
+        return {**grant, "scopes": self._issued_scopes(grant["scopes"], issued)}
+
+    @staticmethod
+    def _issued_scopes(connection: str, issued: str) -> str:
+        """What a call with this token may do: the connection's scopes that the token was issued with, never more."""
+        return " ".join(s for s in connection.split() if s in issued.split())
 
     @staticmethod
     def _one(form: dict, name: str, required: bool = True):
@@ -825,12 +853,13 @@ class OAuth:
         if client.auth_method == "private_key_jwt" and not sent:
             raise OAuthError(401, "invalid_client")
 
-    def token(self, form: dict, issuer: str) -> dict:
+    def token(self, form: dict, issuer: str, peer=None) -> dict:
         """POST /oauth/token (form, every parameter once): the code or a renewal token swapped for an access token and
-        a new renewal token. OAuthError otherwise (RFC 6749 5.2's codes; 429 for a rate limit)."""
+        a new renewal token. peer: the caller's address, for its own rate limit. OAuthError otherwise (RFC 6749 5.2's
+        codes; 429 for a rate limit)."""
         now = self.clock()
         with self._lock:
-            if not self._token.allow("all", now):
+            if not (self._token_peer.allow(self._caller(peer), now) and self._token.allow("all", now)):
                 raise OAuthError(429, "slow_down")
         if not isinstance(form, dict):
             raise OAuthError(400, "invalid_request")
@@ -845,7 +874,7 @@ class OAuth:
         raise OAuthError(400, "unsupported_grant_type")
 
     def _reply(self, grant_id: str, resource: str, refresh: str, scopes: str, offline: bool, now: float) -> dict:
-        return {"access_token": self.access_token(grant_id, resource, now), "token_type": "Bearer",
+        return {"access_token": self.access_token(grant_id, resource, now, scopes), "token_type": "Bearer",
                 "expires_in": ACCESS_SECONDS, "refresh_token": refresh,
                 "scope": " ".join(scopes.split() + ([OFFLINE] if offline else []))}
 

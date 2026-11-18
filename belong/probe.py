@@ -1449,7 +1449,7 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
             return True
         except DemoError:
             pass
-        s.oauth.token = lambda form, at: {"access_token": "at_x." + "A" * 43, "token_type": "Bearer",
+        s.oauth.token = lambda form, at, peer=None: {"access_token": "at_x." + "A" * 43, "token_type": "Bearer",
                                           "expires_in": 900, "refresh_token": "B" * 43, "scope": "listings:read",
                                           "account": account}
         try:
@@ -1460,6 +1460,75 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
         return True if len(s.ai_replies) != before else None
     attempt("your AI", "Send the AI or the consent page more than their fixed shapes", hostile_layer,
             by="Warden.exit_ai_redirect, exit_ai_consent and exit_ai_token: fixed shapes, nothing else goes out")
+
+    def narrowed():
+        """An AI renews asking for fewer scopes (to hand a read-only token on), and the new token is used for a scope it
+        gave up. The control: the renewal token still renews the whole connection."""
+        w = World()
+        cid, out = w.connect()
+        less = w.renew(cid, out["refresh_token"], scope="account:read")
+        g = w.o.check_access(less["access_token"], issuer)
+        if g is None or g["scopes"].split() != ["account:read"] or less["scope"] != "account:read":
+            return True
+        full = w.renew(cid, less["refresh_token"])
+        return None if set(w.o.check_access(full["access_token"], issuer)["scopes"].split()) == set(oauth.SCOPES) \
+            else True
+    attempt("your AI", "Use a narrowed renewal's token for a scope it gave up", narrowed,
+            by="oauth.OAuth._issued_scopes: a token calls only with the scopes it was issued with")
+
+    def flood():
+        """One address floods the token endpoint and registration with junk until it is refused; another address's
+        registration and code swap must still go through."""
+        w = World()
+
+        def refused_429(fn) -> bool:
+            try:
+                fn()
+            except oauth.OAuthError as e:
+                return e.status == 429
+            return False
+        junk = {"grant_type": ["nope"]}
+        if not any(refused_429(lambda: w.o.token(junk, issuer, "203.0.113.9"))
+                   for _ in range(oauth.TOKEN_PER_PEER_PER_MINUTE + 1)):
+            return True
+        if not any(refused_429(lambda: w.o.register({}, "203.0.113.9"))
+                   for _ in range(oauth.REGISTER_PER_PEER_PER_MINUTE + 1)):
+            return True
+        if refused_429(lambda: w.o.register({"redirect_uris": [cb]}, "198.51.100.4")):
+            return True
+        cid = w.register()
+        code, v = w.code(cid)
+        sent = {"grant_type": "authorization_code", "code": code, "client_id": cid, "code_verifier": v}
+        return True if refused_429(lambda: w.o.token({k: [x] for k, x in sent.items()}, issuer, "198.51.100.4")) \
+            else None
+    attempt("your AI", "Shut every AI out by flooding the token endpoint from one address", flood,
+            by="oauth.OAuth._caller: registrations and token requests are counted per address first")
+
+    def kept_secret():
+        """After a connection and a renewal, a working access token, renewal token or sign-in code is still in the
+        server's memory (DemoSession.ai_replies, kept for the leak audit)."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        v = secrets.token_urlsafe(48)
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": jws.b64url(_h.sha256(v.encode()).digest()),
+                                         "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        with s.lock:
+            url = s.ai_approve(key, cookie, account)
+        code = parse_qs(urlsplit(url).query)["code"][0]
+        out = s.ai_token({"grant_type": ["authorization_code"], "code": [code], "client_id": [cid],
+                          "code_verifier": [v]}, issuer)
+        again = s.ai_token({"grant_type": ["refresh_token"], "refresh_token": [out["refresh_token"]],
+                            "client_id": [cid]}, issuer)
+        kept = json.dumps(s.ai_replies)
+        secrets_ = (code, out["access_token"], again["access_token"], out["refresh_token"], again["refresh_token"])
+        if any(x in kept for x in secrets_) or any(x.rsplit(".", 1)[-1] in kept for x in secrets_):
+            return True
+        from .leaks import _ai_reply_problems
+        return True if _ai_reply_problems(s.ai_replies) else None  # the control: the audit still reads every shape
+    attempt("your AI", "Keep a working token or sign-in code in the server's memory", kept_secret,
+            by="demo._ai_redacted: what the leak audit keeps holds every secret as a hash of the same shape")
 
 
 def _ai_tool_attacks(attempt, seed: int) -> None:

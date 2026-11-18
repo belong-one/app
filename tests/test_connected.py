@@ -10,6 +10,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 from unittest import mock
 
 from belong import connected, leaks, mcp
@@ -212,6 +213,23 @@ class Drafts(unittest.TestCase):
         self.assertTrue(unknown.data("save_listing", kiln(puzzle=puzzle["challenge"]))["listing"])
         self.assertTrue(unknown.call("save_listing", kiln(puzzle=puzzle["challenge"]))["isError"])  # used once
 
+    def test_a_save_the_listing_cap_refuses_spends_no_puzzle_and_no_allowance(self):
+        from belong import demo as demo_module
+        unknown = Client(self.s, "Pia")
+        with mock.patch.dict(connected.Limits.WINDOWS, {"new": (2, 86400)}):
+            unknown.limits = connected.Limits()
+            with mock.patch.object(demo_module, "MAX_LISTINGS", 1):
+                unknown.data("save_listing", kiln(puzzle=unknown.solve(unknown.call("save_listing", kiln()))))
+                # a credit the person's browser earned for this connection
+                unknown.puzzles.issue("t2", unknown.grant["id"], "c2")
+                unknown.puzzles.solved("t2")
+                out = unknown.call("save_listing", kiln(city="Braga", puzzle="c2"))
+                self.assertTrue(out["isError"])
+                self.assertIn("up to 1 listings", unknown.text(out))
+            # room again: the credit and the day's second new listing are still there
+            with mock.patch.object(demo_module, "MAX_LISTINGS", 2):
+                self.assertTrue(unknown.data("save_listing", kiln(city="Braga", puzzle="c2"))["listing"])
+
     def test_new_listings_a_day_per_connection(self):
         with mock.patch.dict(connected.Limits.WINDOWS, {"new": (2, 86400)}):
             limits = connected.Limits()
@@ -223,6 +241,23 @@ class Drafts(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def test_what_the_leak_audit_keeps_holds_no_working_secret(self):
+        s = new_session(people=20)
+        s.ai_audit = False  # as on the live server
+        approved = []
+        honest = s.ai_approve
+        s.ai_approve = lambda *a: approved.append(honest(*a)) or approved[-1]
+        ai = Client(s, "Pia")
+        code = urlsplit(approved[0]).query.split("code=")[1].split("&")[0]
+        again = s.ai_token({"grant_type": ["refresh_token"], "refresh_token": [ai.refresh],
+                            "client_id": [ai.grant["client_id"]]}, "https://belong.test")
+        kept = json.dumps(s.ai_replies)
+        for secret in (code, ai.token, ai.token.rsplit(".", 1)[1], ai.refresh, again["access_token"].rsplit(".", 1)[1],
+                       again["refresh_token"]):
+            self.assertNotIn(secret, kept)
+        self.assertEqual({r["kind"] for r in s.ai_replies}, {"redirect", "token"})
+        self.assertEqual(leaks._ai_reply_problems(s.ai_replies), [])  # every shape still read by the audit
+
     def test_rate_limits(self):
         limits = connected.Limits(clock=lambda: 100.0)
         self.assertTrue(all(limits.allow([("any", "a")]) for _ in range(120)))

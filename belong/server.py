@@ -1313,7 +1313,8 @@ class _Handler(BaseHTTPRequestHandler):
         return bool(os.environ.get("BELONG_REQUIRE_PASSWORD")) and host not in ("localhost", "127.0.0.1", "[::1]")
 
     def _peer(self) -> str:
-        """The connection's address, for the caps on new accounts only (in memory, never stored or logged)."""
+        """The connection's address, for the caps on new accounts and on an AI's registrations and token requests
+        (in memory, never stored or logged)."""
         if self._behind_proxy():
             hops = [h.strip() for h in self.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
             if hops:
@@ -2003,7 +2004,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._drop_body(400, {"error": "invalid_client_metadata"})
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
-                out = SESSION.oauth.register(body)
+                out = SESSION.oauth.register(body, self._peer())
             except ValueError:
                 return self._oauth_json(400, {"error": "invalid_client_metadata"})
             except oauth.OAuthError as e:
@@ -2014,7 +2015,7 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/oauth/revoke":
                 SESSION.oauth.revoke(form)
                 return self._oauth_json(200, {})
-            return self._oauth_json(200, SESSION.ai_token(form, issuer))
+            return self._oauth_json(200, SESSION.ai_token(form, issuer, self._peer()))
         except oauth.OAuthError as e:
             if path == "/oauth/revoke":
                 return self._oauth_json(200, {})

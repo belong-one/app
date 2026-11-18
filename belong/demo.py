@@ -87,7 +87,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
-from . import (accounts, agent, banned, main_agent, payments, persona_chat, plans, preferences, usage, usernames,
+from . import (accounts, agent, banned, main_agent, payments, persona_chat, plans, preferences, switches, usage, usernames,
                your_info)
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
@@ -106,7 +106,7 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
@@ -115,6 +115,9 @@ from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, accou
 
 # Shown with a sign-up code, which the demo puts on screen because there is no SMS provider.
 SMS_NOTE = "Demo only: no text message is sent"
+# What a request for a text message code, the ID check or anything only they need gets while they are off
+# (switches.py), in plain words that name neither (the server answers their routes as unknown ones before this).
+VERIFY_OFF = "That isn't something Belong can do."
 SLOTS = ("A", "B")  # the two demo phones; a synthetic person taken over gets a phone too (take_over)
 SLOT_ID = re.compile(r"[A-Za-z0-9]{1,16}")  # a taken-over phone's id: their person id, safe in URLs and HTML
 APPROACH_LIMIT = 15  # introductions per listing per day (the Warden's limit)
@@ -158,6 +161,8 @@ DELETED_NAME = "Deleted account"
 DELETED_NOTE = "This person deleted their account."
 # The demo's seeded badge (SPEC §2, "Badges"; badges.BadgeBook.seed_demo): fixed demo copy, so the presenter can show a
 # holders-only listing at work. Most of its holders are simulated people.
+# Who may issue badges while the ID check is off (badge_issuer): Monthly, paid through Stripe, stands in for it.
+ISSUER_PLAN = "Badges can be issued from an account on Monthly."
 # Why an issuer can't take off its last way back in (badges_keep_reach).
 ISSUER_REACH = ("You issue badges, so this account needs a passkey or a confirmed email to keep them. Add the other "
                 "first, or end your badges on the badge dashboard.")
@@ -545,7 +550,7 @@ def _ai_redacted(reply):
 
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
-                 account_key: bytes = None):
+                 account_key: bytes = None, verify: bool = None):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
@@ -554,8 +559,15 @@ class DemoSession:
         one, or pass a judge (request -> answer, hybrid.LLMMatcher's; a stub in tests).
         wall: real time for plans and doors (RealClock; a Clock in tests that need a fixed day).
         store, account_key: accounts kept between restarts (accounts.AccountStore, attach_store); without one, as
-        before: phones A and B, nothing kept."""
+        before: phones A and B, nothing kept.
+        verify: text messages and the ID check on (True) or off (False); None reads the server's switch
+        (switches.verify_on: off unless BELONG_VERIFY=on)."""
         self.lock = threading.Lock()
+        # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
+        # an identity document, nothing sends a code, no phone, email, AI tool or page shows a Verified mark, verified
+        # people only is never on, and accounts open through the compute puzzle (sign_up_doors). Stored verification
+        # data is kept untouched either way.
+        self.verify_on = switches.verify_on() if verify is None else verify is True
         self.store = None
         self.wall = wall or RealClock()
         self.people = people
@@ -945,7 +957,7 @@ class DemoSession:
         st.plan = "monthly"
         self._event("in", f"{st.name} subscribed to Monthly",
                     f"${self.plan_numbers['monthly_price_usd']} a month (simulated: nothing is charged).", slots=[slot])
-        if not st.person.verified:
+        if not st.person.verified and self.verify_on:
             self.get_verified(slot, via="monthly")
 
     def end_plan(self, slot: str) -> None:
@@ -1257,6 +1269,7 @@ class DemoSession:
             if name != st.name:
                 self.update_profile(slot, name)
             return
+        self._verify_needed()
         self._pay_elsewhere(PAY_EMAIL_SIGNUP)
         username = self._username_ok(username)
         # A document of their own, nobody else's (the form reads none): one verified account per document still holds.
@@ -1272,9 +1285,34 @@ class DemoSession:
                            "document. Belong received only these three facts:", email, id_key=key, bind=bind,
                            username=username)
 
+    @property
+    def sign_up_doors(self) -> tuple:
+        """The doors a new account may open through now: the text message code while text messages are on
+        (schema.SIGN_UP_DOORS), else a solved compute puzzle (schema.SIGN_UP_DOORS_WITHOUT_TEXTS)."""
+        return SIGN_UP_DOORS if self.verify_on else SIGN_UP_DOORS_WITHOUT_TEXTS
+
+    def _verify_needed(self) -> None:
+        """Refuse what needs text messages or the ID check while they are off (switches.py), as an unknown action."""
+        if not self.verify_on:
+            raise DemoError(VERIFY_OFF)
+
+    def signup_puzzle(self, slot=None) -> dict:
+        """A compute puzzle for a new account while text messages are off (doors.ProofOfWork: signed, nothing kept until
+        it's used): {challenge, bits}. The page solves it and sends it with sign_up's "proof_of_work"; each opens one
+        account at most. Refused while text messages are on (the text message is the door then)."""
+        if self.verify_on:
+            raise DemoError(VERIFY_OFF)
+        if slot is not None:
+            st = self._slot(slot)
+            if st.person is not None or st.taken_over:
+                raise DemoError("This phone already has an account.")
+        return self.doors.pow.challenge(self._real_now())
+
     def sms_start(self, slot: str, number, asker: str = None) -> dict:
         """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
-        note saying so). asker: who the code is for (this phone, or Belong by email's sign-up link)."""
+        note saying so). asker: who the code is for (this phone, or Belong by email's sign-up link). Refused while text
+        messages are off: no code is made, nothing is sent."""
+        self._verify_needed()
         st = self._slot(slot) if asker is None else None
         if st is not None and (st.person is not None or st.taken_over):
             raise DemoError("This phone already has an account.")
@@ -1299,22 +1337,24 @@ class DemoSession:
             raise DemoError("That doesn't look like an email address.")
         if st.taken_over or st.person is not None:
             raise DemoError("This phone already has an account.")
-        if door not in SIGN_UP_DOORS:
+        if door not in self.sign_up_doors:
             raise DemoError("Choose a way to sign up.")
         if front is not None and front not in accounts.FRONTS:
             raise DemoError("Choose a way to sign up.")
         name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
         username = self._username_ok(username)  # so is the username
         try:
-            key = self.doors.check(door, proof, asker or slot, self._real_now())
+            key = self.doors.check(door, proof, asker or slot, self._real_now(), self.sign_up_doors)
         except DoorError as e:
             raise DemoError(str(e))
         if front is not None:
             st.front = front
         self._open_account(slot, st, Person(id=st.person_id, verified=False, age_band=band, created_at=self.clock.now(),
                                             gender=gender, door=door),
-                           name, f"Account opened on {self._phone(slot)}", "Through one of Belong's doors, not verified. Belong keeps the three facts as they "
-                                 "stated them, unchecked:", email, door_key=key,
+                           name, f"Account opened on {self._phone(slot)}",
+                           "Through one of Belong's doors, not verified. Belong keeps the three facts as they stated "
+                           "them, unchecked:" if self.verify_on else
+                           "Through the compute puzzle. Belong keeps the facts as they stated them:", email, door_key=key,
                            bind=lambda: self.doors.bind(door, key, st.person_id), username=username)
 
     # The ways a phone (or a connected AI) may ask for verification: the paid ID check, or the one included with
@@ -1330,6 +1370,7 @@ class DemoSession:
         Verification is never taken away by a plan ending; only Belong staff can remove it, by hand
         (remove_verification)."""
         st = self._signed_up(slot)
+        self._verify_needed()
         if not st.taken_over:
             self._pay_elsewhere(PAY_ON_PHONE)
         if via not in self.VERIFY_VIA:
@@ -1570,7 +1611,9 @@ class DemoSession:
         gender stay as they stated them and become checked. No document and no fee: one account per document is
         untouched. A seated account goes through _become_verified, the same Warden-checked path as the ID check (every
         live listing re-checked, introductions reissued, the badge dashboard open to it); one no phone holds changes in
-        the store alone (it has nothing on the board). Returns what happened, in words for the admin panel."""
+        the store alone (it has nothing on the board). Returns what happened, in words for the admin panel. Refused
+        while the ID check is off (switches.py)."""
+        self._verify_needed()
         st, row = self._staff_account(account_id)
         verified = st.person.verified if st is not None else bool(row["verified"])
         if verified:
@@ -1614,7 +1657,9 @@ class DemoSession:
         by a side effect). The document stays bound to the account. A seated account goes through the Warden
         (Warden.verification_removed: a receipt, and the person on the board as they are now); its introductions are
         reissued with "Not verified" (a verified-people-only match can no longer connect: the yes re-checks it). One no
-        phone holds changes in the store alone. The person's own receipts and main chat say so."""
+        phone holds changes in the store alone. The person's own receipts and main chat say so. Refused while the ID
+        check is off (switches.py): stored verification stays as it is."""
+        self._verify_needed()
         st, row = self._staff_account(account_id)
         person = st.person if st is not None else None
         verified = person.verified if st is not None else bool(row["verified"])
@@ -2406,16 +2451,20 @@ class DemoSession:
         turns one on."""
         st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
+        before = st.settings.get("always_verified") is True
         st.settings = {k: settings.get(k) is True for k in SETTINGS}
+        if not self.verify_on:  # while the ID check is off, nothing offers this one: it stays as it was, unused
+            st.settings["always_verified"] = before
         for listing in st.listings:
             # Just started, nothing said yet and no choice set on it: it starts from the settings as they are now.
             if self._untouched(listing) and not listing.own_prefs:
                 listing.prefs = self._starting_prefs(st)
         self._event("in", f"{st.name} changed their settings",
                     f"Always include close matches {'on' if st.settings['always_close'] else 'off'}, always allow "
-                    f"questions {'on' if st.settings['always_questions'] else 'off'}, always verified people only "
-                    f"{'on' if st.settings['always_verified'] else 'off'}. They set a listing's own choices, "
-                    "which the Warden enforces.", slots=[slot])
+                    f"questions {'on' if st.settings['always_questions'] else 'off'}"
+                    + (f", always verified people only {'on' if st.settings['always_verified'] else 'off'}"
+                       if self.verify_on else "") + ". They set a listing's own choices, which the Warden enforces.",
+                    slots=[slot])
 
     def set_tab(self, slot: str, settings) -> None:
         """What the person's Belong tab offers beyond their listings (SPEC §6.1): suggestions (on until they turn them
@@ -2466,13 +2515,12 @@ class DemoSession:
         st.current = listing.id
         return listing.id
 
-    @staticmethod
-    def _starting_prefs(st: _Slot) -> dict:
+    def _starting_prefs(self, st: _Slot) -> dict:
         """A new listing's choices, from the person's settings: questions and verified people only as they chose (off
-        unless always); close matches always start off, so a listing looks for exact matches first (_close_by_setting
-        turns them on later)."""
+        unless always; verified people only never while the ID check is off: switches.py); close matches always start
+        off, so a listing looks for exact matches first (_close_by_setting turns them on later)."""
         return {"notify_close": False, "notify_questions": st.settings["always_questions"],
-                "verified_only": st.settings["always_verified"]}
+                "verified_only": st.settings["always_verified"] and self.verify_on}
 
     def set_active(self, slot: str, listing_id: str, active) -> None:
         """Pause or resume a live listing. Paused, it isn't matched: no new introductions or
@@ -2514,6 +2562,8 @@ class DemoSession:
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         chosen = self._clean_prefs(prefs, mine.prefs)
+        if not self.verify_on:  # verified people only is never on while the ID check is off (switches.py)
+            chosen["verified_only"] = False
         badge = self._chosen_badge(st, mine, prefs)
         if mine.id in self.board:
             current = self.board.listing(mine.id)
@@ -2701,13 +2751,18 @@ class DemoSession:
     # -- the badge dashboard (badges.html; SPEC §2, "Badges") ---------------------------------------------------------
 
     def badge_issuer(self, account_id: str) -> None:
-        """Can this kept account issue badges: Verified (the ID check), and reachable by a passkey or a confirmed email
-        address, so its badges can't end because nobody can sign back into it (DemoError with what to do, else)."""
+        """Can this kept account issue badges: Verified (the ID check), or on Monthly while the ID check is off
+        (switches.py), and reachable by a passkey or a confirmed email address, so its badges can't end because nobody
+        can sign back into it (DemoError with what to do, else)."""
         row = self.store.get(account_id) if self.store is not None else None
         if row is None:
             raise DemoError("Sign in on your phone first.")
-        if not row["verified"]:
+        if self.verify_on and not row["verified"]:
             raise DemoError("Get verified first: only Verified accounts can issue badges.")
+        if not self.verify_on and not (row["verified"] or row["plan"] == "monthly"):
+            # While the ID check is off (switches.py), a paid plan stands in for it: a card on file with Stripe is the
+            # accountable person behind a badge (one an earlier ID check verified still counts).
+            raise DemoError(ISSUER_PLAN)
         if not (row["email"] or self.store.passkeys_of(account_id)):
             raise DemoError("Add a passkey or confirm your email first, so your badges can't end by accident.")
 
@@ -4924,7 +4979,7 @@ class DemoSession:
         start = len(self.warden.receipts)
         found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
                                           st.asked, lambda shown: preferences.keeps(st.scope, shown, places),
-                                          st.settings["always_verified"])
+                                          st.settings["always_verified"] and self.verify_on)
         self._receipts_since(start, st.slot)
         if found is None:
             return  # tried again once anything it reads changes, or the next day
@@ -5059,7 +5114,8 @@ class DemoSession:
         the other listing's id)."""
         start = len(self.warden.receipts)
         found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
-                                      f"{st.person_id}-opportunity", K_CROWD, st.settings["always_verified"])
+                                      f"{st.person_id}-opportunity", K_CROWD,
+                                      st.settings["always_verified"] and self.verify_on)
         self._receipts_since(start, st.slot)
         if found is None:
             return None
@@ -5490,7 +5546,7 @@ class DemoSession:
 
     def _phone_pay(self, slot: str):
         account_id = self.account_of.get(slot)
-        if self.payments is None or account_id is None:
+        if self.payments is None or account_id is None or not self.verify_on:  # all it says is an ID check's
             return None
         return self.payments.phone_pay(account_id)
 
@@ -5504,6 +5560,32 @@ class DemoSession:
         return self._phone_view(st, slot) if effects else self._phone_view(st, slot, False)
 
     def _phone_view(self, st: _Slot, slot: str, effects: bool = True) -> dict:
+        out = self._phone_view_all(st, slot, effects)
+        return out if self.verify_on else self._without_verify(out)
+
+    @staticmethod
+    def _without_verify(out: dict) -> dict:
+        """A phone's state while text messages and the ID check are off (switches.py): nothing about verification in
+        it, so no page, email or AI tool built from it can show or say any (a Verified mark, "Not verified", the ID
+        check's fee, verified people only, how the account's facts were checked). The account itself keeps what it
+        has; only what is sent leaves it out. "verify": False tells the pages to offer none of it."""
+        out = {k: v for k, v in out.items() if k not in ("id_verified", "gender_stated")}
+        out["verify"] = False
+        out["prices"] = {k: v for k, v in (out.get("prices") or {}).items() if k != "verification_usd"}
+        out["settings"] = {k: v for k, v in (out.get("settings") or {}).items() if k != "always_verified"}
+        unbadged = lambda view: {k: v for k, v in view.items() if k != "verified"} if isinstance(view, dict) else view
+        for l in out.get("listings") or []:
+            if isinstance(l.get("prefs"), dict):
+                l["prefs"] = {k: v for k, v in l["prefs"].items() if k != "verified_only"}
+            for i in l.get("intros") or []:
+                i["view"] = unbadged(i.get("view"))
+        for i in out.get("intros") or []:  # the same items as the listings' (or copies of them)
+            i["view"] = unbadged(i.get("view"))
+        for c in out.get("opportunities") or []:
+            c["view"] = unbadged(c.get("view"))
+        return out
+
+    def _phone_view_all(self, st: _Slot, slot: str, effects: bool = True) -> dict:
         if st.person is not None:
             if effects:
                 self._absorb_info(st)
@@ -5523,7 +5605,7 @@ class DemoSession:
              "followups": [], "intros": [], "hidden_keys": []}
         # "verified" is the pages' old name for having an account (verified or not), kept until they read "account";
         # "id_verified" is whether the ID check passed. Their own plan, and nobody else's.
-        return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None,
+        return {"slot": slot, "taken_over": st.taken_over, "verified": st.person is not None, "verify": True,
                 "account": st.person is not None, "id_verified": bool(st.person and st.person.verified),
                 "plan": st.plan if st.person else None, "name": st.name,
                 # Their own agents' use today against their plan's allowance (_usage_state), and what the plans cost
@@ -5647,6 +5729,8 @@ class DemoSession:
                                "opportunities": st.tab["opportunities"]} for s, st in self.slots.items()
                               if st.person and see(s)],
                 "taken_over": [{"slot": s, "name": st.name} for s, st in self.slots.items() if st.taken_over and see(s)],
+                # Whether text messages and the ID check are on (switches.py): off, the panel says nothing of them.
+                "verify": self.verify_on,
                 # The demo's seeded badge and its invite code, for the presenter to type on a phone: never a holder.
                 "demo_badge": None if self._seeded_code is None else {
                     "number": self._seeded_number, "name": DEMO_BADGE["name"], "code": shown_code(self._seeded_code)}}

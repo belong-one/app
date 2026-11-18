@@ -481,11 +481,13 @@ class Mailer:
         p = self.pending.get(a)
         return p is not None and self._fresh(p["at"]) and p.get("owner") not in (None, owner)
 
-    @staticmethod
-    def _signup_text(token: str) -> str:
+    def _signup_text(self, token: str) -> str:
+        # While text messages and the ID check are off (switches.py), it names neither.
+        asks = (", and a code by text message (or an ID check, if you'd like to be verified). " if self.s.verify_on
+                else ". ")
         return ("To use Belong by email, first sign up: "
-                f"{SIGNUP_LINK}{token}\n\nIt asks your first name, your age and your gender, "
-                "and a code by text message (or an ID check, if you'd like to be verified). "
+                f"{SIGNUP_LINK}{token}\n\nIt asks your first name, your age and your gender"
+                + asks +
                 "Until it's done, nothing you send goes live and nobody is matched with you. What "
                 "you wrote is kept for your agent until then.\n\nIf you didn't write to Belong, "
                 "ignore this email.")
@@ -581,11 +583,19 @@ class Mailer:
         except DemoError as e:
             raise MailError(str(e))
 
-    def signup(self, token, name, age, gender, number=None, code=None, owners=None, username=None) -> str:
+    def puzzle_for(self, token, owners=None) -> None:
+        """Lock held. The sign-up link must still work in this browser before its compute puzzle is handed out (while
+        text messages are off: signup's proof). Raises MailError otherwise."""
+        self._signup_token(token, owners)
+
+    def signup(self, token, name, age, gender, number=None, code=None, owners=None, username=None,
+               proof=None) -> str:
         """The sign-up link's page: the same sign-up as the app's. With a phone number and the code sms_start sent for
         this link, an unverified account through the text message door (sign_up); without, the account straight
-        through the ID check (verify). Makes their account (a phone slot of its own), links the address, and passes
-        what they wrote before to their main agent. Call WITHOUT the session lock. Returns the new account's slot."""
+        through the ID check (verify). While text messages and the ID check are off (switches.py), neither: proof, a
+        compute puzzle the page solved ({challenge, counter}), opens an unverified account through the puzzle's door.
+        Makes their account (a phone slot of its own), links the address, and passes what they wrote before to their
+        main agent. Call WITHOUT the session lock. Returns the new account's slot."""
         from .demo import DemoError, _Slot
         with self._lock():
             a = self._signup_token(token, owners)
@@ -601,7 +611,10 @@ class Mailer:
             self.s.slots[slot] = _Slot(slot)
             self.s.slots[slot].front = "email"
             try:
-                if number is None:
+                if not self.s.verify_on:
+                    self.s.sign_up(slot, "proof_of_work", name, age, gender, proof, asker=f"mail:{token}",
+                                   username=username)
+                elif number is None:
                     self.s.verify(slot, name, age, gender, username=username)
                 else:
                     self.s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code},
@@ -1002,6 +1015,8 @@ class Mailer:
         return {"mails": [dict(m) for m in self.sent], "domain": BELONG_DOMAIN,
                 "links": {a: [dict(h) for h in held] for a, held in self.links.items()},
                 "limited_per_day": UNVERIFIED_PER_DAY, "own_words": own,
+                # Whether a match's badge is in its emails at all: never while the ID check is off (switches.py).
+                "badges": self.s.verify_on,
                 "threads": {k: [{"from": m["from"], "text": m["text"], "by_email": (k, n) in self.by_email}
                                 for n, m in enumerate(v)] for k, v in self.s.threads.items()},
                 "yes": sorted(k for k, v in self.s.decisions.items() if v is True)}

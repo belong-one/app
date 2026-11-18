@@ -394,18 +394,20 @@ function renderMailbox() {
 // (their age and gender as they give them), or the ID check opens a verified one, for its fee as on the phone
 // (simulated: nothing is charged and no document is read). Every button here is secondary: the page's one coral button
 // is Send.
+// While text messages and the ID check are off (the mailbox's "verify": false), neither: Create account has this page
+// solve the server's compute puzzle and opens an account with it (solvePuzzle).
 function idcheckHtml() {
-  const t = signupTyped, sms = signupWay === "sms";
+  const t = signupTyped, off = !verifyOn(), sms = !off && signupWay === "sms";
   const usd = ((box && box.prices) || {}).verification_usd;
   const fee = Number.isInteger(usd) && usd > 0 ? `$${usd}` : "";
   return `<form class="link-card" id="idcheck-form" style="margin: var(--space-4) var(--space-5) 0">
       <div><p class="heading-s" style="margin: 0">Sign up for Belong</p>
-        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${sms
+        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${off ? "You give your age and gender yourself." : sms
           ? "You give your age and gender yourself, and matches see that you're not verified. You can get verified later."
           : `An independent ID provider checks your document${fee ? `, for ${fee}` : ""}. Belong gets only that you're verified, your age band and your gender. Simulated: nothing is charged and no document is read.`}</p></div>
-      <div class="segmented" role="radiogroup" aria-label="How to sign up">
+      ${off ? "" : `<div class="segmented" role="radiogroup" aria-label="How to sign up">
         <button type="button" role="radio" aria-checked="${sms}" class="${sms ? "on" : ""}" data-way="sms">Text message</button>
-        <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>
+        <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>`}
       <div><label class="field-label" for="id-username">Username</label><input class="input" id="id-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(t.username || "")}" required>
         <p class="note" id="id-username-status" role="status" style="margin-top: var(--space-1)">Only you see it, in the app. 3 to 20 letters, digits or _.</p></div>
       <div><label class="field-label" for="id-name">First name</label><input class="input" id="id-name" autocomplete="off" maxlength="30" value="${esc(t.name || "")}" required></div>
@@ -420,8 +422,25 @@ function idcheckHtml() {
           <p class="note" style="margin-top: var(--space-1)">${box && box.made_up_only ? "Use a made-up number, like +44 7700 900123: this demo shows the code on screen. " : ""}One account per number. Belong keeps only a keyed hash of it, never the number.</p></div>
         ${smsSent ? `<div class="sms-demo" role="status"><p class="label" style="margin: 0">${esc(smsSent.note)}</p><p class="note" style="margin: var(--space-1) 0 0">The code: <span class="addr">${esc(smsSent.code)}</span></p></div>
           <div><label class="field-label" for="id-code">The code Belong texted you</label><input class="input" id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>` : ""}` : ""}
-      <div class="row"><button class="btn secondary sm" type="submit" ${sms && !smsSent ? "disabled" : ""}>${sms ? "Create account" : `Get verified${fee ? ` for ${fee}` : ""}`}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
+      <div class="row"><button class="btn secondary sm" type="submit" ${(sms && !smsSent) || solving ? "disabled" : ""}>${sms || off ? "Create account" : `Get verified${fee ? ` for ${fee}` : ""}`}</button><button class="btn ghost sm" type="button" data-idcheck-cancel>Cancel</button></div>
     </form>`;
+}
+// The sign-up's compute puzzle while text messages are off: a counter whose SHA-256 of "challenge:counter" starts with
+// enough zero bits, found in short chunks so the page stays responsive. Only the answer is sent.
+let solving = false;
+function verifyOn() { return !(box && box.verify === false); }
+function zeroBits(bytes) {
+  let n = 0;
+  for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+  return n;
+}
+async function solvePuzzle(c) {
+  const enc = new TextEncoder();
+  for (let n = 0; ; n++) {
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(c.challenge + ":" + n)));
+    if (zeroBits(d) >= c.bits) return String(n);
+    if (n % 2000 === 1999) await new Promise(r => setTimeout(r, 0));
+  }
 }
 // What's typed on the sign-up page so far, kept across its redraws.
 function keepSignup() {
@@ -568,11 +587,20 @@ document.addEventListener("submit", async ev => {
     await phoneAction("email_confirm", { slot: who, code: $("code").value.trim() },
                       "The address is confirmed: it can use Belong by email now.");
   } else if (f.id === "idcheck-form") {
+    if (solving) return;
     try {
       keepSignup();
-      const d = await call("/api/mail/signup", { token: idcheck, username: $("id-username").value.trim(), name: $("id-name").value, age: $("id-age").value,
-                                                 gender: $("id-gender").value,
-                                                 ...(signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
+      let proof = {};
+      if (!verifyOn()) {  // the compute puzzle, solved here, in place of a code or the ID check
+        solving = true; renderMailbox();
+        try {
+          const c = (await call("/api/mail/puzzle", { token: idcheck })).puzzle;
+          proof = { proof: { challenge: c.challenge, counter: await solvePuzzle(c) } };
+        } finally { solving = false; }
+      }
+      const d = await call("/api/mail/signup", { token: idcheck, username: (signupTyped.username || "").trim(), name: signupTyped.name, age: signupTyped.age,
+                                                 gender: signupTyped.gender, ...proof,
+                                                 ...(verifyOn() && signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
       box = d; idcheck = null; paneErr = "";
       whoErr = ""; whoMsg = `Signed up: this address has an account now (phone ${d.slot}).`;
     } catch (e) { paneErr = ""; whoErr = e.message; whoMsg = ""; }

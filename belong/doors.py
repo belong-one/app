@@ -10,7 +10,9 @@ to anyone:
                   way to sign in.
 
 Accounts opened before through a registered AI client ("known_client") or a solved compute puzzle ("proof_of_work")
-keep their door (schema.DOORS); neither opens an account any more.
+keep their door (schema.DOORS). While text messages and the ID check are off (switches.verify_on, the default), no
+code is sent and new accounts open through the compute puzzle instead (schema.SIGN_UP_DOORS_WITHOUT_TEXTS), each
+puzzle once, under the same caps on new accounts; with them on, only the text message opens one.
 
 The compute puzzle (ProofOfWork, hashcash) stays as a gate of its own: Belong hands out a challenge it signs (random
 nonce, difficulty in bits, expiry; nothing kept), the solver finds a counter so that sha256(challenge + ":" + counter)
@@ -299,13 +301,18 @@ class Doors:
         if id_key:
             self.id_check._documents[id_key] = DOCUMENT_HELD
 
-    def check(self, door: str, proof, asker: str, now):
-        """Check the proof for a door new accounts may open through (schema.SIGN_UP_DOORS: the text message code):
-        returns the key to bind once the account is made (bind). Raises DoorError for anything else, the doors accounts
-        were opened through before included."""
+    def check(self, door: str, proof, asker: str, now, allowed: tuple = ("sms",)):
+        """Check the proof for a door new accounts may open through now (allowed: schema.SIGN_UP_DOORS, the text message
+        code, while text messages are on; schema.SIGN_UP_DOORS_WITHOUT_TEXTS, a solved compute puzzle, while they are
+        off: switches.verify_on): returns the key to bind once the account is made (bind; None for the compute puzzle,
+        which binds nothing). Raises DoorError for anything else, the doors accounts were opened through before
+        included."""
         proof = proof if isinstance(proof, dict) else {}
-        if door == "sms":
+        if door == "sms" and door in allowed:
             return self.sms.confirm(proof.get("number"), proof.get("code"), asker, now)
+        if door == "proof_of_work" and door in allowed:
+            self.pow.check(proof.get("challenge"), proof.get("counter"), now)
+            return None
         raise DoorError("Choose a way to sign up.")
 
     def bind(self, door: str, key, person_id: str) -> None:

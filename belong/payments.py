@@ -77,6 +77,11 @@ class PayError(Exception):
     """A refusal, in words the person can read."""
 
 
+# What any ID check step gets while the ID check is off (switches.py on the server): no session is made or read, no fee
+# is taken for one, and nothing verifies an account. Monthly and its payments go on as ever.
+ID_CHECK_OFF = "That isn't something Belong can do."
+
+
 # -- what Belong reads from an ID check ---------------------------------------------------------------------------------
 
 def _age(dob, today: date):
@@ -243,6 +248,7 @@ class Payments:
         """Get verified (the Plan screen's button, or Monthly's included check): the ID check a paid fee or a live
         Monthly covers, else a Checkout for the fee (a $0 fee: a paid row straight away). Its reply carries where
         the phone goes next."""
+        self._id_check_on()
         row = self.store.get(account_id)
         if row is None:
             raise PayError(NOTHING)
@@ -310,6 +316,7 @@ class Payments:
     def start_signup(self, token: str, facts: dict, origin: str, back: str) -> dict:
         """A new account straight through the ID check: its typed facts held in memory (PendingSignups), bound to its
         browser's own sign-up cookie (token), its fee paid on Checkout (a $0 fee: paid straight away)."""
+        self._id_check_on()
         bh = browser_hash(token)
         fee = self._numbers()["verification_fee_usd"]
         ref = self.store.new_payment("signup_fee", "paid" if fee == 0 else "creating", self._now(), browser_hash=bh,
@@ -323,7 +330,16 @@ class Payments:
 
     # -- the ID check ----------------------------------------------------------------------------------------------------
 
+    def _verify_on(self) -> bool:
+        """Is the ID check on (DemoSession.verify_on, the server's switch)?"""
+        return getattr(self.session, "verify_on", True) is not False
+
+    def _id_check_on(self) -> None:
+        if not self._verify_on():
+            raise PayError(ID_CHECK_OFF)
+
     def _identity_for_cover(self, cover: dict, origin: str, back: str) -> dict:
+        self._id_check_on()
         try:
             ref, _ = self.store.begin_identity(cover["ref"], IDENTITY_PER_DAY, self._now())
         except Exception as e:  # StoreError: nothing pays, or the daily cap
@@ -351,7 +367,9 @@ class Payments:
         reply says next differs, by how it was asked: "go" (the person asked to verify: a session waiting for them sends
         them back to Stripe's page), "back" (Stripe's return page: a failed try is said once, nothing sends them away),
         "poll" (the phone's background check: never an address, never a refusal said again) and "hook" (a webhook or
-        the sweep: nothing for a person)."""
+        the sweep: nothing for a person). While the ID check is off, nothing is read or applied: {}."""
+        if not self._verify_on():
+            return {}
         if row["state"] == "verified":
             if row["account_id"] is None:
                 return {"signup": True}  # a new account's: only its browser opens it (and asks for a gender it needs)
@@ -507,7 +525,10 @@ class Payments:
 
     def confirm_pending(self, account_id) -> dict:
         """The return check without a ref (a reload, another device, a session still processing): the account's own
-        open identity row, at most once every PENDING_CHECK_EVERY seconds per account."""
+        open identity row, at most once every PENDING_CHECK_EVERY seconds per account. Nothing while the ID check is
+        off."""
+        if not self._verify_on():
+            return {}
         row = self.store.open_identity_for(account_id)
         if row is None:
             return {}
@@ -554,12 +575,12 @@ class Payments:
             row = self.store.payment(row["ref"])
         # Act on the row as it is now (a lost race is not an error).
         if row["kind"] in ("fee", "signup_fee") and row["state"] == "paid":
-            if not person:
+            if not person or not self._verify_on():
                 return {"done": "paid"}
             return self._identity_for_cover(row, origin, back)
         if row["kind"] == "monthly" and row["state"] == "live":
             account = self.store.get(row["account_id"]) if row["account_id"] else None
-            if person and account is not None and not account["verified"]:
+            if person and account is not None and not account["verified"] and self._verify_on():
                 ident = self.store.identity_for(row["ref"])
                 if ident is None or ident["state"] not in ("failed", "canceled", "expired", "applied"):
                     return {"done": "monthly", **self._identity_for_cover(row, origin, back)}
@@ -717,7 +738,7 @@ class Payments:
         """Each ID check still under way ID_CHECK_DAYS after it began: asked of Stripe once more (a verified session of
         an existing account still applies), then, if still under way, failed: its derived facts gone, due for redaction."""
         for row in self.store.stale_identities(now, ID_CHECK_DAYS):
-            if row["state"] == "open" and row["stripe_id"]:
+            if row["state"] == "open" and row["stripe_id"] and self._verify_on():
                 try:
                     self._identity_state(row, "hook")
                 except (StripeError, PayError):

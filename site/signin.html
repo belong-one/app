@@ -15,8 +15,8 @@
   /* Sign in: one narrow column with two tabs. Signing in takes Google, a passkey, or an email address and then a
      second step for the password and a check that it's a person;
      a new account takes Google, the person's own AI agent (over MCP: the link explains connecting one), or an email
-     address and then a second step for name, user ID, email (typed twice), phone number (confirmed by a code) and
-     password (typed twice); the
+     address and then a second step for name, user ID, email (typed twice), phone number (confirmed by a code, only
+     with text messages on: belong/switches.py) and password (typed twice); the
      Belong app's store links sit under it.
      One coral button per tab. */
   body { display: flex; flex-direction: column; min-height: 100svh; }  /* the footer stays at the bottom */
@@ -156,11 +156,11 @@
             <label class="field-label" for="up-email-3">Confirm email address</label>
             <input class="input" id="up-email-3" type="email" autocomplete="off" data-nopaste>
           </div>
-          <div class="form-row wide">
+          <!--#verify--><div class="form-row wide">
             <label class="field-label" for="up-number">Phone number</label>
             <input class="input" id="up-number" type="tel" inputmode="tel" autocomplete="tel">
             <p class="hint">We will text you a code for confirmation.</p>
-          </div>
+          </div><!--#/verify-->
           <div class="form-row">
             <label class="field-label" for="up-password">Password</label>
             <input class="input" id="up-password" type="password" autocomplete="new-password" data-nocopy>

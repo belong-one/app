@@ -30,6 +30,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fmt = n => typeof n === "number" ? n.toLocaleString("en-US") : String(n);  // "fewer than 20" as it is
 let shown = {};
+// Text messages and the ID check (the server's switch): while they're off, the state says "verify": false and holds
+// none of their numbers or counts, and the person card offers no verification.
+let verifyShown = true;
 
 // Belong staff's added words, masked: every value set as text, never as markup.
 const MODE_LABELS = {t: "whole word", s: "inside words"};
@@ -74,7 +77,9 @@ $("words-form").addEventListener("submit", async ev => {
 function render(state) {
   renderWords(state.banned_extra);
   shown = state.numbers;
-  $("groups").innerHTML = GROUPS.map(([title, rows], g) => `<section class="group" aria-labelledby="g-${g}">
+  verifyShown = state.verify !== false;
+  const groups = GROUPS.map(([title, rows]) => [title, rows.filter(([name]) => name in state.numbers)]).filter(([, rows]) => rows.length);
+  $("groups").innerHTML = groups.map(([title, rows], g) => `<section class="group" aria-labelledby="g-${g}">
       <h2 class="heading-s" id="g-${g}">${esc(title)}</h2>
       <div class="numbers">${rows.map(([name, label]) => {
         const r = state.ranges[name];
@@ -89,12 +94,12 @@ function render(state) {
     Object.entries(obj).map(([k, n]) => `<dt>${esc(labels[k] || k)}</dt><dd>${esc(fmt(n))}</dd>`).join("");
   const block = (title, c) => `<dt class="head">${esc(title)}</dt><dd></dd><dt>All accounts</dt><dd>${esc(fmt(c.accounts))}</dd>` +
     rows("By way in", c.by_door, DOOR_LABELS) + rows("By plan", c.by_plan, PLAN_LABELS) +
-    `<dt class="head">Verification</dt><dt>Verified</dt><dd>${esc(fmt(c.verified))}</dd>` +
-    `<dt>Not verified</dt><dd>${esc(fmt(c.not_verified))}</dd>`;
+    (c.verified === undefined ? "" : `<dt class="head">Verification</dt><dt>Verified</dt><dd>${esc(fmt(c.verified))}</dd>` +
+    `<dt>Not verified</dt><dd>${esc(fmt(c.not_verified))}</dd>`);
   // With kept accounts, those are counted from the database (each count under 20 said only as "fewer than 20"),
   // and the simulated people, which nothing keeps, separately.
   const paid = state.payments ? `<dt class="head">Payments</dt><dd></dd>` +
-    `<dt>Fees paid</dt><dd>${esc(fmt(state.payments.fees_paid))}</dd>` +
+    (state.payments.fees_paid === undefined ? "" : `<dt>Fees paid</dt><dd>${esc(fmt(state.payments.fees_paid))}</dd>`) +
     `<dt>Live Monthly subscriptions</dt><dd>${esc(fmt(state.payments.monthly_live))}</dd>` : "";
   $("counts").innerHTML = state.stored
     ? block("Kept accounts", state.stored) + paid + block("Simulated people", state.counts)
@@ -284,16 +289,18 @@ function drawPerson() {
   row("First name", c.first_name);
   row("Way in", c.door);
   row("Plan", c.plan === "monthly" ? "Monthly" : "Free");
-  row("Verified", c.verified ? "Yes" : "No", c.verified ? (c.verified_by === "staff" ? "by Belong staff" : "by the ID check") : "");
-  row("Age band", c.age_band, c.facts);
-  row("Gender", GENDER_WORDS[c.gender] || c.gender, c.gender_facts || c.facts);
+  if (verifyShown) row("Verified", c.verified ? "Yes" : "No", c.verified ? (c.verified_by === "staff" ? "by Belong staff" : "by the ID check") : "");
+  row("Age band", c.age_band, verifyShown ? c.facts : "");
+  row("Gender", GENDER_WORDS[c.gender] || c.gender, verifyShown ? c.gender_facts || c.facts : "");
   row("Tokens today", c.tokens_today.toLocaleString("en-US"), c.tokens_today_note);
   row("Daily allowance", (lim.own ?? lim.default).toLocaleString("en-US"), lim.own === null ? "Free's default" : "set by Belong");
   const card = el("div", "found");
   card.append(el("p", "heading-s", c.username), dl);
   if (!lim.applies) card.append(el("p", "", "On Monthly: its own daily allowance applies on Free only."));
   const actions = el("div", "row-actions");
-  if (!c.verified) {
+  if (!verifyShown) {
+    // nothing to verify or remove while the ID check is off
+  } else if (!c.verified) {
     const v = el("button", "btn secondary sm", "Verify by hand");
     v.type = "button";
     v.addEventListener("click", () => act("/api/admin/people/verify", {confirm: true}, "Verified."));
@@ -308,7 +315,7 @@ function drawPerson() {
     actions.append(r);
   }
   card.append(actions);
-  if (c.verified && removing) {
+  if (verifyShown && c.verified && removing) {
     const sheet = el("div", "");
     sheet.setAttribute("role", "alertdialog");
     sheet.setAttribute("aria-label", "Remove verification");

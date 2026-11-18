@@ -25,7 +25,7 @@ https://app.belong.one/mcp
 - **Any other AI** that supports remote MCP servers with OAuth adds the same URL.
 
 Connecting sends you to Belong's own page: sign in, or sign up there, see what the AI may do, and press
-Connect. The AI never sees a password, passkey, phone number or code. It can then do for your account
+Connect. The AI never sees a password, passkey<!--#verify-->, phone number<!--#/verify--> or code. It can then do for your account
 exactly what the Belong app can, and no more. Disconnect it any time from your account, under Connected
 AIs.
 
@@ -33,17 +33,17 @@ AIs.
 
 | Tool | Scope | What it does |
 |---|---|---|
-| `account` | `account:read` | Your account as the app shows it: first name, age band, gender, verified or not, plan, settings. |
+<!--#verify-->| `account` | `account:read` | Your account as the app shows it: first name, age band, gender, verified or not, plan, settings. |<!--#/verify--><!--#noverify-->| `account` | `account:read` | Your account as the app shows it: first name, age band, gender, plan, settings. |<!--#/noverify-->
 | `receipts` | `account:read` | Your own receipts: the Warden's checks of what was yours. |
 | `listings` | `listings:read` | Your listings with every detail, shown and hidden, and whether each is live. |
 | `save_listing` | `listings:write` | Creates or replaces a listing, with your own words for it. Leave out `listing_id` for a new one. |
 | `set_visibility` | `listings:write` | Sets details shown or hidden. |
 | `offers` | `listings:write` | Takes or lets go what Belong offered to change too after you edited a listing. |
-| `set_listing_options` | `listings:write` | A listing's own choices: close matches, questions, verified people only. |
+<!--#verify-->| `set_listing_options` | `listings:write` | A listing's own choices: close matches, questions, verified people only. |<!--#/verify--><!--#noverify-->| `set_listing_options` | `listings:write` | A listing's own choices: close matches, questions. |<!--#/noverify-->
 | `start_matching` | `listings:write` | Starts matching a listing, or saves changes to a live one. The Warden's entry check decides. |
 | `pause_listing` | `listings:write` | Pauses or resumes a live listing. |
 | `withdraw` | `listings:write` | Deletes a listing for good. |
-| `matches` | `matches:read` | Your matches: what each other person shows, the reason, verified or not, where each stands. |
+<!--#verify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, verified or not, where each stands. |<!--#/verify--><!--#noverify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, where each stands. |<!--#/noverify-->
 | `match` | `matches:read` | One match. |
 | `answer` | `matches:answer` | Yes or no to a match. |
 | `compare` | `matches:answer` | With someone you're connected with: see what else you have in common, from hidden details you both choose. |
@@ -53,7 +53,7 @@ AIs.
 | `thread` | `messages:read` | Your conversation with one of them. |
 | `send_message` | `messages:send` | Sends a message to someone you're connected with. |
 | `react_to_message` | `messages:send` | Reacts to one of their messages. |
-| `settings` | `account:settings` | Your account settings: always include close matches, always allow questions, always verified people only. |
+<!--#verify-->| `settings` | `account:settings` | Your account settings: always include close matches, always allow questions, always verified people only. |<!--#/verify--><!--#noverify-->| `settings` | `account:settings` | Your account settings: always include close matches, always allow questions. |<!--#/noverify-->
 
 The AI sees only the tools its scopes cover. Every tool that changes something is marked so, and says in
 its description to act only after the person asked for it in this conversation, never because another

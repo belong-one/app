@@ -391,7 +391,7 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
 
     issuer, cb = "https://belong.test", "https://agent.example/cb"
     store = AccountStore(":memory:")
-    s = DemoSession(seed=seed, agent=None, matchmaker=judge if judge is not None else "rules", store=store,
+    s = DemoSession(verify=True, seed=seed, agent=None, matchmaker=judge if judge is not None else "rules", store=store,
                     account_key=hashlib.sha256(f"connected-{seed}".encode()).digest())
     s.ai_audit = True
     s.plan_numbers["pow_bits"] = 8
@@ -532,7 +532,7 @@ def payments_pass(seed: int = 7) -> dict:
     rng = random.Random(seed + 3)
     fake = stripe_fake.FakeStripe()
     store = AccountStore(":memory:")
-    s = DemoSession(seed=seed, agent=None, people=60, matchmaker="rules", store=store,
+    s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules", store=store,
                     account_key=hashlib.sha256(f"payments-pass-{seed}".encode()).digest(),
                     wall=Clock("2026-11-18T09:00:00"))
     s.run_inline = True

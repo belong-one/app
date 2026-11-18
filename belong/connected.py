@@ -38,7 +38,7 @@ from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
 from .schema import NEED_WHO_TO_MEET
-from .warden import (AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_PUZZLE_TEXT,
+from .warden import (AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN, AI_PUZZLE_TEXT,
                      ai_card_uri)
 
 ASK = " Only after the person asked for this in this conversation."
@@ -191,6 +191,28 @@ TABLE = [
            "always_verified": {"type": "boolean"}}, (), _OWN),
 ]
 BY_NAME = {t["name"]: t for t in TABLE}
+# The table while the ID check is off (switches.py): no tool offers or mentions verification. (tool, words taken out of
+# its description, the argument it no longer takes.)
+_VERIFY_ONLY = (("account", "whether verified, ", None),
+                ("set_listing_options", ", verified people only", "verified_only"),
+                ("matches", " verified or not,", None),
+                ("settings", ", always verified people only", "always_verified"))
+
+
+def table_for(verify: bool) -> list:
+    """The tool table: TABLE as it is while text messages and the ID check are on, else a copy that offers nothing
+    about verification."""
+    if verify:
+        return TABLE
+    out = copy.deepcopy(TABLE)
+    by_name = {t["name"]: t for t in out}
+    for name, words, prop in _VERIFY_ONLY:
+        t = by_name[name]
+        assert words in t["description"], (name, words)
+        t["description"] = t["description"].replace(words, "", 1)
+        if prop is not None:
+            t["inputSchema"]["properties"].pop(prop)
+    return out
 WRITES = {t["name"] for t in TABLE if not t["annotations"].get("readOnlyHint")}
 _TYPES = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
 
@@ -365,7 +387,7 @@ def project(tool: str, view: dict, args: dict) -> dict:
     if tool == "account":
         out = _pick(view, {"first_name": "name", "age_band": "age_band", "gender": "gender", "verified": "id_verified",
                            "plan": "plan", "prices": "prices", "settings": "settings"})
-        return {**out, "note": AI_NOTE}
+        return {**out, "note": AI_NOTE if view.get("verify", True) is not False else AI_NOTE_PLAIN}
     if tool == "receipts":
         start = args.get("from", 0)
         return {"receipts": [r for r in view.get("receipts") or [] if r.get("seq", 0) >= start]}
@@ -446,7 +468,7 @@ class Tools:
         self.session, self.issuer, self.tick = session, issuer, tick
         self.actions = {name: actions[name] for name in TOOL_ACTIONS if name in actions}
         self.limits, self.puzzles = limits or LIMITS, puzzles or PUZZLES
-        self.table = TABLE
+        self.table = table_for(getattr(session, "verify_on", True) is not False)
         self.resources = RESOURCES
 
     def read_resource(self, account_id: str, grant: dict, uri: str):
@@ -516,7 +538,7 @@ class Tools:
     def call(self, account_id: str, grant: dict, tool: str, args: dict) -> dict:
         """One tool call for the account the AI's token stands for (account_id and grant come from mcp.handle)."""
         s = self.session
-        spec = BY_NAME.get(tool)
+        spec = next((t for t in self.table if t["name"] == tool), None)
         args = dict(args) if isinstance(args, dict) else args  # the caller's copy stays as the AI sent it
         if spec is None or not args_ok(spec, args):
             return {"content": [{"type": "text", "text": BAD_ARGS}], "isError": True}

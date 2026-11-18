@@ -24,7 +24,10 @@ a cookie that proves it without containing it.
   /mail                     the demo's mailboxes for Belong by email (belong/web/mail.html), linked from the
                             presenter panel: one address's own mail at a time
   /api/...                  demo actions; each POST returns the full demo state, or, with ?phone=<slot> (a
-                            single-phone page), that phone's state alone (sms_start adds "door": the sign-up code).
+                            single-phone page), that phone's state alone (sms_start adds "door": the sign-up code;
+                            signup_puzzle, "puzzle": the sign-up's compute puzzle). While text messages and the ID
+                            check are off (switches.py, the default), the actions only they need (sms_start, verify,
+                            get_verified, pay_gender) answer 404 as unknown ones do, and signup_puzzle only then.
                             A "slot" must be a phone that exists: A,
                             B, someone taken over, or someone who signed up by email (E1, E2, ...)
 
@@ -61,7 +64,10 @@ Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mail
   POST /api/mail/sms                    {token, number}: the sign-up link's code by text message (simulated: the
                                         answer is {code, note}, and no text message is sent)
   POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page, through the ID check; or
-                                        with {number, code}, an unverified account through the text message door
+                                        with {number, code}, an unverified account through the text message door;
+                                        while text messages are off, with {proof: {challenge, counter}} from
+  POST /api/mail/puzzle                 {token}: the sign-up link's compute puzzle (only while they are off; then
+                                        /api/mail/sms answers 404)
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
   go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
 
@@ -112,7 +118,8 @@ anywhere else none of it answers):
   POST /oauth/register                  dynamic client registration (stateless ids)
   GET  /oauth/authorize                 checks the AI's request and shows Belong's page (a flow cookie of its own)
   POST /oauth/flow/<step>               the page's steps (start, username, sms_start, sign_up, passkey/options,
-                                        passkey/finish, continue, approve, deny), same origin, with the flow cookie
+                                        passkey/finish, continue, approve, deny), same origin, with the flow cookie;
+                                        while text messages are off, puzzle in place of sms_start (which answers 404)
   POST /oauth/token                     a code or renewal token for an access token (form)
   POST /oauth/revoke                    RFC 7009, always 200
   POST /mcp                             bearer token; GET and DELETE answer 405
@@ -150,7 +157,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, mcp, oauth, passkeys, payments,
-               places, probe, stripe_api, usernames)
+               places, probe, stripe_api, switches, usernames)
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
@@ -197,6 +204,9 @@ ACTIONS = {
     # The door (doors.py): a sign-up code by text message (simulated: the reply carries the code), an unverified
     # account through it, and the ID check that makes an account verified (simulated payment, or included with Monthly).
     "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
+    # While text messages are off (switches.py): a compute puzzle for a new account, solved by the page and sent with
+    # sign_up's "proof_of_work".
+    "signup_puzzle": lambda s, b: s.signup_puzzle(b.get("slot")),
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
                                       b.get("proof"), b.get("email"), username=b.get("username")),
     # The account's own username (usernames.py), chosen or changed in Settings: kept accounts only.
@@ -272,6 +282,22 @@ ACTIONS = {
     "pay_gender": lambda s, b: _no_payments(),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
+# Text messages and the ID check (switches.py; DemoSession.verify_on): what exists only while they are on, and what only
+# while they are off. Each is answered as an unknown route otherwise (route_on), so nothing reachable asks for a phone
+# number or an identity document, or sends a code, while they are off.
+VERIFY_ACTIONS = {"verify", "sms_start", "get_verified", "pay_gender"}
+NO_VERIFY_ACTIONS = {"signup_puzzle"}
+VERIFY_MAIL = {"sms"}
+NO_VERIFY_MAIL = {"puzzle"}
+VERIFY_FLOW = {"sms_start"}
+NO_VERIFY_FLOW = {"puzzle"}
+VERIFY_ADMIN = {"/api/admin/people/verify", "/api/admin/people/unverify"}
+
+
+def route_on(session: DemoSession, name: str, on_only: set, off_only: set) -> bool:
+    """Does this route exist now: one only text messages and the ID check need exists only while they're on, one that
+    stands in for them only while they're off, any other always."""
+    return not ((name in on_only and not session.verify_on) or (name in off_only and session.verify_on))
 # With Stripe on (SESSION.payments): what goes to payments.py instead of the simulated paths, off the session's lock
 # (calls to Stripe take seconds); "verify" only for a phone with no account here (a new account through the ID check).
 PAY_ACTIONS = {"get_verified", "subscribe", "end_plan", "pay_return", "pay_gender"}
@@ -351,14 +377,14 @@ def mailbox(session: DemoSession, address: str, who=None) -> dict:
     never says whether an address has an account, and a sign-up link or code sent for someone else's sign-up is never
     on it. The phone is named by this browser's label."""
     a = mail_address(address)
-    prices = {"verification_usd": session.plan_numbers["verification_fee_usd"]}
+    prices = {"verification_usd": session.plan_numbers["verification_fee_usd"]} if session.verify_on else {}
     if session.store is None or who is None:
         return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
-                "prices": prices}
+                "prices": prices, "verify": session.verify_on}
     label = who.label_of_address(a)
     owners = who.mail_owners() | ({None} if label is not None else set())
     return {"address": a, "slot": label, "messages": session.mail.mailbox(a, owners), "prices": prices,
-            "made_up_only": True}  # only test addresses and made-up numbers here (mail.test_address)
+            "made_up_only": True, "verify": session.verify_on}  # only test addresses and made-up numbers here (mail.test_address)
 
 
 def phone_address(session: DemoSession, phone) -> str | None:
@@ -403,6 +429,10 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None)
         with session.lock:
             return session.mail.sms_start(body.get("token"), body.get("number"),
                                           who.mail_owners() if who is not None else None)
+    if name == "puzzle":  # while text messages are off: the sign-up link's compute puzzle, for its page to solve
+        with session.lock:
+            session.mail.puzzle_for(body.get("token"), who.mail_owners() if who is not None else None)
+            return {"puzzle": session.signup_puzzle()}
     if name == "signup":
         owners = None
         if who is not None:
@@ -413,14 +443,15 @@ def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None)
                         who.peer, "t:" + hashlib.sha256(body["token"].encode()).hexdigest()):
                     raise Refused(429, usernames.Checks.REFUSED)
         slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
-                                   body.get("number"), body.get("code"), owners, username=body.get("username"))
+                                   body.get("number"), body.get("code"), owners, username=body.get("username"),
+                                   proof=body.get("proof"))
         with session.lock:
             label = who.signed_up(slot, email=True) if who is not None else slot
             return {**mailbox(session, session.mail.of[slot]["address"], who), "slot": label}
     raise KeyError(name)
 
 
-MAIL_POSTS = {"send", "sms", "signup"}
+MAIL_POSTS = {"send", "sms", "signup", "puzzle"}
 
 
 # -- Kept accounts: who is asking (accounts.py; SPEC §2, "Signing in") ----------------------------------------------
@@ -434,7 +465,7 @@ AI_LIMITS = Limits()  # the AI sign-in page's own caps (Browser.may_open_account
 # (Browser.may_start_signup).
 SIGNUP_STARTS = Limits(per_peer=accounts.SIGNUP_STARTS_PER_HOUR)
 # What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
-ANONYMOUS = {"sign_up", "verify", "sms_start"}
+ANONYMOUS = {"sign_up", "verify", "sms_start", "signup_puzzle"}
 OPENS = {"sign_up", "verify"}  # of those, what opens an account
 PRESENTER = {"reset", "match", "attack", "take_over", "badge_batch"}  # the presenter's actions, which take no phone
 PRESENTER_ONLY = {"badge_batch"}  # refused from a single-phone page (?phone=), which is a view, not a permission
@@ -567,8 +598,9 @@ class Browser:
             # Whether Belong staff verified the account by hand, for its own phone alone: matches see the same
             # "Verified" either way, and phone_state (which other replies carry) never says how.
             st = self.session.slots.get(phone.slot)
-            out["staff_verified"] = bool(st is not None and st.person is not None and st.person.verified
-                                         and st.verified_by == "staff")
+            if self.session.verify_on:
+                out["staff_verified"] = bool(st is not None and st.person is not None and st.person.verified
+                                             and st.verified_by == "staff")
             signin["passkeys"] = [{"id": k["credential_id"], "label": k["label"], "added": k["created_on"],
                                    "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
             signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
@@ -876,7 +908,7 @@ OAUTH_OPEN = {"/mcp", "/mcp/", "/.well-known/oauth-protected-resource", "/.well-
               "/.well-known/oauth-protected-resource/mcp/", "/.well-known/oauth-authorization-server",
               "/.well-known/openid-configuration", "/oauth/register", "/oauth/authorize", "/oauth/token",
               "/oauth/revoke", "/authorize.js", "/puzzle", "/puzzle.js", "/puzzle/solve"}
-FLOW_STEPS = {"start", "username", "sms_start", "sign_up", "passkey/options", "passkey/finish", "continue", "approve",
+FLOW_STEPS = {"start", "username", "sms_start", "puzzle", "sign_up", "passkey/options", "passkey/finish", "continue", "approve",
               "deny"}
 FLOW_PER_MINUTE = 30  # steps a minute for one pending sign-in
 OAUTH_BODY_MAX = 8 * 1024
@@ -956,13 +988,16 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
         return {"consent": session.ai_consent(pending), "accounts": rows,
                 "signed_in": pending.account_id is not None and _flow_label(who, pending.account_id) is not None,
                 "signin": {"available": passkeys.available(), "rp_ok": who.rp is not None,
-                           "made_up_only": session.doors.sms.made_up_only}}
+                           "made_up_only": session.doors.sms.made_up_only},
+                "verify": session.verify_on}
     if step == "username":
         if not CHECKS.allow(who.peer, "f:" + flow_hash):
             raise Refused(429, usernames.Checks.REFUSED)
         return {"username": session.username_answer(body.get("username"))}
     if step == "sms_start":
         return {"code": session.sms_start(None, body.get("number"), asker=asker)["code"]}
+    if step == "puzzle":  # while text messages are off: the sign-up's compute puzzle, for the page to solve
+        return {"puzzle": session.signup_puzzle()}
     if step == "sign_up":
         if body.get("username") is not None and not CHECKS.allow(who.peer, "f:" + flow_hash):
             raise Refused(429, usernames.Checks.REFUSED)
@@ -970,8 +1005,9 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
         slot = session.new_slot_id()
         session.slots[slot] = _Slot(slot)
         try:
-            session.sign_up(slot, "sms", body.get("name"), body.get("age"), body.get("gender"),
-                            {"number": body.get("number"), "code": body.get("code")}, asker=asker,
+            door, proof = ("sms", {"number": body.get("number"), "code": body.get("code")}) if session.verify_on \
+                else ("proof_of_work", {"challenge": body.get("challenge"), "counter": body.get("counter")})
+            session.sign_up(slot, door, body.get("name"), body.get("age"), body.get("gender"), proof, asker=asker,
                             username=body.get("username"), front="ai")
         except (DemoError, MailError) as e:
             if slot in session.account_of:
@@ -1122,7 +1158,34 @@ def admin_state() -> dict:
             state["payments"] = floored(store.payment_counts())
         state["simulated"] = len(SESSION.personas)
     state["banned_extra"] = banned_rows_shown()  # Belong staff's added words, masked
-    return state
+    return state if SESSION.verify_on else without_verify(state)
+
+
+# The admin numbers that only text messages and the ID check use (plans.NUMBERS), left out of the panel while they're
+# off (switches.py), with the counts of verified accounts, of their doors and of ID check fees.
+VERIFY_NUMBERS = {"verification_fee_usd", "id_check_tries", "sms_sends_per_number_per_day", "sms_wrong_codes_per_number",
+                  "sms_starts_per_account_per_day", "sms_wrong_codes_per_account_per_day", "sms_code_minutes"}
+
+
+def without_verify(state: dict) -> dict:
+    """The admin panel's state with nothing of text messages or the ID check: their numbers, the verified and not
+    verified counts, the two doors that are theirs, and the ID check fees paid. "verify": False tells the page."""
+    def counts(c):
+        if not isinstance(c, dict):
+            return c
+        c = {k: v for k, v in c.items() if k not in ("verified", "not_verified")}
+        if isinstance(c.get("by_door"), dict):
+            c["by_door"] = {d: n for d, n in c["by_door"].items() if d not in ("sms", "id_check")}
+        return c
+    out = {**state, "verify": False}
+    out["numbers"] = {k: v for k, v in state.get("numbers", {}).items() if k not in VERIFY_NUMBERS}
+    out["ranges"] = {k: v for k, v in state.get("ranges", {}).items() if k not in VERIFY_NUMBERS}
+    for key in ("counts", "stored"):
+        if key in out:
+            out[key] = counts(out[key])
+    if isinstance(out.get("payments"), dict):
+        out["payments"] = {k: v for k, v in out["payments"].items() if k != "fees_paid"}
+    return out
 
 
 COUNT_FLOOR = 20
@@ -1604,7 +1667,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._badges(self._query().get("phone"), None)
         if path == "/api/demo":
             # What the live demo holds, so the inspector can tell whether its run shows the same people.
-            return self._json(200, {"seed": SESSION.seed, "people": SESSION.people})
+            return self._json(200, {"seed": SESSION.seed, "people": SESSION.people, "verify": SESSION.verify_on})
         if path.startswith("/ds/"):
             return self._design_file(path.removeprefix("/ds/"))
         if path.startswith("/api/trust/"):
@@ -1617,7 +1680,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(503, {"preparing": True})  # the inspector's run is still being built
         if route is None or not route[0].exists():
             return self.send_error(404)
-        self._send(200, route[0].read_bytes(), route[1])
+        body = route[0].read_bytes()
+        if route[1].startswith(("text/html", "text/javascript")):
+            # A page's parts that exist only while text messages and the ID check are on (switches.strip_verify).
+            body = switches.strip_verify(body.decode(), SESSION.verify_on).encode()
+        self._send(200, body, route[1])
 
     def _design_file(self, rel: str):
         """Belong design system files (tokens, components, fonts, logo). Fixed list, no paths from the URL."""
@@ -1712,7 +1779,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
-        if path in ADMIN_PEOPLE_POSTS:
+        if path in ADMIN_PEOPLE_POSTS and route_on(SESSION, path, VERIFY_ADMIN, set()):
             return self._admin_people(path)
         if path in ("/api/connector/think", "/api/connector/phone"):
             body = self._read_json()
@@ -1768,7 +1835,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(e.code, {"error": str(e)})
         if path.startswith("/api/mail/"):
             name = path.removeprefix("/api/mail/")
-            if name not in MAIL_POSTS:
+            if name not in MAIL_POSTS or not route_on(SESSION, name, VERIFY_MAIL, NO_VERIFY_MAIL):
                 return self.send_error(404)
             length = self._body_length()
             if length is None:
@@ -1818,7 +1885,8 @@ class _Handler(BaseHTTPRequestHandler):
             # presenter's view; and it acts only for that phone.
             shape = lambda s: {"phones": {phone: s.phone_state(phone)} if phone in s.slots else {}}
         action = ACTIONS.get(path.removeprefix("/api/"))
-        if not path.startswith("/api/") or action is None:
+        if not path.startswith("/api/") or action is None or \
+                not route_on(session, path.removeprefix("/api/"), VERIFY_ACTIONS, NO_VERIFY_ACTIONS):
             return self.send_error(404)
         length = self._body_length()
         if length is None:
@@ -1862,6 +1930,8 @@ class _Handler(BaseHTTPRequestHandler):
                 out["slot"] = result
             if action is ACTIONS["sms_start"]:
                 out["door"] = result  # the sign-up code
+            if action is ACTIONS["signup_puzzle"]:
+                out["puzzle"] = result  # the sign-up's compute puzzle
             return self._json(200, out)
 
     # -- the person's own AI (oauth.py) ----------------------------------------------------------------------------
@@ -1895,7 +1965,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(204, b"", "text/plain; charset=utf-8")
 
     def _auth_page(self, code: int = 200, request: str = "", error: str = "") -> None:
-        page = (WEB / "authorize.html").read_text()
+        page = switches.strip_verify((WEB / "authorize.html").read_text(), SESSION.verify_on)
         page = page.replace("{{request}}", html.escape(request))
         page = page.replace("{{error}}", html.escape(error, quote=False))
         page = page.replace("{{error_hidden}}", "" if error else " hidden")
@@ -1972,7 +2042,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         if body is None:
             return
-        if step not in FLOW_STEPS:
+        if step not in FLOW_STEPS or not route_on(SESSION, step, VERIFY_FLOW, NO_VERIFY_FLOW):
             return self._json(404, {"error": "No such step."})
         if step == "approve" and not self._same_origin():
             return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -2487,6 +2557,8 @@ class _Handler(BaseHTTPRequestHandler):
             out["slot"] = result
         if name == "sms_start":
             out["door"] = result  # the sign-up code
+        if name == "signup_puzzle":
+            out["puzzle"] = result  # the sign-up's compute puzzle
         return self._json(code, out)
 
     def _presenter(self, name: str, body: dict, who: Browser):
@@ -2537,6 +2609,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif name == "verify":
                 session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"),
                                body.get("username"))
+            elif name == "signup_puzzle":
+                return session.signup_puzzle()
             else:
                 return session.sms_start(slot, body.get("number"), asker=asker)
         except (DemoError, MailError) as e:

@@ -65,13 +65,13 @@
         <button type="button" role="radio" aria-checked="false" data-gender="woman">Female</button>
         <button type="button" role="radio" aria-checked="false" data-gender="nonbinary">Other</button>
       </div></div>
-    <div class="form-row"><label class="field-label" for="number">Phone number</label>
+    <!--#verify--><div class="form-row"><label class="field-label" for="number">Phone number</label>
       <input class="input" id="number" type="tel" inputmode="tel" autocomplete="tel"></div>
     <div class="form-row" id="code-row" hidden><label class="field-label" for="code">Code <span class="code" id="sent" role="status"></span></label>
       <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
-        <button class="btn ghost sm" id="resend" type="button">Send a new code</button></div></div>
+        <button class="btn ghost sm" id="resend" type="button">Send a new code</button></div></div><!--#/verify-->
     <p class="err" id="signin-err" role="alert" hidden></p>
-    <div class="foot"><button class="btn block lg" id="signup" type="button">Send code</button></div>
+    <div class="foot"><button class="btn block lg" id="signup" type="button"><!--#verify-->Send code<!--#/verify--><!--#noverify-->Create account<!--#/noverify--></button></div>
   </section>
 
   <section id="consent" hidden>

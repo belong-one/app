@@ -916,7 +916,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
     from .doors import solve
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         return s
@@ -943,6 +943,58 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
     attempt("doors", "Open an account with a compute puzzle or as a registered AI client, skipping the text message",
             old_doors, by="schema.SIGN_UP_DOORS and doors.Doors.check: new accounts open only with a code by text "
                           "message")
+
+    # Text messages and the ID check off (switches.py, the server's default): a session of its own with them off.
+    def off_world():
+        s = DemoSession(verify=False, seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        return s
+
+    def puzzle_twice():
+        """With text messages off, a new account opens with the server's compute puzzle: one puzzle, one account."""
+        s = off_world()
+        c = s.signup_puzzle("A")
+        proof = {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}
+        if not opened(s, "A", "proof_of_work", proof):
+            return True  # control: a solved puzzle opens one account
+        return True if opened(s, "B", "proof_of_work", dict(proof), "Mallory") else None
+    attempt("doors", "With text messages off, open a second account with a sign-up puzzle already used", puzzle_twice,
+            by="doors.ProofOfWork.check: each puzzle is accepted once")
+
+    def verification_while_off():
+        """With text messages and the ID check off, ask for a code, open an account through the ID check, get an
+        account verified (paid, with Monthly, or by Belong staff), turn on verified people only, or read a Verified
+        mark or the ID check's fee off a phone, even one an earlier ID check verified."""
+        s = off_world()
+        c = s.signup_puzzle("A")
+        if not opened(s, "A", "proof_of_work", {"challenge": c["challenge"],
+                                                "counter": solve(c["challenge"], c["bits"])}):
+            return True  # control: the account opens without either
+        tries = (lambda: s.sms_start("B", "+447700900123"), lambda: s.verify("B", "Mallory", 30, "woman"),
+                 lambda: s.get_verified("A"), lambda: s.get_verified("A", via="monthly"))
+        for t in tries:
+            try:
+                t()
+                return True
+            except DemoError:
+                pass
+        s.subscribe("A")
+        st = s.slots["A"]
+        if st.person.verified:
+            return True
+        st.person = replace(st.person, verified=True)  # as an earlier ID check left it, stored and untouched
+        s.set_settings("A", {"always_verified": True})
+        s.set_prefs("A", s.new_listing("A"), {"verified_only": True})
+        phone = s.phone_state("A")
+        text = json.dumps(phone)
+        if any(l.prefs.get("verified_only") for l in st.listings) or "id_verified" in phone or \
+                "verification_usd" in text or "verified_only" in text or "always_verified" in text:
+            return True
+        return None
+    attempt("doors", "With text messages and the ID check off, get a code sent, an account verified or a Verified "
+                     "mark shown", verification_while_off,
+            by="DemoSession.verify_on: off, every way to them is refused and a phone's state carries none of them")
 
     def same_number():
         s = world()
@@ -1467,7 +1519,7 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
             by="accounts.GRACE_DAYS: a token event leaves an account 30 days before it can go")
 
     def demo():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         account = s.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
@@ -1681,7 +1733,7 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     class World:
         def __init__(self):
             store = AccountStore(":memory:")
-            self.s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            self.s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                                  account_key=secrets.token_bytes(32))
             weakref.finalize(self.s, store.close)
             self.s.ai_audit = True
@@ -2065,7 +2117,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
         s.run_inline = True
         s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
         s.new_listing("A")
@@ -2152,7 +2204,7 @@ def _email_attacks(attempt, seed: int) -> None:
     from .demo import DemoSession
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=60, matchmaker="rules")
+        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules")
         s.run_inline = True
         return s
 
@@ -2594,7 +2646,7 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         lids = {}
@@ -2863,7 +2915,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         lids = {}
         for slot, name in (("A", "Odile"), ("B", "Mads")):
@@ -3060,7 +3112,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
     def unverified_issuer():
         store = AccountStore(":memory:")
         try:
-            s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                             account_key=secrets.token_bytes(32))
             s.run_inline = True
             slots = []
@@ -3132,7 +3184,7 @@ def _account_attacks(attempt, seed: int) -> None:
     def world():
         store = AccountStore(":memory:")
         try:
-            return built(DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            return built(DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                                      account_key=secrets.token_bytes(32)))
         except BaseException:
             store.close()
@@ -3765,7 +3817,7 @@ def _username_attacks(attempt, seed: int) -> None:
 
     def world():
         store = AccountStore(":memory:")
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -3989,7 +4041,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         return run
 
     def world():
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -4133,7 +4185,7 @@ def _pay_attacks(attempt, seed: int) -> None:
         fake = fake or stripe_fake.FakeStripe()
         store = AccountStore(":memory:")
         stores.append(store)
-        s = DemoSession(seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                         account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
         s.run_inline = True
         if fee is not None:

@@ -407,7 +407,13 @@ class AgentProbes(unittest.TestCase):
             # one verified account per document; and the verification re-check only for bringing a listing in line.
             ("Open an account with a compute puzzle or as a registered AI client, skipping the text message",): [
                 mock.patch.object(demo_module, "SIGN_UP_DOORS", schema.DOORS),
-                mock.patch.object(doors.Doors, "check", lambda self, door, proof, asker, now: None)],
+                mock.patch.object(doors.Doors, "check", lambda self, door, proof, asker, now, allowed=None: None)],
+            # Text messages and the ID check off (switches.py): a sign-up puzzle opens one account, and every way to
+            # them is refused while a phone's state carries none of them.
+            ("With text messages off, open a second account with a sign-up puzzle already used",): [
+                mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
+            ("With text messages and the ID check off, get a code sent, an account verified or a Verified mark shown",):
+                [mock.patch.object(demo_module.DemoSession, "_verify_needed", lambda self: None)],
             # The compute puzzle: used once, only as Belong signed it, at least as hard as asked now.
             ("Use a compute puzzle already used",): [
                 mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
@@ -554,11 +560,11 @@ class AgentProbes(unittest.TestCase):
                 return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
                         if x["category"] == "doors"}
         normal = outcome(ExitStack())
-        self.assertEqual(len(normal), 5)
+        self.assertEqual(len(normal), 7)  # two of them with text messages and the ID check off (switches.py)
         self.assertTrue(all(normal.values()), normal)
         recheck = "Change a listing past the daily update limit through the verification re-check"
 
-        def shut(self, door, proof, asker, now):
+        def shut(self, door, proof, asker, now, allowed=None):
             raise doors.DoorError("shut")
         shut_out = outcome(mock.patch.object(doors.Doors, "check", shut))
         id_check = "Get a second account verified with the same identity document"

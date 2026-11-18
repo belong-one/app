@@ -361,6 +361,10 @@ FOLLOWUP_MENU: dict[str, str] = {
 # which only a verified person has passed (the demo's sign-up form). Warden.account_problem holds every entry to this.
 DOORS = ("known_client", "proof_of_work", "sms")
 SIGN_UP_DOORS = ("sms",)
+# While text messages and the ID check are off (switches.verify_on, the server's default), nothing sends a code: a new
+# account opens through a solved compute puzzle instead (doors.ProofOfWork, each puzzle once), under the same caps on
+# new accounts, and is unverified like any account through a door.
+SIGN_UP_DOORS_WITHOUT_TEXTS = ("proof_of_work",)
 ID_CHECK = "id_check"
 
 

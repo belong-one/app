@@ -148,7 +148,8 @@ class TheBuiltSite(unittest.TestCase):
             title = doc.read_text(encoding="utf-8").splitlines()[0].removeprefix("# ")
             self.assertIn(f">{title}</h2>", page.read_text(encoding="utf-8"), doc.name)
             self.assertEqual((OUT / doc.relative_to(SITE)).read_text(encoding="utf-8"),
-                             build_site.include(doc.read_text(encoding="utf-8")))
+                             build_site.strip_verify(build_site.include(doc.read_text(encoding="utf-8")),
+                                                     build_site.verify_on()))
             self.assertNotIn("<!--#include", (OUT / doc.relative_to(SITE)).read_text(encoding="utf-8"), doc.name)
 
     def test_every_local_link_and_file_is_there(self):

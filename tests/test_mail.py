@@ -851,7 +851,7 @@ class MailboxEndpoints(unittest.TestCase):
         code, out = self.call("/api/mail/send", {"from": REN, "to": M.BELONG_ADDRESS, "subject": "Hi",
                                                  "body": REN_SAYS, "auth": "pass"})
         self.assertEqual((code, out["result"], out["address"], out["slot"]), (200, "signup", REN, None))
-        self.assertEqual(sorted(out), ["address", "messages", "prices", "result", "slot"])
+        self.assertEqual(sorted(out), ["address", "messages", "prices", "result", "slot", "verify"])
         self.assertEqual(out["prices"], {"verification_usd": server.SESSION.plan_numbers["verification_fee_usd"]})
         self.assertEqual(sorted(out["messages"][0]), ["at", "body", "direction", "from", "n", "subject", "to"])
         token = re.search(r"/signup/(\w+)", out["messages"][-1]["body"]).group(1)

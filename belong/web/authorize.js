@@ -10,6 +10,9 @@
   const ANY_NUMBER = "Starting with + and your country code";
   const STOPPED = "The passkey step was cancelled or timed out.";
   let gender = null, sent = false, busy = false;
+  // Text messages off (the server's switch): no phone number on the page, and Create account solves the server's
+  // compute puzzle here (only its answer is sent) in place of a code.
+  const texts = () => !!$("number");
 
   const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
@@ -76,7 +79,7 @@
     const passkeys = !!(signin.available && signin.rp_ok);
     show("passkey", passkeys);
     show("or", passkeys || (state.accounts || []).length > 0);
-    $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
+    if (texts()) $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
     show("signin", true);
     show("consent", false);
   }
@@ -139,10 +142,36 @@
     $("code").focus();
   }
 
+  function zeroBits(bytes) {
+    let n = 0;
+    for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+    return n;
+  }
+
+  async function solve(c) {
+    const enc = new TextEncoder();
+    for (let n = 0; ; n++) {
+      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(c.challenge + ":" + n)));
+      if (zeroBits(d) >= c.bits) return String(n);
+      if (n % 2000 === 1999) await new Promise(r => setTimeout(r, 0));
+    }
+  }
+
   async function signUp() {
+    const typed = { name: $("name").value.trim(), age: $("age").value.trim(), gender,
+                    username: $("uname").value.trim() || null };
+    if (!texts()) {
+      const p = await step("puzzle");
+      if (!p || !p.puzzle) return;
+      $("signup").disabled = true;
+      let counter;
+      try { counter = await solve(p.puzzle); } finally { $("signup").disabled = false; }
+      const out = await step("sign_up", { ...typed, challenge: p.puzzle.challenge, counter });
+      if (out) start();
+      return;
+    }
     if (!sent) return sendCode();
-    const out = await step("sign_up", { name: $("name").value.trim(), age: $("age").value.trim(), gender,
-      username: $("uname").value.trim() || null, number: $("number").value.trim(), code: $("code").value.trim() });
+    const out = await step("sign_up", { ...typed, number: $("number").value.trim(), code: $("code").value.trim() });
     if (out) start();
   }
 
@@ -163,8 +192,10 @@
   if (!request) return;  // a refusal shown on the page itself
   $("passkey").addEventListener("click", passkey);
   $("signup").addEventListener("click", signUp);
-  $("resend").addEventListener("click", sendCode);
-  $("number").addEventListener("input", () => { if (sent) { sent = false; show("code-row", false); $("signup").textContent = "Send code"; } });
+  if (texts()) {
+    $("resend").addEventListener("click", sendCode);
+    $("number").addEventListener("input", () => { if (sent) { sent = false; show("code-row", false); $("signup").textContent = "Send code"; } });
+  }
   for (const b of $("gender").querySelectorAll("button")) b.addEventListener("click", () => pick(b));
   $("approve").addEventListener("click", () => finish("approve"));
   $("deny").addEventListener("click", () => finish("deny"));

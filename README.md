@@ -11,7 +11,9 @@ their region, and plain Python.
 
 - **Anyone can join; verifying is optional.** Every account opens the same way, whichever app or AI
   you come from: on Belong's own pages, with a code by text message checked once (one account per
-  number; a number is never a way to sign in). It is a weak gate that limits how many accounts one
+  number; a number is never a way to sign in). Text messages and the ID check are off unless the server
+  runs with `BELONG_VERIFY=on` (below, "Run it"); off, accounts open with a compute puzzle instead and
+  nothing about verification is offered or shown. It is a weak gate that limits how many accounts one
   actor can make, and the door is never shown to anyone. You
   state your age and gender at sign-up. Getting verified (a third-party ID check, $3, included with
   Monthly) replaces them with the checked ones. Every match shows "Verified" or "Not verified", in
@@ -303,6 +305,18 @@ unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The presenter pan
 answered. The ids are the newest of each tier as of November 2026 (there is no gpt-6.1-luna); check them against
 OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
 `ANTHROPIC_API_KEY`, and leave `OPENAI_API_KEY` empty (or set `BELONG_AGENT=claude`).
+
+**Text messages and the ID check** are off unless the server's environment has `BELONG_VERIFY=on`
+(exactly "on"; in `.env` locally, or `/etc/belong/env` on the VM, then `sudo systemctl restart belong`). Off is the
+default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
+text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
+verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
+every page, email, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
+with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
+accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
+switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
+`<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
+messages and the ID check with it on, and `tests/test_verify_off.py` the default (TRUST.md #122).
 
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
 "Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or

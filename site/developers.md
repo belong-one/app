@@ -10,7 +10,8 @@ Examples use `https://belong.one`. This part is also published as plain text at
 
 ## Connect from an app, website or script
 
-The person signs up once on Belong's own pages: an ID check, then a passkey. Your front end never sees
+The person signs up once on Belong's own pages: <!--#verify-->an ID check, then a passkey<!--#/verify--><!--#noverify-->their first name, age and gender, then a
+passkey<!--#/noverify-->. Your front end never sees
 either. It gets access through **OAuth 2.1 with PKCE and DPoP**. Use an OAuth client library that
 supports both rather than writing the cryptography yourself.
 

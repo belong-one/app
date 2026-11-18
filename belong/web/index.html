@@ -141,7 +141,10 @@ function listHtml(v) {
 // way in it came through (the doors are simulated in the demo, the compute puzzle aside), and whether their listing
 // matches verified people only.
 const DOOR_NAMES = { known_client: "registered AI client", proof_of_work: "compute puzzle", sms: "text message", id_check: "ID check" };
-const accountCell = p => `${p.verified ? '<span class="pill ok">Verified</span>' : '<span class="pill">Not verified</span>'}
+// While the live server has text messages and the ID check off (its /api/demo says "verify": false), nothing here
+// speaks of verification: the way in alone.
+const verifyShown = () => !(DEMO && DEMO.verify === false);
+const accountCell = p => `${!verifyShown() ? "" : p.verified ? '<span class="pill ok">Verified</span>' : '<span class="pill">Not verified</span>'}
   ${p.door ? `<div class="note">through ${esc(DOOR_NAMES[p.door] || p.door)}</div>` : ""}${p.verified_only ? '<div class="note">verified people only</div>' : ""}`;
 let RUN = null;
 function render(d) {
@@ -183,7 +186,8 @@ function render(d) {
 
   // People
   $("people").innerHTML = `<p class="note">Everything each person put in their listing. Details marked Hidden are used for matching, never shown.</p>
-    <p class="note">Account: verified or not, and the way the account was opened. Presenter data: nobody using Belong sees another person's way in; matches see only Verified or Not verified.</p>
+    <p class="note">${verifyShown() ? "Account: verified or not, and the way the account was opened. Presenter data: nobody using Belong sees another person's way in; matches see only Verified or Not verified."
+      : "Account: the way the account was opened. Presenter data: nobody using Belong sees another person's way in."}</p>
     <p class="note">Descriptions are as they went live, as in the live demo. A part marked Batch-run answer was added in this run, when the person answered a follow-up question; the live demo's listing doesn't have it.</p>
     <p class="note">${canTake ? "These are synthetic people. Take over opens a person's phone in the live demo, so you can answer as them."
       : DEMO ? `Take over is off: this run (seed ${d.meta.seed}, ${d.meta.n} people) doesn't show the live demo's people (seed ${DEMO.seed}, ${DEMO.people}).` : "These are synthetic people."}</p>

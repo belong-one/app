@@ -653,6 +653,10 @@ function heldLine(i) {
 // view that carries none (one emptied of everything).
 const BADGE_WORDS = ["Verified", "Not verified"];
 const verifiedBadge = view => view && BADGE_WORDS.includes(view.verified) ? badge("", view.verified) : "";
+// Text messages and the ID check (the server's switch, belong/switches.py): a phone's state says "verify": false while
+// they are off, and then holds nothing about verification. The phone offers none of it then: no phone number or code at
+// sign-up, no Get verified, no Verified or Not verified, no verified people only.
+const verifyOn = p => !p || p.verify !== false;
 // Their agents are paused for the rest of the day (their plan's allowance is used: DemoSession._paused). The server
 // refuses a message to an agent meanwhile; the phone's chats say why and point to the plan. Messages to people, answering
 // matches and settings never stop.
@@ -1138,12 +1142,14 @@ const SCREENS = {
     // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
     // here, labeled so), their age and gender as they say them. Or straight through the ID check, verified at once
     // (simulated: nothing is charged and no document is read). One coral button at each step.
-    const way = (L.signup || {}).way === "verified" ? "verified" : "sms", sent = way === "sms" && (L.signup || {}).sent;
+    // While text messages and the ID check are off (verifyOn), neither: Create account has the browser solve the
+    // server's compute puzzle (puzzleSignUp) and opens an account with it.
+    const way = !verifyOn(p) ? "puzzle" : (L.signup || {}).way === "verified" ? "verified" : "sms", sent = way === "sms" && (L.signup || {}).sent;
     const fee = usd((p.prices || {}).verification_usd);
     const primary = way === "verified" ? `<button class="btn block lg" onclick="verify('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button>`
-      : sent ? `<button class="btn block lg" onclick="createAccount('${slot}')">Create account</button>`
+      : sent || way === "puzzle" ? `<button class="btn block lg" onclick="createAccount('${slot}')"${L.solving ? " disabled" : ""}>Create account</button>`
       : `<button class="btn block lg" onclick="sendCode('${slot}')">Send code</button>`;
-    const other = way === "verified" ? `<button class="btn ghost sm" onclick="signupWay('${slot}','sms')">Use a text message instead</button>`
+    const other = way === "puzzle" ? "" : way === "verified" ? `<button class="btn ghost sm" onclick="signupWay('${slot}','sms')">Use a text message instead</button>`
       : `<button class="btn ghost sm" onclick="signupWay('${slot}','verified')">Get verified instead${fee ? ` (${fee})` : ""}</button>`;
     // With kept accounts: an account made before (here or on another device) signs in with its passkey.
     const off = keptAccount(p) ? passkeysOff(p) : "";
@@ -1179,7 +1185,7 @@ const SCREENS = {
       </div>
       <div class="signin-foot">
         ${primary}
-        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>
+        ${other ? `<p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>` : ""}
       </div></div>`;
   },
 
@@ -1253,7 +1259,7 @@ const SCREENS = {
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
-          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
@@ -1338,12 +1344,12 @@ const SCREENS = {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
       <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
-        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
             oninput="local['${slot}'].pname=this.value; $('save-name-${slot}').disabled = !this.value.trim() || this.value.trim() === S.phones['${slot}'].name"
             onkeydown="if(event.key==='Enter' && !composing(event) && !$('save-name-${slot}').disabled) saveProfile('${slot}')"></div>
-        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${p.id_verified ? (p.staff_verified ? "Belong staff checked your age band and gender, and they can't be changed." : "Your age band and gender come from your ID check and can't be changed.")
+        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${!verifyOn(p) ? "Your age band and gender can't be changed here." : p.id_verified ? (p.staff_verified ? "Belong staff checked your age band and gender, and they can't be changed." : "Your age band and gender come from your ID check and can't be changed.")
           : `Your age band and gender are as you gave them when you signed up, and can't be changed here. <button class="btn ghost sm" onclick="menuGo('${slot}','plan')">Get verified</button>`}</p>
         <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span>
           <button class="btn sm" id="save-name-${slot}" ${!(L.pname ?? p.name).trim() || (L.pname ?? p.name).trim() === p.name ? "disabled" : ""} onclick="saveProfile('${slot}')">Save</button></div></div>
@@ -1362,13 +1368,13 @@ const SCREENS = {
       <div class="card pop-rows">
         ${popRow("Always include close matches", "Added without asking if there's no match yet", set.always_close, change("always_close"), false, "always_close")}
         ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}
-        ${popRow("Always verified people only", "New listings match only people who passed the ID check", set.always_verified, change("always_verified"), false, "always_verified")}</div>
+        ${verifyOn(p) ? popRow("Always verified people only", "New listings match only people who passed the ID check", set.always_verified, change("always_verified"), false, "always_verified") : ""}</div>
       <p class="caption secondary settings-foot">Each listing has its own settings too: tap the gear on it.</p>
       <p class="eyebrow group-title">Ideas for you</p>
       <div class="card pop-rows">
         ${popRow("Opportunities", "Listings by other people looking for what you could offer", tab.opportunities, tabChange("opportunities"), false, "opportunities")}</div>
       <p class="eyebrow group-title">Plan</p>
-      <div class="card md"><div class="row"><span class="body-s grow">${p.plan === "monthly" ? "Monthly" : "Free"}</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+      <div class="card md"><div class="row"><span class="body-s grow">${p.plan === "monthly" ? "Monthly" : "Free"}</span>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
         <p class="caption" style="margin: var(--space-2) 0 0"><button class="btn ghost sm" onclick="menuGo('${slot}','plan')">See your plan</button></p></div>
       <p class="eyebrow group-title">Email</p>
       ${emailSettings(slot, p, L)}
@@ -1418,16 +1424,16 @@ const SCREENS = {
     const ownLine = own ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Your daily allowance: ${Number(u.allowance).toLocaleString("en-US")} tokens, set for your account by Belong.</p>` : "";
     const fee = usd(pr.verification_usd), price = usd(pr.monthly_usd);
     return `<h2 class="heading-s page-title">Plan</h2>
-      ${p.pay && p.pay.pending && !p.pay.needs ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Checking your ID</div>` : ""}
-      <div class="card md"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
-        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee && !(p.pay && p.pay.input) ? ` for ${fee}` : ""}</button></div>`}</div>
-      <div class="card md" style="margin-top: var(--space-4)"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
+      ${verifyOn(p) && p.pay && p.pay.pending && !p.pay.needs ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Checking your ID</div>` : ""}
+      ${verifyOn(p) ? `<div class="card md" style="margin-bottom: var(--space-4)"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee && !(p.pay && p.pay.input) ? ` for ${fee}` : ""}</button></div>`}</div>` : ""}
+      <div class="card md"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
         <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p>${ownLine}</div>
       <p class="eyebrow group-title">Plans</p>
       <div class="card md plan-card${monthly ? "" : " current"}"><div class="row"><span class="heading-s grow">Free</span>${monthly ? "" : badge("", "Your plan")}</div>
         <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents.</p></div>
       <div class="card md plan-card${monthly ? " current" : ""}" style="margin-top: var(--space-3)"><div class="row"><span class="heading-s grow">Monthly${price ? `, ${price} a month` : ""}</span>${monthly ? badge("", "Your plan") : ""}</div>
-        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going. Verification included.</p>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going.${verifyOn(p) ? " Verification included." : ""}</p>
         <div class="row" style="margin-top: var(--space-3)">${monthly ? `<button class="btn ghost sm" onclick="endPlan('${slot}')">Go back to Free</button>`
           : `<button class="btn sm" onclick="subscribe('${slot}')">Subscribe${price ? ` for ${price} a month` : ""}</button>`}</div></div>`;
   },
@@ -1746,7 +1752,7 @@ function listingCard(slot, p, l) {
                  active, `setActive('${slot}','${l.id}',this.checked)`, !l.listed, `${l.id}:active`)}
         ${popRow("Close matches", "Almost what you asked for", pr.notify_close, `setPref('${slot}','${l.id}','notify_close',this.checked)`, false, `${l.id}:notify_close`)}
         ${popRow("Questions", "To help find you a match", pr.notify_questions, `setPref('${slot}','${l.id}','notify_questions',this.checked)`, false, `${l.id}:notify_questions`)}
-        ${popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`)}
+        ${verifyOn(p) ? popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`) : ""}
         ${holdersRow(slot, p, l)}
         <div class="pop-sep" role="separator"></div>
         <button class="pop-row danger" onclick="askDelete('${slot}','${l.id}')">${TRASH}<span>Delete listing</span></button></div>`;
@@ -2506,7 +2512,7 @@ function fieldRow(slot, f) {
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${f.key === "gender" && S.phones[slot] && S.phones[slot].gender_stated ? "stated by you" : S.phones[slot] && S.phones[slot].id_verified ? "from your ID check" : "from your account"}</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${f.key === "gender" && S.phones[slot] && S.phones[slot].gender_stated ? "stated by you" : S.phones[slot] && S.phones[slot].id_verified && verifyOn(S.phones[slot]) ? "from your ID check" : "from your account"}</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighboring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -2739,9 +2745,37 @@ async function sendCode(slot) {
     renderPhone(slot);
   }
 }
+// While text messages are off: the server's compute puzzle (DemoSession.signup_puzzle), solved here in short chunks so
+// the page stays responsive, then the account through it (DemoSession.sign_up, "proof_of_work"): not verified, their
+// age and gender as stated. Nothing but the puzzle's answer is sent with the form.
+function zeroBits(bytes) {
+  let n = 0;
+  for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+  return n;
+}
+async function solvePuzzle(c) {
+  const enc = new TextEncoder();
+  for (let n = 0; ; n++) {
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(c.challenge + ":" + n)));
+    if (zeroBits(d) >= c.bits) return String(n);
+    if (n % 2000 === 1999) await new Promise(r => setTimeout(r, 0));
+  }
+}
+async function puzzleSignUp(slot, F) {
+  if (local[slot].solving) return false;
+  if (!String(F.name || "").trim() || !F.age || !F.gender) { toast("Enter your first name and age, and choose your gender."); return false; }
+  local[slot].solving = true; renderPhone(slot);
+  try {
+    if (!await api("signup_puzzle", { slot }) || !lastReply || !lastReply.puzzle) return false;
+    const c = lastReply.puzzle, counter = await solvePuzzle(c);
+    return await api("sign_up", { slot, door: "proof_of_work", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
+                                  proof: { challenge: c.challenge, counter }, email: (F.email || "").trim() || null });
+  } finally { local[slot].solving = false; renderPhone(slot); }
+}
 // An account through the text message door (DemoSession.sign_up, "sms"): not verified, their age and gender as stated.
 async function createAccount(slot) {
   const F = readSignin(slot);
+  if (!verifyOn(S.phones[slot])) { if (await puzzleSignUp(slot, F)) signedIn(slot); return; }
   if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
                              proof: { number: F.number || "", code: (F.code || "").trim() }, email: (F.email || "").trim() || null })) signedIn(slot);
 }
@@ -2958,7 +2992,7 @@ async function getVerified(slot) {
   renderPhone(slot);
 }
 async function subscribe(slot) {
-  if (await api("subscribe", { slot }) && !(lastReply && lastReply.payment)) toast(S.phones[slot].id_verified ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
+  if (await api("subscribe", { slot }) && !(lastReply && lastReply.payment)) toast(S.phones[slot].id_verified && verifyOn(S.phones[slot]) ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
   renderPhone(slot);
 }
 // Stripe (payments.py), when the server runs with its sandbox keys: where a reply says the phone goes next. Only to
@@ -3117,7 +3151,7 @@ function insideCard(l) {
 const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };  // the first two: accounts opened before
 function accountRow(a) {
   if (!a) return "";
-  return `<div class="frow"><span class="k">Account</span><span>${a.verified ? "Verified" : "Not verified"} · through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${a.verified_only ? " · verified people only" : ""}</span></div>`;
+  return `<div class="frow"><span class="k">Account</span><span>${S.room && S.room.verify === false ? "" : `${a.verified ? "Verified" : "Not verified"} · `}through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${a.verified_only ? " · verified people only" : ""}</span></div>`;
 }
 // The shared list of details in use, as the Warden built it today: what every person's agent is given (phones
 // never are). Entries only: it holds no counts and nothing hidden.
@@ -3175,7 +3209,8 @@ async function fastForward() {
     for (const slot of ["A", "B"]) {
       const sc = SCENARIOS[scenario][slot];
       toast(`Setting up phone ${slot}…`);
-      if (!S.phones[slot].account && !await api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })) return;
+      if (!S.phones[slot].account && !await (verifyOn(S.phones[slot]) ? api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })
+                                                                      : puzzleSignUp(slot, { name: sc.name, age: sc.age, gender: sc.gender }))) return;
       let l = S.phones[slot].listings.find(x => x.chat.some(m => m.from === "me" && m.text === sc.message));
       if (!l) {
         if (!await api("new_listing", { slot })) return;

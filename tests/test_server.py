@@ -173,7 +173,8 @@ class StateRoutes(unittest.TestCase):
     def test_what_the_demo_holds(self):
         status, body = self.get("/api/demo")
         self.assertEqual(status, 200)
-        self.assertEqual(body, {"seed": server.SESSION.seed, "people": server.SESSION.people})
+        self.assertEqual(body, {"seed": server.SESSION.seed, "people": server.SESSION.people,
+                                "verify": server.SESSION.verify_on})
 
     def test_which_matchmaker_runs_for_the_trust_page(self):
         """Only whether the Matchmaker AI runs and which model: never what it was sent or answered."""

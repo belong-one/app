@@ -502,12 +502,15 @@ every page answers 421.
 
 ## The website
 
-`site/` is the public website, two pages by choice: the landing page (`index.html`, short and visual, for anyone)
-and the Use page (`use.html`): the ways to use Belong first, then everything an AI agent or developer needs to
-connect. That technical part is Markdown, `site/use.md`, made into the page through `site/_page.html`; the Markdown
-itself is published beside it, with `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
-HTML on the Belong design system, with its logo files, and runs nothing on the visitor's side but the hero scene's
-pause button. `python3 tools/build_site.py` builds it into `out/site` with the design system's files, fonts and logo
+`site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
+the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
+page (`developers.html`), for connecting an app, Sign in (`signin.html`) and the account (`account.html`). The
+technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
+pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
+`site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
+HTML on the Belong design system, with its logo files; what runs on the visitor's side is only its own small
+scripts (the password gate, in-page scrolling, the hero scene's pause button, the badges, and the Sign in and account
+forms). `python3 tools/build_site.py` builds it into `out/site` with the design system's files, fonts and logo
 copied in, so it loads nothing from any other host. It never links to the demo, which is internal, or to the source
 repository. Locally, `python3 -m http.server 8100 -d out/site` (or the `site` preview in `.claude/launch.json`).
 
@@ -523,7 +526,7 @@ nothing. On `belong-one/website`, Settings > Pages publishes the `main` branch w
 its stop and the design system's logo, "shown" and "hidden" only, colors from the tokens alone, motion only without
 reduced motion, never overclaiming privacy, none of the demo's examples,
 no link to the demo or the repository, every local link working, and nothing loaded from elsewhere. It checks there
-are exactly the two pages.
+are exactly the five pages and the three plain texts.
 
 ## Layout
 

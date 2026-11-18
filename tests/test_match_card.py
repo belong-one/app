@@ -236,6 +236,21 @@ console.log(JSON.stringify({ empty, sizes, line: root.children[0].tag, after: te
         self.assertEqual(got["sizes"], [{"width": 320, "height": 240}])
         self.assertEqual(got["timers"], 1)  # nothing to refresh while there is no match
 
+    def test_a_refused_call_never_says_there_are_no_matches(self):
+        got = self.run_card(r"""
+const init = posted.find(m => m.method === "ui/initialize");
+host({ jsonrpc: "2.0", id: init.id, result: {} });
+await tick();
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError: true,
+  content: [{ type: "text", text: "No such match." }], structuredContent: { matches: [] } } });
+const refused = texts(root);
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError: true,
+  content: [{ type: "text", text: "No such match." }] } });
+console.log(JSON.stringify({ refused, again: texts(root) }));
+""")
+        self.assertNotIn("No matches yet.", got["refused"])
+        self.assertNotIn("No matches yet.", got["again"])
+
     def test_it_stops_on_teardown_and_writes_only_text(self):
         got = self.run_card(r"""
 const init = posted.find(m => m.method === "ui/initialize");

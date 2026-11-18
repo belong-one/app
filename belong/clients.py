@@ -25,7 +25,11 @@ An empty signing_client_ids means no connection from that AI is known by signatu
 known by where: until a company publishes them, its users pay the puzzle like any other (never less safe, only
 slower). The egress ranges say a request came from that company's network, not from which of its products: they are
 one of two conditions, never the only one, and a company's own note that its list is best effort only means some of
-its users pay the puzzle. Redirect patterns are matched only whole (re.fullmatch), never as a search.
+its users pay the puzzle. What remains: anyone who can send a form-encoded POST of their own from inside a listed
+company's network (a product of that company that runs a person's own code with open outbound access, if one goes out
+through those ranges) could swap a copied code there and be known. Known only ever skips the compute puzzle, so that
+costs nothing but the puzzle's slowing of fake listings; it never reaches anything hidden. Redirect patterns are
+matched only whole (re.fullmatch), never as a search.
 """
 from __future__ import annotations
 

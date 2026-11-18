@@ -1573,8 +1573,9 @@ def still_needs(draft) -> list:
     """What this draft still needs before it can go live, as schema.START_NEEDS's fixed phrases, in that order ([] when
     it can): what it's for (dating: who they'd like to meet; anything else: both phrases, who they're looking for and
     what they are to them, since matching compares the two), and where unless it can meet online. The one rule behind
-    ready (so Start matching on every page, demo.html canSave, DemoSession._ready) and what the person's own AI is told
-    and refused with (connected.py)."""
+    ready (so DemoSession._ready, which the server holds every Start matching to) and what the person's own AI is told
+    and refused with (connected.py). The phone's canSave checks the same things in its own script, on the draft as
+    edited on screen: a change here is made there too."""
     if not draft:
         return [NEED_SEEKING, NEED_OFFERING, NEED_PLACE]
     shown = {f["key"]: f["value"] for f in draft.get("fields", [])
@@ -1594,8 +1595,8 @@ def still_needs(draft) -> list:
 
 
 def ready(draft) -> bool:
-    """Can this draft go live: nothing still_needs lists. One rule for Start matching on every page (demo.html canSave,
-    DemoSession._ready), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
+    """Can this draft go live: nothing still_needs lists. One rule for Start matching on the server (DemoSession._ready,
+    which demo.html canSave mirrors on screen), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
     model agent is told after a save (agent_llm._summary), and for the person's own AI (connected.py)."""
     return bool(draft) and not still_needs(draft)
 

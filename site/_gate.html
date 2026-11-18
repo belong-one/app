@@ -1,0 +1,64 @@
+<meta name="robots" content="noindex">
+<style>
+  /* A light password gate before launch, by the owner's choice: every page asks once, then remembers in this browser.
+     It only hides the page; anyone who reads the source or the plain text files gets past it. */
+  html.gated body > :not(.gate) { display: none !important; }
+  .gate { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--space-6);
+    background: var(--surface-app); }
+  .gate form { width: 100%; max-width: 320px; }
+  .gate img { display: block; height: 30px; width: auto; margin: 0 auto var(--space-8); }
+  .gate .input { margin-bottom: var(--space-3); }
+  .gate .text-error { margin: var(--space-3) 0 0; font: var(--text-body-s); }
+</style>
+<script>
+  (() => {
+    // SHA-256 of the password, never the password itself. Computed here rather than with crypto.subtle, which a
+    // page on plain http (the local preview on a phone) doesn't have.
+    const WANT = "9c000e9da53b61e498a4914c00a7e42e7b2e770b0383b2d19fe253b65764746b", KEY = "belong-gate";
+    const sha256 = text => {
+      const primes = [];
+      for (let n = 2; primes.length < 64; n++) if (primes.every(p => n % p)) primes.push(n);
+      const frac = x => ((x - Math.floor(x)) * 2 ** 32) >>> 0, rotr = (x, n) => (x >>> n) | (x << (32 - n));
+      const K = primes.map(p => frac(Math.cbrt(p))), H = primes.slice(0, 8).map(p => frac(Math.sqrt(p)));
+      const bytes = new TextEncoder().encode(text), len = Math.ceil((bytes.length + 9) / 64) * 64;
+      const buf = new Uint8Array(len), view = new DataView(buf.buffer), w = new Array(64);
+      buf.set(bytes); buf[bytes.length] = 0x80; view.setUint32(len - 4, bytes.length * 8);
+      for (let at = 0; at < len; at += 64) {
+        for (let i = 0; i < 64; i++) {
+          if (i < 16) { w[i] = view.getUint32(at + i * 4); continue; }
+          const a = w[i - 15], b = w[i - 2];
+          w[i] = (w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10))) | 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let i = 0; i < 64; i++) {
+          const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+          const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+          h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+      }
+      return H.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+    };
+    try { if (localStorage.getItem(KEY) === WANT) return; } catch (e) {}
+    document.documentElement.classList.add("gated");
+    addEventListener("DOMContentLoaded", () => {
+      const gate = document.createElement("div");
+      gate.className = "gate";
+      gate.innerHTML = '<form><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26">' +
+        '<label class="field-label" for="gate-password">Password</label>' +
+        '<input class="input" id="gate-password" type="password" autocomplete="current-password" required>' +
+        '<button type="submit" class="btn block lg">Enter</button>' +
+        '<p class="text-error" role="alert" hidden>That isn\'t it.</p></form>';
+      document.body.prepend(gate);
+      const field = gate.querySelector("input"), wrong = gate.querySelector("p");
+      field.focus();
+      gate.querySelector("form").addEventListener("submit", e => {
+        e.preventDefault();
+        if (sha256(field.value) !== WANT) { wrong.hidden = false; field.select(); return; }
+        try { localStorage.setItem(KEY, WANT); } catch (e) {}
+        gate.remove();
+        document.documentElement.classList.remove("gated");
+      });
+    });
+  })();
+</script>

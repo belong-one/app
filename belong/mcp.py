@@ -17,7 +17,7 @@ does. A tool the connection's scopes don't cover answers 403 with insufficient_s
 authorization specification describes), and tools/list lists only the tools it covers.
 
 Match cards (the MCP Apps extension, io.modelcontextprotocol/ui; TRUST.md #119): the table's resources (one fixed card,
-ui://belong/match-card) are listed by resources/list and read by resources/read with a valid token like every other
+ui://belong/match-card-<hash>, its address naming its text) are listed by resources/list and read by resources/read with a valid token like every other
 call; the card the tools link to by _meta.ui.resourceUri is the same fixed text for everyone, never a person's data,
 which reaches it only as the tool results the host hands it. A tool only a card may call is marked visibility ["app"],
 for the host to keep from the model. Hosts without the extension ignore all of it and read the tools' own text.

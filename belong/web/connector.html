@@ -58,7 +58,7 @@ const ORIGIN = location.origin, MCP = ORIGIN + "/mcp", REDIRECT = ORIGIN + "/con
 const VERSION = "2026-07-28", META = "io.modelcontextprotocol/protocolVersion", APPS = "2026-01-26";
 const SCOPE = "account:read account:settings listings:read listings:write matches:read matches:answer messages:read " +
               "messages:send offline_access";
-const CARD = "ui://belong/match-card";
+let CARD = null;  // the match card's address, as the tools link it (it names the card's text)
 const $ = id => document.getElementById(id);
 // Tokens, the tool list and the card live in this page's memory only: a reload means connecting again.
 let T = null, signin = null, tools = [], cardText = null, rpcId = 1, watch = null, busy = false;
@@ -135,6 +135,8 @@ async function signedIn(data) {
     keep(await tokenCall({ grant_type: "authorization_code", code: data.code, redirect_uri: REDIRECT,
                            client_id: s.clientId, code_verifier: s.verifier, resource: MCP }), s.clientId);
     tools = (await rpc("tools/list", {})).tools || [];
+    const linked = tools.find(t => t.name === "matches");
+    CARD = linked && linked._meta && linked._meta.ui && linked._meta.ui.resourceUri;
     const card = await rpc("resources/read", { uri: CARD });
     cardText = card.contents[0].text;
     const me = await call("account", {});
@@ -197,7 +199,7 @@ async function rpc(method, params, again) {
 const call = (name, args) => rpc("tools/call", { name, arguments: args });
 const firstText = result => ((result.content || []).find(c => c.type === "text") || {}).text || "";
 
-// -- the match card: the real ui://belong/match-card in a sandboxed frame, this page acting as its MCP Apps host -----
+// -- the match card: the real ui://belong/match-card-<hash> in a sandboxed frame, this page acting as its MCP Apps host -----
 function showCard(name, args, result) {
   if (!cardText) return;
   const data = result.structuredContent || {};

@@ -476,7 +476,7 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
         found = (call(c, "matches", {}).get("structuredContent") or {}).get("matches", [])
         if found:  # the AI's host draws the match card, which checks the same matches again while on screen
             done["cards"] += bool(rpc(c, "resources/read", {"uri": connected.AI_CARD_URI}).get("contents"))
-            call(c, "match_card_refresh", {"match_ids": [m["match_id"] for m in found[:connected.CARD_MATCHES_MAX]]})
+            call(c, "match_card_refresh", {})
         for m in found:
             call(c, "answer", {"match_id": m["match_id"], "answer": "yes"})
             done["answered"] += 1

@@ -296,6 +296,23 @@ class Tokens(Flow):
         self.assertEqual(status, 200, refreshed)
         self.assertNotEqual(refreshed["refresh_token"], tokens["refresh_token"])
 
+    def test_a_tool_call_over_http_runs_the_demos_matching(self):
+        b, client_id, tokens = self.connect()
+        ran = []
+        real = server._match_if_due
+
+        def counted(session):
+            ran.append(session.lock._is_owned() if hasattr(session.lock, "_is_owned") else True)
+            return real(session)
+        with mock.patch.object(server, "_match_if_due", counted):
+            status, out, _ = self.mcp(tokens["access_token"], {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                                               "params": {"name": "account", "arguments": {}}})
+            self.assertFalse(out["result"].get("isError"), out)
+            self.mcp(tokens["access_token"])  # a list of tools isn't a tool call: nothing runs
+            self.mcp("at_nope.x", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                   "params": {"name": "account", "arguments": {}}})  # nor does a call with no token
+        self.assertEqual(ran, [True])
+
     def test_the_token_endpoint_reads_a_form_strictly(self):
         ai = self.ai()
         status, out, _ = ai.request("POST", "/oauth/token", {"grant_type": "authorization_code"})

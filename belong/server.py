@@ -2067,7 +2067,7 @@ class _Handler(BaseHTTPRequestHandler):
                                          "error": {"code": -32600, "message": "Too large"}})
         raw = self.rfile.read(length) if length else b""
         allowed = tuple(o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip())
-        tools = connected.Tools(SESSION, ACTIONS, issuer)
+        tools = connected.Tools(SESSION, ACTIONS, issuer, tick=_match_if_due)  # a call runs matching, as a check-in does
         status, headers, reply = mcp.handle(
             self.headers, raw, issuer, lambda token: SESSION.oauth.check_access(token, issuer), tools, oauth.SCOPES,
             allowed, audit=SESSION.ai_audit_call if SESSION.ai_audit else None, version=_mcp_version())
@@ -2568,8 +2568,8 @@ def _activity(session: DemoSession) -> tuple:
 
 def _match_if_due(session: DemoSession) -> None:
     """The demo's Matchmaker runs on its own, like the real service would, so nobody has to press a
-    button. It runs when an open page checks in (they poll every few seconds), so nothing runs while
-    nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
+    button. It runs when an open page checks in (they poll every few seconds) or a person's own AI calls
+    a tool (connected.Tools' tick), so nothing runs while nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
     its last run sent something, plus once a minute anyway. Call with the session's lock held."""
     session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
     now, last = time.monotonic(), _last_match.get(id(session))

@@ -341,6 +341,13 @@ change made on an older copy (while the agent was working) is made on the draft 
 (`agent.rebase`). Without a model agent the phone offers the same change in those parts, one tap each
 (TRUST.md #34).
 
+**What a new draft keeps:** an agent's save replaces the draft, and the built-ins it leaves out are kept from
+before with their shown or hidden (`agent.carry_over`). A built-in it lists with no value is removed on purpose and
+never filled back in (`agent.CLEARED`), its shown or hidden staying the person's choice. A built-in that only makes sense
+within another (`schema.WITHIN`: a neighborhood within its city, a city within its country) is never kept once the new
+draft changes the one it sits within, and a country is never kept with a new city the world city list places in
+another country (`agent.outside_its_place`); where the list can't tell, it is kept (TRUST.md #34).
+
 **Close matches and questions** are each listing's own choices (`notify_close`, `notify_questions`), both off
 by default and enforced by the Warden. The person's account settings, both off until they turn one on, only
 set those choices: "always allow questions" is where a new listing's questions start, and "always include
@@ -828,17 +835,29 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   6 starts and 6 pauses an hour, 12 saves of a live listing; per connection: 10 new listings a day.
 - **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
   connector's own instructions and `account`'s note say so.
-- **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri: "ui://belong/match-card"`,
-  one fixed card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in) listed by
-  `resources/list` and read by `resources/read` with a valid token. A host that supports the extension draws it with the
-  tool's result: the other person's first name and shown details, the reason, the verified badge, "Close match", and
-  Yes and No (the card calls `answer` through the host). While on screen it calls `match_card_refresh` (marked
-  `visibility: ["app"]`, so hosts keep it from the model; at most 10 of the person's own matches, 20 calls a minute), at
-  once when it becomes visible, then after 60 seconds, doubling while nothing changes up to 5 minutes, and stops 15
-  minutes after it was shown, when it is closed or hidden, or on teardown. It sets its own policy that loads and
+- **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri`, the address of one fixed
+  card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in): `ui://belong/match-card-`
+  and the first 16 hex digits of its text's SHA-256 (`Warden.ai_card_uri`, made at load), so hosts that keep a card by
+  its address get a new one whenever it changes. It is listed by `resources/list` and read by `resources/read` with a
+  valid token. A `matches` reply carries the person's live listings (`listings`: id, live, active, and their shown
+  details only, never a title, which could be a hidden headline) and a fixed `note` saying the matches are already on screen where the app shows Belong's cards, so the AI
+  says one short line instead of repeating them. A host that supports the extension draws the card with the tool's
+  result: one block per live listing (named by its shown headline, else seeking; "Matching" or "Paused"), each with its matches as rows (first name,
+  "Verified", up to three shown details and the reason on one line, "Close match", a small Yes and No), or "No matches
+  yet."; a result with nothing in it draws that line alone, a refused call never. If the host hands it no result within
+  2 seconds of loading, the card asks for its matches itself. Yes and No call `answer` through the host, waiting up to 8
+  seconds; if the host doesn't run it, the card sends the person's own message instead (`ui/message`, "Yes to <first
+  name> (match <id>).") for their AI to act on, and the row says "Sent to your AI"; a refusal from Belong sends nothing.
+  While on screen it calls `match_card_refresh` (marked `visibility: ["app"]`, so hosts keep it from the model; no
+  arguments; all the person's own matches and live listings; 20 calls a minute), at once when it becomes visible, then
+  after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown, when it is
+  closed or hidden, or on teardown; a card opened from one match keeps to it. It sets its own policy that loads and
   connects nothing, writes only text, and asks the host for no network (`_meta.ui` holds only `prefersBorder`). Every
-  read passes `Warden.exit_ai_card` (the same text for everyone, nothing of the reader's view, no way to reach out);
-  leaks.py audits it again (A20f). Hosts without the extension read the tools' own text, complete on its own.
+  read passes `Warden.exit_ai_card` (an address that names its text, the same text for everyone, nothing of the
+  reader's view, no way to reach out); leaks.py audits it again (A20f). Hosts without the extension read the tools' own
+  text, complete on its own.
+- **Matching while only an AI is connected.** Every tool call runs the demo's matching as an open page's check-in does
+  (`server._match_if_due`, handed to `connected.Tools` as its `tick`, with the session's lock held).
 - **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that
   plays an AI and does everything else for real (registration, Belong's sign-in page, tokens, `/mcp`, the match card in
   a sandboxed frame with the page as its host); only its replies are played, by Belong's own agent turning a message

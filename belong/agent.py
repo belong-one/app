@@ -13,7 +13,7 @@ from functools import lru_cache
 from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
                      NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
-                     LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, Field, Listing, age_span, canonical, detail_key,
+                     LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, is_detail_key, mentions_sensitive, only_said, plain_place, said, says_nothing,
                      split_key)
 from .schema import _CONTRACTED
@@ -1662,15 +1662,17 @@ def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
     keys filled. Fields the draft doesn't have yet are added, except a format on a kind that has
     none (has_format): a dating listing isn't made online only by "online works for me". The kind
     of match is the agent's to record, never carried over, and a detail only dating has (carries) never
-    goes on another kind. Open details are never filled in: an agent writes them in full each time.
+    goes on another kind. Open details are never filled in: an agent writes them in full each time. A built-in
+    the draft's agent cleared on purpose (CLEARED) stays empty.
     visibilities: the shown or hidden each filled detail takes, where known (the person's choice, or the
     one it had on the draft it came from)."""
     filled = []
     by_key = {f["key"]: f for f in draft["fields"]}
     options = field_options()
+    cleared = set(draft.get(CLEARED) or ())
     for key, value in facts.items():
         spec = FIELD_REGISTRY.get(key)
-        if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key):
+        if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key) or key in cleared:
             continue
         f = by_key.get(key)
         if f is None and key == "format" and not has_format(draft.get("kind")):
@@ -1717,11 +1719,76 @@ def keep_visibility(new: dict, old, choices=None) -> None:
             f["visibility"] = was
 
 
+# The built-ins a draft's agent cleared on purpose (listed with no value: agent_llm.build_draft records them): nothing
+# fills them in from before (fill_gaps), unlike one left out of the save. Shown or hidden stays the person's choice.
+CLEARED = "cleared"
+
+
+def _value_at(draft, key):
+    return next((f.get("value") for f in (draft or {}).get("fields", []) if f.get("key") == key), None)
+
+
+def _same_place(a, b, within=None) -> bool:
+    """Do two values name the same place: the same name as places are looked up, or the same country, or the same city
+    of the world list read within `within` (the place it sits in, where known; a name it can't tell apart is not the
+    same)."""
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return a == b
+    if places.key(a) == places.key(b):
+        return True
+    ca = places.country(a)
+    if ca is not None and ca == places.country(b):
+        return True
+    within = within if isinstance(within, str) and within.strip() else None
+    ra = places.resolve(a, within)
+    return ra is not None and ra == places.resolve(b, within)
+
+
+def _depth(key) -> int:
+    n = 0
+    while key in WITHIN and n < len(WITHIN):
+        key, n = WITHIN[key], n + 1
+    return n
+
+
+def outside_its_place(new: dict, old, facts: dict) -> set:
+    """The built-ins of `old` that must not carry over to `new` (facts: what would carry) because where they sit no
+    longer fits (schema.WITHIN). One that sits within another: the one it sits within had a value and the new draft's
+    is another, or empty after carrying (its own outer one changed, or it was cleared); outer ones first, so a change of
+    country leaves out the city and with it the neighborhood. And the other way: an outer one the new draft left empty,
+    when the new draft gives another inner one that the world list places in another outer one (a city of another
+    country); where the list can't tell, it carries over as before."""
+    out = set()
+    for inner, outer in WITHIN.items():
+        was_in, now_in, was_out = _value_at(old, inner), _value_at(new, inner), _value_at(old, outer)
+        if outer not in facts or _value_at(new, outer) not in (None, "", []) or \
+                now_in in (None, "", []) or was_in in (None, "", []) or _same_place(now_in, was_in, was_out):
+            continue
+        there = getattr(places.resolve(now_in) if isinstance(now_in, str) else None, outer, None)
+        if isinstance(there, str) and not _same_place(there, was_out):
+            out.add(outer)
+    for key in sorted(WITHIN, key=_depth):
+        outer = WITHIN[key]
+        before = _value_at(old, outer)
+        if before in (None, "", []):
+            continue
+        after = _value_at(new, outer)
+        if after in (None, "", []):
+            after = before if outer in facts and outer not in out else None
+        around = WITHIN.get(outer)
+        context = (_value_at(new, around) or _value_at(old, around)) if around else None
+        if after in (None, "", []) or not _same_place(after, before, context):
+            out.add(key)
+    return out
+
+
 def carry_over(new: dict, old, choices=None) -> list:
     """Keep what's already on the profile when a new agent draft replaces it: any built-in the new draft
     left empty (fill_gaps, never a sensitive detail or the kind, and after a change of kind only what's
     about the person), each with the shown or hidden it had, then the person's choices of shown or hidden
-    for the rest (keep_visibility). Open details are not carried over: a model agent restates them in full
+    for the rest (keep_visibility). Never one the new draft's agent cleared on purpose (CLEARED), and never
+    a built-in within another whose outer one changed (outside_its_place: a neighborhood once its city is
+    another). Open details are not carried over: a model agent restates them in full
     with every save (build_draft tells it about one the person chose shown or hidden that it left out), and
     the offline agent keeps those it can't write (keep_details). Returns the keys filled."""
     if not old and not choices:
@@ -1729,11 +1796,14 @@ def carry_over(new: dict, old, choices=None) -> list:
     # A change of kind is a new request: only what's about the person carries over (where they are, how far
     # they'll travel), never the old request's own details (its phrases, its pay, who they'd like to meet).
     changed = bool((old or {}).get("kind") and new.get("kind") and old.get("kind") != new.get("kind"))
-    filled = fill_gaps(new, {f["key"]: f["value"] for f in (old or {}).get("fields", [])
-                             if f.get("enabled") and f.get("value") not in (None, "", [])
-                             and not f.get("sensitive") and f["key"] not in ("first_name", "age_band")
-                             and not (changed and f["key"] in _KIND_SPECIFIC)},
-                       _prior_visibility(old, choices))
+    facts = {f["key"]: f["value"] for f in (old or {}).get("fields", [])
+             if f.get("enabled") and f.get("value") not in (None, "", [])
+             and not f.get("sensitive") and f["key"] not in ("first_name", "age_band")
+             and not (changed and f["key"] in _KIND_SPECIFIC) and f["key"] not in (new.get(CLEARED) or ())}
+    # A built-in within another (a neighborhood in its city) never outlives a change of the one it sits within.
+    for key in outside_its_place(new, old, facts):
+        facts.pop(key, None)
+    filled = fill_gaps(new, facts, _prior_visibility(old, choices))
     keep_visibility(new, old, choices)
     return filled
 

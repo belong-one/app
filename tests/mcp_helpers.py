@@ -43,6 +43,7 @@ class Client:
                  known: bool = False, account: str = None, label: str = "Agent"):
         self.s = s
         self.limits, self.puzzles = connected.Limits(), connected.Puzzles()
+        self.tick = None  # what the server runs at each tool call (server._match_if_due), when a test sets it
         self.account = account or s.store.create(facts(name, gender), s._real_now())
         with s.lock:
             self.slot = s.seat(self.account)
@@ -66,7 +67,7 @@ class Client:
             self.grant = s.oauth.check_access(self.token, ISSUER)
 
     def tools(self, issuer: str = ISSUER) -> connected.Tools:
-        return connected.Tools(self.s, ACTIONS, issuer, limits=self.limits, puzzles=self.puzzles)
+        return connected.Tools(self.s, ACTIONS, issuer, limits=self.limits, puzzles=self.puzzles, tick=self.tick)
 
     def raw(self, method: str, params=None, era: str = "legacy", token=None, headers=None, mid=1, body=None,
             issuer: str = ISSUER) -> tuple:

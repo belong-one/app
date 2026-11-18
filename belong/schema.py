@@ -184,6 +184,10 @@ FIELD_REGISTRY: dict[str, FieldSpec] = {
     "kinks": FieldSpec(True, HIDDEN, multi=True),
 }
 
+# The built-ins that only make sense within another one: a neighborhood is in a city, a city in a country. One that
+# sits within another is never carried over to a new draft whose outer one changed (agent.carry_over).
+WITHIN = {"neighborhood": "city", "city": "country"}
+
 # The kinds of match (the "kind" field). Dating keeps fixed rules of its own (gender, wants_gender,
 # wants_age); everything else is "other", matched by its "looking for" / "you are" phrases and its open
 # details.

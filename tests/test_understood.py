@@ -842,8 +842,9 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         self.assertEqual(self.visibilities(s, ("gender",)), {"gender": HIDDEN})
 
     def test_a_detail_sent_with_no_value_chooses_nothing(self):
-        """The tool makes a visibility required, so a key can come with one and no value: that chooses
-        nothing, and the old value comes back with the shown or hidden it had."""
+        """The tool makes a visibility required, so a key can come with one and no value: that chooses no shown or
+        hidden, and removes the value on purpose (agent.CLEARED: unlike leaving it out, nothing fills it in), the row
+        keeping the shown or hidden it had."""
         first, _, _ = build_draft(HiddenStaysHidden.save(None, [
             {"key": "gender", "values": ["man"], "visibility": SHOWN},
             {"key": "wants_gender", "values": ["woman"], "visibility": HIDDEN},
@@ -856,7 +857,12 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
             self.assertFalse({"gender", "wants_gender", "wants_age"} & set(draft["listed"]), empty)
             by = {f["key"]: (f["value"], f["visibility"]) for f in draft["fields"]}
             self.assertEqual((by["gender"], by["wants_gender"], by["wants_age"]),
-                             (("man", HIDDEN), (["woman"], HIDDEN), ("30-39", HIDDEN)), empty)
+                             ((None, HIDDEN), (None, HIDDEN), (None, HIDDEN)), empty)
+            self.assertEqual(draft[agent.CLEARED], ["gender", "wants_age", "wants_gender"])
+        left_out, problems, _ = build_draft(HiddenStaysHidden.save(None, []), "Ken", "35-39", first)
+        by = {f["key"]: (f["value"], f["visibility"]) for f in left_out["fields"]}
+        self.assertEqual((by["gender"], by["wants_gender"], by["wants_age"]),
+                         (("man", HIDDEN), (["woman"], HIDDEN), ("30-39", HIDDEN)))  # left out: kept as it was
         # carry_over on its own: what it fills in keeps the shown or hidden it had.
         new = {"listed": ["gender"], "kind": "dating",
                "fields": [{"key": "gender", "value": None, "visibility": SHOWN, "sensitive": False}]}
@@ -889,14 +895,13 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         self.assertIn("keep them hidden unless they ask to show one: gender, kind",
                       profile_so_far({"fields": [], "choices": {"gender": HIDDEN, "kind": HIDDEN, "city": SHOWN}}))
 
-    def test_a_model_save_that_leaves_them_out_or_empty_keeps_them_hidden(self):
+    def test_a_model_save_that_leaves_them_out_keeps_them_hidden(self):
         save = lambda fields: HiddenStaysHidden.save(None, fields)
         first = [{"key": "gender", "values": ["man"], "visibility": SHOWN},
                  {"key": "wants_gender", "values": ["woman"], "visibility": SHOWN},
                  {"key": "wants_age", "values": ["30-39"], "visibility": SHOWN}]
-        empty = [{"key": k, "values": [], "visibility": SHOWN} for k in ("gender", "wants_gender", "wants_age")]
         client = ScriptedClient(reply(tool(save(first), "t1")), reply(text("Saved.")),
-                                reply(tool(save(empty), "t2")), reply(text("Saved again.")))
+                                reply(tool(save([]), "t2")), reply(text("Saved again.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
         s.verify("A", "Ken", 37, "man")
         s.agent_message("A", "I'm a man looking to meet a woman in Kyoto, 30 to 39.")

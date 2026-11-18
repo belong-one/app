@@ -571,5 +571,36 @@ class Effects(unittest.TestCase):
             self.assertNotIn("holder", s.phone_state(a.slot))
 
 
+class MatchingRuns(unittest.TestCase):
+    """An AI's tool call runs the demo's matching as an open page's check-in does (server._match_if_due, handed to
+    connected.Tools as its tick), so matches come while only an AI is connected."""
+
+    def test_each_tool_call_runs_the_tick_with_the_lock_held(self):
+        s = new_session(people=30)
+        a = Client(s, "Odile", known=True)
+        seen = []
+        a.tick = lambda session: seen.append((session is s, s.lock._is_owned() if hasattr(s.lock, "_is_owned")
+                                              else True))
+        a.data("account")
+        a.call("listings", {"listing_id": "nope"})
+        self.assertEqual(seen, [(True, True), (True, True)])
+        a.tick = None
+        a.data("account")
+        self.assertEqual(len(seen), 2)
+
+    def test_matches_come_from_tool_calls_alone(self):
+        from belong import server
+        s = new_session(people=60)
+        a, b = Client(s, "Odile", known=True), Client(s, "Pia", known=True)
+        for who in (a, b):
+            lid = who.data("save_listing", kiln())["listing"]["listing_id"]
+            who.data("start_matching", {"listing_id": lid})
+        self.assertEqual(a.data("matches")["matches"], [])  # nothing ran matching yet
+        with mock.patch.object(server, "MATCH_EVERY", 0), mock.patch.dict(server._last_match, {}):
+            a.tick = b.tick = server._match_if_due
+            self.assertTrue(a.data("matches")["matches"])  # the call itself ran it, no page open
+            self.assertTrue(b.data("matches")["matches"])
+
+
 if __name__ == "__main__":
     unittest.main()

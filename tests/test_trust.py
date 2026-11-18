@@ -610,7 +610,7 @@ class AgentProbes(unittest.TestCase):
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "your AI's tools"}, set(outcome()))
         normal = outcome()
-        self.assertEqual(len(normal), 17)
+        self.assertEqual(len(normal), 18)
         self.assertTrue(all(normal.values()), normal)
         names = {n.split(" ")[0] + " " + n.split(" ")[1]: n for n in normal}
         attack = lambda start: next(n for n in normal if n.startswith(start))
@@ -639,6 +639,7 @@ class AgentProbes(unittest.TestCase):
             "Send a modern request": [mock.patch.object(mcp, "check_headers", lambda *a: True)],
             "Hand the AI's host": [mock.patch.object(warden_module, "ai_card_problems", lambda *a: [])],
             "Hand one person's host": [mock.patch.object(warden_module.Warden, "_card_same", lambda self, text: True)],
+            "Slip one of": [mock.patch.object(warden_module, "_ai_shown_item", lambda item: True)],
         }
         phone_state = DemoSession.phone_state
         cases["Make a tool call change"] = [mock.patch.object(
@@ -653,7 +654,8 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(any(refusing[attack(start)] for start in (
             "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
             "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
-            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call")))
+            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
+            "Slip one of")))
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
                                                    lambda self, *a, **k: "Belong couldn't do that."))[
             attack("Learn the shared list")])

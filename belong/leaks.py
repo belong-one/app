@@ -146,10 +146,11 @@ Audits:
                               values only on their own listings, other people's words only under the keys marked for
                               them, no token or client id, what a draft still needs only as its fixed phrases (its
                               own copy); each refusal one of the tools' own words (its own copy) and never a text of the shared list of details in use; each puzzle exactly its
-                              shape; and no message the AI sent holds the sender's own hidden value word for word;
-                              every match card read (A20f) is one same text for everyone, under its own policy that
-                              loads and connects nothing, with no way to reach out and nothing of the reader's view
-                              or anyone's hidden value in it
+                              shape; the person's own listings heading the match card carry only their shown
+                              details; and no message the AI sent holds the sender's own hidden value word for word;
+                              every match card read (A20f) is one same text for everyone, at an address that names
+                              its text, under its own policy that loads and connects nothing, with no way to reach out
+                              and nothing of the reader's view or anyone's hidden value in it
   A21 what went to Stripe     every request the Stripe client sent (its own record, never the key) takes one of its
                               own copies of the paths, with only the form keys allowed for that path and Checkout mode
                               (card only, no Adaptive Pricing, customer_creation on a one-time payment only), the amount
@@ -1607,6 +1608,14 @@ _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
               "verified": ("=", "view/verified"), "held": ("=", "held"), "compared": ("=", "reveal_chosen"),
               "in_common": ("=", "reveal_result")}
+# The person's own live listings as the match card heads them: ("shown", path, item) is ("each", ...) over only the
+# details of theirs that are on, shown and have a value.
+_A20_CARD_LISTINGS = ("each", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"), "active": ("=", "active"),
+                                           "fields": ("shown", "draft/fields", {"key": ("=", "key"),
+                                                                               "label": ("=", "label"),
+                                                                               "values": ("=", "value")})})
+_A20_CARDS_NOTE = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
+                   "No: don't list them again, say one short line.")
 _A20_THREAD = {"match_id": ("=", "intro_id"),
                "thread": ("each", "thread", {"index": ("pos",), "from_me": ("=", "mine"), "text": ("=", "text"),
                                              "at": ("=", "at"), "reactions": ("=", "reactions")})}
@@ -1625,9 +1634,10 @@ _A20_SHAPES = {
     "pause_listing": {"listing": ("one", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"),
                                                       "active": ("=", "active")})},
     "withdraw": {"withdrawn": ("is", True)},
-    "matches": {"matches": ("each", "listings/*/intros", _A20_MATCH)},
+    "matches": {"note": ("is", _A20_CARDS_NOTE), "matches": ("each", "listings/*/intros", _A20_MATCH),
+                "listings": _A20_CARD_LISTINGS},
     "match": {"match": ("one", "listings/*/intros", _A20_MATCH)},
-    "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH)},
+    "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH), "listings": _A20_CARD_LISTINGS},
     "answer": {"answered": ("is", True), "match": ("one", "listings/*/intros", _A20_MATCH)},
     "compare": {"match": ("one", "listings/*/intros", {"match_id": ("=", "intro_id"),
                                                        "compared": ("=", "reveal_chosen"),
@@ -1751,6 +1761,8 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
         return type(reply) is int and reply == pos
     items = [(i, t + [x]) for t in _a20_reach(trail, shape[1]) if isinstance(t[-1], list)
              for i, x in enumerate(t[-1])]
+    if kind == "shown":
+        kind, items = "each", [(i, t) for i, t in items if _a20_shown(t[-1])]
     if kind == "one":
         return any(_a20_fits(reply, shape[2], t, i) for i, t in items)
     if kind == "each":
@@ -1765,6 +1777,12 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
             at += 1
         return True
     return False
+
+
+def _a20_shown(f) -> bool:
+    """A detail of the person's own draft that is on, shown and has a value."""
+    return isinstance(f, dict) and f.get("enabled", True) is not False and f.get("visibility") == SHOWN and \
+        f.get("value") not in (None, "", [])
 
 
 def _a20_leaves(x, keys=()):
@@ -1887,7 +1905,7 @@ def _a20_listed(details_lists) -> set:
     return out
 
 
-_A20_CARD = ("ui://belong/match-card", "text/html;profile=mcp-app")
+_A20_CARD = ("ui://belong/match-card-", "text/html;profile=mcp-app")
 _A20_CARD_POLICY = re.compile(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">')
 _A20_CARD_OUT = ("http://", "https://", "fetch(", "xmlhttprequest", "websocket", "eventsource", "sendbeacon",
                  "importscripts", "@import", "url(", "src=", "href=", "<link", "<iframe", "<img", "<object", "<embed",
@@ -1906,8 +1924,10 @@ def _a20_card_problems(result, view, every_hidden: set, texts_seen: set) -> list
         return ["not one card"]
     c = contents[0]
     text = c.get("text")
-    if (c.get("uri"), c.get("mimeType")) != _A20_CARD or not isinstance(text, str):
+    if c.get("mimeType") != _A20_CARD[1] or not isinstance(text, str):
         return ["not the card"]
+    if c.get("uri") != _A20_CARD[0] + hashlib.sha256(text.encode()).hexdigest()[:16]:
+        return ["an address that doesn't name its text"]
     out = []
     if c.get("_meta") != {"ui": {"prefersBorder": True}} or set(c) != {"uri", "mimeType", "text", "_meta"}:
         out.append("more than the card's fields (a csp would open the network)")

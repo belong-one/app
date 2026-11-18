@@ -10,20 +10,22 @@
 /*{{dark}}*/
 /*{{components}}*/
 body { background: transparent; background-image: none; padding: 0; }
-.matches { display: grid; gap: var(--space-3); padding: var(--space-1); }
-.card { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
-  padding: var(--space-5); }
-.top { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.top h2 { flex: 1 1 auto; }
-.close { margin: 0 0 var(--space-2); }
-.facts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.wishes-label { margin: var(--space-3) 0 var(--space-1); }
-.reason { margin: var(--space-3) 0 0; color: var(--text-secondary); }
-.actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
-.actions .btn { flex: 1 1 0; }
-.state { margin: var(--space-4) 0 0; color: var(--text-secondary); }
-.said { margin: var(--space-2) 0 0; color: var(--text-secondary); }
-.none { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
+.matches { display: grid; gap: var(--space-2); padding: var(--space-1); }
+.block { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4) var(--space-1); }
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2);
+  padding-bottom: var(--space-2); }
+.head h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: center;
+  padding: var(--space-2) 0; border-top: 1px solid var(--border-subtle); }
+.block > .match:first-child { border-top: 0; }
+.who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.said { margin: 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { display: flex; gap: var(--space-2); }
+.actions .btn[aria-busy="true"] { opacity: 0.6; }
+.state { color: var(--text-secondary); white-space: nowrap; }
+.none { margin: 0; padding: var(--space-2) 0 var(--space-3); color: var(--text-tertiary); }
+.head + .none { border-top: 1px solid var(--border-subtle); }
 </style>
 </head>
 <body>
@@ -32,13 +34,20 @@ body { background: transparent; background-image: none; padding: 0; }
 "use strict";
 /* The match card a host that supports MCP Apps draws (TRUST.md #119). It fetches nothing and reaches no network: what it
    shows is only the tools' own results the host hands it (matches, match, answer, match_card_refresh), written with
-   textContent. Yes and No call the answer tool through the host; while it is on screen it asks the host for the same
-   matches again (match_card_refresh), sparingly, and stops after a while. */
+   textContent. A matches result heads each of the person's live listings (named from what it shows, and whether it is
+   matching) with
+   that listing's matches under it, one row each: first name, Verified, up to three shown details and the reason on one
+   line, and a small Yes and No. Yes and No call the answer tool through the host; a host that doesn't run it in time
+   gets the answer as the person's own message to their AI instead (ui/message). While it is on screen the card asks
+   the host for all the person's matches and live listings again (match_card_refresh), from every 30 seconds, slower
+   while nothing changes, and stops after a while. */
 const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_gender", "wants_age"];
 const BADGE_WORDS = ["Verified", "Not verified"];
-const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed" };
-const FIRST_WAIT = 60000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, MOST = 10;
-let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false, listed = false;
+const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed", sent: "Sent to your AI" };
+const NONE = "No matches yet.";
+const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK = 2000, ANSWER_WAIT = 8000;
+let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false, listed = false, whole = false;
+let listings = [];
 const pending = new Map();
 const cards = new Map();
 const order = [];
@@ -48,6 +57,11 @@ function request(method, params) {
   const id = nextId++;
   send({ jsonrpc: "2.0", id, method, params });
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+/* A host that never answers counts as one that refused. */
+function requestWithin(method, params, ms) {
+  return Promise.race([request(method, params),
+                       new Promise((resolve, reject) => setTimeout(() => reject(new Error("no answer")), ms))]);
 }
 function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
 
@@ -61,122 +75,176 @@ const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); return m ? { about: m[1], name: m[2] } : null; };
 const isDetail = v => !!v && typeof v === "object" && !Array.isArray(v);
 const plain = v => Array.isArray(v) ? v.map(String).join(", ") : String(v);
-function orList(values) {
-  const v = [].concat(values || []).map(String);
-  return v.length < 2 ? v.join("") : v.slice(0, -1).join(", ") + " or " + v[v.length - 1];
-}
+const firstName = shown => typeof shown.first_name === "string" && shown.first_name ? shown.first_name : "";
 
+/* What the other person shows about themselves (never what they'd like in someone), up to three. */
 function facts(shown) {
-  const out = { facts: [], wishes: [] };
+  const out = [];
   for (const [k, v] of Object.entries(shown || {})) {
     if (SKIP.includes(k) || v === null || v === undefined || v === "") continue;
     const d = detailParts(k);
-    if (!d || !isDetail(v)) { out.facts.push(plain(v)); continue; }
-    const values = d.about === "me" ? [].concat(v.values || []).map(String).join(", ") : orList(v.values);
-    if (d.about === "them") out.wishes.push(cap(d.name) + ": " + values + (v.required === false ? " (ideally)" : ""));
-    else out.facts.push(cap(d.name) + ": " + values);
+    if (!d || !isDetail(v)) out.push(plain(v));
+    else if (d.about !== "them") out.push(cap(d.name) + ": " + [].concat(v.values || []).map(String).join(", "));
   }
-  return out;
+  return out.slice(0, 3);
+}
+
+/* A listing's name from what it shows: its headline, else who it's looking for. */
+function listingName(l) {
+  const shown = key => (Array.isArray(l.fields) ? l.fields : []).find(f => f && f.key === key && typeof f.values === "string" && f.values);
+  const f = shown("headline") || shown("seeking");
+  return f ? f.values : "Your listing";
 }
 
 function draw(m) {
-  const card = el("article", "card");
-  card.setAttribute("aria-label", "Match");
-  if (m.close) card.append(el("p", "caption text-ai close", "Close match"));
+  const row = el("article", "match");
+  row.setAttribute("aria-label", "Match");
   const shown = m.other_shown || {};
-  const top = el("div", "top");
-  top.append(el("h2", "heading-l", typeof shown.first_name === "string" && shown.first_name ? shown.first_name : "Someone"));
-  if (BADGE_WORDS.includes(m.verified)) top.append(el("span", "badge", m.verified));
-  card.append(top);
-  const f = facts(shown);
-  if (f.facts.length) {
-    const row = el("div", "facts");
-    f.facts.forEach(t => row.append(el("span", "tag", t)));
-    card.append(row);
-  }
-  if (f.wishes.length) {
-    card.append(el("p", "caption secondary wishes-label", "What they'd like"));
-    const row = el("div", "facts");
-    f.wishes.forEach(t => row.append(el("span", "tag", t)));
-    card.append(row);
-  }
-  if (typeof m.reason === "string" && m.reason) card.append(el("p", "body-s reason", m.reason));
+  const main = el("div");
+  const who = el("div", "who");
+  who.append(el("span", "label", firstName(shown) || "Someone"));
+  if (m.verified === BADGE_WORDS[0]) who.append(el("span", "caption tertiary", m.verified));  /* the Warden's word alone */
+  if (m.close) who.append(el("span", "caption text-ai", "Close match"));
+  main.append(who);
+  const line = [facts(shown).join(" · "), typeof m.reason === "string" ? m.reason : ""].filter(Boolean).join(" — ");
+  if (line) { const p = el("p", "caption said", line); p.title = line; main.append(p); }
+  row.append(main);
   if (m.state === "pending") {
     const actions = el("div", "actions");
-    const yes = el("button", "btn", "Yes");
-    const no = el("button", "btn secondary", "No");
+    const yes = el("button", "btn sm", "Yes");
+    const no = el("button", "btn secondary sm", "No");
     yes.type = no.type = "button";
-    yes.addEventListener("click", () => answer(m.match_id, "yes", [yes, no]));
-    no.addEventListener("click", () => answer(m.match_id, "no", [yes, no]));
+    yes.addEventListener("click", () => answer(m.match_id, "yes", yes, [yes, no]));
+    no.addEventListener("click", () => answer(m.match_id, "no", no, [yes, no]));
     actions.append(yes, no);
-    card.append(actions);
+    row.append(actions);
   } else if (STATES[m.state]) {
-    card.append(el("p", "body-s state", STATES[m.state]));
+    row.append(el("span", "caption state", STATES[m.state]));
   }
-  return card;
+  return row;
 }
 
 function render() {
   const root = document.getElementById("matches");
-  const drawn = order.filter(id => cards.has(id)).map(id => draw(cards.get(id)));
-  /* A result that lists no matches still draws one line, so the host never shows an empty frame; a refused call
-     (isError) says nothing about the person's matches, so it never draws that line. */
-  root.replaceChildren(...(drawn.length ? drawn : listed ? [el("p", "body-s none", "No matches yet.")] : []));
+  const ids = order.filter(id => cards.has(id));
+  const placed = new Set();
+  const drawn = [];
+  for (const l of listings) {
+    const block = el("section", "block");
+    block.setAttribute("aria-label", "Listing");
+    const head = el("div", "head");
+    head.append(el("h2", "label", listingName(l)));
+    head.append(el("span", "caption tertiary", l.active === false ? "Paused" : "Matching"));
+    block.append(head);
+    const mine = ids.filter(id => cards.get(id).listing_id === l.listing_id);
+    mine.forEach(id => { placed.add(id); block.append(draw(cards.get(id))); });
+    if (!mine.length) block.append(el("p", "caption none", NONE));
+    drawn.push(block);
+  }
+  const rest = ids.filter(id => !placed.has(id));
+  if (rest.length) {
+    const block = el("section", "block");
+    rest.forEach(id => block.append(draw(cards.get(id))));
+    drawn.push(block);
+  }
+  /* A result that lists nothing still draws one line, so the host never shows an empty frame; a refused call (isError)
+     says nothing about the person's matches, so it never draws that line. */
+  if (!drawn.length && listed) {
+    const block = el("section", "block");
+    block.append(el("p", "caption none", NONE));
+    drawn.push(block);
+  }
+  root.replaceChildren(...drawn);
   notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth,
                                             height: document.documentElement.scrollHeight });
 }
 
-function take(result) {
-  const data = result && !result.isError ? result.structuredContent || {} : {};
-  const list = Array.isArray(data.matches) ? data.matches : data.match ? [data.match] : [];
-  if (Array.isArray(data.matches)) listed = true;
+/* One tool result into the card: a matches (or refresh) result is the whole picture, a match or answer result one
+   match. A card that began from one match keeps to the matches it has. Returns whether anything changed. */
+function take(result, fromRefresh) {
+  if (!result || result.isError) return false;
+  const data = result.structuredContent || {};
+  const all = Array.isArray(data.matches);
+  if (all && !fromRefresh) whole = true;
   let changed = false;
-  for (const m of list.slice(0, MOST)) {
+  if (all && whole && !listed) { listed = true; changed = true; }
+  if (Array.isArray(data.listings) && (whole || !fromRefresh)) {
+    const next = data.listings.filter(l => l && typeof l.listing_id === "string");
+    if (JSON.stringify(next) !== JSON.stringify(listings)) { listings = next; changed = true; }
+  }
+  for (const m of all ? data.matches : data.match ? [data.match] : []) {
     if (!m || typeof m.match_id !== "string") continue;
-    if (!cards.has(m.match_id)) order.push(m.match_id);
+    if (!cards.has(m.match_id)) {
+      if (fromRefresh && !whole) continue;
+      order.push(m.match_id);
+    }
     if (JSON.stringify(cards.get(m.match_id)) !== JSON.stringify(m)) changed = true;
     cards.set(m.match_id, m);
   }
   return changed;
 }
 
-async function answer(id, said, buttons) {
+async function answer(id, said, pressed, buttons) {
   buttons.forEach(b => { b.disabled = true; });
+  pressed.setAttribute("aria-busy", "true");
+  const before = cards.get(id) || {};
+  let ran = false;
   try {
-    const result = await request("tools/call", { name: "answer", arguments: { match_id: id, answer: said } });
+    const result = await requestWithin("tools/call", { name: "answer", arguments: { match_id: id, answer: said } },
+                                       ANSWER_WAIT);
+    ran = true;
     if (result && !result.isError) {
-      if (!take(result) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
+      if (!take(result, false) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
     } else {
-      buttons.forEach(b => { b.disabled = false; });
+      buttons.forEach(b => { b.disabled = false; });  /* Belong refused it: the person can try again */
     }
   } catch (e) {
-    buttons.forEach(b => { b.disabled = false; });
+    ran = false;
   }
+  if (!ran) {
+    /* The host didn't run the card's call: the answer goes as the person's own message, for their AI to send. */
+    const name = firstName(before.other_shown || {});
+    const text = (said === "yes" ? "Yes to " : "No to ") + (name ? name + " " : "") + "(match " + id + ").";
+    try {
+      await requestWithin("ui/message", { role: "user", content: [{ type: "text", text }] }, ANSWER_WAIT);
+      cards.set(id, { ...before, state: "sent" });
+    } catch (e2) {
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  }
+  pressed.removeAttribute("aria-busy");
   render();
 }
 
-function open() { return order.filter(id => cards.has(id) && cards.get(id).state !== "closed"); }
 function stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; }
 function later() {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (stopped || !open().length || document.visibilityState !== "visible") return;
+  if (stopped || document.visibilityState !== "visible") return;
   if (Date.now() - shownAt >= STOP_AFTER) { stop(); return; }
   timer = setTimeout(refresh, wait);
 }
 async function refresh() {
   timer = null;
-  const ids = open();
-  if (stopped || !ids.length || Date.now() - shownAt >= STOP_AFTER) return;
+  if (stopped || Date.now() - shownAt >= STOP_AFTER) return;
   try {
-    const result = await request("tools/call", { name: "match_card_refresh", arguments: { match_ids: ids } });
-    const before = new Set(ids);
-    const changed = take(result);
-    const back = new Set(((result && result.structuredContent && result.structuredContent.matches) || []).map(m => m.match_id));
-    let gone = false;
-    before.forEach(id => { if (result && !result.isError && !back.has(id)) { cards.set(id, { ...cards.get(id), state: "closed" }); gone = true; } });
-    wait = changed || gone ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
-    if (changed || gone) render();
+    const result = await request("tools/call", { name: "match_card_refresh", arguments: {} });
+    if (result && !result.isError) {
+      const back = new Set(((result.structuredContent || {}).matches || []).map(m => m && m.match_id));
+      let gone = false;
+      order.forEach(id => {
+        const m = cards.get(id);
+        if (m && !back.has(id) && m.state !== "closed" && m.state !== "sent") {
+          cards.set(id, { ...m, state: "closed" });
+          gone = true;
+        }
+      });
+      const changed = take(result, true);
+      wait = changed || gone ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
+      if (changed || gone) render();
+    } else {
+      wait = Math.min(wait * 2, LONGEST_WAIT);
+    }
   } catch (e) {
     wait = Math.min(wait * 2, LONGEST_WAIT);
   }
@@ -203,7 +271,7 @@ window.addEventListener("message", event => {
     return;
   }
   if (m.method === "ui/notifications/tool-result") {
-    take(m.params);
+    take(m.params, false);
     if (!shownAt) shownAt = Date.now();
     render();
     later();
@@ -215,9 +283,20 @@ window.addEventListener("message", event => {
   }
 });
 
+/* At load the card draws itself once the host is ready: if the host hands it no result soon, it asks for the person's
+   matches and live listings itself, so it never sits as an empty frame. */
 request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belong match card", version: "1" },
                            appCapabilities: {} })
-  .then(r => { theme(r && r.hostContext); notify("ui/notifications/initialized", {}); })
+  .then(r => {
+    theme(r && r.hostContext);
+    notify("ui/notifications/initialized", {});
+    setTimeout(() => {
+      if (shownAt || stopped) return;
+      shownAt = Date.now();
+      whole = true;
+      refresh();
+    }, FIRST_LOOK);
+  })
   .catch(() => {});
 </script>
 </body>

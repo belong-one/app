@@ -19,7 +19,7 @@ from belong import warden as warden_module
 from tests.mcp_helpers import Client, field, listing_args, new_session
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
-URI = "ui://belong/match-card"
+URI = connected.AI_CARD_URI
 
 
 def kiln(near: str):
@@ -101,39 +101,98 @@ class Cards(unittest.TestCase):
         _, _, reply = self.a.raw("resources/read", {"uri": URI}, era="modern", headers={"Mcp-Name": "ui://x"})
         self.assertEqual(reply["error"]["code"], mcp.HEADER_MISMATCH)
 
-    def test_refresh_gives_only_the_persons_own_matches_as_the_phone_shows_them(self):
-        got = self.a.data("match_card_refresh", {"match_ids": [self.ma, self.mb, "nope"]})["matches"]
-        self.assertEqual([m["match_id"] for m in got], [self.ma])  # another account's and a made-up id read alike
-        self.assertEqual(got, [m for m in self.a.data("matches")["matches"] if m["match_id"] == self.ma])
+    def test_refresh_gives_all_the_persons_own_matches_and_live_listings_as_the_phone_shows_them(self):
+        got = self.a.data("match_card_refresh")
+        whole = self.a.data("matches")
+        self.assertEqual(got["matches"], whole["matches"])  # all of them, not only those a card shows
+        self.assertIn(self.ma, [m["match_id"] for m in got["matches"]])
+        self.assertEqual(got["listings"], whole["listings"])
+        self.assertEqual([l["listing_id"] for l in got["listings"]], [self.la])
         self.assertNotIn("Bonfim", json.dumps(got))
-        self.assertTrue(self.a.call("match_card_refresh", {"match_ids": []})["isError"])
-        self.assertTrue(self.a.call("match_card_refresh", {"match_ids": ["x"] * 11})["isError"])
+        self.assertNotIn("Ribeira", json.dumps(got))  # their own hidden neighborhood isn't in it either
+        self.assertTrue(self.a.call("match_card_refresh", {"match_ids": ["x"]})["isError"])  # it takes nothing
         self.assertEqual(a20(self.s), [])
+
+    def test_the_matches_reply_heads_the_card_with_live_listings_and_their_shown_details_only(self):
+        got = self.a.data("matches")
+        self.assertEqual(got["note"], warden_module.AI_CARDS_SHOWN)
+        [listing] = got["listings"]
+        self.assertEqual({k for k in listing}, {"listing_id", "live", "active", "fields"})  # no title: it may be hidden
+        self.assertTrue(listing["live"])
+        keys = {f["key"] for f in listing["fields"]}
+        self.assertIn("seeking", keys)
+        self.assertNotIn("neighborhood", keys)  # hidden: never in the block the card shows
+        draft = self.a.data("save_listing", kiln("Campanha"))["listing"]  # a draft that isn't live isn't there
+        self.assertNotIn(draft["listing_id"], [l["listing_id"] for l in self.a.data("matches")["listings"]])
+        self.assertEqual(a20(self.s), [])
+
+    def test_the_warden_holds_back_a_hidden_detail_slipped_into_the_listings(self):
+        s = new_session(people=30)
+        a = Client(s, "Odile", known=True)
+        a.data("start_matching", {"listing_id": a.data("save_listing", kiln("Ribeira-Alta"))["listing"]["listing_id"]})
+        honest = connected.card_listing
+
+        def slipped(l):  # a changed connected.py that puts every detail in, hidden ones too
+            out = honest(l)
+            out["fields"] = [{"key": f["key"], "label": f["label"], "values": f["value"]}
+                             for f in l["draft"]["fields"] if f.get("value") not in (None, "", [])]
+            return out
+        self.assertNotIn("Ribeira-Alta", json.dumps(a.data("matches")))
+        with mock.patch.object(connected, "card_listing", slipped):
+            out, refresh = a.call("matches"), a.call("match_card_refresh")
+        self.assertTrue(out["isError"] and refresh["isError"])
+        self.assertEqual(a.text(out), connected.NOT_SAFE)
+        self.assertEqual(a20(s), [])
+        with mock.patch.object(connected, "card_listing", slipped), \
+                mock.patch.object(warden_module, "_ai_shown_item", lambda item: True):
+            out = a.call("matches")  # the rule taken away: it gets out, and A20 (its own copy) still sees it
+        self.assertFalse(out.get("isError"))
+        self.assertIn("Ribeira-Alta", json.dumps(out["structuredContent"]["listings"]))
+        self.assertTrue(a20(s))
 
     def test_refresh_needs_matches_read_and_has_its_own_cap(self):
         narrow = Client(self.s, "Quin", known=True, scope="listings:read")
-        status, headers, _ = narrow.raw("tools/call", {"name": "match_card_refresh",
-                                                        "arguments": {"match_ids": ["x"]}})
+        status, headers, _ = narrow.raw("tools/call", {"name": "match_card_refresh", "arguments": {}})
         self.assertEqual(status, 403)
         self.assertIn("insufficient_scope", dict(headers)["WWW-Authenticate"])
         c = Client(self.s, "Rhea", known=True)
-        outs = [c.call("match_card_refresh", {"match_ids": ["x"]}) for _ in range(21)]
+        outs = [c.call("match_card_refresh") for _ in range(21)]
         self.assertFalse(any(o.get("isError") for o in outs[:20]))
         self.assertEqual(c.text(outs[20]), connected.TOO_MANY)
 
     def test_the_warden_holds_back_a_changed_card(self):
         honest = connected.card_text()
-        base = {"uri": URI, "mimeType": "text/html;profile=mcp-app", "_meta": {"ui": {"prefersBorder": True}}}
+        base = {"mimeType": "text/html;profile=mcp-app", "_meta": {"ui": {"prefersBorder": True}}}
+        card = lambda text, **more: {"contents": [{**base, "uri": warden_module.ai_card_uri(text), "text": text, **more}]}
         view = {"name": "Odile", "listings": [{"draft": {"fields": [{"value": "Ribeira-Alta"}]}}]}
-        self.assertEqual(warden_module.ai_card_problems({"contents": [{**base, "text": honest}]}, view), [])
+        self.assertEqual(warden_module.ai_card_problems(card(honest), view), [])
         for changed in (honest.replace("<main", "<p>Ribeira-Alta</p><main", 1),
                         honest.replace("<script>", "<script>fetch('/x');", 1),
                         honest.replace("textContent = text", "innerHTML = text", 1),
                         honest.replace(warden_module.AI_CARD_CSP, "default-src *", 1)):
             self.assertNotEqual(changed, honest)
-            self.assertTrue(warden_module.ai_card_problems({"contents": [{**base, "text": changed}]}, view))
-        self.assertTrue(warden_module.ai_card_problems({"contents": [{**base, "text": honest, "_meta": {
-            "ui": {"prefersBorder": True, "csp": {"connectDomains": ["https://evil.example"]}}}}]}, view))
+            self.assertTrue(warden_module.ai_card_problems(card(changed), view))
+        self.assertTrue(warden_module.ai_card_problems(card(honest, _meta={
+            "ui": {"prefersBorder": True, "csp": {"connectDomains": ["https://evil.example"]}}}), view))
+
+    def test_the_cards_address_names_its_text(self):
+        honest = connected.card_text()
+        self.assertRegex(URI, r"^ui://belong/match-card-[0-9a-f]{16}$")
+        self.assertEqual(URI, warden_module.ai_card_uri(honest))
+        self.assertEqual(warden_module.ai_card_uri(honest), warden_module.ai_card_uri(str(honest)))  # deterministic
+        changed = honest.replace("No matches yet.", "No matches yet!", 1)
+        self.assertNotEqual(warden_module.ai_card_uri(changed), URI)  # a changed card gets a new address
+        base = {"mimeType": "text/html;profile=mcp-app", "_meta": {"ui": {"prefersBorder": True}}}
+        # A changed card under the old address: the Warden holds it back, and leaks.py's own check (A20f) agrees.
+        stale = {"contents": [{**base, "uri": URI, "text": changed}]}
+        self.assertIn("an address that doesn't name its text", warden_module.ai_card_problems(stale, {}))
+        from belong import leaks
+        self.assertIn("an address that doesn't name its text", leaks._a20_card_problems(stale, {}, set(), set()))
+        fresh = {"contents": [{**base, "uri": warden_module.ai_card_uri(changed), "text": changed}]}
+        self.assertEqual(leaks._a20_card_problems(fresh, {}, set(), set()), [])
+        tools = {t["name"]: t for t in self.a.raw("tools/list")[2]["result"]["tools"]}
+        self.assertEqual({tools[n]["_meta"]["ui"]["resourceUri"] for n in ("matches", "match", "answer",
+                                                                          "match_card_refresh")}, {URI})
 
     def test_a20_catches_a_card_with_data_without_the_wardens_check(self):
         s = new_session(people=30)
@@ -160,7 +219,8 @@ class CardScript(unittest.TestCase):
 const posted = [], listeners = {}, docListeners = {}, timers = [];
 function mk(tag) { return { tag, className: "", textContent: "", children: [], attrs: {}, on: {}, disabled: false,
   append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.children = c; },
-  setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(t, f) { this.on[t] = f; } }; }
+  setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+  addEventListener(t, f) { this.on[t] = f; } }; }
 const root = mk("main");
 const parent = { postMessage(m) { posted.push(JSON.parse(JSON.stringify(m))); } };
 globalThis.window = { parent, addEventListener(t, f) { listeners[t] = f; } };
@@ -172,6 +232,16 @@ const host = m => listeners.message({ source: parent, data: m });
 const texts = e => [e.textContent, ...(e.children || []).flatMap(texts)].filter(Boolean);
 const find = (e, ok) => ok(e) ? e : (e.children || []).map(c => find(c, ok)).find(Boolean);
 const tick = () => new Promise(r => setImmediate(r));
+const calls = () => posted.filter(m => m.method === "tools/call");
+const ready = async () => {
+  const init = posted.find(m => m.method === "ui/initialize");
+  host({ jsonrpc: "2.0", id: init.id, result: { hostContext: { theme: "dark" } } });
+  await tick();
+};
+const result = data => ({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: data } });
+const LISTING = { listing_id: "l1", live: true, active: true,
+                  fields: [{ key: "headline", label: "Headline", values: "Sharing a kiln" },
+                           { key: "seeking", label: "Looking for", values: "a kiln share" }] };
 """
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
             f.write(prelude + script + "\n(async () => {\n" + body + "\n})();\n")
@@ -180,67 +250,157 @@ const tick = () => new Promise(r => setImmediate(r));
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout.strip().splitlines()[-1])
 
-    def test_it_draws_a_match_answers_through_the_host_and_refreshes_while_on_screen(self):
+    def test_it_heads_each_listing_with_its_matches_answers_through_the_host_and_refreshes_while_on_screen(self):
         got = self.run_card(r"""
-const init = posted.find(m => m.method === "ui/initialize");
-host({ jsonrpc: "2.0", id: init.id, result: { hostContext: { theme: "dark" } } });
-await tick();
-listeners.message({ source: {}, data: { jsonrpc: "2.0", method: "ui/notifications/tool-result",
-  params: { structuredContent: { matches: [{ match_id: "x9", state: "pending" }] } } } });
-host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { matches: [
-  { match_id: "i1", state: "pending", close: true, verified: "Verified", reason: "You both want the same thing.",
-    other_shown: { first_name: "Pia", city: "Porto", "me:wheel": { values: ["kick"] }, "them:glaze": { values: ["ash", "salt"] } } }] } } });
+await ready();
+listeners.message({ source: {}, data: result({ matches: [{ match_id: "x9", state: "pending" }] }) });
+host(result({ note: "n", listings: [LISTING, { listing_id: "l2", live: true, active: false,
+                                              fields: [{ key: "seeking", label: "Looking for", values: "a ladder" }] },
+                                    { listing_id: "l3", live: true, active: true, fields: [] }],
+  matches: [{ match_id: "i1", listing_id: "l1", state: "pending", close: true, verified: "Verified",
+    reason: "You both want the same thing.",
+    other_shown: { first_name: "Pia", city: "Porto", "me:wheel": { values: ["kick"] }, "them:glaze": { values: ["ash"] },
+                   topics: ["clay"], pay: "free" } }] }));
 const drawn = texts(root);
+const blocks = root.children.length;
 const yes = find(root, e => e.tag === "button" && e.textContent === "Yes");
+const small = yes.className;
 yes.on.click();
-const call = posted.filter(m => m.method === "tools/call").pop();
+const busy = yes.attrs["aria-busy"];
+const call = calls().pop();
 host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { answered: true, match:
-  { match_id: "i1", state: "waiting", other_shown: { first_name: "Pia" } } } } });
-await tick();
+  { match_id: "i1", listing_id: "l1", state: "waiting", other_shown: { first_name: "Pia" } } } } });
+await tick(); await tick();
 const after = texts(root);
 const waits = timers.map(t => t.ms);
-timers[timers.length - 1].f();
-const refresh = posted.filter(m => m.method === "tools/call").pop();
+timers.filter(t => t.ms === 30000).pop().f();
+const refresh = calls().pop();
 console.log(JSON.stringify({ initialized: posted.some(m => m.method === "ui/notifications/initialized"),
-  theme: document.documentElement.dataset.theme, drawn, call: call.params, after, waits, refresh: refresh.params,
-  sized: posted.some(m => m.method === "ui/notifications/size-changed") }));
+  theme: document.documentElement.dataset.theme, drawn, blocks, small, busy, call: call.params, after, waits,
+  refresh: refresh.params, sized: posted.some(m => m.method === "ui/notifications/size-changed"),
+  messages: posted.filter(m => m.method === "ui/message").length }));
 """)
         self.assertTrue(got["initialized"])
         self.assertEqual(got["theme"], "dark")
         self.assertNotIn("x9", json.dumps(got["drawn"]))  # a message from anything but the host is ignored
-        for text in ("Pia", "Porto", "Wheel: kick", "Glaze: ash or salt", "What they'd like", "Close match",
-                     "Verified", "You both want the same thing.", "Yes", "No"):
+        self.assertEqual(got["blocks"], 3)  # one block per live listing
+        for text in ("Sharing a kiln", "Matching", "a ladder", "Paused", "Your listing", "Pia", "Verified",
+                     "Close match", "Yes", "No", "No matches yet."):
             self.assertIn(text, got["drawn"])
+        line = next(t for t in got["drawn"] if "You both want the same thing." in t)
+        self.assertEqual(line, "Porto · Wheel: kick · clay — You both want the same thing.")  # three shown, then why
+        self.assertNotIn("ash", json.dumps(got["drawn"]))  # what they'd like isn't a fact about them
+        self.assertIn("sm", got["small"].split())
+        self.assertEqual(got["busy"], "true")
         self.assertEqual(got["call"], {"name": "answer", "arguments": {"match_id": "i1", "answer": "yes"}})
         self.assertIn("You said yes", got["after"])
         self.assertNotIn("Yes", got["after"])
-        self.assertEqual(got["waits"][0], 60000)
-        self.assertEqual(got["refresh"], {"name": "match_card_refresh", "arguments": {"match_ids": ["i1"]}})
+        self.assertEqual(got["messages"], 0)  # the host ran the call: no message to the AI
+        self.assertIn(30000, got["waits"])
+        self.assertEqual(got["refresh"], {"name": "match_card_refresh", "arguments": {}})
         self.assertTrue(got["sized"])
 
-    def test_a_result_with_no_matches_draws_one_line_and_sizes_itself(self):
+    def test_a_new_match_shows_up_in_an_open_card_and_waits_grow_while_nothing_changes(self):
         got = self.run_card(r"""
-const init = posted.find(m => m.method === "ui/initialize");
-host({ jsonrpc: "2.0", id: init.id, result: {} });
-await tick();
-host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { matches: [] } } });
+await ready();
+host(result({ listings: [LISTING], matches: [] }));
 const empty = texts(root);
-const sizes = posted.filter(m => m.method === "ui/notifications/size-changed").map(m => m.params);
-host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { matches: [
-  { match_id: "i3", state: "pending", other_shown: { first_name: "Pia" } }] } } });
-console.log(JSON.stringify({ empty, sizes, line: root.children[0].tag, after: texts(root), timers: timers.length }));
+const first = timers.filter(t => t.ms === 30000).length;
+timers.filter(t => t.ms === 30000).pop().f();
+let call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listings: [LISTING], matches: [] } } });
+await tick();
+const slower = timers[timers.length - 1].ms;
+timers[timers.length - 1].f();
+call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listings: [LISTING], matches: [
+  { match_id: "i7", listing_id: "l1", state: "pending", other_shown: { first_name: "Ada" } }] } } });
+await tick();
+console.log(JSON.stringify({ empty, first, slower, after: texts(root), back: timers[timers.length - 1].ms }));
 """)
-        self.assertEqual(got["empty"], ["No matches yet."])
-        self.assertEqual(got["line"], "article")  # once a match comes, only the match
+        self.assertIn("No matches yet.", got["empty"])
+        self.assertEqual(got["first"], 1)  # it checks even while there is no match
+        self.assertEqual(got["slower"], 60000)
+        self.assertIn("Ada", got["after"])
         self.assertNotIn("No matches yet.", got["after"])
-        self.assertEqual(got["sizes"], [{"width": 320, "height": 240}])
-        self.assertEqual(got["timers"], 1)  # nothing to refresh while there is no match
+        self.assertEqual(got["back"], 30000)
+
+    def test_a_card_from_one_match_keeps_to_it(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ match: { match_id: "i2", listing_id: "l1", state: "pending", other_shown: { first_name: "Ann" } } }));
+timers.filter(t => t.ms === 30000).pop().f();
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listings: [LISTING], matches: [
+  { match_id: "i2", listing_id: "l1", state: "waiting", other_shown: { first_name: "Ann" } },
+  { match_id: "i3", listing_id: "l1", state: "pending", other_shown: { first_name: "Bea" } }] } } });
+await tick();
+console.log(JSON.stringify({ after: texts(root) }));
+""")
+        self.assertIn("You said yes", got["after"])
+        self.assertNotIn("Bea", got["after"])
+        self.assertNotIn("Sharing a kiln", got["after"])
+
+    def test_at_load_with_no_result_it_asks_for_the_matches_itself(self):
+        got = self.run_card(r"""
+await ready();
+const before = texts(root);
+timers.find(t => t.ms === 2000).f();
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listings: [], matches: [] } } });
+await tick();
+console.log(JSON.stringify({ before, call: call.params, after: texts(root),
+  sizes: posted.filter(m => m.method === "ui/notifications/size-changed").length }));
+""")
+        self.assertEqual(got["before"], [])
+        self.assertEqual(got["call"], {"name": "match_card_refresh", "arguments": {}})
+        self.assertEqual(got["after"], ["No matches yet."])
+        self.assertEqual(got["sizes"], 1)
+
+    def test_a_host_that_doesnt_run_the_cards_call_gets_the_answer_as_the_persons_message(self):
+        got = self.run_card(r"""
+await ready();
+const one = { match_id: "i4", listing_id: "l1", state: "pending", other_shown: { first_name: "Pia" } };
+host(result({ listings: [LISTING], matches: [one, { ...one, match_id: "i5", other_shown: { first_name: "Rui" } }] }));
+find(root, e => e.tag === "button" && e.textContent === "Yes").on.click();
+let call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+let message = posted.filter(m => m.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: message.id, result: {} });
+await tick(); await tick();
+const first = { text: message.params.content[0].text, role: message.params.role, drawn: texts(root) };
+const nos = [];
+(function walk(e) { if (e.tag === "button" && e.textContent === "No") nos.push(e); (e.children || []).forEach(walk); })(root);
+nos.pop().on.click();
+timers[timers.length - 1].f();  /* the host never answers: the wait runs out */
+await tick(); await tick();
+message = posted.filter(m => m.method === "ui/message").pop();
+console.log(JSON.stringify({ first, second: message.params.content[0].text }));
+""")
+        self.assertEqual(got["first"]["text"], "Yes to Pia (match i4).")
+        self.assertEqual(got["first"]["role"], "user")
+        self.assertIn("Sent to your AI", got["first"]["drawn"])
+        self.assertEqual(got["second"], "No to Rui (match i5).")
+
+    def test_belong_refusing_an_answer_sends_no_message_and_lets_the_person_try_again(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ matches: [{ match_id: "i6", listing_id: "l1", state: "pending", other_shown: { first_name: "Pia" } }] }));
+const yes = find(root, e => e.tag === "button" && e.textContent === "Yes");
+yes.on.click();
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { isError: true, content: [{ type: "text", text: "You've already answered." }] } });
+await tick(); await tick();
+const again = find(root, e => e.tag === "button" && e.textContent === "Yes");
+console.log(JSON.stringify({ messages: posted.filter(m => m.method === "ui/message").length, enabled: !again.disabled }));
+""")
+        self.assertEqual(got["messages"], 0)
+        self.assertTrue(got["enabled"])
 
     def test_a_refused_call_never_says_there_are_no_matches(self):
         got = self.run_card(r"""
-const init = posted.find(m => m.method === "ui/initialize");
-host({ jsonrpc: "2.0", id: init.id, result: {} });
-await tick();
+await ready();
 host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError: true,
   content: [{ type: "text", text: "No such match." }], structuredContent: { matches: [] } } });
 const refused = texts(root);
@@ -253,18 +413,13 @@ console.log(JSON.stringify({ refused, again: texts(root) }));
 
     def test_it_stops_on_teardown_and_writes_only_text(self):
         got = self.run_card(r"""
-const init = posted.find(m => m.method === "ui/initialize");
-host({ jsonrpc: "2.0", id: init.id, result: {} });
-await tick();
-host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { match:
-  { match_id: "i2", state: "pending", other_shown: { first_name: "<b>Ann</b>" } } } } });
-const before = timers.length;
+await ready();
+host(result({ match: { match_id: "i2", state: "pending", other_shown: { first_name: "<b>Ann</b>" } } }));
 host({ jsonrpc: "2.0", id: 77, method: "ui/resource-teardown", params: {} });
 const answered = posted.find(m => m.id === 77);
-const pending = timers.length;
-timers[timers.length - 1].f();
-console.log(JSON.stringify({ answered, before, pending, calls: posted.filter(m => m.method === "tools/call").length,
-  drawn: texts(root) }));
+timers.filter(t => t.ms === 30000).pop().f();
+timers.filter(t => t.ms === 2000).forEach(t => t.f());
+console.log(JSON.stringify({ answered, calls: calls().length, drawn: texts(root) }));
 """)
         self.assertEqual(got["answered"], {"jsonrpc": "2.0", "id": 77, "result": {}})
         self.assertEqual(got["calls"], 0)  # torn down: no refresh
@@ -272,6 +427,7 @@ console.log(JSON.stringify({ answered, before, pending, calls: posted.filter(m =
         page = (WEB / "match-card.html").read_text()
         self.assertNotIn("innerHTML", page)
         self.assertIn("textContent", page)
+        self.assertNotIn("//", page)  # the Warden refuses a card with any // in it
 
 
 if __name__ == "__main__":

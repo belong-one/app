@@ -71,7 +71,7 @@ import json
 import re
 import unicodedata
 
-from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, COUNTRY_ANSWERED, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
+from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
@@ -179,7 +179,8 @@ UPDATE_LISTING_TOOL = {
                     "properties": {
                         "key": {"type": "string", "enum": EDITABLE_KEYS},
                         "values": {"type": "array", "items": {"type": "string"},
-                                   "description": "One value, or several for topics / kinks / wants_gender. "
+                                   "description": "One value, or several for topics / kinks / wants_gender; none "
+                                                  "removes the field (leave a field out to keep it as it is). "
                                                   "Fields with allowed values (e.g. format: In person, Online, In "
                                                   "person or online; travel: Same city, Up to 30 km, Up to 100 km) "
                                                   "take one of them. Dating only: wants_gender takes woman, man "
@@ -1047,7 +1048,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
 
     current: the profile this save replaces (None for a new listing), with "choices": the person's own
     choices of shown or hidden for this listing. What the call leaves out of the built-in fields is kept from
-    it with the shown or hidden it had, and every detail the call gives no value and visibility of its own
+    it with the shown or hidden it had (but a built-in within another whose outer one the call changed, and one the
+    call lists with no value, which it removes on purpose: agent.CLEARED), and every detail the call gives no value and visibility of its own
     keeps the person's choice (agent.carry_over), BEFORE anything below is checked or summarised: what's
     missing, whether a hidden kind still reads as dating, and what the agent is told a match will see are all
     about the draft the person will actually see. Open details are stated in full by every call (never filled
@@ -1111,6 +1113,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         # other than theirs (refused below) it never shows it: only hiding it (always safe) still counts. A save of
         # their own gender chooses either.
         chose.discard("gender")
+    cleared = []
     for key, f in fields_in.items():
         if key == "kind" or (key == "gender" and gender in GENDERS):
             # The kind's value is the kind chosen above, and the gender's is the ID check's: listed only to keep the
@@ -1124,7 +1127,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         value, err = _clean_value(key, f.get("values") or [])
         if err:
             problems.append(err)
-        elif value is not None:
+        elif value is None:
+            cleared.append(key)  # listed with no value: removed on purpose, never filled in from before
+        else:
             values[key] = value
             vis = f.get("visibility") if f.get("visibility") in (SHOWN, HIDDEN) else FIELD_REGISTRY[key].default
             if FIELD_REGISTRY[key].sensitive and vis == SHOWN:
@@ -1190,6 +1195,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             "locked": key == "age_band", "options": options.get(key, []),
         })
     draft = {"intent_text": intent, "exactness": exactness, "kind": kind, "fields": fields + details, "listed": listed}
+    if cleared:
+        draft[CLEARED] = sorted(cleared)
     # The listing as it will be: what's already on the profile, and the person's choices of shown or hidden.
     carry_over(draft, current, (current or {}).get("choices"))
     fill_account_gender(draft, gender, ((current or {}).get("choices") or {}).get("gender"))

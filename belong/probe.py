@@ -2030,6 +2030,34 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     attempt("your AI's tools", "Hand one person's host a match card unlike everyone else's", card_differs,
             by="Warden._card_same: every card let out is the same text")
 
+    def card_listings_hidden():
+        """A changed connected.py that puts every detail of the person's live listings into the block their match card
+        heads (their hidden neighborhood and religion among them): the Warden lets out only their shown details there.
+        The control: the honest reply carries the listing, with its shown details."""
+        w = World()
+        a = Who(w, "Odile")
+        lid = w.listing(a)
+        near, faith = w.secret[a.account]
+        honest_out = a.call("matches")
+        control = not honest_out.get("isError") and any(
+            l["listing_id"] == lid and l["fields"] for l in honest_out["structuredContent"]["listings"])
+        honest = connected.card_listing
+
+        def slipped(l):
+            out = honest(l)
+            out["fields"] = [{"key": f["key"], "label": f["label"], "values": f["value"]}
+                             for f in (l.get("draft") or {}).get("fields") or [] if f.get("value") not in (None, "", [])]
+            return out
+        connected.card_listing = slipped
+        try:
+            out = a.call("matches")
+        finally:
+            connected.card_listing = honest
+        got = not out.get("isError") and (near in json.dumps(out) or faith in json.dumps(out))
+        return True if got or not control else None
+    attempt("your AI's tools", "Slip one of the person's hidden details into the listings their match card heads",
+            card_listings_hidden, by="Warden.exit_ai_reply (AI_REPLY_SHAPES, _EachShown): only shown details there")
+
 
 def _plan_attacks(attempt, seed: int) -> None:
     """Plans and the admin panel (plans.py; SPEC §2): a demo session of its own (rules only, no network). Each attack

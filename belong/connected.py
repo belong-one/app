@@ -391,11 +391,20 @@ RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong match",
               "_meta": {"ui": {"prefersBorder": True}}}]
 
 
+# The phone's own actions the tools call, and no others: whatever table of actions it is handed, a Tools keeps only
+# these, so no tool can reach one that isn't here (paying, a plan, the ID check, sign-up, log-out or delete among them;
+# TRUST.md #108).
+TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "reveal", "set_active",
+                          "set_prefs", "settings", "submit"})
+
+
 class Tools:
-    """The tool table for one server address (mcp.Tools), over a session and the phone's own actions."""
+    """The tool table for one server address (mcp.Tools), over a session and the phone's own actions (only those in
+    TOOL_ACTIONS are kept)."""
 
     def __init__(self, session, actions: dict, issuer: str, limits: Limits = None, puzzles: Puzzles = None):
-        self.session, self.actions, self.issuer = session, actions, issuer
+        self.session, self.issuer = session, issuer
+        self.actions = {name: actions[name] for name in TOOL_ACTIONS if name in actions}
         self.limits, self.puzzles = limits or LIMITS, puzzles or PUZZLES
         self.table = TABLE
         self.resources = RESOURCES

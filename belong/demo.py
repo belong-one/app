@@ -87,7 +87,8 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
-from . import accounts, agent, banned, main_agent, persona_chat, plans, preferences, usage, usernames, your_info
+from . import (accounts, agent, banned, main_agent, payments, persona_chat, plans, preferences, usage, usernames,
+               your_info)
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -197,6 +198,15 @@ def match_status(mine, theirs, connected: bool) -> str:
 
 class DemoError(ValueError):
     """A request the demo can't carry out (shown to the user as a message)."""
+
+
+class PayElsewhere(DemoError):
+    """With Stripe on (DemoSession.payments), a simulated way to get verified or upgraded, refused: the server sends the
+    person to Stripe instead (payments.py), so no caller (a phone, the connector, an agent) gets either for free."""
+
+
+PAY_ON_PHONE = "Get verified or change your plan from your phone's Plan screen."
+PAY_EMAIL_SIGNUP = "Use a text message to sign up; you can get verified from your phone."
 
 
 class _JudgeOffLock:
@@ -418,6 +428,9 @@ class _Slot:
         # How the account was verified ("id_check" or "staff", None while not verified): on the account and its own
         # phone alone, never on the person on the board, so matches see the same "Verified" either way.
         self.verified_by = None
+        # Whether their gender is one they chose themselves because their ID document gave none (payments.py): shown
+        # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
+        self.gender_stated = False
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
         self.receipts = []
@@ -551,6 +564,7 @@ class DemoSession:
         self._judge = None  # the Matchmaker AI's judge, off the lock; kept across resets (its usage, its answers)
         # The numbers behind plans and doors (plans.NUMBERS), set in the admin panel; kept across resets.
         self.plan_numbers = plans.defaults()
+        self.plan_numbers_seen = []  # every set of numbers in force before a change (leaks A21 reads them)
         self.generation = 0
         # People who use Belong through their own AI assistant (the connector). Their matches are
         # told, because what they write to that person passes through the assistant's provider.
@@ -559,6 +573,10 @@ class DemoSession:
         # Passkey challenges and fresh confirmations (accounts.Challenges): in memory only, kept across resets (they
         # are bound to browsers and sessions, not to seats).
         self.challenges = Challenges()
+        # The ID check and payments through Stripe's sandbox (payments.Payments), when the server runs with Stripe keys
+        # (server.serve alone sets it); None: both simulated, as before. Kept across resets.
+        self.payments = None
+        self.stripe_hosts = None  # the server's host names, for the audit of Stripe's return addresses (A21)
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
         # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
         # to (server.allowed_hosts), so a connection made at a name it no longer answers to stops counting. ai_replies:
@@ -910,6 +928,7 @@ class DemoSession:
         st = self._signed_up(slot)
         if st.taken_over:
             raise DemoError("A simulated person's plan can't change.")
+        self._pay_elsewhere(PAY_ON_PHONE)
         if st.plan == "monthly":
             raise DemoError("You're already on Monthly.")
         st.plan = "monthly"
@@ -977,6 +996,7 @@ class DemoSession:
         start = len(self.warden.receipts)
         for k in changed:
             self.warden.record_setting(k, self.plan_numbers[k], new[k])
+        self.plan_numbers_seen.append(dict(self.plan_numbers))  # what Checkouts made before the change asked (A21)
         self.plan_numbers.update(new)  # the same dict the doors hold
         for st in self.slots.values():
             self._tell_if_paused(st)  # a lower allowance applies at once, and says so
@@ -1226,6 +1246,7 @@ class DemoSession:
             if name != st.name:
                 self.update_profile(slot, name)
             return
+        self._pay_elsewhere(PAY_EMAIL_SIGNUP)
         username = self._username_ok(username)
         # A document of their own, nobody else's (the form reads none): one verified account per document still holds.
         key = self.doors.id_check.check(secrets.token_hex(16), st.person_id)
@@ -1298,6 +1319,8 @@ class DemoSession:
         Verification is never taken away by a plan ending; only Belong staff can remove it, by hand
         (remove_verification)."""
         st = self._signed_up(slot)
+        if not st.taken_over:
+            self._pay_elsewhere(PAY_ON_PHONE)
         if via not in self.VERIFY_VIA:
             raise DemoError("That isn't a way to get verified.")
         if st.person.verified:
@@ -1312,6 +1335,10 @@ class DemoSession:
             key = self.doors.id_check.check(secrets.token_hex(16) if document is None else document, st.person_id)
         except DoorError as e:
             raise DemoError(str(e))
+        account_id = self.account_of.get(slot)
+        if self.store is not None and account_id is not None and \
+                not self.store.document_free(key, account_id, self._real_now()):
+            raise DemoError("That identity document already verified another account.")
         self.doors.id_check.bind(key, st.person_id)
         st.id_key = key
         fee = self.plan_numbers["verification_fee_usd"]
@@ -1365,6 +1392,106 @@ class DemoSession:
                             "Warden's checks with your verified facts and came off the board: "
                             + "; ".join(refused[0].problems) + ".")
 
+    # -- the ID check and payments through Stripe (payments.py; SPEC §2). Lock held for each. --------------------------
+
+    def _pay_elsewhere(self, words: str) -> None:
+        """With Stripe on, the simulated ways to get verified or upgraded are shut (PayElsewhere): only Stripe's own
+        word, through payments.py, verifies or upgrades an account."""
+        if self.payments is not None:
+            raise PayElsewhere(words)
+
+    def document_key(self, text: str) -> str:
+        """The keyed hash of an identity document (doors.IdCheck, under the stable key): all Belong keeps of it."""
+        return self.doors.id_check.document_key(text)
+
+    def stripe_apply(self, ref: str, from_state: str, to_state: str, account_id=None, facts=None, plan=None,
+                     covers_to=None, event_id=None, cols=None) -> tuple:
+        """A payment's effect, applied once (accounts.AccountStore.apply_payment: the row re-read, the document checked
+        free, the account written and the row advanced, all in one transaction), then a seated account's slot brought
+        in line with what was written: verified through _become_verified (the Warden re-checks every live listing; a
+        listing it refuses comes off the board and the account is verified all the same, its sentence in their main
+        chat), or the plan. An account no phone holds needs no slot: its receipt and a line wait for its phone.
+        (won, state): a lost race returns the row's state as it is, never an error."""
+        won, state = self.store.apply_payment(ref, from_state, to_state, self._real_now(), account_id=account_id,
+                                              facts=facts, plan=plan, covers_to=covers_to, event_id=event_id,
+                                              cols=cols)
+        if not won:
+            return won, state
+        slot = self.seats.get(account_id) if account_id else None
+        st = self.slots.get(slot) if slot is not None else None
+        st = st if st is not None and st.person is not None else None
+        if facts is not None:
+            self.doors.id_check.bind(facts["id_key"], st.person_id if st is not None else "kept")
+            if st is not None:
+                st.id_key = facts["id_key"]
+                st.gender_stated = bool(facts.get("gender_stated"))
+                try:
+                    self._become_verified(slot, st, facts["age_band"], facts["gender"], "id_check",
+                                          f"{st.name} verified their account", payments.VERIFIED_HOW)
+                except DemoError as e:  # verified all the same; a listing the Warden refused came off the board
+                    st.main_chat.append({"from": "agent", "text": str(e)})
+                st.persisted = self.account_facts(st)
+            else:
+                self.warden.record_verified(self._staff_ref(account_id), "id_check")
+                self.store.add_notice(account_id, self.warden.receipts[-1].to_dict(), "Your account is verified",
+                                      self._real_now())
+        if plan is not None:
+            self.stripe_plan(account_id, plan)
+        self.changes += 1
+        return won, state
+
+    def stripe_plan(self, account_id: str, plan: str) -> None:
+        """A seated account's plan as the store now has it (Monthly went live, or ended at Stripe or by the person)."""
+        slot = self.seats.get(account_id)
+        st = self.slots.get(slot) if slot is not None else None
+        if st is None or st.person is None or st.plan == plan:
+            return
+        st.plan = plan
+        self._event("in", f"{st.name} subscribed to Monthly" if plan == "monthly" else f"{st.name} went back to Free",
+                    "Through Stripe's sandbox." if plan == "monthly" else
+                    "Their account stays as it is, verified or not.", slots=[slot])
+        st.persisted = self.account_facts(st)
+        self._tell_if_paused(st)
+        self.changes += 1
+
+    def stripe_notice(self, account_id: str, line: str) -> None:
+        """A fixed line for the account's main chat (a Monthly payment that didn't go through): now if a phone holds
+        it, else the next time it is seated."""
+        slot = self.seats.get(account_id)
+        st = self.slots.get(slot) if slot is not None else None
+        if st is not None and st.person is not None:
+            st.main_chat.append({"from": "agent", "text": line})
+        else:
+            self.store.add_notice(account_id, None, line, self._real_now())
+        self.changes += 1
+
+    def open_signup(self, slot: str, facts: dict, row: dict, gender: str, stated: bool) -> str:
+        """A new account straight through Stripe's ID check (payments.py), opened only from its own browser: the first
+        name, username and email it typed (held in memory meanwhile), the age band and gender from its document (or the
+        gender it chose, kept as stated), and the document's keyed hash. Refused if the document is taken or held.
+        Returns the account id."""
+        st = self._slot(slot)
+        if st.person is not None or st.taken_over or self.store is None:
+            raise DemoError("This phone already has an account.")
+        if gender not in GENDERS:
+            raise DemoError("Please choose your gender.")
+        key = row["id_key"]
+        if not self.store.document_free(key, None, self._real_now()):
+            raise DemoError(payments.TAKEN)
+
+        def bind():
+            self.doors.id_check.bind(key, st.person_id)
+            self.doors.opened[ID_CHECK] = self.doors.opened.get(ID_CHECK, 0) + 1
+        self._open_account(slot, st, Person(id=st.person_id, verified=True, age_band=row["age_band"],
+                                            created_at=self.clock.now(), gender=gender, door=ID_CHECK),
+                           facts["name"], f"Identity check for {self._phone(slot)}", payments.VERIFIED_HOW,
+                           facts.get("email"), id_key=key, bind=bind, username=facts.get("username"))
+        account_id = self.account_of[slot]
+        if stated:
+            self.store.mark_gender_stated(account_id)
+            st.gender_stated = True
+        return account_id
+
     # -- Belong staff's person tools (admin_people.py, server.py's /api/admin/people/...; SPEC §2) ----------------------
     # Reached only from those routes, behind their own admin password: no phone action and no connected AI names these
     # methods. Each takes the account by its id (found from its exact username) and changes a seated account through its
@@ -1411,16 +1538,17 @@ class DemoSession:
         st, row = self._staff_account(account_id)
         if st is not None:
             facts = self.account_facts(st)
-            used, own = self._used_today(st), st.own_tokens
+            used, own, stated = self._used_today(st), st.own_tokens, st.gender_stated
         else:
             facts = {k: row[k] for k in ("first_name", "door", "plan", "verified", "verified_by", "age_band", "gender")}
-            used, own = 0, row.get("daily_tokens")
+            used, own, stated = 0, row.get("daily_tokens"), bool(row.get("gender_stated"))
         verified = bool(facts["verified"])
         free = plans.daily_tokens(self.plan_numbers, "free")
         return {"username": row["username"], "first_name": facts["first_name"],
                 "door": self.ADMIN_DOORS.get(facts["door"], "Other"), "plan": facts["plan"], "verified": verified,
                 "verified_by": (facts.get("verified_by") or "id_check") if verified else None,
                 "age_band": facts["age_band"], "gender": facts["gender"], "facts": "checked" if verified else "stated",
+                "gender_facts": "checked" if verified and not stated else "stated",
                 "tokens_today": used, "tokens_today_note": "since the server last started",
                 "daily_limit": {"own": own if plans.own_applies(own) else None, "default": free,
                                 "applies": facts["plan"] != "monthly"}}
@@ -1491,6 +1619,8 @@ class DemoSession:
             slot = self.seats[account_id]
             st.person = replace(person, verified=False)
             st.verified_by = None
+            st.gender_stated = False  # kept as stated only while verified by the ID check (accounts.set_verification)
+            self.store.set_verification(account_id, False, None)
             self.warden.verification_removed(st.person, self.board, self._staff_ref(account_id))
             receipts = [r.to_dict() for r in self.warden.receipts[start:]]
             for mine in st.listings:
@@ -1645,8 +1775,10 @@ class DemoSession:
         st.persisted = self.account_facts(st)
         # What Belong staff did while no phone held it (staff_verify, remove_verification, set_own_limit): its
         # receipts and the lines for its main chat, for its own phone alone.
+        st.gender_stated = bool(row.get("gender_stated"))
         for receipt, line in self.store.take_notices(account_id):
-            st.receipts.append(receipt)
+            if receipt is not None:
+                st.receipts.append(receipt)
             st.main_chat.append({"from": "agent", "text": line})
         self._event("in", "Signed in", "A kept account, back on a phone: its facts and settings, no listings.",
                     slots=[sid])
@@ -1690,9 +1822,11 @@ class DemoSession:
                 print(f"An account change wasn't kept yet: {e}", file=sys.stderr, flush=True)
 
     def delete_account(self, slot: str) -> None:
-        """Delete this phone's account (lock held): its row, sessions and passkeys from the store at once; every listing
-        off the board through the Warden (a listing_withdrawn receipt each, in the public log); its number, client user
-        and document free again; its mail, codes and log lines gone from memory. The people it was introduced to see
+        """Delete this phone's account (lock held): its row, sessions, passkeys, payment rows and its AIs' connections
+        from the store at once (so their next call fails), and in the same step what Stripe is still owed for it queued
+        (accounts.AccountStore.delete; payments.Payments.sweep does it, off the lock); every listing off the board
+        through the Warden (a listing_withdrawn receipt each, in the public log); its number free again and its
+        document held (doors.Doors.unbind); its mail, codes and log lines gone from memory. The people it was introduced to see
         that it deleted its account, and nothing more reaches it. Kept until restart, for the leak audit: what was sent
         (outputs, mail.sent) and the person's own words (they may come back to them in what was sent)."""
         st = self._slot(slot)
@@ -5341,6 +5475,12 @@ class DemoSession:
             return {"type": "age_range"}
         return {"type": "yes_no"}
 
+    def _phone_pay(self, slot: str):
+        account_id = self.account_of.get(slot)
+        if self.payments is None or account_id is None:
+            return None
+        return self.payments.phone_pay(account_id)
+
     def phone_state(self, slot: str, effects: bool = True) -> dict:
         """Only what this person may know: their own listings, their own info, the one suggestion and the opportunity
         cards the Warden let out for them alone. effects=False: the view a connected AI's tool reads (connected.py), in
@@ -5380,6 +5520,11 @@ class DemoSession:
                            "verification_usd": self.plan_numbers["verification_fee_usd"]},
                 "age_band": st.person.age_band if st.person else None,
                 "gender": st.person.gender if st.person else None,  # an account fact, like the age band
+                # Whether that gender is one they chose because their ID document gave none (stated, not checked).
+                "gender_stated": bool(st.person and st.gender_stated),
+                # Their own ID check under way through Stripe (payments.Payments.phone_pay): {pending, needs}, never a
+                # ref, an id or an address. None otherwise.
+                "pay": self._phone_pay(slot),
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
                 # Their own address for Belong by email and its choices (mail.py), or None: theirs alone.
                 "email": self.mail.state_for(slot),
@@ -5459,7 +5604,8 @@ class DemoSession:
                len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
                len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count(),
-               len(self.mail.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0)
+               len(self.mail.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
+               len(self.payments.stripe.sent) if self.payments is not None else 0, self.changes)
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
         report = self._audit[1]
@@ -5532,7 +5678,7 @@ class DemoSession:
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies, usernames=self._username_audit(),
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
-                             ai_calls=self.ai_calls)
+                             ai_calls=self.ai_calls, stripe=self.stripe_audit())
         if current or not self.last_proposals:
             return report
         then = Marketboard()
@@ -5541,6 +5687,21 @@ class DemoSession:
         run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
+
+    def stripe_audit(self, hosts=None):
+        """What the audit's Stripe checks read (leaks A21, A22): the Stripe client's own record of what it sent, every
+        set of plans numbers in force since, the server's host names, the account store (its own SQL), today's real date
+        and what else went out (the presenter's log, the receipts, every phone's state, read without effects, and what
+        connected AIs were shown or sent: ai_replies and the tool results ai_audit kept). None without Stripe."""
+        if self.payments is None or self.store is None:
+            return None
+        if hosts is None:  # the running server's names (server.setup_stripe hands them over), else loopback's
+            hosts = self.stripe_hosts() if callable(self.stripe_hosts) else {"localhost", "127.0.0.1", "[::1]"}
+        return {"sent": list(self.payments.stripe.sent), "numbers": self.plan_numbers_seen + [dict(self.plan_numbers)],
+                "hosts": set(hosts), "db": self.store._db, "lock": self.store._lock, "today": self._real_now()[:10],
+                "outputs": [self.events, [r.to_dict() for r in self.warden.receipts],
+                            [self._phone_view(st, slot, False) for slot, st in self.slots.items()],
+                            [r.get("reply") for r in self.ai_replies], [c.get("result") for c in self.ai_calls]]}
 
     def _username_audit(self):
         """What the audit's username check reads (leaks A17): the account store's connection, read by its own SQL, and

@@ -327,9 +327,30 @@ compares the rules with the Matchmaker AI on the same shortlists and on pairs ou
 disagreement bucket, with the simulation's ground truth saying who is right, and the tokens used; it
 sends nothing without `--yes` (live, it costs money).
 
-**What is simulated.** The ID check (no document is read), payments ($3 to get verified, $9 a month:
-nothing is charged), text messages (no message is sent: the phone shows the code, labelled "Demo only:
-no text message is sent"), and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
+**Stripe: the real ID check and payments, in Stripe's sandbox only.** Put `STRIPE_SECRET_KEY` (`sk_test_...`) and
+`STRIPE_PUBLISHABLE_KEY` (`pk_test_...`) in `.env` and restart `python3 -m belong serve`: "Get verified" then goes to
+Stripe Identity (a document and a matching live selfie, on Stripe's own page) and the $3 fee and the $9 Monthly plan to
+Stripe Checkout (the amounts from the admin panel's numbers). The server checks the key's shape and asks Stripe whether
+it is in live mode before it listens; a live key (anything but `sk_test_`/`pk_test_`), or a live answer, stops it with
+exit code 78, and it says `Stripe: sandbox, webhooks on` or `off`. It never prints a key. In the sandbox no real card
+is charged: pay with the test card `4242 4242 4242 4242` (any future date, any CVC), and use Stripe's test documents on
+the ID page. Webhooks need `STRIPE_WEBHOOK_SECRET`; locally, run `stripe listen --forward-to
+localhost:8000/api/stripe/webhook` and copy the `whsec_...` it prints. Without it the return page's own check does
+what a person's flow needs, but a cancellation in Stripe's dashboard or a failed renewal isn't seen until they come
+back. The hosted demo needs its public address added as a webhook endpoint in Stripe's dashboard
+(`https://<host>/api/stripe/webhook`) with these events by name: `checkout.session.completed`,
+`checkout.session.expired`, `customer.subscription.updated`, `customer.subscription.deleted`,
+`invoice.payment_failed`, `identity.verification_session.verified`, `identity.verification_session.requires_input`,
+`identity.verification_session.canceled`, `identity.verification_session.redacted`. One identity document verifies one
+account, and a deleted account's document stays held for 30 days: if every sandbox check returns the same test
+document, a second test account is refused ("That identity document already verified another account."). That is the
+rule working: use another of Stripe's test documents, or a fresh test database. Payments need kept accounts, and
+only the person's own phone starts one: a connected AI's tools offer no plan change or ID check. Without Stripe keys
+everything below stays simulated.
+
+**What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
+month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labelled "Demo only:
+no text message is sent") and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
 forgets them, except what the accounts' database holds (one account per number and document). The server keeps
 the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and

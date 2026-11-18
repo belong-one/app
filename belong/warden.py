@@ -1710,7 +1710,7 @@ def first_name_problem(person: Person, listing: Listing, board: Marketboard, kep
 # --------------------------------------------------------------------------------------
 
 ADMIN_PERSON_KEYS = frozenset({"username", "first_name", "door", "plan", "verified", "verified_by", "age_band",
-                               "gender", "facts", "tokens_today", "tokens_today_note", "daily_limit"})
+                               "gender", "facts", "gender_facts", "tokens_today", "tokens_today_note", "daily_limit"})
 ADMIN_LIMIT_KEYS = frozenset({"own", "default", "applies"})
 ADMIN_DOOR_WORDS = ("Text message", "ID check", "Registered AI client", "Compute puzzle", "Other")
 ADMIN_SEARCH_MAX = 20
@@ -1751,6 +1751,9 @@ def admin_person_problems(card) -> list:
         out.append("gender")
     if card["facts"] != ("checked" if card["verified"] is True else "stated"):
         out.append("facts")
+    # A gender is checked only on a verified account, and stated when the person chose it (their document gave none).
+    if card["gender_facts"] not in (("checked", "stated") if card["verified"] is True else ("stated",)):
+        out.append("gender_facts")
     if not _admin_whole(card["tokens_today"]):
         out.append("tokens_today")
     if card["tokens_today_note"] != "since the server last started":

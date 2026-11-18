@@ -61,8 +61,10 @@ ACCOUNT_FILES = [
     "admin_people.py",  # Belong staff's person tools: their own password, sessions and caps
     "oauth.py",  # the person's own AI: Belong as its authorization server (codes, tokens, renewal, known AIs)
     "jws.py",  # a known AI's signed client assertion, checked against its company's published keys
-    "cimd.py",  # the one fetch Belong's server makes: an AI's own client document, under fixed rules
+    "cimd.py",  # the one fetch to an address someone else names: an AI's own client document, under fixed rules
     "mcp.py",  # the endpoint the person's own AI calls: the protocol, the bearer token, and the account it acts for
+    "stripe_api.py",  # Stripe's API in its sandbox only: api.stripe.com alone, no redirects, the webhook signature
+    "payments.py",  # the ID check and payments through Stripe: what is sent, what is read and kept, applied once
 ]
 # Data the Warden reads, published and measured with its code: the world city list (built from GeoNames, CC BY 4.0,
 # by tools/make_gazetteer.py; plain UTF-8 text).

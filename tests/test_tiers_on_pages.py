@@ -79,7 +79,7 @@ class SignUp(OnThePhone):
         out = self.phone(state(session()), 'local.A.signin = true; renderPhone("A"); var out = phone("A");')
         page = out["out"]
         self.assertIn("Create your account", page)
-        self.assertIn("You say your age and gender yourself, and matches see that you're not verified.", page)
+        self.assertNotIn("You say your age and gender yourself", page)  # no note above the form: nearly text-free
         self.assertIn('id="number-A" type="tel"', page)
         self.assertEqual(PRIMARY.findall(page), ["Send code"])
         self.assertIn("Get verified instead ($3)", page)  # the price is the admin panel's number, from the server
@@ -124,8 +124,10 @@ await createAccount("A");""", answer)
 local.A.signin = true; Object.assign(local.A.form, { name: "Ines", age: "34", gender: "woman" }); renderPhone("A");
 signupWay("A", "verified"); var out = phone("A"); verify("A");""")
         page = out["out"]
-        self.assertIn("We receive only three facts: that you're verified, your age band and your gender.", page)
-        self.assertIn("Simulated in this demo: nothing is charged and no document is read.", page)
+        # Nearly text-free (the owner's choice): no note above the form and no "demo" reminder; the trust page says
+        # what Belong receives and what is simulated.
+        self.assertNotIn("We receive only three facts", page)
+        self.assertNotIn("Simulated in this demo", page)
         self.assertEqual(PRIMARY.findall(page), ["Get verified for $3"])
         self.assertIn("Use a text message instead", page)
         self.assertNotIn('id="number-A"', page)
@@ -157,7 +159,7 @@ class PlanScreen(OnThePhone):
         self.assertEqual(PRIMARY.findall(page), ["Subscribe for $9 a month"])
         self.assertIn("Get verified for $3", page)
         self.assertIn("Your agents have used 0% of today's allowance.", page)
-        self.assertIn("Simulated in this demo: nothing is charged, and no document is read.", page)
+        self.assertNotIn("Simulated in this demo", page)  # disclosures live on the trust page, not the screen
 
     def test_on_monthly_verified_by_it(self):
         s = session()

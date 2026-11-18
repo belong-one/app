@@ -149,8 +149,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, mcp, oauth, passkeys, places,
-               probe, usernames)
+from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, mcp, oauth, passkeys, payments,
+               places, probe, stripe_api, usernames)
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
@@ -161,6 +161,9 @@ WEB = ROOT / "belong" / "web"
 FILES = {
     "/": (WEB / "demo.html", "text/html; charset=utf-8"),
     "/demo": (WEB / "demo.html", "text/html; charset=utf-8"),
+    # Where Stripe sends a browser back: the same page, which changes nothing until its own same-origin check
+    # (pay_return); the request itself carries no cookie (they're SameSite=Strict) and does nothing.
+    "/pay/return": (WEB / "demo.html", "text/html; charset=utf-8"),
     "/welcome": (WEB / "landing.html", "text/html; charset=utf-8"),
     "/connector": (WEB / "connector.html", "text/html; charset=utf-8"),
     "/chat": (WEB / "connector.html", "text/html; charset=utf-8"),
@@ -262,8 +265,22 @@ ACTIONS = {
     "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
     "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
     "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
+    # Stripe (payments.py): back from Stripe's page (the page's own same-origin check: a ref, or none for the account's
+    # own ID check under way), and the person's own gender when their document gave none. Only with Stripe keys and
+    # kept accounts (_pay_post); otherwise there is nothing to finish.
+    "pay_return": lambda s, b: _no_payments(),
+    "pay_gender": lambda s, b: _no_payments(),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
+# With Stripe on (SESSION.payments): what goes to payments.py instead of the simulated paths, off the session's lock
+# (calls to Stripe take seconds); "verify" only for a phone with no account here (a new account through the ID check).
+PAY_ACTIONS = {"get_verified", "subscribe", "end_plan", "pay_return", "pay_gender"}
+STRIPE_WEBHOOK = "/api/stripe/webhook"
+SIGNUP_SECONDS = 24 * 3600  # the sign-up cookie: one per browser, for a new account's ID check through Stripe
+
+
+def _no_payments():
+    raise DemoError(payments.NOTHING)
 # Belong staff's person tools: their sign-in sessions and counts, in memory only (admin_people.Staff).
 STAFF = admin_people.Staff()
 ADMIN_PEOPLE_POSTS = {"/api/admin/signin", "/api/admin/signout", "/api/admin/people/search", "/api/admin/people/open",
@@ -1201,8 +1218,11 @@ def admin_badges_post(body: dict) -> dict:
 
 COOKIE = "belong_session"
 SIGNED_IN_FOR = 30 * 24 * 3600  # seconds
-OPEN_PATHS = {"/login", "/apple-touch-icon.png"}  # and the design files (/ds/...), which the sign-in page needs;
-# the icon, because a phone fetches it for its home screen without the cookie
+# Open without the demo's password: the sign-in page; the icon, because a phone fetches it for its home screen without
+# the cookie; and Stripe's webhook, which can't hold the demo's password and is let in by its own signature alone
+# (_stripe_webhook). Besides these, the design files (/ds/...), which the sign-in page needs, and the person's own AI's
+# paths (OAUTH_OPEN and /oauth/flow/...), which hold their own checks. Nothing else opens.
+OPEN_PATHS = {"/login", "/apple-touch-icon.png", STRIPE_WEBHOOK}
 LOGIN_LIMIT = 20  # failed attempts a minute, from anyone; then sign-in pauses for that minute
 _failures: list = []
 _failures_lock = threading.Lock()
@@ -1652,6 +1672,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
         if path == "/login":
             return self._login()
+        if path == STRIPE_WEBHOOK:
+            return self._stripe_webhook()
         if path.startswith("/api/probe/"):
             fn = PROBES.get(path.removeprefix("/api/probe/"))
             if fn is None:
@@ -2175,6 +2197,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return fail(403, CONFIRM_FIRST)
                 session.delete_account(found.slot)
                 deleted = True
+                sweep_soon(session)  # what Stripe is owed for it, off the lock
             elif name == "logout":
                 session.store.end_session(found.token)
                 session.challenges.forget(binding=accounts.token_hash(found.token))
@@ -2225,6 +2248,11 @@ class _Handler(BaseHTTPRequestHandler):
         reset also logs it out of A and B. Every reply is shaped by view()."""
         session = SESSION
         result = None
+        if session.payments is not None and (name in PAY_ACTIONS or name == "verify"):
+            with session.lock:
+                found = self._browser(session).resolve(body.get("slot"))
+            if name != "verify" or found.kind == "anonymous":
+                return self._pay_post(name, body, phone)
         with session.lock:
             who = self._browser(session)
             fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
@@ -2268,6 +2296,172 @@ class _Handler(BaseHTTPRequestHandler):
                 return fail(400, str(e))
         with session.lock:
             return self._reply(session, who, phone, name, result)
+
+    # -- Stripe (payments.py): the phone's actions, the return check and the webhook --------------------------------
+
+    def _pay_origin(self):
+        """Where Stripe sends the browser back: the scheme, the allowed name this request is for (never the raw Host
+        header) and the port the browser used (left out when it is the scheme's default). None if there is none."""
+        found = _HOST.fullmatch(self.headers.get("Host", "").strip())
+        name = self._host()
+        if found is None or name is None:
+            return None
+        https = self._https()
+        port = found.group(2)
+        if port is not None and not (port.isdigit() and 1 <= int(port) <= 65535):
+            return None
+        if port is not None and int(port) == (443 if https else 80):
+            port = None
+        return ("https://" if https else "http://") + name + (f":{int(port)}" if port else "")
+
+    def _pay_post(self, name: str, body: dict, phone) -> None:
+        """get_verified, subscribe, end_plan, a new account's verify, pay_return and pay_gender with Stripe on. The
+        browser's phones are resolved with the lock held; Stripe is called off it; only the apply (inside payments.py)
+        and opening a new account take it again. The reply is the phone's view plus "payment": where the phone goes
+        next (a Stripe address only, checked here too), or what happened."""
+        session, pay = SESSION, SESSION.payments
+        with session.lock:
+            who = self._browser(session)
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
+            label = body.get("slot")
+            if phone is not None and label != phone:
+                return fail(400, "This page is another phone.")
+            found = who.resolve(label)
+            if found.kind == "none":
+                return fail(404, "No such phone.")
+            if found.kind == "simulated":
+                return fail(400, "A simulated person's plan can't change.")
+            origin = self._pay_origin()
+            if origin is None:
+                return fail(400, payments.NOTHING)
+            back = f"/demo?phone={label}" if phone is not None and accounts.LABEL.fullmatch(str(label)) else "/"
+            mine = {p.account for p in who.account_phones().values()}
+            token = who.jar.get(cookie_name("signup", who.secure))
+            typed = None
+            if name == "verify":
+                try:
+                    who.may_open_account()
+                    first, band, gender = session._stated(body.get("name"), body.get("age"), body.get("gender"))
+                    username = session._username_ok(body.get("username"))
+                    email = (body.get("email") or "").strip() or None
+                    if email and not mail_address(email):
+                        raise DemoError("That doesn't look like an email address.")
+                except DemoError as e:
+                    return fail(400, str(e))
+                typed = {"name": first, "age_band": band, "gender": gender, "username": username, "email": email}
+                if not (isinstance(token, str) and len(token) >= 20):
+                    token = secrets.token_urlsafe(32)
+                    who._cookie(cookie_name("signup", who.secure), token, SIGNUP_SECONDS)
+            elif name in ("get_verified", "subscribe", "end_plan") and found.kind != "account":
+                return fail(401, "Sign in first.")
+        try:
+            if name == "verify" and isinstance(body.get("pay_ref"), str):
+                # Its typed facts again (after a restart lost them, or while its ID check was still processing): its own
+                # identity row checked with Stripe first, then opened below once verified.
+                reply = pay.confirm(body["pay_ref"], (), origin, back, token=token)
+            elif name == "verify":
+                reply = pay.start_signup(token, typed, origin, back)
+            elif name == "get_verified":
+                reply = pay.start_verification(found.account, origin, back)
+            elif name == "subscribe":
+                reply = pay.start_monthly(found.account, origin, back)
+            elif name == "end_plan":
+                reply = pay.end_monthly(found.account)
+            elif name == "pay_gender" and found.kind == "account":
+                reply = pay.set_gender(found.account, body.get("gender"))
+            elif name == "pay_gender":
+                reply = {"signup": True}
+            elif body.get("ref") is None and found.kind == "account":
+                reply = pay.confirm_pending(found.account)
+            else:
+                reply = pay.confirm(body.get("ref"), mine, origin, back, token=token, cancel=body.get("cancel") is True)
+        except payments.PayError as e:
+            with session.lock:
+                return fail(400, str(e))
+        except stripe_api.SandboxOnly:
+            with session.lock:
+                return fail(503, payments.UNREACHABLE)
+        with session.lock:
+            if reply.get("signup"):
+                ref = body.get("pay_ref") if name == "verify" else body.get("ref")
+                try:
+                    reply = self._open_signup(who, label, ref, token, typed, body.get("gender")
+                                              if name == "pay_gender" else None)
+                except DemoError as e:
+                    return fail(400, str(e))
+            session.changes += 1
+            session.persist_accounts()
+            code, out = view(session, who, phone)
+            if isinstance(reply.get("redirect"), str) and not stripe_api.stripe_url(
+                    reply["redirect"], stripe_api.CHECKOUT_HOSTS + stripe_api.VERIFY_HOSTS):
+                reply = {k: v for k, v in reply.items() if k != "redirect"}
+            out["payment"] = {k: v for k, v in reply.items() if k in ("redirect", "pending", "needs", "done", "error",
+                                                                      "retry", "signup_form")}
+            return self._json(code, out)
+
+    def _open_signup(self, who: Browser, label, ref, token, typed, chosen) -> dict:
+        """A new account through Stripe's ID check, opened only here, from the browser that started it (lock held):
+        its verified row's derived facts, the facts it typed (held in memory, or typed again after a restart), and its
+        gender: the document's, or the one it chose (kept as stated). Signs this browser in under the label."""
+        session, pay = SESSION, SESSION.payments
+        row = pay.signup_ready(ref, token)
+        if row is None:
+            raise DemoError(payments.NOTHING)
+        facts = typed or pay.pending_facts(row, token)
+        if facts is None:
+            return {"signup_form": True}
+        gender, stated = row["gender"], False
+        if gender is None:
+            if chosen is None:
+                if typed is not None:  # typed again: held (in memory, for this browser) until the gender is chosen
+                    pay.pending.hold(row["covers"], payments.browser_hash(token), typed)
+                return {"needs": "gender"}
+            gender, stated = chosen, True
+        if who.resolve(label).kind != "anonymous":
+            raise DemoError("This phone already has an account.")
+        who.may_open_account()
+        slot = session.new_slot_id()
+        session.slots[slot] = _Slot(slot)
+        try:
+            account_id = session.open_signup(slot, facts, row, gender, stated)
+            if not pay.signup_opened(row, account_id):
+                session.delete_account(slot)
+                raise DemoError(payments.NOTHING)
+        except (DemoError, MailError) as e:
+            if slot in session.account_of:
+                session.delete_account(slot)
+            raise DemoError(str(e))
+        finally:
+            if slot not in session.account_of:
+                session.slots.pop(slot, None)
+        who.signed_up(slot, label=label)
+        return {"done": "verified"}
+
+    def _stripe_webhook(self) -> None:
+        """POST /api/stripe/webhook: 404 unless Stripe runs with a webhook secret; refused with any Belong cookie (Stripe
+        sends none); JSON only, at most MAX_BODY; then payments.Payments.handle_event (signature, fetch to confirm,
+        apply once), off the session's lock."""
+        pay = SESSION.payments
+        length = self._body_length()
+
+        def drop():
+            if length and length <= MAX_BODY:
+                self.rfile.read(length)
+        if pay is None or not pay.stripe.webhooks:
+            drop()
+            return self.send_error(404)
+        if any(n.startswith(("belong", "__Host-belong")) for n in parse_cookies(self.headers.get("Cookie", ""))):
+            drop()
+            return self._json(403, {"error": "Refused."})
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            drop()
+            return self._json(415, {"error": "JSON only."})
+        if length is None:
+            return self._json(400, {"error": "Bad request: Content-Length"})
+        if length > MAX_BODY:
+            return self._json(413, {"error": "Request too large."})
+        code = pay.handle_event(self.rfile.read(length), self.headers.get("Stripe-Signature"))
+        return self._json(code, {"received": code == 200})
 
     def _reply(self, session: DemoSession, who: Browser, phone, name: str, result) -> None:
         session.changes += 1  # something happened: the Matchmaker will look again
@@ -2377,10 +2571,63 @@ def _match_if_due(session: DemoSession) -> None:
         if now - _last_purge.get(id(session), now - PURGE_EVERY) >= PURGE_EVERY:
             _last_purge[id(session)] = now
             session.purge_accounts()  # expired sessions, and accounts nobody can sign back into
+        if session.payments is not None and now - _last_sweep.get(id(session), now - SWEEP_EVERY) >= SWEEP_EVERY:
+            _last_sweep[id(session)] = now
+            sweep_soon(session)  # Stripe work owed (redactions, cancellations), off the lock
 
 
 PURGE_EVERY = 24 * 3600  # seconds
 _last_purge: dict = {}
+SWEEP_EVERY = 3600  # seconds: payments.Payments.sweep, at most this often on the check-ins' timer
+_last_sweep: dict = {}
+
+
+def sweep_soon(session: DemoSession) -> None:
+    """The Stripe sweep (redactions asked for and checked, subscriptions canceled and customers deleted for deleted
+    accounts, stale Checkouts expired) on a thread of its own, never with the session's lock held."""
+    pay = session.payments
+    if pay is None:
+        return
+
+    def run():
+        try:
+            pay.sweep()
+        except Exception as e:  # tried again on the next sweep; never a key or a body in the words
+            print(f"The Stripe sweep will try again: {type(e).__name__}", file=sys.stderr, flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def setup_stripe(session: DemoSession, environ=None, http=None) -> None:
+    """Stripe in its sandbox, when the server has STRIPE_SECRET_KEY (serve() alone calls this; tests pass http=, a
+    stub): the key's shape checked, then GET /v1/balance must say livemode false, before the server listens. A live or
+    malformed key, or a live answer, stops it with exit code 78; so does Stripe being unreachable (never half set up).
+    Says which, never a key. Without a key, or without kept accounts, the ID check and payments stay simulated."""
+    environ = os.environ if environ is None else environ
+    try:
+        client = stripe_api.from_env(environ, **({"http": http} if http is not None else {}))
+    except stripe_api.SandboxOnly as e:
+        print(str(e), file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    if client is None:
+        print("Stripe: off (no STRIPE_SECRET_KEY): the ID check and payments are simulated", flush=True)
+        return
+    if session.store is None:
+        print("Stripe: off (accounts aren't kept): the ID check and payments are simulated", flush=True)
+        return
+    try:
+        client.confirm_sandbox()
+    except stripe_api.SandboxOnly:
+        print(stripe_api.LIVE_REFUSED, file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    except stripe_api.StripeError:
+        print("Stripe can't be reached, so the server didn't start. Try again, or start without STRIPE_SECRET_KEY.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    with session.lock:
+        session.payments = payments.Payments(client, session.store, session)
+        session.stripe_hosts = allowed_hosts
+    print("Stripe: sandbox, webhooks " + ("on" if client.webhooks else "off (no STRIPE_WEBHOOK_SECRET)"), flush=True)
+    sweep_soon(session)
 
 
 def open_accounts(session: DemoSession, environ=None, out: Path = None) -> AccountStore:
@@ -2431,6 +2678,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     with SESSION.lock:
         load_admin(SESSION, _admin_path)
     open_accounts(SESSION)
+    setup_stripe(SESSION)
     attest.measurements()  # and hash the published files once
     httpd = ThreadingHTTPServer((host, port), _Handler)
     if host == "127.0.0.1":

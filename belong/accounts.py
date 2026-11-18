@@ -28,6 +28,15 @@ the files 0600):
              SHA-256 (every spent one too, so a reused one is recognized), with dates to the day. Never an access
              token (those are checked by their own MAC and never stored), an IP address, a device or anything the AI
              did.
+  payments   one row per payment through Stripe (payments.py has the flows): a random ref (the only thing Stripe and
+             return addresses carry), its kind, state, amount and day, the Stripe ids only while they are needed, and
+             on an ID check waiting for its last step only its age band, gender and the document's keyed hash. Gone
+             with the account. Whether an account's gender was chosen by its person because the document gave none
+             (gender_stated) is a column of the account's.
+  stripe_events, stripe_due, id_holds
+             webhook event ids handled (30 days); what Stripe is still owed for a deleted account (only a Stripe id, an
+             action and a day, written in the same transaction as the delete); and a deleted account's document, only
+             as its keyed hash, held for 30 days.
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
@@ -59,7 +68,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "4"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and e1, e2, ... for accounts made by email. Local to one browser; a label
 # never names an account.
@@ -108,7 +117,9 @@ CREATE TABLE IF NOT EXISTS accounts (
   username_key        TEXT,
   username_changed_on TEXT,
   verified_by         TEXT,
-  daily_tokens        INTEGER
+  daily_tokens        INTEGER,
+  gender_stated       INTEGER NOT NULL DEFAULT 0,
+  unreachable_since   TEXT
 );
 CREATE TABLE IF NOT EXISTS username_holds (
   name_hash  TEXT PRIMARY KEY,
@@ -221,6 +232,37 @@ CREATE TABLE IF NOT EXISTS oauth_spent (
   spent_on      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS oauth_spent_grant ON oauth_spent(grant_id);
+CREATE TABLE IF NOT EXISTS payments (
+  ref          TEXT PRIMARY KEY,
+  account_id   TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+  browser_hash TEXT,
+  kind         TEXT NOT NULL,
+  stripe_id    TEXT,
+  customer_id  TEXT,
+  covers       TEXT,
+  amount_cents INTEGER,
+  currency     TEXT,
+  state        TEXT NOT NULL,
+  tries        INTEGER NOT NULL DEFAULT 0,
+  counted_vr   TEXT,
+  age_band     TEXT,
+  gender       TEXT,
+  id_key       TEXT,
+  redact_due   INTEGER NOT NULL DEFAULT 0,
+  redact_next  TEXT,
+  created_on   TEXT NOT NULL,
+  done_on      TEXT
+);
+CREATE INDEX IF NOT EXISTS payments_account ON payments(account_id);
+CREATE INDEX IF NOT EXISTS payments_stripe ON payments(stripe_id);
+CREATE INDEX IF NOT EXISTS payments_covers ON payments(covers);
+CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, seen_on TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stripe_due (
+  stripe_id  TEXT PRIMARY KEY,
+  action     TEXT NOT NULL,
+  next_on    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS id_holds (id_key TEXT PRIMARY KEY, until TEXT NOT NULL);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
@@ -229,6 +271,17 @@ FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id
 # How a verified account was verified: the ID check (paid, included with Monthly, or the ID check door), or by hand by
 # Belong staff (their person tools). On the account alone; matches see the same "Verified" either way.
 VERIFIED_BY = ("id_check", "staff")
+# Payments through Stripe (payments.py): a row's kinds and states (one way: payments.py says which steps), the columns
+# a step may write, and what Stripe may be owed for a deleted account.
+PAY_KINDS = ("fee", "monthly", "identity", "signup_fee")
+PAY_STATES = ("creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired",
+              "canceled")
+PAY_FINAL = frozenset({"applied", "spent", "ended", "failed", "expired", "canceled"})
+PAY_COLUMNS = frozenset({"stripe_id", "customer_id", "age_band", "gender", "id_key", "redact_due", "redact_next",
+                         "done_on", "account_id", "tries", "counted_vr"})
+DUE_ACTIONS = ("redact", "redact_poll", "cancel", "delete_customer", "expire")
+REF = re.compile(r"[0-9a-f]{32}")
+EVENTS_KEPT_DAYS = 30
 
 
 class StoreError(Exception):
@@ -252,9 +305,18 @@ class TooSoon(StoreError):
         self.next_day = next_day
 
 
-# Columns added after the first version of the database, with their types: added in place on an older file.
-_ADDED = (("username", "TEXT"), ("username_key", "TEXT"), ("username_changed_on", "TEXT"), ("verified_by", "TEXT"),
-          ("daily_tokens", "INTEGER"), ("unreachable_since", "TEXT"))
+# One linear path of versions, each step adding the accounts' columns it brought (in place on an older file; the new
+# tables come from _SCHEMA's CREATE TABLE IF NOT EXISTS). Version 2: usernames, how an account was verified and the
+# per-person allowance; 3: payments through Stripe (gender_stated; the payments, stripe_events, stripe_due and
+# id_holds tables); 4: the person's own AIs (unreachable_since; the oauth tables). Every step adds only what is
+# missing, so a database a build wrote with one of the later steps' columns but an earlier number (the AI build kept
+# number 2) comes up the same way.
+_STEPS = (
+    (2, (("username", "TEXT"), ("username_key", "TEXT"), ("username_changed_on", "TEXT"), ("verified_by", "TEXT"),
+         ("daily_tokens", "INTEGER"))),
+    (3, (("gender_stated", "INTEGER NOT NULL DEFAULT 0"),)),
+    (4, (("unreachable_since", "TEXT"),)),
+)
 VERIFIED_BY = ("id_check", "staff")
 
 
@@ -320,6 +382,7 @@ class AccountStore:
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         with self._lock:
+            self._check_version()
             for pragma in ("foreign_keys=ON", "secure_delete=ON", "synchronous=NORMAL"):
                 self._db.execute(f"PRAGMA {pragma}")
             if not self.memory:
@@ -331,16 +394,35 @@ class AccountStore:
         # The key the held-back names are hashed with: the account key once attach_store sets it (set_key), else one
         # of its own for this store's life.
         self._hold_key = secrets.token_bytes(32)
+        self._today = ""  # the day a payment step is written on (set with the lock held, before each step)
+
+    def _check_version(self) -> None:
+        """Before anything is written: a database newer than this code (or with a version it can't read) is refused,
+        the connection closed, and nothing in it changed."""
+        found = self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+        row = self._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() if found else None
+        try:
+            newer = row is not None and int(row["value"]) > int(SCHEMA_VERSION)
+        except ValueError:
+            newer = True
+        if newer:
+            self._db.close()
+            raise StoreError("The accounts' database is newer than this server.")
 
     def _migrate(self) -> None:
-        """An older database brought up to SCHEMA_VERSION in one transaction: the columns added since, every verified
-        account so far marked as verified by the ID check (the only way there was), and the username index."""
+        """An older database brought up to SCHEMA_VERSION in one transaction, every step of _STEPS in order whatever
+        number it says (the AI build stayed at 2 with its column, the Stripe build said 3 with another; tables come
+        from _SCHEMA's IF NOT EXISTS): the columns each step added that it lacks, every verified account so far marked as
+        verified by the ID check (the only way there was), and the username index. (A database newer than this code
+        never gets here: _check_version.)"""
         have = {r["name"] for r in self._db.execute("PRAGMA table_info(accounts)")}
         self._db.execute("BEGIN IMMEDIATE")
         try:
-            for name, kind in _ADDED:
-                if name not in have:
-                    self._db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+            for _, columns in _STEPS:  # every step, whatever the number says: each adds only what is missing
+                for name, kind in columns:
+                    if name not in have:
+                        self._db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
+                        have.add(name)
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")
@@ -400,7 +482,8 @@ class AccountStore:
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
-                "SELECT 1 FROM username_holds LIMIT 1").fetchone()
+                "SELECT 1 FROM username_holds UNION ALL SELECT 1 FROM id_holds UNION ALL "
+                "SELECT 1 FROM payments WHERE id_key IS NOT NULL LIMIT 1").fetchone()
             if row is not None and keyed is not None:
                 return False
             self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))
@@ -433,6 +516,8 @@ class AccountStore:
             try:
                 if name_key is not None and not self._name_free(name_key, None, _day(now)):
                     raise UsernameTaken("That username isn't available.")
+                if facts.get("id_key") and not self._document_free(facts["id_key"], None, _day(now)):
+                    raise StoreError("That can't open an account.")
                 try:
                     self._db.execute(
                         "INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
@@ -566,10 +651,11 @@ class AccountStore:
 
     def set_verification(self, account_id: str, verified: bool, by=None) -> bool:
         """An account no phone holds, verified by Belong staff (by "staff") or its verification removed (verified False,
-        by None). Its age band and gender stay as they are. Whether the row was there."""
+        by None). Its age band and gender stay as they are; a gender kept as stated (gender_stated) stays only while the
+        account is verified by the ID check, so it goes either way. Whether the row was there."""
         if verified and by not in VERIFIED_BY:
             raise StoreError("That isn't a way to be verified.")
-        cur = self._write("UPDATE accounts SET verified=?, verified_by=? WHERE id=?",
+        cur = self._write("UPDATE accounts SET verified=?, verified_by=?, gender_stated=0 WHERE id=?",
                           (int(bool(verified)), by if verified else None, account_id))
         return cur.rowcount == 1
 
@@ -641,17 +727,35 @@ class AccountStore:
         return cur.rowcount == 1
 
     def delete(self, account_id: str, now=None, hold_days: int = 30) -> bool:
-        """The account, its sessions and passkeys, gone (overwritten on disk), and the write-ahead log emptied. Its
-        username is held back for hold_days, for nobody (only as a keyed hash), in the same transaction."""
+        """The account, its sessions, passkeys and payment rows, gone (overwritten on disk), and the write-ahead log
+        emptied. In the same transaction: its username held back for hold_days, for nobody (only as a keyed hash); the
+        identity document that verified it held for hold_days too (id_holds: its keyed hash and a day), so it can't
+        verify a new account straight away; and what Stripe is still owed for it queued in stripe_due (only a Stripe
+        id, an action and a day): its ID check sessions redacted, its live subscription canceled, its Stripe customer
+        deleted. No Stripe call happens here (payments.Payments.sweep does them, off every lock)."""
         today = _when(now).date() if now is not None else datetime.utcnow().date()
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                row = self._db.execute("SELECT username_key FROM accounts WHERE id=?", (account_id,)).fetchone()
+                row = self._db.execute("SELECT username_key, id_key FROM accounts WHERE id=?", (account_id,)).fetchone()
+                until = (today + timedelta(days=hold_days)).isoformat()
                 if row is not None and row["username_key"] is not None:
                     self._db.execute("INSERT OR REPLACE INTO username_holds(name_hash, holder, until) VALUES (?, NULL, ?)",
-                                     (self._hold_hash(row["username_key"]),
-                                      (today + timedelta(days=hold_days)).isoformat()))
+                                     (self._hold_hash(row["username_key"]), until))
+                if row is not None and row["id_key"]:
+                    self._db.execute("INSERT OR REPLACE INTO id_holds(id_key, until) VALUES (?, ?)",
+                                     (row["id_key"], until))
+                for p in self._db.execute("SELECT kind, state, stripe_id, customer_id, redact_due FROM payments "
+                                          "WHERE account_id=?", (account_id,)).fetchall():
+                    sid = p["stripe_id"] or ""
+                    if sid.startswith("vs_"):
+                        self._queue_due(sid, "redact_poll" if p["redact_due"] == 2 else "redact", today.isoformat())
+                    elif sid.startswith("sub_") and p["state"] == "live":
+                        self._queue_due(sid, "cancel", today.isoformat())
+                    elif sid.startswith("cs_test_") and p["state"] in ("creating", "open"):
+                        self._queue_due(sid, "expire", today.isoformat())
+                    if p["customer_id"]:
+                        self._queue_due(p["customer_id"], "delete_customer", today.isoformat())
                 cur = self._db.execute("DELETE FROM accounts WHERE id=?", (account_id,))
                 self._db.execute("COMMIT")
             except BaseException:
@@ -682,6 +786,309 @@ class AccountStore:
         return {"accounts": sum(by_door.values()), "by_door": {d: by_door.get(d, 0) for d in DOOR_NAMES},
                 "by_plan": {p: by_plan.get(p, 0) for p in PLAN_NAMES}, "verified": verified.get(1, 0),
                 "not_verified": verified.get(0, 0)}
+
+
+    # -- payments and the ID check through Stripe (payments.py has the flows; nothing here calls Stripe) ---------------
+
+    def _document_free(self, id_key: str, account_id, today: str) -> bool:
+        """Lock held. No other account was verified by this document, and it isn't held after a deleted account."""
+        other = self._db.execute("SELECT 1 FROM accounts WHERE id_key=? AND id IS NOT ?", (id_key, account_id)).fetchone()
+        return other is None and not self._held(id_key, today)
+
+    def _held(self, id_key: str, today: str) -> bool:
+        """Lock held. Is this document held after the account it verified was deleted (id_holds)?"""
+        return self._db.execute("SELECT 1 FROM id_holds WHERE id_key=? AND until>?", (id_key, today)).fetchone() \
+            is not None
+
+    def document_free(self, id_key: str, account_id, now) -> bool:
+        """May this document (its keyed hash) verify this account (None: a new one)?"""
+        with self._lock:
+            return self._document_free(id_key, account_id, _day(now))
+
+    def new_payment(self, kind: str, state: str, now, account_id=None, browser_hash=None, covers=None,
+                    amount_cents=None, currency=None) -> str:
+        """A new payment row (its ref: 32 random hex characters, the only thing Stripe and URLs ever carry)."""
+        if kind not in PAY_KINDS or state not in PAY_STATES or (account_id is None) == (browser_hash is None):
+            raise StoreError("That payment can't be kept.")
+        ref = secrets.token_hex(16)
+        self._write("INSERT INTO payments(ref, account_id, browser_hash, kind, covers, amount_cents, currency, state, "
+                    "created_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (ref, account_id, browser_hash, kind, covers, amount_cents, currency, state, _day(now)))
+        return ref
+
+    def payment(self, ref) -> dict | None:
+        if not isinstance(ref, str) or not REF.fullmatch(ref):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM payments WHERE ref=?", (ref,)).fetchone()
+        return dict(row) if row else None
+
+    def payment_for_stripe(self, stripe_id) -> dict | None:
+        if not isinstance(stripe_id, str) or not stripe_id:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM payments WHERE stripe_id=? ORDER BY rowid DESC",
+                                   (stripe_id,)).fetchone()
+        return dict(row) if row else None
+
+    def payments_of(self, account_id) -> list:
+        with self._lock:
+            return [dict(r) for r in self._db.execute("SELECT * FROM payments WHERE account_id=? ORDER BY rowid",
+                                                      (account_id,))]
+
+    def identity_for(self, covers: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM payments WHERE kind='identity' AND covers=?", (covers,)).fetchone()
+        return dict(row) if row else None
+
+    def open_identity_for(self, account_id) -> dict | None:
+        """The account's own identity row still under way (open, or verified and waiting for its gender), if any."""
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT * FROM payments WHERE account_id=? AND kind='identity' AND state IN "
+                                   "('open', 'verified') ORDER BY rowid DESC", (account_id,)).fetchone()
+        return dict(row) if row else None
+
+    def _advance(self, ref: str, from_state: str, to_state: str, cols: dict) -> bool:
+        """Lock held, inside a transaction. One step of the one-way state machine: only from from_state. An identity
+        row reaching an end state is due for redaction; the derived facts go when a row leaves verified."""
+        if to_state not in PAY_STATES or from_state in PAY_FINAL or set(cols) - PAY_COLUMNS:
+            raise StoreError("That payment step isn't allowed.")
+        sets = dict(cols)
+        row = self._db.execute("SELECT kind, stripe_id FROM payments WHERE ref=?", (ref,)).fetchone()
+        held = (row["stripe_id"] or "") if row is not None else ""
+        # A Checkout's id only while it is open, a subscription's only while it is live: no longer needed after.
+        if "stripe_id" not in sets and (held.startswith("cs_test_") or (held.startswith("sub_") and to_state != "live")):
+            sets["stripe_id"] = None
+        if to_state in PAY_FINAL:
+            sets["done_on"] = sets.get("done_on") or self._today
+            if row is not None and row["kind"] == "identity" and (sets.get("stripe_id") or row["stripe_id"]):
+                sets.setdefault("redact_due", 1)
+        if from_state == "verified" and to_state != "verified":
+            sets.update(age_band=None, gender=None, id_key=None)
+        names = ", ".join(f"{k}=?" for k in sets)
+        cur = self._db.execute(f"UPDATE payments SET state=?{', ' + names if names else ''} WHERE ref=? AND state=?",
+                               (to_state, *sets.values(), ref, from_state))
+        return cur.rowcount == 1
+
+    def advance(self, ref: str, from_state: str, to_state: str, now=None, **cols) -> bool:
+        """One step for a row that writes no account (open, expired, failed, ...): whether this call made it."""
+        with self._lock:
+            self._today = _day(now) if now is not None else datetime.utcnow().date().isoformat()
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                won = self._advance(ref, from_state, to_state, cols)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return won
+
+    def set_payment(self, ref: str, **cols) -> bool:
+        """Columns of a row that aren't a step (its Stripe ids, redaction progress)."""
+        if not cols or set(cols) - PAY_COLUMNS:
+            raise StoreError("That payment change isn't allowed.")
+        names = ", ".join(f"{k}=?" for k in cols)
+        return self._write(f"UPDATE payments SET {names} WHERE ref=?", (*cols.values(), ref)).rowcount == 1
+
+    def begin_identity(self, covers_ref: str, per_day: int, now) -> tuple:
+        """The identity row a paid fee, a live Monthly or a paid sign-up covers: (its ref, whether it was made just now),
+        in one transaction, so two tabs or a webhook racing a return page get the same one. A new one only while the
+        account (or the sign-up's browser) has made fewer than per_day today. StoreError otherwise."""
+        today = _day(now)
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cover = self._db.execute("SELECT * FROM payments WHERE ref=?", (covers_ref,)).fetchone()
+                if cover is None or cover["kind"] == "identity" or cover["state"] not in ("paid", "live"):
+                    raise StoreError("Nothing pays for an ID check.")
+                row = self._db.execute("SELECT ref FROM payments WHERE kind='identity' AND covers=?",
+                                       (covers_ref,)).fetchone()
+                if row is not None:
+                    self._db.execute("COMMIT")
+                    return row["ref"], False
+                who = ("account_id", cover["account_id"]) if cover["account_id"] else ("browser_hash",
+                                                                                        cover["browser_hash"])
+                made = self._db.execute(f"SELECT COUNT(*) FROM payments WHERE kind='identity' AND {who[0]}=? AND "
+                                        "created_on=?", (who[1], today)).fetchone()[0]
+                if made >= per_day:
+                    raise StoreError("Too many ID checks today.")
+                ref = secrets.token_hex(16)
+                self._db.execute("INSERT INTO payments(ref, account_id, browser_hash, kind, covers, state, created_on) "
+                                 "VALUES (?, ?, ?, 'identity', ?, 'creating', ?)",
+                                 (ref, cover["account_id"], cover["browser_hash"], covers_ref, today))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return ref, True
+
+    def count_try(self, ref: str, report_id: str, cap: int) -> int | None:
+        """A failed try on an identity row, counted once per report (a report counted before isn't counted again):
+        the tries after it, or None if this report was already counted (or the cap already reached)."""
+        with self._lock:
+            cur = self._write("UPDATE payments SET tries=tries+1, counted_vr=? WHERE ref=? AND kind='identity' AND "
+                              "tries<? AND counted_vr IS NOT ?", (report_id, ref, cap, report_id))
+            if cur.rowcount != 1:
+                return None
+            return self._db.execute("SELECT tries FROM payments WHERE ref=?", (ref,)).fetchone()[0]
+
+    def apply_payment(self, ref: str, from_state: str, to_state: str, now, account_id=None, facts=None, plan=None,
+                      covers_to=None, event_id=None, cols=None) -> tuple:
+        """A payment's effect on its account, all or nothing, in one transaction: the row re-read (not in from_state:
+        (False, its state)); with facts carrying an id_key, the document checked free (another account's, or held:
+        the row fails and is due for redaction: (False, "document")); the account's verified facts or plan written;
+        the row advanced (and its covering row to covers_to); event_id recorded. (True, to_state) when this call won.
+        facts: {"age_band", "gender", "gender_stated", "id_key"} from payments.facts_from_report."""
+        today = _day(now)
+        with self._lock:
+            self._today = today
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT * FROM payments WHERE ref=?", (ref,)).fetchone()
+                if row is None or row["state"] != from_state:
+                    self._db.execute("COMMIT")
+                    return False, (row["state"] if row is not None else None)
+                target = account_id or row["account_id"]
+                if facts is not None and facts.get("id_key") and not self._document_free(facts["id_key"], target,
+                                                                                         today):
+                    self._advance(ref, from_state, "failed", {})
+                    if covers_to and row["covers"]:
+                        self._db.execute("UPDATE payments SET state=?, done_on=? WHERE ref=? AND state='paid'",
+                                         (covers_to, today, row["covers"]))
+                    self._db.execute("COMMIT")
+                    return False, "document"
+                if target is not None and facts is not None:
+                    cur = self._db.execute(
+                        "UPDATE accounts SET verified=1, verified_by='id_check', age_band=?, gender=?, gender_stated=?, "
+                        "id_key=?, updated_on=? WHERE id=?",
+                        (facts["age_band"], facts["gender"], int(bool(facts.get("gender_stated"))), facts["id_key"],
+                         today, target))
+                    if cur.rowcount != 1:
+                        raise StoreError("No such account.")
+                if target is not None and plan is not None:
+                    if plan not in PLAN_NAMES:
+                        raise StoreError("No such plan.")
+                    self._db.execute("UPDATE accounts SET plan=?, updated_on=? WHERE id=?", (plan, today, target))
+                cols = dict(cols or {})
+                if account_id is not None and row["account_id"] is None:
+                    cols["account_id"] = target
+                self._advance(ref, from_state, to_state, cols)
+                if covers_to and row["covers"]:
+                    self._db.execute("UPDATE payments SET state=?, done_on=? WHERE ref=? AND state='paid'",
+                                     (covers_to, today, row["covers"]))
+                if event_id is not None:
+                    self._db.execute("INSERT OR IGNORE INTO stripe_events(id, seen_on) VALUES (?, ?)", (event_id, today))
+                self._db.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                self._db.execute("ROLLBACK")
+                self.advance(ref, from_state, "failed", now)
+                return False, "document"
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return True, to_state
+
+    def end_plan_row(self, ref: str, now, account_plan: str = "free") -> bool:
+        """A live Monthly row ended (canceled at Stripe, or by the person) and its account on Free, together."""
+        with self._lock:
+            self._today = _day(now)
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT account_id FROM payments WHERE ref=? AND state='live'", (ref,)).fetchone()
+                won = row is not None and self._advance(ref, "live", "ended", {})
+                if won and row["account_id"]:
+                    self._db.execute("UPDATE accounts SET plan=?, updated_on=? WHERE id=?",
+                                     (account_plan, _day(now), row["account_id"]))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+        return bool(won)
+
+    def event_seen(self, event_id) -> bool:
+        """Was this webhook event already handled? Read only: an event is recorded only once it was handled."""
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM stripe_events WHERE id=?", (event_id,)).fetchone() is not None
+
+    def record_event(self, event_id: str, now) -> None:
+        self._write("INSERT OR IGNORE INTO stripe_events(id, seen_on) VALUES (?, ?)", (event_id, _day(now)))
+
+    def _queue_due(self, stripe_id: str, action: str, day: str) -> None:
+        if action not in DUE_ACTIONS:
+            raise StoreError("That isn't something Stripe is owed.")
+        self._db.execute("INSERT OR REPLACE INTO stripe_due(stripe_id, action, next_on) VALUES (?, ?, ?)",
+                         (stripe_id, action, day))
+
+    def queue_due(self, stripe_id: str, action: str, now) -> None:
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._queue_due(stripe_id, action, _day(now))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def stripe_due(self, now) -> list:
+        """What Stripe is owed for deleted accounts, due today: [(stripe id, action)]."""
+        with self._lock:
+            return [(r["stripe_id"], r["action"]) for r in self._db.execute(
+                "SELECT stripe_id, action FROM stripe_due WHERE next_on<=? ORDER BY stripe_id", (_day(now),))]
+
+    def due_done(self, stripe_id: str) -> None:
+        self._write("DELETE FROM stripe_due WHERE stripe_id=?", (stripe_id,))
+
+    def due_later(self, stripe_id: str, action: str, next_on: str) -> None:
+        self._write("UPDATE stripe_due SET action=?, next_on=? WHERE stripe_id=?", (action, next_on, stripe_id))
+
+    def redactions_due(self, now) -> list:
+        """Identity rows whose session Stripe should redact (redact_due 1) or whose redaction is being checked (2)."""
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT * FROM payments WHERE kind='identity' AND redact_due IN (1, 2) AND stripe_id IS NOT NULL "
+                "AND (redact_next IS NULL OR redact_next<=?) ORDER BY rowid", (_day(now),))]
+
+    def stale_checkouts(self, now) -> list:
+        """Checkouts still open from before yesterday, so at least a day old (the sweep expires them)."""
+        cutoff = (_when(now).date() - timedelta(days=1)).isoformat()
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT * FROM payments WHERE state='open' AND stripe_id LIKE 'cs_test_%' AND created_on<?",
+                (cutoff,))]
+
+    def stale_identities(self, now, days: int) -> list:
+        """Identity rows still under way (creating, open, or verified and waiting for their last step) begun more than
+        days - 1 calendar days ago, so at least a day old when days is 2 (the sweep ends them)."""
+        cutoff = (_when(now).date() - timedelta(days=days - 1)).isoformat()
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT * FROM payments WHERE kind='identity' AND state IN ('creating', 'open', 'verified') AND "
+                "created_on<? ORDER BY rowid", (cutoff,))]
+
+    def payment_counts(self) -> dict:
+        """Counts only, for the admin panel: fees paid and live Monthly subscriptions. Never a ref or an id."""
+        with self._lock:
+            fees = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind IN ('fee', 'signup_fee') AND state IN "
+                                    "('paid', 'spent')").fetchone()[0]
+            live = self._db.execute("SELECT COUNT(*) FROM payments WHERE kind='monthly' AND state='live'").fetchone()[0]
+        return {"fees_paid": fees, "monthly_live": live}
+
+    def mark_gender_stated(self, account_id: str) -> None:
+        """A gender the person chose themselves because their document gave none (payments.py): kept as stated."""
+        self._write("UPDATE accounts SET gender_stated=1 WHERE id=?", (account_id,))
+
+    def gender_stated_of(self, account_id) -> bool:
+        if not isinstance(account_id, str):
+            return False
+        with self._lock:
+            row = self._db.execute("SELECT gender_stated FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return bool(row and row["gender_stated"])
 
     # -- sessions -----------------------------------------------------------------------------------------------
 
@@ -800,6 +1207,9 @@ class AccountStore:
             self._write("DELETE FROM sessions WHERE last_seen_at<=? OR created_at<=?", (seen_after, made_after))
             self._write("DELETE FROM oauth_grants WHERE last_used_on<=? OR created_on<=?", (idle, oldest))
             self._write("DELETE FROM username_holds WHERE until<=?", (_day(now),))
+            self._write("DELETE FROM id_holds WHERE until<=?", (_day(now),))
+            self._write("DELETE FROM stripe_events WHERE seen_on<=?",
+                        ((_when(now) - timedelta(days=EVENTS_KEPT_DAYS)).date().isoformat(),))
             for account_id in ran_out:
                 self.mark_unreachable(account_id, now, days, max_days, hosts)
             self._write(f"UPDATE accounts SET unreachable_since=NULL WHERE unreachable_since IS NOT NULL AND "
@@ -1180,9 +1590,11 @@ def parse_cookies(header) -> dict:
 
 def cookie_name(kind: str, secure: bool, label: str = "") -> str:
     """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in),
-    mail (one per browser: whose mail it wrote, server.Browser.mail_binding). Over https with the __Host- prefix:
+    mail (one per browser: whose mail it wrote, server.Browser.mail_binding), signup (one per browser: the new account
+    its ID check through Stripe is for, payments.PendingSignups). Over https with the __Host- prefix:
     Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
-    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "mail": "belong_m"}[kind] + label
+    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "mail": "belong_m",
+            "signup": "belong_signup"}[kind] + label
     return ("__Host-" if secure else "") + base
 
 

@@ -514,3 +514,116 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
         report = s._leak_report()
     store.close()
     return {"people": people, "calls": len(s.ai_calls), "done": done, "leak_report": report}
+
+
+def payments_pass(seed: int = 7) -> dict:
+    """The ID check and payments through Stripe, audited (SPEC §2; TRUST.md #120, #121): a demo session with kept
+    accounts in memory and Stripe played by stripe_fake.FakeStripe (no network). People pay the fee and pass the ID
+    check (one whose document gives no sex chooses their gender), subscribe to Monthly (its check included), fail and
+    retry, try a document already used, open a new account straight through the ID check, have Stripe's webhooks come
+    in, and delete their accounts; then the session's own leak report runs, A21 (what went to Stripe) and A22 (what is
+    kept from it) included. Returns the report and how many requests went to Stripe."""
+    import secrets
+
+    from . import payments, stripe_api, stripe_fake
+    from .accounts import AccountStore
+    from .demo import DemoSession, _Slot
+
+    rng = random.Random(seed + 3)
+    fake = stripe_fake.FakeStripe()
+    store = AccountStore(":memory:")
+    s = DemoSession(seed=seed, agent=None, people=60, matchmaker="rules", store=store,
+                    account_key=hashlib.sha256(f"payments-pass-{seed}".encode()).digest(),
+                    wall=Clock("2026-11-18T09:00:00"))
+    s.run_inline = True
+    now = 1_800_000_000
+    s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
+                                                     clock=lambda: now), store, s)
+    origin, back = "http://localhost:8000", "/"
+    names = ["Odile", "Mia", "Teodor", "Ines", "Kwame", "Yara", "Bruno", "Lior"]
+
+    def opened(name):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + rng.randrange(800)}55501{rng.randrange(100):02d}"
+        asker = f"pre:{rng.getrandbits(64):016x}"
+        code = s.sms_start(slot, number, asker=asker)["code"]
+        s.sign_up(slot, "sms", name, 20 + rng.randrange(40), rng.choice(("woman", "man", "nonbinary")),
+                  {"number": number, "code": code}, asker=asker,
+                  username="qz7_" + "".join(rng.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
+        return slot, s.account_of[slot]
+
+    def ref(stripe_id):
+        return store.payment_for_stripe(stripe_id)["ref"]
+
+    def hook(kind, obj_id):
+        raw, header = fake.event(kind, {"id": obj_id}, t=now)
+        s.payments.handle_event(raw, header)
+
+    def last(d):
+        return list(d)[-1]
+
+    accounts = []
+    for n, name in enumerate(names):
+        slot, acc = opened(name)
+        accounts.append((slot, acc))
+        if n % 2 == 0:  # the fee, then the ID check
+            s.payments.start_verification(acc, origin, back)
+            cs = last(fake.checkouts)
+            fake.pay(cs)
+            s.payments.confirm(ref(cs), {acc}, origin, back) if n % 4 == 0 else hook("checkout.session.completed", cs)
+            if n % 4 != 0:
+                s.payments.start_verification(acc, origin, back)
+        else:  # Monthly, its ID check included
+            s.payments.start_monthly(acc, origin, back)
+            cs = last(fake.checkouts)
+            fake.pay(cs)
+            s.payments.confirm(ref(cs), {acc}, origin, back)
+        vs = last(fake.sessions)
+        if n == 3:
+            fake.fail_identity(vs)
+            s.payments.confirm(ref(vs), {acc}, origin, back)
+        sex = None if n == 5 else rng.choice(("female", "male"))
+        number = "SAME0001" if n in (6, 7) else secrets.token_hex(5).upper()
+        fake.verify_identity(vs, sex=sex, number=number, dob=(1970 + rng.randrange(30), 1 + rng.randrange(12), 9))
+        if n % 3 == 0:
+            hook("identity.verification_session.verified", vs)
+        else:
+            s.payments.confirm(ref(vs), {acc}, origin, back)
+        if sex is None:
+            s.payments.set_gender(acc, "nonbinary")
+    # A new account straight through the ID check, from its own browser.
+    token = secrets.token_urlsafe(32)
+    s.payments.start_signup(token, {"name": "Rafaela", "age_band": "30-34", "gender": "woman",
+                                    "username": "qz7_signuppass", "email": None}, origin, back)
+    cs = last(fake.checkouts)
+    fake.pay(cs)
+    s.payments.confirm(ref(cs), set(), origin, back, token=token)
+    vs = last(fake.sessions)
+    fake.verify_identity(vs, sex="female", number=secrets.token_hex(5).upper())
+    hook("identity.verification_session.verified", vs)
+    row = s.payments.signup_ready(ref(vs), token)
+    slot = s.new_slot_id()
+    s.slots[slot] = _Slot(slot)
+    s.payments.signup_opened(row, s.open_signup(slot, s.payments.pending_facts(row, token), row, row["gender"], False))
+    # Stripe's own changes: an unpaid subscription, a failed invoice, and Back to Free.
+    subs = list(fake.subscriptions)
+    if subs:
+        inv = fake.failed_invoice(subs[0])
+        hook("invoice.payment_failed", inv)
+        fake.set_subscription(subs[0], "unpaid")
+        hook("customer.subscription.updated", subs[0])
+    if len(subs) > 1:
+        s.payments.end_monthly(store.payment_for_stripe(subs[1])["account_id"])
+    # Deleted accounts: what Stripe is owed, done by the sweep; redactions checked the next day.
+    for slot, _ in accounts[:3]:
+        s.delete_account(slot)
+    s.payments.sweep()
+    fake.finish_redactions()
+    s.wall.advance(days=1)
+    s.payments.sweep()
+    report = s._leak_report()
+    out = {"accounts": store.count(), "verified": sum(1 for _, a in accounts if (store.get(a) or {}).get("verified")),
+           "stripe_requests": len(s.payments.stripe.sent), "leak_report": report}
+    store.close()
+    return out

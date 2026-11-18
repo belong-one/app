@@ -1,5 +1,5 @@
-"""cimd.py: the one fetch Belong's server makes (TRUST.md #115). Every rule with a stub resolver and a stub connection:
-no test reaches the network."""
+"""cimd.py: the one fetch Belong's server makes to an address someone else names (TRUST.md #115). Every rule with a
+stub resolver and a stub connection: no test reaches the network."""
 from __future__ import annotations
 
 import json

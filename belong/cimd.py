@@ -1,6 +1,6 @@
-"""The one fetch Belong's server makes to the outside (SPEC §2, "Your own AI"; TRUST.md #115): an AI's own client
-metadata document (its client id is that document's https address), and a known AI's published signing keys. OPEN
-SOURCE.
+"""The one fetch Belong's server makes to an address someone else names (SPEC §2, "Your own AI"; TRUST.md #115): an
+AI's own client metadata document (its client id is that document's https address), and a known AI's published signing
+keys. OPEN SOURCE.
 
 Rules, each fixed:
   - the address: https, port 443, a name (never an IP address), no user part, no fragment, at most 512 characters;

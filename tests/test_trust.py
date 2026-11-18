@@ -759,6 +759,107 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
                                                    staticmethod(lambda door, by, confirmed: "shut")))[silent])
 
+    def test_the_payment_attacks_have_controls(self):
+        """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the
+        attack gets through. Each has a control that must go through, so payments that refused everything wouldn't
+        count as blocking them."""
+        import json as json_module
+        from belong import payments, stripe_api
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._pay_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "payments"}, set(outcome()))
+        names = {
+            "forged": "Pay with a webhook Belong can't prove came from Stripe",
+            "replay": "Get a replayed webhook processed again, later or twice",
+            "body": "Send a correctly signed event whose body says an unpaid Checkout was paid",
+            "return": "Forge the return from Stripe: an unpaid or expired Checkout, a made-up ref, a Checkout id",
+            "owner": "Finish another account's payment or ID check from your own browser",
+            "less": "Pay less than the plans number asks",
+            "weak": "Get verified without a matching selfie, with an unverified document or another session's report",
+            "live": "Run Stripe with a live key, or act on an answer from live mode",
+            "free": "Get verified or Monthly for free through the simulated path while Stripe is on",
+            "twice": "Verify a second account, seated or not, with the same identity document",
+            "hold": "Delete a verified account and verify a new one with the same document straight away",
+            "signup": "Open someone else's new account: by webhook, or from another browser",
+            "cancel": "Lose a payment by coming back with cancel=1 after paying",
+            "seen": "Get an event marked handled before it was applied, so Stripe's retry is dropped",
+            "unpaid": "Keep charging an account Belong put on Free after an unpaid subscription",
+            "gender": "Set a gender the document didn't give, by webhook",
+            "left": "Walk away from an ID check part way so its facts and its document are kept for good",
+        }
+        normal = outcome()
+        self.assertEqual(set(normal), set(names.values()))
+        self.assertTrue(all(normal.values()), normal)
+        P, S, A = payments.Payments, stripe_api.Stripe, accounts.AccountStore
+        unchecked = mock.patch.object(S, "verify_event", lambda self, raw, header: json_module.loads(raw))
+        paid = mock.patch.object(P, "_paid", classmethod(lambda cls, cs, row: True))
+        unseen = mock.patch.object(A, "event_seen", lambda self, e: False)
+        seen = A.event_seen
+
+        def marked_on_arrival(self, e):
+            was = seen(self, e)
+            self.record_event(e, "2026-11-18T09:00:00Z")
+            return was
+        apply = A.apply_payment
+
+        def unbound(self, *a, facts=None, **k):  # the document neither checked nor bound
+            return apply(self, *a, facts=None if facts is None else {**facts, "id_key": None}, **k)
+
+        def by_word(self, row):
+            self.store.advance(row["ref"], "open", "canceled", self._now())
+            return False
+        facts = payments.facts_from_report
+        cases = [
+            ("forged", [unchecked, paid]),
+            ("replay", [mock.patch.object(stripe_api, "TOLERANCE", 10 ** 9), unseen]),
+            ("body", [paid]),
+            ("return", [paid]),
+            ("owner", [mock.patch.object(P, "_owns", classmethod(lambda cls, row, mine, token: True))]),
+            ("less", [mock.patch.object(P, "_amount_ok", staticmethod(lambda cs, row: True))]),
+            ("weak", [mock.patch.object(P, "_report_ok", staticmethod(lambda report, vr, row: True))]),
+            ("weak", [mock.patch.object(P, "_session_ok", classmethod(lambda cls, vs, row: cls._mine(vs, row)))]),
+            ("live", [mock.patch.object(stripe_api, "SECRET_KEY", re.compile(r"sk_(?:test|live)_[A-Za-z0-9]{16,}"))]),
+            ("live", [mock.patch.object(stripe_api, "live", lambda answer: False),
+                      mock.patch.object(stripe_api, "sandbox_answer", lambda answer: True)]),
+            ("free", [mock.patch.object(DemoSession, "_pay_elsewhere", lambda self, words: None)]),
+            ("twice", [mock.patch.object(A, "_document_free", lambda self, key, account, today: True),
+                       mock.patch.object(A, "apply_payment", unbound)]),
+            ("hold", [mock.patch.object(A, "_held", lambda self, key, today: False)]),
+            ("signup", [mock.patch.object(P, "_browser_ok", staticmethod(lambda row, token: True))]),
+            ("cancel", [mock.patch.object(P, "_cancel", by_word)]),
+            ("seen", [mock.patch.object(A, "event_seen", marked_on_arrival)]),
+            ("unpaid", [mock.patch.object(S, "cancel_subscription", lambda self, sub: {})]),
+            ("gender", [mock.patch.object(payments, "facts_from_report", lambda report, today: (
+                lambda f: (f[0], f[1] or "woman", f[2]))(facts(report, today)))]),
+            ("left", [mock.patch.object(P, "_end_stale_identities", lambda self, now: None)]),
+        ]
+        self.assertEqual({n for n, _ in cases}, set(names))  # every attack has its case
+        for name, patches in cases:
+            self.assertFalse(outcome(*patches)[names[name]], f"still blocked without its rule: {name}")
+        # Defense in depth: a forged webhook is stopped by its signature alone, and by the fetch alone.
+        self.assertTrue(outcome(unchecked)[names["forged"]])
+        self.assertTrue(outcome(paid)[names["forged"]])
+        # The controls: payments that refused every return, or every webhook, fail them.
+        def shut(*a, **k):
+            raise payments.PayError("shut")
+        refused = outcome(mock.patch.object(P, "confirm", shut))
+        for name in ("return", "owner", "less", "cancel", "weak", "twice", "hold", "free"):
+            self.assertFalse(refused[names[name]], name)
+        deaf = outcome(mock.patch.object(P, "handle_event", lambda self, raw, header: 400))
+        for name in ("forged", "replay", "body", "seen", "unpaid"):
+            self.assertFalse(deaf[names[name]], name)
+
     def test_the_plan_attacks_have_controls(self):
         """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
         an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;

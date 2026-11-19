@@ -369,6 +369,34 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn("Dara", out["after"])
         self.assertEqual(out["tourPref"], {"seen": True, "muted": False})
 
+    def test_every_way_of_playing_a_step_closes_the_welcome_or_last_card(self):
+        # The welcome card and the last step's card are what the tour shows between steps: however a step starts
+        # (Start the tour, the legend's Play next step or Play all, a step in its list, or BelongTour's own calls), the
+        # card goes first, so no step plays underneath it.
+        for width in (1440, 375):
+            for how in ("tour-next", "tour-all", "jump", "playGroup", "playAll"):
+                with self.subTest(width=width, how=how):
+                    out = self.run_page("""
+  const T = env.ctx.window.BelongTour, how = %s;
+  out.before = !!env.el("tour-card");
+  if (how === "playGroup") T.playGroup(0); else if (how === "playAll") T.playAll();
+  else if (how === "jump") env.ctx.document.querySelector('[data-tour="jump"][data-n="0"]').click();
+  else env.click(how);
+  await env.advance(200);
+  out.during = !!env.el("tour-card"); out.current = T.current;
+  if (how === "playGroup") {
+    for (let g = 1; g < 11; g++) { const p = T.playGroup(g); await env.advance(60000); await p; }
+    out.done = !!env.el("tour-use");
+    T.playGroup(3); await env.advance(200);
+    out.replay = !!env.el("tour-card");
+  }""" % json.dumps(how), self.empty, width=width, seen=False)
+                    self.assertTrue(out["before"])
+                    self.assertFalse(out["during"], out)
+                    self.assertGreaterEqual(out["current"], 0)
+                    if how == "playGroup":
+                        self.assertTrue(out["done"])
+                        self.assertFalse(out["replay"])
+
     def test_leaving_while_a_tour_reply_is_on_its_way_leaves_the_real_page_idle_and_its_own(self):
         out = self.run_page("""
   env.click("tour-start"); await env.advance(5000);
@@ -523,6 +551,21 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(out["after"], [False, False, True])
         self.assertTrue(out["rotated"][0], out["rotated"][1])
         self.assertTrue(out["rotatedBack"][0], out["rotatedBack"][1])
+
+    def test_the_legend_keeps_clear_of_the_pages_own_notice(self):
+        # The page's own notice (its toast: "Your listing is live." and the like) is part of what a step shows, so the
+        # legend moves out from under it, as it does for the step's target, and stays inside the window.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page(self.LAYOUT + """
+  const W0 = W();
+  boxes["#toast .toast-card"] = { left: W0 - 340, top: 16, right: W0 - 8, bottom: 90 };
+  const p = T.playGroup(1); await env.advance(300);
+  env.ctx.document.getElementById("toast").innerHTML = '<div class="toast-card"><span>Notice</span></div>';
+  await env.advance(1000);
+  out.during = [meets(legend(), boxes["#toast .toast-card"]), inside(legend())];
+  await env.advance(60000); await p;""", self.empty, width=width, seen=False)
+                self.assertEqual(out["during"], [False, True], out)
 
     def test_the_legend_squeezes_rather_than_cover_a_big_target(self):
         out = self.run_page(self.LAYOUT + """

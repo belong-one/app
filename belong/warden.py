@@ -84,7 +84,7 @@ class Introduction(_Sealed):
         # Holders only (SPEC §5): the badge tokens either listing required when it was first issued (sorted, often
         # none), carried unchanged by every reissue. The yes is checked against these alone (Warden.record_decision), so
         # a requirement added later, or a badge lost, never changes what anyone sees. Never in to_dict, a view, a phone,
-        # an email or run.json: the session reads it only to tell its own two people they both hold the badge.
+        # a channel message or run.json: the session reads it only to tell its own two people they both hold the badge.
         self.held_pair = tuple(held_pair)
         # When it was first sent: the independent audit counts each listing's introductions per day.
         self.sent_at = sent_at

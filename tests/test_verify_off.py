@@ -1,6 +1,6 @@
 """Text messages and the ID check off (belong/switches.py; TRUST.md #122). Off is the default: unset, or anything but
 BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number or an identity document, nothing makes or
-sends a code, nothing reaches Stripe Identity, and no phone, email, AI tool, match card, admin panel, presenter or trust
+sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or trust
 page shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
 same caps on new accounts; badges are issued from accounts on Monthly; verified people only is never on; stored
 verification is kept untouched. The rest of the suite runs with the switch on (tests/__init__.py); each test here turns

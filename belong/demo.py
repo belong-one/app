@@ -4869,7 +4869,7 @@ class DemoSession:
                     self._mark_via_main(slot, generation, context)
                     opened.append(context)
                     title, said = self._main_said(slot, generation, context)
-                    reply = main_agent.listing_reply(title, self._main_last_said(slot, generation, context))
+                    reply = main_agent.listing_reply(title, said)
                 except DemoError as e:
                     reply = main_agent.listing_reply(None, None, str(e))
             else:
@@ -4909,11 +4909,6 @@ class DemoSession:
                 for m in chat[last + 1:]:
                     if m.get("from") == "agent":
                         m.setdefault("via", "main")
-
-    def _main_last_said(self, slot: str, generation: int, listing_id: str) -> str:
-        with self.lock:
-            mine = self._main_listing(self._main_check(slot, generation), listing_id)
-            return next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
 
     def _used_app(self, st: _Slot) -> bool:
         return any(m.get("from") == "me" for m in st.main_chat) or any(
@@ -5042,12 +5037,17 @@ class DemoSession:
         return value.strip()[:2000]
 
     def _main_said(self, slot: str, generation: int, listing_id: str) -> tuple:
-        """After a listing's agent replied: (the listing's title, its agent's last reply, as the person may read it)."""
+        """After a listing's agent replied: (the listing's title, everything its agent said to the turn the Concierge
+        passed on, in order, as the person may read it). One turn can be several lines (what it understood, then each
+        thing it still needs to ask), and each one is passed on, not only the last."""
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
-            said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
-            return self._listing_state(mine)["title"], said
+            start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
+            lines = [m["text"] for m in mine.chat[start:] if m.get("from") == "agent"]
+            if not lines:  # nothing new since: its last reply, as before
+                lines = [next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")]
+            return self._listing_state(mine)["title"], " ".join(" ".join(str(t).split()) for t in lines if t)
 
     def _main_for_model(self, slot: str, generation: int, listing_id: str, said: str) -> str:
         """What a model's tool call is told back about a listing: whether it is live, and to say its agent's reply as

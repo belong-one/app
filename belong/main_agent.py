@@ -256,7 +256,7 @@ def listing_reply(title, agent_said, problem=None) -> str:
     """The rule-based Concierge with a listing open: the message went to that listing, and its reply is passed on."""
     if problem:
         return f"I couldn't pass that on. {problem}"
-    return _line(agent_said, 900) or f"I've taken that into {_line(title) if title else 'your listing'}."
+    return _line(agent_said, 1500) or f"I've taken that into {_line(title) if title else 'your listing'}."
 
 
 def looking_at(phone: dict, context) -> str:
@@ -353,6 +353,6 @@ def rules_reply(title, agent_said, problem=None) -> str:
     """The rule-based main agent (no model): it starts a new listing from the message, and says so."""
     if problem:
         return f"I couldn't start a new listing. {problem}"
-    said = f" {_line(agent_said, 600)}" if agent_said else ""
+    said = f" {_line(agent_said, 1500)}" if agent_said else ""
     # It points nowhere: on the web app a draft with no profile yet is described here, not among the listings.
     return f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said}"

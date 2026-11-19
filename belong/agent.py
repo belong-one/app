@@ -16,6 +16,7 @@ from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_RE
                      display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
                      says_nothing, split_key)
 from .schema import _CONTRACTED
+from .schema import ANY_GENDER, GENDER_LABELS
 from . import places
 
 
@@ -1345,6 +1346,17 @@ _PAST = _re.compile(r"\b(?:born|raised|grew up|grown up|originally|used to|lived
                     r"as a (?:kid|child)|when i|came|come|fled|escaped|deported|emigrated|immigrated|ancestors?|"
                     r"heritage|descent|roots|left|years ago|last (?:year|month|week|summer)|studied|spent|worked|"
                     r"honeymoon|someday|one day|would love to visit|visited|trip to|holiday in|vacation in)\b")
+# A place that belongs to something other than the request says nothing about where the person is: one after a relative
+# clause (about the one they'd meet, or a thing: "who works in", "that tours in", "whose office is in"), or right after a
+# past participle (a thing made, written or held there). Grammar words only, the same for every request.
+_OWNED_ELSEWHERE = _re.compile(
+    r"\b(?:who|whom|whose|which|that)\b"
+    r"|\b(?:[a-z]+ed|set|shot|made|built|held|written|taken|given|drawn|grown|known|seen|spoken|sold|kept|taught|told|"
+    r"done|found|bought|brought|run|won|sung|played|hosted)\s+(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$")
+# A later time in the sentence: where they will be, not where they are.
+_LATER = _re.compile(r"\b(?:next (?:year|month|week|weekend|summer|winter|spring|autumn|fall|season|term)|"
+                     r"in (?:a few|\d+|two|three|six) (?:days|weeks|months|years)|will be|going to be|planning|plan to|"
+                     r"moving|after i)\b")
 _REQUEST = _re.compile(r"\b(?:looking for|look for|looking to|to meet|to find|seeking|searching for|need|want|wanted|"
                        r"hoping to|hope to|"
                        r"i'?d like|would like|selling|giving away|offering|teach|tutor)\b")
@@ -1404,17 +1416,30 @@ def _counts(sentence: str, before: str, kind: str, request: bool = False) -> boo
         return False
     if _HERE_FORMS.search(before) or (kind == "country" and _PLACE_THEN_COUNTRY.search(before)):
         return True
-    # A request with a place: "Looking for a squash partner in Osaka", nobody else and nothing past in it.
+    # A request with a place: "Looking for a squash partner in Osaka", nobody else and nothing past or later in it, and
+    # the place belonging to the request itself, not to a clause about someone or something else (_OWNED_ELSEWHERE).
     return bool(_re.search(r"\b(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$", before)
                 and ((request and not _DENIED.search(sentence)) or _REQUEST.search(sentence))
-                and not _OTHERS.search(sentence) and not _PAST.search(sentence))
+                and not _OTHERS.search(sentence) and not _PAST.search(sentence) and not _LATER.search(sentence)
+                and not _OWNED_ELSEWHERE.search(before))
+
+
+def _fixed_choices() -> set:
+    """Every built-in's fixed choice (field_options), stored and as shown, lower-cased: a reply that is one of these
+    answers the question that offered it, never "Which city?", even when a world city has the same name."""
+    found = {str(c) for opts in field_options().values() for c in opts}
+    found |= set(GENDER_LABELS.values()) | {ANY_GENDER}
+    return {plain_place(c.lower()) or c.lower() for c in found}
 
 
 def _only_a_place(low: str, words: Words) -> tuple:
     """(city, country or None) when the whole text is one known city, with its country after a comma or not (the
-    answer to "Which city?"), else (None, None). A country alone, or a city with a country it isn't in: none."""
+    answer to "Which city?"), else (None, None). A country alone, a city with a country it isn't in, or one of the
+    built-ins' fixed choices (asked in the same turn as the city): none."""
     parts = [p.strip() for p in low.strip().strip(".!").split(",")]
     if not 1 <= len(parts) <= 2 or not parts[0] or (plain_place(parts[0]) or "") in _COUNTRY_BY_PLAIN:
+        return None, None
+    if len(parts) == 1 and parts[0] in _fixed_choices():
         return None, None
     city = next((m.group(1) for m in words._city_rx.finditer(parts[0]) if m.group(0) == parts[0]), None) \
         if words._city_rx else None

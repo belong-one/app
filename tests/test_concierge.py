@@ -67,8 +67,26 @@ class RulesAgentRoutes(unittest.TestCase):
         self.assertEqual(len(relayed), 1)
         after = mine.chat[mine.chat.index(relayed[0]) + 1:]
         self.assertTrue(after and all(m.get("via") == "main" for m in after if m.get("from") == "agent"))
-        said = next(m["text"] for m in reversed(mine.chat) if m.get("from") == "agent")
+        said = " ".join(m["text"] for m in after if m.get("from") == "agent")  # every line of its reply, in order
         self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.listing_reply(None, said))
+
+    def test_every_line_the_listing_agent_said_this_turn_is_passed_on(self):
+        # A listing's agent can answer one turn in several lines (what it understood, then each thing it still needs to
+        # ask); the rule-based Concierge passes on all of them, in order, not only the last, whichever way it went there.
+        for message in ("Hoping to find a long-term relationship", "Someone to restore old clocks with"):
+            for context in ("new", "listing"):
+                with self.subTest(message=message, context=context):
+                    s = people()
+                    lid = s.new_listing("A") if context == "listing" else "new"
+                    s.main_message("A", message, lid)
+                    mine = s.slots["A"].listings[-1]
+                    turn = mine.chat[max(n for n, m in enumerate(mine.chat) if m.get("from") == "main") + 1:]
+                    lines = [m["text"] for m in turn if m.get("from") == "agent"]
+                    self.assertGreater(len(lines), 1)  # the case this test is about
+                    said = s.phone_state("A")["main_chat"][-1]["text"]
+                    at = [said.find(" ".join(line.split())) for line in lines]
+                    self.assertNotIn(-1, at, said)
+                    self.assertEqual(at, sorted(at))
 
     def test_a_new_listing_or_nothing_starts_one(self):
         for context in ("new", None):

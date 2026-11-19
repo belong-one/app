@@ -5,7 +5,7 @@ BELONG_VERIFY=on turns on everything that asks for or sends a text message code 
 everything about the ID check (Stripe Identity or its simulation, "Get verified", its fee, the Verified mark, verified
 people only, staff verification). Anything else, the variable unset included, leaves them off: nothing asks for a phone
 number or an identity document, nothing is sent, no route for them answers (the server answers as for an unknown
-route), and no page, email or AI tool shows a Verified mark. Accounts then open through the compute puzzle
+route), and no page, channel message or AI tool shows a Verified mark. Accounts then open through the compute puzzle
 (schema.SIGN_UP_DOORS_WITHOUT_TEXTS), under the same caps on new accounts. Off is the default, so a deploy can never
 turn them on by accident; stored verification data is kept untouched either way (TRUST.md #122).
 

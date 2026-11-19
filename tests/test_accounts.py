@@ -560,7 +560,7 @@ class ByChannel(unittest.TestCase):
         p = s.slots[slot].person
         self.assertEqual((p.verified, p.door, p.age_band, p.gender), (False, "sms", "25-29", "man"))
         self.assertEqual(s.channel.accounts["ren@post.example"], slot)
-        # The same number can't open another account, in the app or by email.
+        # The same number can't open another account, in the app or through the message channel.
         with self.assertRaisesRegex(DemoError, "already has an account"):
             by_text(s, "A", number="+447700900123")
 

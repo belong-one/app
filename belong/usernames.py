@@ -3,7 +3,7 @@
 Every kept account has one: letters A-Z and a-z, digits and _, 3 to 20 characters. Capitals are kept as typed
 (Robin_22 shows as Robin_22); uniqueness ignores case (key). Only the person ever sees theirs: it is kept in the
 account store (accounts.py) and read only for that account's own phone (server.Browser.phone_view), never into a
-session's state, a listing, the board, an introduction, a receipt, an email, the presenter's log or anything sent to
+session's state, a listing, the board, an introduction, a receipt, a channel message, the presenter's log or anything sent to
 an agent or the Matchmaker's AI.
 
 Here, as plain functions: the shape, the names that would pass for Belong or its staff (reserved, read through the

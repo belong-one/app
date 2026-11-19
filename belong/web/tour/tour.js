@@ -231,9 +231,12 @@ function keepClear() {
   const target = [], panel = [];
   if (el) { target.push(el.getBoundingClientRect()); const p = panelOf(el); if (p) panel.push(p); }
   if (pointed) target.push(pointed);
-  // The welcome and the last step's card are what the tour shows then.
-  const card = document.querySelector ? document.querySelector("#tour-card .card") : null;
-  if (card && card.getBoundingClientRect) target.push(card.getBoundingClientRect());
+  // The welcome and the last step's card are what the tour shows then; so are the page's own notices (its toast), while
+  // one is on screen.
+  for (const sel of ["#tour-card .card", "#toast .toast-card"]) {
+    const el2 = document.querySelector ? document.querySelector(sel) : null;
+    if (el2 && el2.getBoundingClientRect) { const r = el2.getBoundingClientRect(); if (r && r.width && r.height) target.push(r); }
+  }
   return { target, panel };
 }
 function setFit(box, n) { fit = n; box.classList.toggle("fit1", n === 1); box.classList.toggle("fit2", n === 2); }
@@ -395,9 +398,12 @@ async function playStep(i, my) {
   played.add(i); save(i + 1);
   if (i === steps().length - 1) { lastDone = true; card("done"); }
 }
-// One entry of the legend: its steps in order (a new listing's four, saying hello's two).
+// One entry of the legend: its steps in order (a new listing's four, saying hello's two). However it starts (a button of
+// the welcome card or the legend, a resize, BelongTour's own calls), the welcome or last card goes first: no step plays
+// underneath it.
 async function playGroup(g) {
   const my = ++gen;
+  closeCard();
   running = true; drawLegend();
   try {
     for (;;) {
@@ -416,10 +422,10 @@ function onClick(e) {
   const el = e.target && e.target.closest ? e.target.closest("[data-tour]") : null;
   if (!el) return;
   const what = el.dataset.tour;
-  if (what === "start") { closeCard(); running = false; playGroup(0); }
+  if (what === "start") { running = false; playGroup(0); }
   else if (what === "next") playGroup(nextGroup());
   else if (what === "all") { playAll = true; playGroup(nextGroup()); }
-  else if (what === "jump") { stopAudio(); playAll = false; closeCard(); playGroup(+el.dataset.n); }
+  else if (what === "jump") { stopAudio(); playAll = false; playGroup(+el.dataset.n); }
   else if (what === "mute") { setPref("muted", !prefs().muted); if (prefs().muted) stopAudio(); drawLegend(); }
   else if (what === "min") { minimized = !minimized; drawLegend(); }
   else if (what === "leave") leave();

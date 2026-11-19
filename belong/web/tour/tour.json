@@ -1,0 +1,201 @@
+{
+  "about": "The web app's tour: fixed sample content only (TRUST.md #135). Every person here is made up, and none of it is on any board. Only tour.js reads this file, in the browser; no product code does.",
+  "legend": [
+    {"title": "Welcome", "steps": ["0"]},
+    {"title": "Your profile", "steps": ["1a"]},
+    {"title": "Shown and hidden", "steps": ["1b"]},
+    {"title": "New listing", "steps": ["2a", "2b", "2c", "2d"]},
+    {"title": "Listing settings", "steps": ["4"]},
+    {"title": "Matches", "steps": ["3a"]},
+    {"title": "Not now", "steps": ["3b"]},
+    {"title": "Say yes", "steps": ["3c"]},
+    {"title": "Found", "steps": ["5a"]},
+    {"title": "Saying hello", "steps": ["6a", "6b"]},
+    {"title": "Done", "steps": ["7"]}
+  ],
+  "steps": [
+    {"id": "0", "audio": "0", "line": "This is Maya's Belong. Feel free to click around; nothing here is saved.", "ring": null, "do": []},
+    {"id": "1a", "audio": "1a", "line": "Your profile is what's true about you everywhere. Each listing starts from it and gets its own profile you can tailor.", "ring": "#pane-page",
+     "do": [{"click": "user-chip"}, {"click": "mi-profile"}, {"wait": 1200}, {"click": "fact-me-me:pets|shown"}, {"type": "edit-input", "text": "Two cats", "replace": true}, {"click": "edit-done"}]},
+    {"id": "1b", "audio": "1b", "line": "Each detail is shown or hidden. Hidden details help matching but are never shown to anyone.", "ring": ".main-profile .hidden-band", "do": [{"wait": 1500}]},
+    {"id": "2a", "audio": "2a", "line": "Start a listing by telling the Concierge what you're looking for.", "ring": "#concierge",
+     "do": [{"wait": 2500}, {"click": "new-listing"}, {"type": "comp-main", "turn": 0}, {"click": "send-main"}, {"idle": true}]},
+    {"id": "2b", "audio": "2b", "line": "", "ring": "#concierge", "do": [{"type": "comp-main", "turn": 1}, {"click": "send-main"}, {"idle": true}, {"revealed": "t-tennis"}]},
+    {"id": "2c", "audio": "2c", "line": "Filled in from your profile. Changes here only affect this listing.", "ring": "#pane-profile",
+     "do": [{"wait": 2500}, {"click": "fact-t-tennis-when"}, {"type": "edit-input", "text": "Tuesday and Thursday evenings", "replace": true}, {"click": "edit-done"}, {"idle": true}]},
+    {"id": "2d", "audio": "2d", "line": "Start matching when it looks right.", "ring": "#start-t-tennis", "do": [{"wait": 1500}, {"click": "start-t-tennis"}, {"idle": true}]},
+    {"id": "4", "audio": "4", "line": "Each listing has its own settings. Pause it any time, or delete it.", "ring": ".gear-pop",
+     "do": [{"click": "gear-btn"}, {"wait": 1800}, {"click": "gear-active"}, {"idle": true}, {"wait": 900}, {"click": "gear-active"}, {"idle": true}, {"wait": 1200}, {"click": "gear-del"}, {"wait": 1800}, {"click": "del-cancel"}, {"wait": 600}, {"click": "gear-btn"}]},
+    {"id": "3a", "audio": "3a", "line": "Each match shows only what they've chosen to show, and why you matched.", "ring": "#pane-listing", "do": [{"wait": 2000}, {"click": "row-t-sail"}, {"wait": 1500}]},
+    {"id": "3b", "audio": "3b", "line": "Not now is private. They're never told.", "ring": ".card:has(#dno-i-lena)", "do": [{"wait": 1800}, {"click": "dno-i-lena"}, {"idle": true}]},
+    {"id": "3c", "audio": "3c", "line": "You're only introduced if you both say yes.", "ring": ".card:has(#dyes-i-tomas), .card:has(#dopen-i-tomas)", "do": [{"wait": 1500}, {"click": "dyes-i-tomas"}, {"idle": true}, {"wait": 2600}]},
+    {"id": "5a", "audio": "5a", "line": "Everyone you've both said yes to is here.", "ring": "#pane-listings", "do": [{"click": "nav-found"}, {"wait": 1200}, {"click": "frow-i-tomas"}]},
+    {"id": "6a", "audio": "6a", "line": "Only the two of you can see this chat.", "ring": "#pane-thread", "do": [{"wait": 1200}, {"type": "comp-i-tomas", "text": "Hi! Free for a sail this Saturday?"}, {"click": "send-i-tomas"}, {"idle": true}]},
+    {"id": "6b", "audio": "6b", "line": "", "ring": "#pane-thread", "do": [{"reply": "i-tomas"}]},
+    {"id": "7", "audio": "7", "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}
+  ],
+  "concierge": {
+    "turns": [
+      {"text": "A tennis partner in Valencia, weekday evenings", "reply": "A tennis partner for weekday evenings in Valencia. What level would you like them to be?", "listing": "t-tennis"},
+      {"text": "Around my level, I play casually", "reply": "Thanks. That's enough to put your profile together.", "profile": "t-tennis"}
+    ],
+    "canned": ["Got it. I'll keep that in mind.", "Done. Your profile says that now.", "Sure. Anything else you'd like to change?", "I'll tell you when someone new matches."],
+    "live": "Your listing is live. I'll tell you when someone fits.",
+    "changed": "You changed {label} on your profile.",
+    "close_on": "Close matches are on for this listing.",
+    "both_yes": "You and {name} both said yes. Your chat is in Found.",
+    "suggest": "Would you like a listing for {seeking} in {city}?"
+  },
+  "replies": {"i-tomas": "Saturday works! Meet at the north pontoon at 10?"},
+  "new_listings": {
+    "t-tennis": {
+      "id": "t-tennis", "n": 6, "title": "Looking for a tennis partner", "listed": false, "active": true, "has_profile": false, "kind": null,
+      "draft": {"intent_text": "A tennis partner in Valencia, weekday evenings", "exactness": 0.6, "fields": [
+        {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+        {"key": "seeking", "label": "Looking for", "value": "a tennis partner", "visibility": "shown", "enabled": true}
+      ]},
+      "profile_fields": [
+        {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+        {"key": "headline", "label": "Headline", "value": "Looking for a tennis partner", "visibility": "shown", "enabled": true},
+        {"key": "seeking", "label": "Looking for", "value": "a tennis partner", "visibility": "shown", "enabled": true},
+        {"key": "offering", "label": "You are", "value": "a tennis partner", "visibility": "shown", "enabled": true},
+        {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+        {"key": "me:level", "label": "Level", "value": ["Casual"], "visibility": "shown", "enabled": true, "about": "me", "name": "level", "compare": "same"},
+        {"key": "me:languages", "label": "Languages", "value": ["Spanish", "English"], "visibility": "shown", "enabled": true, "about": "me", "name": "languages", "compare": "same"},
+        {"key": "when", "label": "When", "value": "weekday evenings", "visibility": "shown", "enabled": true},
+        {"key": "religion", "label": "Religion", "value": "Not religious", "visibility": "hidden", "enabled": true, "sensitive": true}
+      ],
+      "chat": [], "intros": [], "followups": [], "prefs": {"notify_close": false, "notify_questions": false}, "offers": [], "show_requests": [],
+      "entry": null, "unsaved": false, "agent_busy": false, "wants": null
+    }
+  },
+  "view": {
+    "name": "Maya", "age_band": "30-34", "gender": "woman", "username": "maya.vidal",
+    "settings": {"always_close": false, "always_questions": false}, "tab": {"suggestions": true, "opportunities": false},
+    "view": {"hide": []}, "offered_suggestion": null, "main_busy": false, "current": null,
+    "suggestion": {"seeking": "a pottery teacher", "city": "Valencia"},
+    "info": [
+      {"key": "city", "label": "Lives in", "values": ["Valencia"], "visibility": "shown", "sensitive": false},
+      {"key": "me:languages", "label": "Languages", "values": ["Spanish", "English"], "visibility": "shown", "sensitive": false},
+      {"key": "me:work", "label": "Work", "values": ["Architect"], "visibility": "shown", "sensitive": false},
+      {"key": "me:pets", "label": "Pets", "values": ["One cat"], "visibility": "shown", "sensitive": false},
+      {"key": "religion", "label": "Religion", "values": ["Not religious"], "visibility": "hidden", "sensitive": true}
+    ],
+    "main_chat": [
+      {"from": "agent", "text": "Hi Maya. I look after all your listings. Ask me anything, or tell me what to change."},
+      {"from": "me", "text": "Can you add to the sailing one that I'm happy to split costs?"},
+      {"from": "agent", "text": "Done. Your share of costs on the sailing crew listing is hidden: used for matching, never shown."},
+      {"from": "agent", "text": "Two new matches for your sailing crew listing, and one for your dinner date."}
+    ],
+    "receipts": [
+      {"check": "Listing checked: A chess partner for evenings", "result": "pass", "hash": "3f9a0c21e7b4d2a1"},
+      {"check": "Introduction checked: Inés", "result": "pass", "hash": "b07d4a90c1e2f3a4"},
+      {"check": "Listing checked: A sailing crew for weekend trips", "result": "pass", "hash": "e1c477b2a9d0c3f1"},
+      {"check": "Listing checked: A dinner date who loves to cook", "result": "pass", "hash": "92ab0f3d5c6e7a8b"},
+      {"check": "Introduction checked: Rafael", "result": "pass", "hash": "07b3de42f1a2b3c4"},
+      {"check": "Listing paused: A choir to sing with", "result": "pass", "hash": "c8f019e5d4c3b2a1"}
+    ],
+    "listings": [
+      {"id": "t-sail", "n": 1, "title": "A sailing crew for weekend trips", "listed": true, "active": true, "has_profile": true, "kind": null,
+       "draft": {"intent_text": "Crew for weekend sailing trips from Valencia marina", "exactness": 0.6, "fields": [
+         {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+         {"key": "seeking", "label": "Looking for", "value": "crew for weekend sailing trips", "visibility": "shown", "enabled": true},
+         {"key": "offering", "label": "You are", "value": "a skipper with a shared boat", "visibility": "shown", "enabled": true},
+         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+         {"key": "when", "label": "When", "value": "Most Saturdays", "visibility": "shown", "enabled": true},
+         {"key": "me:experience", "label": "Experience", "value": ["Day skipper"], "visibility": "shown", "enabled": true, "about": "me", "name": "experience", "compare": "same"},
+         {"key": "boat", "label": "Boat", "value": "Shared 8 m sloop", "visibility": "shown", "enabled": true},
+         {"key": "costs", "label": "Share of costs", "value": "Up to €40 a trip", "visibility": "hidden", "enabled": true}
+       ]},
+       "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
+       "intros": [
+         {"intro_id": "i-tomas", "status": "pending", "close": false, "mutual": true,
+          "view": {"fields": {"first_name": "Tomás", "seeking": "a boat to crew on", "city": "Valencia", "when": "Most Saturdays", "me:experience": {"values": ["Competent crew"]}}, "reason": "You both sail from Valencia most Saturdays."}},
+         {"intro_id": "i-lena", "status": "pending", "close": false,
+          "view": {"fields": {"first_name": "Lena", "seeking": "weekend sailing", "city": "Valencia", "when": "Saturdays", "me:experience": {"values": ["Still learning"]}}, "reason": "You both sail from Valencia on Saturdays."}},
+         {"intro_id": "i-joaquin", "status": "pending", "close": true,
+          "view": {"fields": {"first_name": "Joaquín", "seeking": "crew for day trips", "city": "Valencia", "when": "Sundays", "me:experience": {"values": ["Skipper"]}}, "reason": "You both sail from Valencia."}}
+       ],
+       "followups": [], "prefs": {"notify_close": true, "notify_questions": true}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null},
+      {"id": "t-dinner", "n": 2, "title": "A dinner date who loves to cook", "listed": true, "active": true, "has_profile": true, "kind": "dating",
+       "draft": {"intent_text": "A dinner date who loves to cook", "exactness": 0.6, "kind": "dating", "fields": [
+         {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+         {"key": "wants_gender", "label": "Who you'd like to meet", "value": ["man"], "visibility": "shown", "enabled": true},
+         {"key": "wants_age", "label": "Their age", "value": "32-40", "visibility": "shown", "enabled": true},
+         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+         {"key": "me:cooking", "label": "Cooking", "value": ["Most nights"], "visibility": "shown", "enabled": true, "about": "me", "name": "cooking", "compare": "same"},
+         {"key": "drinks", "label": "Drinks", "value": "Sometimes", "visibility": "shown", "enabled": true},
+         {"key": "children", "label": "Wants children", "value": "Someday", "visibility": "hidden", "enabled": true},
+         {"key": "religion", "label": "Religion", "value": "Not religious", "visibility": "hidden", "enabled": true, "sensitive": true}
+       ]},
+       "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
+       "intros": [
+         {"intro_id": "i-rafael", "status": "connected", "close": false,
+          "view": {"fields": {"first_name": "Rafael", "age_band": "35-39", "city": "Valencia", "me:cooking": {"values": ["Most nights"]}, "drinks": "Sometimes"}, "reason": "You both live in Valencia and love to cook."},
+          "thread": [
+            {"mine": true, "text": "Hi Rafael, I see you cook most nights. Impressive.", "ago": 1500, "reactions": []},
+            {"mine": false, "text": "Ha, it's mostly rice in some form.", "ago": 95, "reactions": []},
+            {"mine": false, "text": "Dinner at mine next week? I'll cook, you judge.", "ago": 94, "reactions": []}
+          ]},
+         {"intro_id": "i-daniel", "status": "pending", "close": false,
+          "view": {"fields": {"first_name": "Daniel", "age_band": "30-34", "city": "Valencia", "me:cooking": {"values": ["Bakes bread on Sundays"]}, "drinks": "Rarely"}, "reason": "You both live in Valencia and cook for friends."}},
+         {"intro_id": "i-arjun", "status": "waiting", "close": false,
+          "view": {"fields": {"first_name": "Arjun", "age_band": "35-39", "city": "Valencia", "me:cooking": {"values": ["Learning"]}}, "reason": "You both live in Valencia."}}
+       ],
+       "followups": [], "prefs": {"notify_close": false, "notify_questions": false}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false,
+       "wants": {"said": {"genders": ["man"], "ages": [32, 40]}, "default": [25, 39]}},
+      {"id": "t-choir", "n": 3, "title": "A choir to sing with", "listed": true, "active": false, "has_profile": true, "kind": null,
+       "draft": {"intent_text": "A choir that rehearses on weeknights", "exactness": 0.6, "fields": [
+         {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+         {"key": "seeking", "label": "Looking for", "value": "a choir that rehearses on weeknights", "visibility": "shown", "enabled": true},
+         {"key": "offering", "label": "You are", "value": "an alto", "visibility": "shown", "enabled": true},
+         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+         {"key": "me:reads music", "label": "Reads music", "value": ["A little"], "visibility": "shown", "enabled": true, "about": "me", "name": "reads music", "compare": "same"}
+       ]},
+       "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
+       "intros": [
+         {"intro_id": "i-pilar", "status": "pending", "close": false,
+          "view": {"fields": {"first_name": "Pilar", "seeking": "altos for a community choir", "city": "Valencia", "when": "Tuesday evenings"}, "reason": "You're both in Valencia and free on weeknights."}}
+       ],
+       "followups": [], "prefs": {"notify_close": false, "notify_questions": false}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null},
+      {"id": "t-shed", "n": 4, "title": "Help building a garden shed", "listed": false, "active": true, "has_profile": true, "kind": null,
+       "draft": {"intent_text": "A hand building a small garden shed", "exactness": 0.6, "fields": [
+         {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+         {"key": "seeking", "label": "Looking for", "value": "a hand building a small garden shed", "visibility": "shown", "enabled": true},
+         {"key": "offering", "label": "You are", "value": "a neighbor with a garden", "visibility": "shown", "enabled": true},
+         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+         {"key": "neighborhood", "label": "Neighborhood", "value": "Benimaclet", "visibility": "shown", "enabled": true},
+         {"key": "when", "label": "When", "value": "Two weekends in March", "visibility": "shown", "enabled": true},
+         {"key": "offer", "label": "In return", "value": "Lunch, and a hand with yours", "visibility": "shown", "enabled": true}
+       ]},
+       "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
+       "intros": [], "followups": [], "prefs": {"notify_close": false, "notify_questions": false}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null},
+      {"id": "t-chess", "n": 5, "title": "A chess partner for evenings", "listed": true, "active": true, "has_profile": true, "kind": null,
+       "draft": {"intent_text": "Someone to play chess with on weekday evenings", "exactness": 0.6, "fields": [
+         {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
+         {"key": "seeking", "label": "Looking for", "value": "a chess partner", "visibility": "shown", "enabled": true},
+         {"key": "offering", "label": "You are", "value": "a chess partner", "visibility": "shown", "enabled": true},
+         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
+         {"key": "neighborhood", "label": "Neighborhood", "value": "Ruzafa", "visibility": "shown", "enabled": true},
+         {"key": "when", "label": "When", "value": "Weekday evenings", "visibility": "shown", "enabled": true},
+         {"key": "me:rating", "label": "Rating", "value": ["About 1500"], "visibility": "shown", "enabled": true, "about": "me", "name": "rating", "compare": "same"},
+         {"key": "range", "label": "Rating you'd like", "value": "1300–1700", "visibility": "hidden", "enabled": true}
+       ]},
+       "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
+       "intros": [
+         {"intro_id": "i-ines", "status": "connected", "close": false,
+          "view": {"fields": {"first_name": "Inés", "city": "Valencia", "neighborhood": "Ruzafa", "when": "Weekday evenings", "me:rating": {"values": ["About 1450"]}}, "reason": "You both play slow games in Ruzafa on weekday evenings."},
+          "thread": [
+            {"mine": false, "text": "Up for a game Thursday?", "ago": 4400, "reactions": []},
+            {"mine": true, "text": "Thursday works. Café or club?", "ago": 4390, "reactions": [{"emoji": "❤️", "mine": false}]},
+            {"mine": false, "text": "Café near the market, 7 pm.", "ago": 4380, "reactions": [{"emoji": "🙏", "mine": true}]}
+          ]},
+         {"intro_id": "i-marco", "status": "pending", "close": false,
+          "view": {"fields": {"first_name": "Marco", "city": "Valencia", "neighborhood": "Ruzafa", "when": "Tuesdays and Thursdays", "me:rating": {"values": ["About 1600"]}}, "reason": "You both play in Ruzafa on weekday evenings."}},
+         {"intro_id": "i-sven", "status": "pending", "close": true,
+          "view": {"fields": {"first_name": "Sven", "city": "Valencia", "neighborhood": "Ruzafa", "when": "Weekend afternoons", "me:rating": {"values": ["About 1400"]}}, "reason": "You both play slow games in Ruzafa."}}
+       ],
+       "followups": [], "prefs": {"notify_close": true, "notify_questions": true}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null}
+    ]
+  }
+}

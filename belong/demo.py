@@ -4834,10 +4834,11 @@ class DemoSession:
             elif offered is not None and agent.yes_or_no(text) is not None:
                 # The rule-based agent, answering the suggestion it asked about: a yes starts it, a no lets it go.
                 reply = self._main_offer_answer(slot, generation, agent.yes_or_no(text), opened)
-            elif greeted or context == "me":
-                # The rule-based agent, answering its greeting or with their profile open: what it can read about them
-                # goes to Your info, by its own rules (your_info.items_from_rules), and it says what it added in fixed
-                # words.
+            elif context == "me" or (greeted and context is None):
+                # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
+                # listing they have open says what the message is about) or with their profile open: what it can read
+                # about them goes to Your info, by its own rules (your_info.items_from_rules), and it says what it
+                # added in fixed words.
                 reply = self._main_greeted_rules(slot, generation, text)
             elif context not in (None, "new"):
                 # The rule-based agent with one of their listings open: the message goes to that listing's own agent.

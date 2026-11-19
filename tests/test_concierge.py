@@ -78,6 +78,19 @@ class RulesAgentRoutes(unittest.TestCase):
                 self.assertEqual(len(s.slots["A"].listings), 1)
                 self.assertIn("I've started a draft listing", s.phone_state("A")["main_chat"][-1]["text"])
 
+    def test_what_is_open_wins_over_the_greeting(self):
+        """Right after the first sign-in's greeting (which asks about them), a message with a new listing or one of their
+        listings open is about that, not their info; with nothing open it still answers the greeting."""
+        s = people()
+        s.slots["A"].greeted = True
+        s.main_message("A", "Looking for someone to practise fencing with in Tallinn", "new")
+        self.assertEqual(len(s.slots["A"].listings), 1)
+        self.assertIn("I've started a draft listing", s.phone_state("A")["main_chat"][-1]["text"])
+        s.slots["B"].greeted = True
+        s.main_message("B", "I live in Tallinn, Estonia.")
+        self.assertEqual(s.slots["B"].listings, [])
+        self.assertIn("Tallinn", repr(s.phone_state("B")["info"]))
+
 
 class OneLog(unittest.TestCase):
     def test_every_entry_is_numbered_in_order_across_the_chats(self):

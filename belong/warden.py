@@ -1854,6 +1854,41 @@ ACCOUNT_HELD_KEYS = frozenset({"number", "name", "issuer_name", "description", "
 _ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+# --------------------------------------------------------------------------------------
+# The web app (app.belong.one/, server.py GET /me/phone; TRUST.md #134): one signed-in account's own phone view.
+# --------------------------------------------------------------------------------------
+
+# The keys a web app view may have: a phone's own state (DemoSession.phone_state) without "holder" (the account a
+# connected AI's view names) and "taken_over" (the presenter's), and nothing only the presenter sees.
+APP_VIEW_KEYS = frozenset({
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
+    "gender_stated", "pay", "settings", "email", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
+    "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
+    "chat_seq", "offered_suggestion"})
+# How an account signs in, and whose a view is: never in a web app view.
+APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
+
+
+def app_view_problems(view, slot: str, account_id, owner_of) -> list:
+    """Why a web app view can't go to this signed-in account ([] when it can). A fixed rule (Warden.exit_app_view): a
+    dict whose slot is the session's own slot for this browser, seated with exactly the signed-in account (owner_of:
+    the session's own record, never the view), with only APP_VIEW_KEYS and none of APP_VIEW_NEVER."""
+    if not isinstance(view, dict):
+        return ["not a view"]
+    out = []
+    if not isinstance(slot, str) or view.get("slot") != slot:
+        out.append("another slot's view")
+    if account_id is None or owner_of(slot) != account_id:
+        out.append("a slot that isn't the signed-in account's")
+    extra = set(view) - APP_VIEW_KEYS
+    if extra:
+        out.append("keys of no web app view")
+    if any(k in view for k in APP_VIEW_NEVER):
+        out.append("how an account signs in, or whose a view is")
+    return out
+
+
 def account_page_problems(page, own: dict, verify: bool = False) -> list:
     """Why an account page's data isn't in its fixed shape for this account ([] when it is). A fixed rule
     (Warden.exit_account_page): exactly ACCOUNT_PAGE_KEYS (and "verified" only while the ID check is on), each value of
@@ -2622,6 +2657,14 @@ class Warden:
         """What Belong's consent page shows about an AI: a copy if it is exactly its fixed shape (ai_consent_problems),
         else None and the page shows that it can't connect. No receipt: looking at the page records nothing."""
         if ai_consent_problems(view):
+            return None
+        return json.loads(json.dumps(view))
+
+    def exit_app_view(self, view, slot: str, account_id, owner_of):
+        """The web app's view of one signed-in account (server GET /me/phone and /me/do): a copy if it is that
+        account's own phone view in its fixed shape (app_view_problems), else None and nothing is sent. No receipt:
+        looking at your own phone records nothing."""
+        if app_view_problems(view, slot, account_id, owner_of):
             return None
         return json.loads(json.dumps(view))
 

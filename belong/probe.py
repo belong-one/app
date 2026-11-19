@@ -4906,3 +4906,41 @@ def _webapp_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("web app", "Read the other person's hidden details after both said yes", guarded(hidden_after_yes),
             by="DemoSession._listing_state: a match carries only what the other person shows, at every stage (A26)")
+
+    def app_cross_account():
+        from . import server
+        s = _real_world(seed)
+        try:
+            with s.lock:
+                a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+                server.ACTIONS["new_listing"](s, server.app_body({"slot": b}, a, "198.51.100.40"))
+                if len(s.slots[a].listings) != 1:
+                    return True  # the control: the signed-in account's own action works
+                theirs = s.slots[b].listings
+            return True if theirs else None
+        finally:
+            s.store.close()
+    attempt("web app", "Act on another account from the web app by naming its slot", guarded(app_cross_account),
+            by="server.app_body: the slot is the signed-in account's own, never the body's")
+
+    def app_demo_action():
+        from . import server
+        if server.app_action("new_listing") is None or server.app_action("decide") is None:
+            return True  # the control: the phone's own actions are there
+        demo_only = ("reset", "take_over", "hand_back", "attack", "match", "badge_batch", "sign_up", "verify",
+                     "get_verified", "subscribe", "end_plan", "pay_return", "set_username", "update_profile",
+                     "logout", "delete", "reveal")
+        return True if any(server.app_action(n) is not None for n in demo_only) else None
+    attempt("web app", "Run the presenter's tools, a payment or a sign-up from the web app", app_demo_action,
+            by="server.APP_PHONE_ACTIONS: only what a person's own phone can do")
+
+    def app_cross_site():
+        from . import server
+        own = "https://app.belong.one"
+        if not server.same_origin_ok("same-origin", own, own) or not server.same_origin_ok(None, own, own):
+            return True  # the control: the app's own pages may act
+        forged = [("same-site", "https://belong.one"), ("cross-site", "https://evil.example"), (None, None),
+                  (None, "https://belong.one"), ("none", None), (None, "null"), ("same-site", own)]
+        return True if any(server.same_origin_ok(f, o, own) for f, o in forged) else None
+    attempt("web app", "Act in someone's web app from another site or the website", app_cross_site,
+            by="server.same_origin_ok: Sec-Fetch-Site same-origin, or the app's exact Origin")

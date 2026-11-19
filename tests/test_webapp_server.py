@@ -1,0 +1,185 @@
+"""The web app's routes (server.py: / and /account, GET /me/phone, POST /me/do/<action>, the tour's fixed files;
+Warden.exit_app_view; leaks A26; TRUST.md #134): signed in, / is the web app and /account the account page; the web
+app shows only the signed-in account's own phone view and does only what that phone can, its slot from the sign-in and
+never the body, from Belong's own pages only. Round trips on 127.0.0.1; no network beyond this computer."""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest import mock
+
+from belong import server
+from belong.schema import HIDDEN, SHOWN
+from tests.test_account_site import Site
+
+# Every phone action is the web app's, the demo's alone (the presenter's tools, signing up and verifying there), or the
+# account page's (paying, a plan, the name and username, email).
+DEMO_ONLY = {"reset", "match", "attack", "badge_batch", "take_over", "hand_back", "sign_up", "signup_puzzle", "verify",
+             "sms_start", "get_verified", "pay_gender"}
+ACCOUNT_PAGE = {"subscribe", "end_plan", "pay_return", "set_username", "update_profile", "email_address",
+                "email_confirm", "email_settings", "badge_accept", "badge_confirm", "badge_decline", "badge_leave",
+                "badge_preview"}
+
+
+class WebApp(Site):
+    def me(self, email="ada@example.org", name="Ada"):
+        b, status, out = self.sign_up(email=email, name=name)
+        self.assertEqual(status, 200, out)
+        return self.page(b.jar)
+
+    def slot_of(self, name):
+        return next(s for s, st in self.app.slots.items() if st.person is not None and st.name == name)
+
+    def test_slash_is_the_web_app_and_account_the_account_page(self):
+        b = self.page()
+        self.assertEqual(b.get("/")[0], 303)
+        self.assertEqual(b.last_headers["Location"], server.site_origin() + "/signin.html")
+        self.assertEqual(b.get("/account")[0], 303)
+        me = self.me()
+        status, page = me.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn('<script src="/app.js" defer></script>', page)
+        self.assertNotIn("account.js", page)
+        self.assertEqual(me.last_headers["Content-Security-Policy"], server.FRAMELESS_CSP)
+        self.assertEqual(me.last_headers["Cache-Control"], "no-store")
+        self.assertEqual(me.last_headers["X-Frame-Options"], "DENY")
+        self.assertNotRegex(page, r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
+        status, page = me.get("/account")
+        self.assertEqual(status, 200)
+        self.assertIn('<script src="/account.js"></script>', page)
+        self.assertIn('href="/"', page)  # back to the web app
+        self.assertEqual(me.last_headers["Content-Security-Policy"], server.FRAMELESS_CSP)
+        self.assertEqual(server.route_kind("/account"), "product")
+
+    def test_the_phone_view_is_the_accounts_own_through_the_warden(self):
+        me = self.me()
+        status, out = me.get("/me/phone")
+        self.assertEqual(status, 200, out)
+        self.assertEqual(set(out), {"phone", "version"})
+        from belong.warden import APP_VIEW_KEYS
+        self.assertLessEqual(set(out["phone"]), APP_VIEW_KEYS)
+        self.assertNotIn("holder", out["phone"])
+        self.assertEqual(out["phone"]["name"], "Ada")
+        self.assertEqual(me.last_headers["Cache-Control"], "no-store")
+        self.assertEqual(me.get("/me/phone")[1]["version"], out["version"])  # nothing changed: the same version
+        self.assertEqual(self.page().get("/me/phone")[0], 401)
+        self.assertEqual(me.request("GET", "/me/phone", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+
+    def test_light_reads_run_no_effects(self):
+        me = self.me()
+        seen = []
+        real = self.app.phone_state
+
+        def spy(slot, effects=True):
+            seen.append(effects)
+            return real(slot, effects)
+        with mock.patch.object(self.app, "phone_state", spy), mock.patch.object(server, "_match_if_due",
+                                                                               lambda s: seen.append("match")):
+            status, out = me.get("/me/phone?light=1")
+        self.assertEqual(status, 200, out)
+        self.assertEqual(seen, [False])
+        self.assertNotIn("holder", out["phone"])
+
+    def test_every_action_is_classified_and_only_the_phones_own_reach_it(self):
+        self.assertEqual(set(server.ACTIONS), server.APP_PHONE_ACTIONS | DEMO_ONLY | ACCOUNT_PAGE)
+        self.assertEqual(server.APP_PHONE_ACTIONS & (DEMO_ONLY | ACCOUNT_PAGE), set())
+        me = self.me()
+        for name in sorted(DEMO_ONLY | ACCOUNT_PAGE | {"logout", "logout_all", "delete", "password", "nothing",
+                                                       "reveal", "compare"}):
+            status, out = me.post(f"/me/do/{name}", {})
+            self.assertEqual((status, out), (404, {"error": server.NOT_HERE}), name)
+        self.assertEqual(self.page().post("/me/do/reset", {})[0], 404)  # signed out too: unknown either way
+        self.assertEqual(self.page().post("/me/do/new_listing", {})[0], 401)
+        self.assertIsNotNone(self.app.store)  # nothing was reset or deleted
+
+    def test_a_body_slot_is_never_used(self):
+        ada = self.me()
+        bea = self.me(email="bea@example.org", name="Bea")
+        b_slot = self.slot_of("Bea")
+        status, out = ada.post("/me/do/new_listing", {"slot": b_slot})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(len(self.app.slots[self.slot_of("Ada")].listings), 1)
+        self.assertEqual(self.app.slots[b_slot].listings, [])
+        self.assertEqual(out["result"], out["phone"]["listings"][0]["id"])
+        self.assertEqual(bea.get("/me/phone")[1]["phone"]["listings"], [])
+
+    def test_only_from_the_app_itself(self):
+        me = self.me()
+        for headers in ({"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+                        {"Origin": server.site_origin(), "Sec-Fetch-Site": "same-site"}):
+            status, _ = me.post("/me/do/new_listing", {}, headers=headers)
+            self.assertEqual(status, 403, headers)
+        self.assertEqual(self.app.slots[self.slot_of("Ada")].listings, [])
+
+    def test_the_tours_files_are_a_fixed_list(self):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c.request("GET", "/tour/voice/0.mp3", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "audio/mpeg"))
+        self.assertEqual(r.read(), (server.WEB / "tour" / "voice" / "0.mp3").read_bytes())
+        c.close()
+        b = self.page()
+        for path in ("/tour/voice/9.mp3", "/tour/../server.py", "/tour/voice/script.json", "/tour/x", "/tour/"):
+            self.assertEqual(b.get(path)[0], 404, path)
+        self.assertEqual(sorted(server.TOUR_VOICE), sorted(p.stem for p in (server.WEB / "tour" / "voice").glob("*.mp3")))
+
+    def test_payments_come_back_to_the_account_page(self):
+        import inspect
+        source = inspect.getsource(server._Handler._pay_post)
+        self.assertIn('back = "/account" if session is APP', source)
+        js = (server.WEB / "account.js").read_text()
+        self.assertIn('history.replaceState(null, "", "/account")', js)
+
+    def test_a_planted_holder_is_refused_and_the_audit_finds_one(self):
+        from belong.warden import Warden
+        me = self.me()
+        slot = self.slot_of("Ada")
+        with self.app.lock:
+            account = self.app.account_of[slot]
+            view = {k: v for k, v in self.app.phone_state(slot).items() if k != "taken_over"}
+            w = self.app.warden
+            self.assertIsNotNone(w.exit_app_view(view, slot, account, self.app.account_of.get))
+            self.assertIsNone(w.exit_app_view({**view, "holder": account}, slot, account, self.app.account_of.get))
+            self.assertIsNone(w.exit_app_view({**view, "presenter": 1}, slot, account, self.app.account_of.get))
+            self.assertIsNone(w.exit_app_view(view, slot, "someone-else", self.app.account_of.get))
+            self.assertIsNone(w.exit_app_view({**view, "slot": "s0"}, slot, account, self.app.account_of.get))
+            self.assertEqual([f for f in self.app._leak_report()["findings"] if f["audit"] == "A26"], [])
+            self.app.keep_received(self.app.slots[slot], {**view, "holder": account}, "planted", app=True,
+                                   account=account, account_of_slot=account)
+            self.app.keep_received(self.app.slots[slot], view, "planted 2", app=True, account="someone-else",
+                                   account_of_slot=account)
+            found = [f for f in self.app._leak_report()["findings"] if f["audit"] == "A26"]
+        self.assertEqual({f["detail"].partition(":")[0] for f in found}, {"planted", "planted 2"}, found)
+        self.assertIsInstance(Warden, type)
+
+    def test_the_web_app_after_a_mutual_yes_holds_no_hidden_value_of_the_other(self):
+        from belong import probe
+        ada, bea = self.me(), self.me(email="bea@example.org", name="Bea")
+        canary = {}
+        for who, name in ((ada, "Ada"), (bea, "Bea")):
+            canary[name] = probe._token()
+            lid = who.post("/me/do/new_listing", {})[1]["result"]
+            rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                    {"first_name": name, "country": "France", "city": "Lyon", "seeking": "a chess partner",
+                     "offering": "a chess partner"}.items()]
+            rows.append({"key": "neighborhood", "value": canary[name], "visibility": HIDDEN})
+            status, out = who.post("/me/do/submit", {"listing_id": lid, "listing": {
+                "intent_text": "Looking for a chess partner in Lyon.", "exactness": 0.6, "fields": rows}})
+            self.assertEqual(status, 200, out)
+        with self.app.lock:
+            self.app.run_matchmaker()
+        for who in (ada, bea):
+            intro = next(i for i in who.get("/me/phone")[1]["phone"]["intros"])
+            self.assertEqual(who.post("/me/do/decide", {"intro_id": intro["intro_id"], "yes": True})[0], 200)
+        for who, mine, other in ((ada, "Ada", "Bea"), (bea, "Bea", "Ada")):
+            blob = json.dumps([who.get("/me/phone")[1], who.get("/me/phone?light=1")[1], who.get("/me/state")[1]])
+            self.assertIn("connected", blob)
+            self.assertIn(canary[mine], blob)  # their own hidden value, on their own listing
+            self.assertNotIn(canary[other], blob)
+        with self.app.lock:
+            self.assertEqual([f for f in self.app._leak_report()["findings"] if f["audit"] == "A26"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

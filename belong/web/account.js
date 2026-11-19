@@ -223,7 +223,7 @@
     const q = new URLSearchParams(location.search);
     if (q.has("pay") || location.pathname === "/pay/return") {
       await call("/me/plan/return", q.get("pay") ? { ref: q.get("pay"), cancel: q.get("cancel") === "1" } : {}, "plan-err");
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/account");
     }
     await call("/me/state");
     // An invite link (the badge dashboard's: this page's address with #badge=<code>): its code in the field and its

@@ -242,7 +242,7 @@ class Routes(Site):
     def test_the_account_page_is_never_framed_and_runs_no_inline_script(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)
-        status, page = me.get("/")
+        status, page = me.get("/account")  # the account page moved to /account; / is the web app
         self.assertEqual(status, 200)
         csp = me.last_headers["Content-Security-Policy"]
         self.assertIn("frame-ancestors 'none'", csp)
@@ -428,7 +428,7 @@ class IssuingBadges(Site):
     def test_the_account_site_has_its_own_badge_dashboard(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)
-        page = me.get("/")[1]
+        page = me.get("/account")[1]
         self.assertIn('href="#issued"', page)
         self.assertIn('href="/badges"', page)
         self.assertIn(f'href="{server.site_origin()}/"', page)  # the logo goes to this run's website

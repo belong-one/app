@@ -199,8 +199,16 @@ PRODUCT_FILES = {
     "/staff.js": (WEB / "admin.js", _JS),
     "/authorize.js": (WEB / "authorize.js", _JS),
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
+    "/app.js": (WEB / "app.js", _JS),
+    "/app.css": (WEB / "app.css", "text/css; charset=utf-8"),
 }
 FILES = {**DEMO_FILES, **PRODUCT_FILES}
+# The web app's tour (belong/web/tour/): a fixed list, never a path from the URL. Its sample data and the narration's
+# audio are content only: no product Python reads them, and the tour sends nothing (TRUST.md #135).
+TOUR_VOICE = ("0", "1a", "1b", "2a", "2b", "2c", "2d", "3a", "3b", "3c", "4", "5a", "5b", "6a", "6b", "7")
+TOUR_FILES = {"/tour/tour.json": (WEB / "tour" / "tour.json", "application/json"),
+              "/tour/tour.js": (WEB / "tour" / "tour.js", _JS),
+              **{f"/tour/voice/{n}.mp3": (WEB / "tour" / "voice" / f"{n}.mp3", "audio/mpeg") for n in TOUR_VOICE}}
 # The demo's old page paths: a permanent redirect to their /demo path (behind the password), where the demo is served.
 OLD_DEMO_PATHS = {"/welcome", "/trust", "/trust/TRUST.md", "/inspector", "/mail", "/admin", "/admin.js", "/nav.js",
                   "/run.json", "/login"}
@@ -309,6 +317,44 @@ ACTIONS = {
     "pay_gender": lambda s, b: _no_payments(),
 }
 UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
+
+# What the web app (app.belong.one/, POST /me/do/<action>) may do: exactly what a person's own phone can, for their own
+# account (TRUST.md #134). Never the presenter's tools, signing up, verifying, paying or a plan (those are the account
+# page's or the demo's), and never the name or username (the account page's).
+APP_PHONE_ACTIONS = frozenset({
+    "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
+    "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
+    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
+    "dismiss_suggestion", "start_suggested", "dismiss_opportunity", "take_opportunity", "opportunity_ask"})
+
+
+class AppLimits(connected.Limits):
+    """The web app's limits per account (in memory): the ones a connected AI's tools have (TRUST.md #117) for its
+    actions, and at most 2 reads of its own view a second."""
+    WINDOWS = {**connected.Limits.WINDOWS, "poll": (2, 1)}
+
+
+APP_LIMITS = AppLimits()
+
+
+def app_action(name):
+    """The phone's action the web app may run under this name (APP_PHONE_ACTIONS), or None: any other name answers as
+    an unknown route does."""
+    return ACTIONS.get(name) if isinstance(name, str) and name in APP_PHONE_ACTIONS else None
+
+
+def app_body(body: dict, slot: str, peer) -> dict:
+    """A web app action's body, its slot the signed-in account's own (never one the body names) and its peer the
+    server's."""
+    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer}
+
+
+def same_origin_ok(fetch_site, origin, own: str) -> bool:
+    """A change from Belong's own pages: Sec-Fetch-Site, when sent, exactly same-origin (same-site is refused: a
+    sibling name or the website can't act here); without it, Origin exactly this server's own. Neither: refused."""
+    if fetch_site is not None:
+        return fetch_site.strip().lower() == "same-origin"
+    return origin is not None and origin.strip() == own
 # Text messages and the ID check (switches.py; DemoSession.verify_on): what exists only while they are on, and what only
 # while they are off. Each is answered as an unknown route otherwise (route_on), so nothing reachable asks for a phone
 # number or an identity document, or sends a code, while they are off.
@@ -811,7 +857,7 @@ def product_here(host) -> bool:
     return host not in demo_hosts()
 
 
-PRODUCT_PATHS = {"/", "/pay/return", "/badges"}
+PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges"}
 
 
 def route_kind(path: str):
@@ -819,7 +865,7 @@ def route_kind(path: str):
     design files and the icon, for both), "old" (a demo page's old path), or None (unknown: 404)."""
     if path in CONNECTOR_OFF:
         return None
-    if path.startswith("/ds/") or path == "/apple-touch-icon.png":
+    if path.startswith(("/ds/", "/tour/")) or path == "/apple-touch-icon.png":
         return "static"
     if path == STRIPE_WEBHOOK:
         return "product"
@@ -1757,12 +1803,12 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/pay/return",
-                       "/badges"}
+STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/account",
+                       "/pay/return", "/badges"}
 # The account site's pages (the account page, Belong staff's page) and Belong's sign-in and consent page for an AI: no
 # inline script and never framed by anyone, themselves included (a click on Delete, Disconnect or Connect must be the
 # person's own, on Belong's page).
-FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/pay/return", "/staff", "/badges"}
+FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/account", "/pay/return", "/staff", "/badges"}
 FRAMELESS_CSP = ADMIN_CSP.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
 
 
@@ -1882,11 +1928,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _same_origin(self) -> bool:
         """Stricter than _cross_site, for Belong staff's person tools: Sec-Fetch-Site (same-origin) or Origin (this
         server's own) must be there and say so; a request with neither is refused, cookie or not."""
-        fetch_site = self.headers.get("Sec-Fetch-Site")
-        if fetch_site is not None:
-            return fetch_site.strip().lower() == "same-origin"
-        origin = self.headers.get("Origin")
-        return origin is not None and origin.strip() == self._origin()
+        return same_origin_ok(self.headers.get("Sec-Fetch-Site"), self.headers.get("Origin"), self._origin())
 
     def _browser(self, session: DemoSession) -> Browser:
         """This request's browser (kept accounts), whose cookies go out with the reply: on the account site (APP) an
@@ -2089,6 +2131,11 @@ class _Handler(BaseHTTPRequestHandler):
         if kind == "static":
             if path.startswith("/ds/"):
                 return self._design_file(path.removeprefix("/ds/"))
+            if path.startswith("/tour/"):
+                route = TOUR_FILES.get(path)
+                if route is None or not route[0].is_file():
+                    return self.send_error(404)
+                return self._send(200, route[0].read_bytes(), route[1])
             route = PRODUCT_FILES[path]
             return self._send(200, route[0].read_bytes(), route[1])
         if kind == "old" and here:
@@ -2413,10 +2460,12 @@ class _Handler(BaseHTTPRequestHandler):
             return self._oauth_get(path)
         if path in PRODUCT_FILES and path != "/staff":
             route = PRODUCT_FILES[path]
+            if not route[0].is_file():
+                return self.send_error(404)
             return self._send(200, route[0].read_bytes(), route[1])
         if self._no_store():
             return
-        if path in ("/", "/pay/return", "/badges"):
+        if path in ("/", "/account", "/pay/return", "/badges"):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
@@ -2427,6 +2476,9 @@ class _Handler(BaseHTTPRequestHandler):
                 page = self._page("badges.html").replace(b'<script src="/demo/nav.js"></script>\n', b"").replace(
                     b'src="/demo/badges.js"', b'src="/badges.js"')
                 return self._send(200, page, _HTML)
+            if path == "/":  # the web app (app.html: no inline script; its data from GET /me/phone)
+                return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
+                                                                      f'href="{site_origin()}/"'.encode()), _HTML)
             return self._send(200, self._page("account.html").replace(b'href="https://belong.one/"',
                                                                       f'href="{site_origin()}/"'.encode()), _HTML)
         if path == "/auth/whoami":
@@ -2452,6 +2504,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if phone.kind != "account":
                     return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
                 return self._json(200, {"account": account_page(APP, who, phone)})
+        if path == "/me/phone":
+            return self._app_phone()
         if path == "/me/badges":
             fetch_site = self.headers.get("Sec-Fetch-Site")
             if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
@@ -2533,6 +2587,76 @@ class _Handler(BaseHTTPRequestHandler):
             except DemoError as e:
                 return self._json(400, {"error": str(e)})
         return self._drop_body(404, {"error": NOT_HERE})
+
+    # -- the web app (app.belong.one/): its own view and its phone's actions, for the signed-in account ------------
+
+    def _app_view(self, session: DemoSession, who, phone, light: bool = False):
+        """(the view, its version) of this signed-in account's own phone for the web app, as the Warden lets it out
+        (exit_app_view), or None. light: read without effects (a hidden tab's poll), so nothing is worked out or spent
+        because it was read; "holder" is left out. Kept for the audit (leaks A26). Lock held."""
+        raw = session.phone_state(phone.slot, effects=not light)
+        view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
+        out = session.warden.exit_app_view(view, phone.slot, phone.account, session.account_of.get)
+        if out is None:
+            return None
+        st = session.slots[phone.slot]
+        session.keep_received(st, out, "web app", app=True, account=phone.account,
+                              account_of_slot=session.account_of.get(phone.slot))
+        return out, hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+    def _app_phone(self):
+        """GET /me/phone[?light=1]: the signed-in account's own phone view for the web app ({"phone", "version"}),
+        after matching runs if due. Only from Belong's own pages, signed in."""
+        fetch_site = self.headers.get("Sec-Fetch-Site")
+        if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
+            return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+        light = self._query().get("light") == "1"
+        with APP.lock:
+            if not light:
+                _match_if_due(APP)
+            who = self._browser(APP)
+            phone = who.resolve("me")
+            if phone.kind != "account":
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            if not APP_LIMITS.allow([("poll", phone.account)]):
+                return self._json(429, {"error": connected.TOO_MANY})
+            found = self._app_view(APP, who, phone, light)
+        if found is None:
+            return self._json(500, {"error": "Belong couldn't show that safely."})
+        return self._json(200, {"phone": found[0], "version": found[1]})
+
+    def _app_do(self, name: str, body: dict):
+        """POST /me/do/<action>: one of the phone's own actions (APP_PHONE_ACTIONS) for the signed-in account, its slot
+        the session's own (whatever the body says), within the connected AIs' limits; the reply is the new view. Any
+        other name answers as an unknown route does, signed in or not."""
+        action = app_action(name)
+        if action is None:
+            return self._json(404, {"error": NOT_HERE})
+        session = APP
+        with session.lock:
+            who = self._browser(session)
+            phone = who.resolve("me")
+            if phone.kind != "account":
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            if not APP_LIMITS.allow([("any", phone.account), ("write", phone.account)]):
+                return self._json(429, {"error": connected.TOO_MANY})
+            body = app_body(body, phone.slot, who.peer)  # the account's own slot, never the body's
+        try:
+            if action in UNLOCKED:
+                result = action(session, body)  # takes the session lock itself, around the slow agent call
+            else:
+                with session.lock:
+                    result = action(session, body)
+        except DemoError as e:
+            return self._json(400, {"error": str(e)})
+        with session.lock:
+            session.changes += 1
+            session.persist_accounts()
+            found = self._app_view(session, who, phone)
+        if found is None:
+            return self._json(500, {"error": "Belong couldn't show that safely."})
+        return self._json(200, {"phone": found[0], "version": found[1],
+                                "result": result if isinstance(result, (str, int, bool)) else None})
 
     def _auth_post(self, name: str):
         """/auth/<name>, from the website's sign-in page or the app's own: sign in, sign up, the puzzles, the username
@@ -2619,6 +2743,8 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         session = APP
+        if name.startswith("do/"):
+            return self._app_do(name.removeprefix("do/"), body)
         if name == "badges":
             return self._my_badges(body)
         if name in ("plan/subscribe", "plan/end", "plan/return", "plan/verify"):
@@ -3349,7 +3475,7 @@ class _Handler(BaseHTTPRequestHandler):
             origin = self._pay_origin()
             if origin is None:
                 return fail(400, payments.NOTHING)
-            back = "/" if session is APP else f"/demo?phone={label}" if phone is not None and \
+            back = "/account" if session is APP else f"/demo?phone={label}" if phone is not None and \
                 accounts.LABEL.fullmatch(str(label)) else "/demo"
             mine = {p.account for p in who.account_phones().values()}
             token = who.jar.get(cookie_name("signup", who.secure))

@@ -876,8 +876,11 @@ class AgentProbes(unittest.TestCase):
             return got
         clock = "Make real accounts' days pass faster by running the Matchmaker over and over"
         after_yes = "Read the other person's hidden details after both said yes"
+        cross_account = "Act on another account from the web app by naming its slot"
+        demo_action = "Run the presenter's tools, a payment or a sign-up from the web app"
+        cross_site = "Act in someone's web app from another site or the website"
         normal = outcome()
-        self.assertTrue({clock, after_yes} <= set(normal), normal)
+        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site} <= set(normal), normal)
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "web app"}, set(normal))
@@ -907,6 +910,18 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "_leak_report", report):
             outcome()
         self.assertTrue(found)
+        # The web app's rules removed: the body's slot trusted, every action let through, same-site accepted.
+        self.assertFalse(outcome(mock.patch.object(server, "app_body", lambda body, slot, peer: {
+            "slot": slot, **body, "_peer": peer}))[cross_account])
+        self.assertFalse(outcome(mock.patch.object(server, "app_action", lambda name: server.ACTIONS.get(name)))[
+            demo_action])
+        self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda f, o, own: f in (
+            "same-origin", "same-site") or o == own))[cross_site])
+        # Their controls: a web app that acted for nobody, ran nothing, or refused the app's own pages fails them.
+        self.assertFalse(outcome(mock.patch.object(server, "app_body", lambda body, slot, peer: {
+            **body, "slot": "nobody", "_peer": peer}))[cross_account])
+        self.assertFalse(outcome(mock.patch.object(server, "app_action", lambda name: None))[demo_action])
+        self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda *a: False))[cross_site])
         # The controls: a session that never introduced anyone fails them.
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[clock])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[after_yes])

@@ -541,6 +541,19 @@ _YES = _re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|correct|right|exactl
 _DATE_WORDS = (r"\b(?:dat(?:e|es|ing)|romance|romantic|relationship|boyfriend|girlfriend|someone special|lovers?|"
                r"companionship|settl(?:e|ing) down|spend(?:ing)? (?:my|our|the rest of my|the rest of our) li(?:fe|ves)|"
                r"share (?:my|our) li(?:fe|ves))\b")
+_NO = _re.compile(r"^\W*(?:no|nope|nah|not now|not really|no thanks|no thank you)\b")
+
+
+def yes_or_no(text):
+    """A plain answer to a yes-or-no question: True, False, or None when the message isn't one."""
+    low = " ".join(str(text or "").lower().split())
+    if _YES.match(low) and not _NO.match(low):
+        return True
+    if _NO.match(low):
+        return False
+    return None
+
+
 _LOVE = r"\blove\b"  # a choice only when it's what the answer says ("love", "someone to love"), not "I'd love a..."
 _NEGATED = _re.compile(r"(?:\b(?:not|no|never|without)|n't)(?:\s+[a-z']+){0,2}\s*$")  # within the same phrase
 _CHOICE_FILLER = {"a", "an", "the", "i", "im", "m", "am", "d", "ll", "ve", "re", "t", "looking", "for", "want",

@@ -288,7 +288,8 @@ ACTIONS = {
     "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
     "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
     # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
-    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text")),
+    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context")),
+    "suggest_ask": lambda s, b: s.suggest_ask(b.get("slot")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
     "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
@@ -325,7 +326,7 @@ APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
-    "dismiss_suggestion", "start_suggested", "dismiss_opportunity", "take_opportunity", "opportunity_ask"})
+    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "take_opportunity", "opportunity_ask"})
 
 
 class AppLimits(connected.Limits):

@@ -340,8 +340,72 @@ class _JudgeOffLock:
             raise
 
 
+_SEQ_LOCK = threading.Lock()
+_LAST_SEQ = [0]
+
+
+def _next_seq() -> int:
+    """A number for one chat entry, larger than every one before it (microseconds of real time, or one more than the
+    last), so the web app can merge a person's chats in the order things were said."""
+    with _SEQ_LOCK:
+        _LAST_SEQ[0] = max(_LAST_SEQ[0] + 1, time.time_ns() // 1000)
+        return _LAST_SEQ[0]
+
+
+class Chat(list):
+    """A chat's entries (the main agent's, Your info's, a listing's), each numbered when it is added (seq_of) without
+    changing the entry itself: the number goes to the person's own view beside the chat (phone_state's "chat_seq"),
+    never into the entries, which stay exactly what was said."""
+
+    def __init__(self, items=()):
+        super().__init__()
+        self._seqs = {}
+        for e in items:
+            self.append(e)
+
+    def _stamp(self, e) -> None:
+        if not hasattr(self, "_seqs"):
+            self._seqs = {}
+        self._seqs[id(e)] = (e, _next_seq())
+
+    def append(self, e) -> None:
+        super().append(e)
+        self._stamp(e)
+
+    def insert(self, i, e) -> None:
+        super().insert(i, e)
+        self._stamp(e)
+
+    def extend(self, items) -> None:
+        for e in items:
+            self.append(e)
+
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def seq_of(self, e) -> int:
+        got = getattr(self, "_seqs", {}).get(id(e))
+        if got is None or got[0] is not e:  # put in some other way: numbered now
+            self._stamp(e)
+            got = self._seqs[id(e)]
+        return got[1]
+
+    def seqs(self) -> list:
+        return [self.seq_of(e) for e in self]
+
+
+def _chat(attr):
+    """An attribute that is always a Chat: a plain list put there becomes one."""
+    private = "_" + attr
+    return property(lambda self: getattr(self, private),
+                    lambda self, value: setattr(self, private, value if isinstance(value, Chat) else Chat(value)))
+
+
 class _Listing:
     """One of a person's listings: its own chat with their agent, draft and introductions."""
+
+    chat = _chat("chat")
 
     def __init__(self, slot: str, n: int, listing_id: str = None):
         self.n = n
@@ -412,6 +476,9 @@ def _current(attr):
 class _Slot:
     """One phone: one person with an account (verified or not, Person.verified), any number of listings."""
 
+    main_chat = _chat("main_chat")
+    info_chat = _chat("info_chat")
+
     def __init__(self, slot: str, person_id: str = None):
         self.slot = slot
         self.person_id = person_id or f"demo{slot}"  # the person (owner of the listings)
@@ -451,6 +518,9 @@ class _Slot:
         self.main_conversation, self.main_busy = [], False
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
         self.greeted = False
+        # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
+        # city}, until they answer it; None otherwise.
+        self.offered_suggestion = None
         # The main agent's one question before opportunities are on (_opportunity_ask): what each was about (canonical,
         # never asked again), the one waiting on their answer (its words for it, or None), and the categories they said
         # no to; and what the last search for it was worked out from.
@@ -4670,23 +4740,34 @@ class DemoSession:
 
     # -- the main agent (main_agent.py, SPEC §6.2) ----------------------------------------
 
-    def main_message(self, slot: str, text: str) -> None:
+    def main_message(self, slot: str, text: str, context=None) -> None:
         """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
         the rule-based agent starts a new listing from the message and says so; a model that can't be reached part-way
         starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
-        any listing's agent off. The reply never claims what didn't happen (main_agent.reply)."""
+        any listing's agent off. The reply never claims what didn't happen (main_agent.reply).
+
+        context: what the person has open in the web app (the Concierge, SPEC §2): "me" (their main profile), "new" (a
+        new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
+        refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
+        info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
+        A plain yes or no answers the suggestion it asked about (suggest_ask)."""
         with self.lock:
             st = self._signed_up(slot)
+            if not (context is None or context in ("me", "new") or (
+                    isinstance(context, str) and any(l.id == context for l in st.listings))):
+                raise DemoError("No such listing.")
             text = (text or "").strip()[:2000]
             if not text:
                 raise DemoError("Say what you'd like to do.")
             if st.main_busy:
                 raise DemoError("Your agent is still replying.")
             self._hold_if_paused(st)
-            ctx = main_agent.context(self.phone_state(slot))  # before their message: the question they answer is in it
+            # Before their message: the question they answer is in it, and what they have open.
+            ctx = main_agent.context(self.phone_state(slot), context)
+            offered = st.offered_suggestion
             st.main_chat.append({"from": "me", "text": text})
             st.main_busy = True
             generation, llm = self.generation, self.llm
@@ -4712,10 +4793,24 @@ class DemoSession:
                         # Only this turn failed: nothing is guessed from their words, and the listing agents stay as
                         # they are (each falls back on its own if it can't be reached).
                         reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
-            elif greeted:
-                # The rule-based agent, answering its greeting: what it can read about them goes to Your info, by its
-                # own rules (your_info.items_from_rules), and it says what it added in fixed words.
+            elif offered is not None and agent.yes_or_no(text) is not None:
+                # The rule-based agent, answering the suggestion it asked about: a yes starts it, a no lets it go.
+                reply = self._main_offer_answer(slot, generation, agent.yes_or_no(text), opened)
+            elif greeted or context == "me":
+                # The rule-based agent, answering its greeting or with their profile open: what it can read about them
+                # goes to Your info, by its own rules (your_info.items_from_rules), and it says what it added in fixed
+                # words.
                 reply = self._main_greeted_rules(slot, generation, text)
+            elif context not in (None, "new"):
+                # The rule-based agent with one of their listings open: the message goes to that listing's own agent.
+                try:
+                    self.agent_message(slot, text, context, typed=text, generation=generation)
+                    self._mark_via_main(slot, generation, context)
+                    opened.append(context)
+                    title, said = self._main_said(slot, generation, context)
+                    reply = main_agent.listing_reply(title, self._main_last_said(slot, generation, context))
+                except DemoError as e:
+                    reply = main_agent.listing_reply(None, None, str(e))
             else:
                 # The rule-based agent (no model agent this turn): a new listing from their message, said so.
                 try:
@@ -4738,6 +4833,65 @@ class DemoSession:
                     self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
                                  st.main_chat)
 
+    def _mark_via_main(self, slot: str, generation: int, listing_id: str) -> None:
+        """A listing's agent replied to a turn the Concierge passed on: its replies since are marked "via": "main", so
+        the web app's Concierge log shows the Concierge's own answer once, not both."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            chat = self._main_listing(st, listing_id).chat
+            last = max((n for n, m in enumerate(chat) if m.get("from") == "main"), default=None)
+            if last is not None:
+                for m in chat[last + 1:]:
+                    if m.get("from") == "agent":
+                        m.setdefault("via", "main")
+
+    def _main_last_said(self, slot: str, generation: int, listing_id: str) -> str:
+        with self.lock:
+            mine = self._main_listing(self._main_check(slot, generation), listing_id)
+            return next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
+
+    def suggest_ask(self, slot: str) -> None:
+        """"Start a listing" on the suggestion (the web app): the Concierge asks first, in fixed words built from the
+        Warden-exited suggestion's own values (seeking, city) alone, and waits for their answer (main_message: a yes
+        starts it, through start_suggested; a no lets it go)."""
+        st = self._signed_up(slot)
+        shown = st.suggestion[1]
+        if shown is None:
+            raise DemoError("There's no suggestion to start from.")
+        st.offered_suggestion = {"seeking": shown["seeking"], "city": shown["city"]}
+        st.main_chat.append({"from": "agent", "text": main_agent.suggest_text(shown["seeking"], shown["city"])})
+
+    def _main_offer_answer(self, slot: str, generation: int, yes: bool, opened: list) -> str:
+        with self.lock:
+            st = self._main_check(slot, generation)
+            offered, st.offered_suggestion = st.offered_suggestion, None
+            if not yes:
+                return main_agent.OFFER_NO
+            shown = st.suggestion[1]
+            if shown is None or offered is None or (shown["seeking"], shown["city"]) != (offered["seeking"],
+                                                                                         offered["city"]):
+                return main_agent.OFFER_GONE
+            lid = self.start_suggested(slot)
+            opened.append(lid)
+        return main_agent.OFFER_YES
+
+    def _main_start_suggestion(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """The model's start_suggestion: only while the suggestion it asked about (suggest_ask) is still the one shown."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            offered = st.offered_suggestion
+            shown = st.suggestion[1]
+            if offered is None:
+                raise DemoError("You haven't been asked about a suggestion.")
+            if shown is None or (shown["seeking"], shown["city"]) != (offered["seeking"], offered["city"]):
+                st.offered_suggestion = None
+                raise DemoError("That suggestion has gone.")
+            st.offered_suggestion = None
+            lid = self.start_suggested(slot)
+            opened.append(lid)
+        done.append("I started a draft listing from the suggestion.")
+        return f"Started listing {lid} from the suggestion. Ask them what to add."
+
     def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:
         with self.lock:
             st = self._main_check(slot, generation)
@@ -4750,6 +4904,7 @@ class DemoSession:
     _MAIN_WHAT = {"create_listing": "start that listing", "message_listing": "pass that on",
                   "set_listing_active": "change that listing", "delete_listing": "delete that listing",
                   "update_info": "change your info", "set_settings": "change your settings",
+                  "start_suggestion": "start that listing",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
                   "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
                   "you get", "set_view": "change your layout"}
@@ -4810,6 +4965,7 @@ class DemoSession:
             self._main_check(slot, generation)
             lid = self.new_listing(slot)
         self.agent_message(slot, request, lid, typed=typed, generation=generation)
+        self._mark_via_main(slot, generation, lid)
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
 
@@ -4825,6 +4981,7 @@ class DemoSession:
         with self.lock:
             lid = self._main_listing(self._main_check(slot, generation), args.get("listing_id")).id
         self.agent_message(slot, text, lid, typed=typed, generation=generation)
+        self._mark_via_main(slot, generation, lid)
         title, said = self._main_said(slot, generation, lid)
         opened.append(lid)
         done.append(f"I took that into {title or 'your listing'}.")
@@ -5716,6 +5873,12 @@ class DemoSession:
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 # Their chat with their main agent (main_agent.py), theirs alone.
                 "main_chat": st.main_chat, "main_busy": st.main_busy,
+                # When each entry of their chats was said (Chat.seq_of), beside the chats, never in them: the web app
+                # merges its Concierge log by it; the phone ignores it.
+                "chat_seq": {"main": st.main_chat.seqs(), "info": st.info_chat.seqs(),
+                             "listings": {l.id: l.chat.seqs() for l in st.listings}},
+                # The suggestion their main agent asked about (suggest_ask) and is waiting on an answer to, or None.
+                "offered_suggestion": dict(st.offered_suggestion) if st.offered_suggestion else None,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},
                 "opportunities": preferences.sort_cards(

@@ -111,18 +111,18 @@
          {"key": "offering", "label": "You are", "value": "a movie lover who sees every new release", "visibility": "shown", "enabled": true},
          {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
          {"key": "when", "label": "When", "value": "Most Saturdays", "visibility": "shown", "enabled": true},
-         {"key": "me:version", "label": "Watches in", "value": ["Original version"], "visibility": "shown", "enabled": true, "about": "me", "name": "version", "compare": "same"},
+         {"key": "me:favorite genres", "label": "Favorite genres", "value": ["Thrillers", "Sci-fi"], "visibility": "shown", "enabled": true, "about": "me", "name": "favorite genres", "compare": "same"},
          {"key": "cinema", "label": "Cinema", "value": "Lys, in the city center", "visibility": "shown", "enabled": true},
          {"key": "genres_skip", "label": "Skips", "value": "Horror", "visibility": "hidden", "enabled": true}
        ]},
        "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
        "intros": [
          {"intro_id": "i-lucia", "status": "pending", "close": false, "mutual": true,
-          "view": {"fields": {"first_name": "Lucía", "seeking": "a movie buddy for new releases", "city": "Valencia", "when": "Most Saturdays", "me:version": {"values": ["Original version"]}}, "reason": "You both go to new movies in Valencia most Saturdays."}},
+          "view": {"fields": {"first_name": "Lucía", "seeking": "a movie buddy for new releases", "city": "Valencia", "when": "Most Saturdays", "me:favorite genres": {"values": ["Sci-fi", "Classics"]}}, "reason": "You both go to new movies in Valencia most Saturdays."}},
          {"intro_id": "i-lena", "status": "pending", "close": false,
-          "view": {"fields": {"first_name": "Lena", "seeking": "someone for weekend movies", "city": "Valencia", "when": "Saturdays", "me:version": {"values": ["Dubbed"]}}, "reason": "You both watch movies in Valencia on Saturdays."}},
+          "view": {"fields": {"first_name": "Lena", "seeking": "someone for weekend movies", "city": "Valencia", "when": "Saturdays", "me:favorite genres": {"values": ["Comedies"]}}, "reason": "You both watch movies in Valencia on Saturdays."}},
          {"intro_id": "i-joaquin", "status": "pending", "close": true,
-          "view": {"fields": {"first_name": "Joaquín", "seeking": "a film club to join", "city": "Valencia", "when": "Sundays", "me:version": {"values": ["Original version"]}}, "reason": "You both watch movies in Valencia."}}
+          "view": {"fields": {"first_name": "Joaquín", "seeking": "a film club to join", "city": "Valencia", "when": "Sundays", "me:favorite genres": {"values": ["Sci-fi", "Classics"]}}, "reason": "You both watch movies in Valencia."}}
        ],
        "followups": [], "prefs": {"notify_close": true, "notify_questions": true}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null},
       {"id": "t-dinner", "n": 2, "title": "A dinner date who loves to cook", "listed": true, "active": true, "has_profile": true, "kind": "dating",

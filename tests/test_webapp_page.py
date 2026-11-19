@@ -618,7 +618,7 @@ class TheTour(_Page, unittest.TestCase):
   const W = () => env.ctx.window.innerWidth, H = () => env.ctx.window.innerHeight;
   const boxes = {};
   const legendBox = el => { const f2 = el.classList.contains("fit2") || el.classList.contains("min"), f1 = el.classList.contains("fit1");
-    const w = f2 ? 200 : 300, h = f2 ? 44 : f1 ? 180 : 520;
+    const w = f2 ? 200 : 300, h = Math.min(f2 ? 44 : f1 ? 180 : 520, H() - 32);   // its CSS max-height: the window less 32
     const left = el.style.left ? parseFloat(el.style.left) : W() - w - 16, top = el.style.top ? parseFloat(el.style.top) : 16;
     return { left, top, right: left + w, bottom: top + h, width: w, height: h }; };
   env.rectOf = el => {
@@ -636,78 +636,67 @@ class TheTour(_Page, unittest.TestCase):
   const legend = () => env.rectOf(lg);
 """
 
-    def test_the_legend_moves_out_of_the_way_of_the_step_and_its_panel_and_stays_in_the_window(self):
-        out = self.run_page(self.LAYOUT + """
-  // Matches on the right where the legend starts: the match card it points at, and the matches column it's in.
-  boxes[".intro"] = { left: 920, top: 100, right: 1420, bottom: 400 };
-  boxes["#pane-listing"] = { left: 900, top: 60, right: 1440, bottom: 900 };
-  let p = T.playGroup(2);                                 // matches: Not now, while it plays
-  for (let n = 0; n < 200 && T.steps[T.current] !== "3b"; n++) await env.advance(100);
-  await env.advance(500);
-  out.during = [meets(legend(), boxes[".intro"]), meets(legend(), boxes["#pane-listing"]), inside(legend())];
-  await env.advance(60000); await p;
-  out.after = [meets(legend(), boxes[".intro"]), meets(legend(), boxes["#pane-listing"]), inside(legend())];
-  // A rotation to a phone: still wholly inside the window.
-  env.resize(375, 812); await env.advance(500);
-  out.rotated = [inside(legend()), legend()];
-  env.resize(812, 375); await env.advance(500);
-  out.rotatedBack = [inside(legend()), legend()];""", self.empty, seen=False)
-        self.assertEqual(out["during"], [False, False, True])
-        self.assertEqual(out["after"], [False, False, True])
-        self.assertTrue(out["rotated"][0], out["rotated"][1])
-        self.assertTrue(out["rotatedBack"][0], out["rotatedBack"][1])
-
-    def test_the_legend_keeps_clear_of_the_pages_own_notice(self):
-        # The page's own notice (its toast: "Your listing is live." and the like) is part of what a step shows, so the
-        # legend moves out from under it, as it does for the step's target, and stays inside the window.
+    def test_the_legend_never_moves_by_itself_whatever_a_step_shows_or_the_page_says(self):
+        # The owner's choice: the legend stays top right through every step, even over what a step points at, the
+        # panel that's in, or the page's own notice; it never shrinks by itself either.
         for width in (1440, 375):
             with self.subTest(width=width):
                 out = self.run_page(self.LAYOUT + """
   const W0 = W();
+  boxes[".intro"] = { left: W0 - 400, top: 20, right: W0 - 10, bottom: 300 };
+  boxes["#pane-listing"] = { left: W0 - 500, top: 0, right: W0, bottom: H() };
+  boxes[".main-profile"] = { left: 0, top: 0, right: W0, bottom: H() };
   boxes["#toast .toast-card"] = { left: W0 - 340, top: 16, right: W0 - 8, bottom: 90 };
-  const p = T.playGroup(0);
-  for (let n = 0; n < 200 && T.steps[T.current] !== "1a"; n++) await env.advance(100);
-  await env.advance(300);
-  env.ctx.document.getElementById("toast").innerHTML = '<div class="toast-card"><span>Notice</span></div>';
-  await env.advance(1000);
-  out.during = [meets(legend(), boxes["#toast .toast-card"]), inside(legend())];
-  await env.advance(60000); await p;""", self.empty, width=width, seen=False)
-                self.assertEqual(out["during"], [False, True], out)
-
-    def test_the_legend_squeezes_rather_than_cover_a_big_target(self):
-        out = self.run_page(self.LAYOUT + """
-  // On a phone, a target that leaves room only for the current step's line above it.
-  env.resize(375, 812); await env.advance(500);
-  boxes['[data-pane="phone"]'] = { left: 0, top: 56, right: 375, bottom: 812 };
-  boxes[".main-profile"] = { left: 8, top: 220, right: 367, bottom: 804 };
-  const p = T.playGroup(0);   // the profile: its whole page is what 1a points at
-  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) {
+  const start = [legend().left, legend().top];
+  out.places = new Set(); out.classes = new Set();
+  const p = T.playGroup(0); let q = null;
+  for (let n = 0; n < 1200; n++) {
     await env.advance(100);
-    if (T.steps[T.current] === "1a") { out.r = legend(); out.cls = lg.className; out.clear = !meets(legend(), boxes[".main-profile"]) && inside(legend()); }
+    if (n === 40) env.ctx.document.getElementById("toast").innerHTML = '<div class="toast-card"><span>Notice</span></div>';
+    if (n === 300 && !q) { await p; q = T.playGroup(2); }
+    out.places.add(legend().left + "," + legend().top); out.classes.add(lg.className);
   }
-  await env.advance(60000); await p;""", self.empty, width=375, seen=False)
-        self.assertTrue(out["clear"], out)
-        self.assertIn("fit1", out["cls"])
+  if (q) await q;
+  out.start = start; out.places = [...out.places]; out.classes = [...out.classes];
+  out.inside = inside(legend());""", self.empty, width=width, seen=False)
+                self.assertEqual(out["places"], ["%d,%d" % tuple(out["start"])], out)
+                self.assertEqual(out["start"][1], 16 if width >= 600 else 8)
+                self.assertTrue(all("fit1" not in c and "fit2" not in c for c in out["classes"]), out["classes"])
+                self.assertTrue(out["inside"])
 
-    def test_a_dragged_legend_stays_until_a_step_needs_it_elsewhere(self):
+    def test_the_legend_stays_inside_the_window_after_a_resize_or_rotation(self):
+        out = self.run_page(self.LAYOUT + """
+  env.resize(375, 812); await env.advance(500);
+  out.rotated = [inside(legend()), legend()];
+  env.resize(812, 375); await env.advance(500);
+  out.rotatedBack = [inside(legend()), legend()];
+  env.resize(1440, 900); await env.advance(500);
+  out.back = [inside(legend()), legend()];""", self.empty, seen=False)
+        for k in ("rotated", "rotatedBack", "back"):
+            self.assertTrue(out[k][0], out[k][1])
+
+    def test_a_dragged_legend_stays_where_it_was_put_for_the_rest_of_the_tour(self):
         out = self.run_page(self.LAYOUT + """
   const drag = (x, y) => { const head = lg.querySelector("[data-tour-drag]"), r = legend();
     const ev = (t, cx, cy) => new env.ctx.Event(t, { bubbles: true, button: 0, pointerId: 1, clientX: cx, clientY: cy });
     head.dispatchEvent(ev("pointerdown", r.left + 10, r.top + 10)); head.dispatchEvent(ev("pointermove", x + 10, y + 10)); head.dispatchEvent(ev("pointerup", x + 10, y + 10)); };
-  boxes[".main-profile"] = { left: 1000, top: 600, right: 1400, bottom: 880 };
-  boxes[".main-profile .hidden-band"] = { left: 1000, top: 800, right: 1400, bottom: 880 };
   drag(500, 300);
   out.dragged = [legend().left, legend().top];
-  const p = T.playGroup(0);
-  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) {   // 0, then 1a: its target is elsewhere: kept
-    await env.advance(100); if (T.steps[T.current] === "1a") out.kept = [legend().left, legend().top];
-  }
+  // what the steps show sits right under it: it stays anyway
+  boxes[".main-profile"] = { left: 400, top: 250, right: 900, bottom: 700 };
   boxes[".main-profile .hidden-band"] = { left: 400, top: 250, right: 900, bottom: 500 };
-  await env.advance(60000); await p;        // 1b: its target is under it: moved
-  out.moved = !meets(legend(), boxes[".main-profile .hidden-band"]) && inside(legend());""", self.empty, seen=False)
+  out.seen = new Set();
+  let p = T.playGroup(0);
+  for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
+  await p; p = T.playGroup(1);
+  for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
+  await env.advance(60000); await p;
+  out.seen = [...out.seen];
+  env.resize(375, 812); await env.advance(500);
+  out.small = inside(legend());""", self.empty, seen=False)
         self.assertEqual(out["dragged"], [500, 300])
-        self.assertEqual(out["kept"], [500, 300])
-        self.assertTrue(out["moved"])
+        self.assertEqual(out["seen"], ["500,300"])
+        self.assertTrue(out["small"])
 
     def test_mute_is_remembered_and_works_without_storage(self):
         for storage in ("ok", "throws"):

@@ -211,85 +211,63 @@ function cursor() {
     c.style.transform = `translate(${(window.innerWidth || 800) / 2}px, ${(window.innerHeight || 600) / 2}px)`; document.body.appendChild(c); }
   return c;
 }
-// The legend never covers what a step is showing: the thing it points at, the panel that thing is in (a listing's
-// profile column, Found's chat), and whatever the pointer is about to press. It keeps its place while that holds;
-// otherwise it moves to the first place that covers none of them, shrinking to the current step (then to its title bar)
-// only when nothing else fits. It always stays wholly inside the window, after a resize or a rotation too. A place the
-// person dragged it to is kept until a step needs it elsewhere.
-const meets = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-const overlap = (a, b) => meets(a, b) ? (Math.min(a.right, b.right) - Math.max(a.left, b.left)) * (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0;
+// The legend stays where it is (the owner's choice): top right until the person drags it, then where they put it, for the
+// rest of the tour. It never moves or shrinks by itself; it only stays wholly inside the window (after a resize or a
+// rotation too), and the person can minimize it to its title bar.
 let pointed = null;     // what the pointer is on now
-let fit = 0;            // 0 the whole legend, 1 the current step only, 2 the title bar only
-function panelOf(el) {
-  const p = el.closest ? el.closest("[data-pane]") : null;
-  if (!p || p === el || !p.getBoundingClientRect) return null;
-  const r = p.getBoundingClientRect();
-  // The phone's whole screen is no panel to keep clear of: there, the step's own part is.
-  return r.width * r.height > window.innerWidth * window.innerHeight * 0.6 ? null : r;
-}
-function keepClear() {
-  const el = current >= 0 && !fast ? findRing(ringOf(steps()[current])) : null;
-  const target = [], panel = [];
-  if (el) { target.push(el.getBoundingClientRect()); const p = panelOf(el); if (p) panel.push(p); }
-  if (pointed) target.push(pointed);
-  // The welcome and the last step's card are what the tour shows then; so are the page's own notices (its toast), while
-  // one is on screen.
-  for (const sel of ["#tour-card .card", "#toast .toast-card"]) {
-    const el2 = document.querySelector ? document.querySelector(sel) : null;
-    if (el2 && el2.getBoundingClientRect) { const r = el2.getBoundingClientRect(); if (r && r.width && r.height) target.push(r); }
-  }
-  return { target, panel };
-}
-function setFit(box, n) { fit = n; box.classList.toggle("fit1", n === 1); box.classList.toggle("fit2", n === 2); }
+function setFit(box, n) { box.classList.toggle("fit1", n === 1); box.classList.toggle("fit2", n === 2); }
 function placeLegend() {
   const box = $("tour-legend"); if (!box || !box.getBoundingClientRect) return;
-  const W = window.innerWidth, H = window.innerHeight, m = W < 600 ? 8 : 16, x0 = onPhone() ? m : 60;
-  const { target, panel } = keepClear();
-  const now = box.getBoundingClientRect();
-  const at = (x, y, w, h) => { const left = Math.round(Math.max(m, Math.min(W - w - m, x))), top = Math.round(Math.max(m, Math.min(H - h - m, y)));
-    return { left, top, right: left + w, bottom: top + h }; };
-  const clear = (c, rs) => !rs.some(r => meets(r, c));
-  const put = c => Object.assign(box.style, { left: c.left + "px", top: c.top + "px", right: "auto", bottom: "auto" });
-  const places = (w, h, from, any) => {
-    if (!any && (w > W - 2 * m || h > H - 2 * m)) return [];  // too big for the window at this size: a smaller one
-    const xs = [W - w - m, x0], ys = [m, H - h - m];
-    for (const r of [...target, ...panel]) { xs.push(r.right + m, r.left - w - m); ys.push(r.bottom + m, r.top - h - m); }
-    const out = [from ? at(from.x, from.y, w, h) : null];
-    for (const y of ys) for (const x of xs) out.push(at(x, y, w, h));
-    return out.filter(Boolean);
-  };
-  const levels = minimized ? [2] : [0, 1, 2];
-  // A place the person chose: kept while it covers nothing this step shows (or they chose it during this step).
-  if (legendPos) {
-    for (const n of levels) {
-      setFit(box, n);
-      const w = box.offsetWidth, h = box.offsetHeight;
-      if (n !== levels[levels.length - 1] && (w > W - 2 * m || h > H - 2 * m)) continue;
-      const c = at(legendPos.x, legendPos.y, w, h);
-      if (legendPos.step === current || clear(c, target)) { put(c); return; }
-      break;
-    }
-    legendPos = null;
-  }
-  for (const rs of [[...target, ...panel], target]) {
-    for (const n of levels) {
-      setFit(box, n);
-      const w = box.offsetWidth, h = box.offsetHeight;
-      const c = places(w, h, { x: now.left, y: now.top }).find(p => clear(p, rs));
-      if (c) { put(c); return; }
-    }
-  }
-  // Nothing fits clear of it (a target as big as the window): the title bar, where it covers the least.
-  setFit(box, levels[levels.length - 1]);
+  const W = window.innerWidth, H = window.innerHeight, m = W < 600 ? 8 : 16;
+  setFit(box, minimized ? 2 : 0);
   const w = box.offsetWidth, h = box.offsetHeight;
-  const best = places(w, h, { x: now.left, y: now.top }, true).map(p => [target.reduce((s, r) => s + overlap(r, p), 0), p]).sort((a, b) => a[0] - b[0])[0];
-  if (best) put(best[1]);
+  const x = legendPos ? legendPos.x : W - w - m, y = legendPos ? legendPos.y : m;
+  const left = Math.round(Math.max(m, Math.min(W - w - m, x))), top = Math.round(Math.max(m, Math.min(H - h - m, y)));
+  if (box.style.left === left + "px" && box.style.top === top + "px") return;
+  Object.assign(box.style, { left: left + "px", top: top + "px", right: "auto", bottom: "auto" });
+}
+// The camera: on the dashboard the page zooms in on what a step is pressing or showing (the menu button, the Concierge's
+// box, the profile), then back out. It scales the page itself (#app); the tour's own pointer, ring and legend sit above
+// it, unscaled, and follow what they point at on screen. Never on the phone's layout or while catching up.
+let cam = { s: 1, x: 0, y: 0 };
+const CAM_MS = 600;
+function setCam(c) {
+  const app = $("app"); if (!app || !app.style) return;
+  cam = c;
+  const on = c.s !== 1 || c.x || c.y;
+  Object.assign(app.style, { transformOrigin: "0 0", transition: fast ? "none" : `transform ${CAM_MS}ms var(--ease-standard)`,
+    transform: on ? `translate(${c.x}px, ${c.y}px) scale(${c.s})` : "" });
+  if (document.documentElement && document.documentElement.classList) document.documentElement.classList.toggle("tour-zoomed", !!on);
+  // The ring rides along every frame while the page zooms, then settles where its target ends up.
+  if (!fast && typeof requestAnimationFrame === "function") {
+    const until = Date.now() + CAM_MS + 50;
+    const follow = () => { placeRing(); if (Date.now() < until) requestAnimationFrame(follow); };
+    requestAnimationFrame(follow);
+  }
+}
+function zoomOut() { if (cam.s !== 1 || cam.x || cam.y) setCam({ s: 1, x: 0, y: 0 }); }
+// Zoom so el fills at most `share` of the window (never past `most`), centered on it, never showing past the page's edge.
+async function zoomOn(el, most = 1.5, share = 0.6) {
+  if (fast || onPhone() || !el || !el.getBoundingClientRect) { zoomOut(); return; }
+  const r = el.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+  // where it is on the unzoomed page
+  const x0 = (r.left - cam.x) / cam.s, y0 = (r.top - cam.y) / cam.s, w0 = r.width / cam.s, h0 = r.height / cam.s;
+  if (!(w0 > 0 && h0 > 0)) return;
+  const sc = Math.max(1, Math.min(most, (W * share) / w0, (H * share) / h0));
+  const clampTo = (v, lo) => Math.round(Math.min(0, Math.max(lo, v)));
+  const next = sc === 1 ? { s: 1, x: 0, y: 0 }
+    : { s: +sc.toFixed(3), x: clampTo(W / 2 - sc * (x0 + w0 / 2), W - sc * W), y: clampTo(H / 2 - sc * (y0 + h0 / 2), H - sc * H) };
+  if (Math.abs(next.s - cam.s) < 0.02 && Math.abs(next.x - cam.x) < 4 && Math.abs(next.y - cam.y) < 4) return;
+  setCam(next);
+  await sleep(CAM_MS);
+  placeRing();
 }
 // What the tour shows or presses is brought on screen first (a match card below a listing's profile on the phone).
 function bringIn(el, where) { try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
 async function pointAt(el) {
   if (fast || !el || !el.getBoundingClientRect) return;
   bringIn(el, "center");
+  await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect(), c = cursor();
   c.style.opacity = "1";
@@ -375,6 +353,7 @@ function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapsh
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();
+  if (!App().rests(c.ui) || seq !== c.seq) setCam({ s: 1, x: 0, y: 0 });
   // Already as the checkpoint has it (the step before just finished, nothing changed since: the story's view, the page's
   // places, and nothing open or typed that a redraw would close): the screen stays as it is, with no redraw. Otherwise it
   // is put back at once, without fading the page.
@@ -404,11 +383,13 @@ async function playStep(i, my) {
   current = i; drawLegend(); placeRing();
   const s = steps()[i];
   const voice = playAudio(s.audio);
-  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); bringIn(findRing(ringOf(s)), "nearest"); placeRing(); }
+  const focus = async () => { const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing(); if (alive(my)) await zoomOn(el, 1.35); };
+  if (!doOf(s).length) await focus();
+  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); await focus(); }
   await voice;
   if (!alive(my)) return;
   played.add(i); save(i + 1);
-  if (i === steps().length - 1) { lastDone = true; card("done"); }
+  if (i === steps().length - 1) { zoomOut(); lastDone = true; card("done"); }
 }
 // One entry of the legend: its steps in order (the profile's three, a new listing's five). However it starts (a button of
 // the welcome card or the legend, a resize, BelongTour's own calls), the welcome or last card goes first: no step plays
@@ -483,6 +464,7 @@ async function begin(welcome) {
 }
 function leave() {
   gen++; running = false; playAll = false; stopAudio(); settle();
+  setCam({ s: 1, x: 0, y: 0 });
   for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring"]) { const el = $(id); if (el) el.remove(); }
   setPref("seen", true);
   active = false;
@@ -497,6 +479,7 @@ document.addEventListener("pointerdown", e => { if (active) onDown(e); });
 let deskWas = null, relayout = 0;
 window.addEventListener("resize", () => {
   if (!active) return;
+  zoomOut();
   placeRing();
   clearTimeout(relayout);
   relayout = setTimeout(() => {

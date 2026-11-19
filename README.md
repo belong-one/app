@@ -75,15 +75,9 @@ their region, and plain Python.
   name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
   Listings still reset when the server restarts. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
   from your own AI" under "Run it online". TRUST.md #107 to #119.
-- **Connector (demo of the real flow).** `/connector` is a plain chat window playing an AI app that has added Belong
-  as a connector, with everything real but the AI's replies: Connect registers it (dynamic client registration with
-  `/connector/callback` as its sign-in address), opens Belong's own sign-in page, swaps the code for tokens at
-  `/oauth/token` and calls `/mcp` with them. Each message goes to `/api/connector/think`, where Belong's own agent
-  turns it into one tool call (a tool name and arguments, never a result), and the page makes that call over MCP. It
-  is an AI Belong doesn't know, so it solves the compute puzzle for each new listing itself. Matches show as the real
-  match card in a sandboxed frame, the page acting as its MCP Apps host, and the same account's Belong phone sits beside
-  the chat and updates along with it. It stays behind the demo password; tokens live in the page's memory only.
-- **Admin.** `/admin` (linked from the presenter panel) holds every number behind plans and doors
+- **Connector (demo of the real flow).** Off for now: it played an AI connecting through Belong's OAuth, which now
+  opens real accounts on the account site, so it is never pointed there (TRUST.md #127). Its page stays in the repository.
+- **Admin.** `/demo/admin` (linked from the presenter panel; the account site's `/staff` for real accounts) holds every number behind plans and doors
   (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
@@ -92,8 +86,8 @@ their region, and plain Python.
   find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
   the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown
   masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100. Its People card
-  is Belong staff's person tools, on only with kept accounts and `BELONG_ADMIN_PASSWORD` set (at least 16
-  characters, not the demo's password; put it in `.env`): staff sign in with it, search by part of a username, open
+  is Belong staff's person tools, on the account site's `/staff` page for accounts marked as staff on the server
+  (`python3 -m belong staff add <username>`; see "Belong staff" below): staff sign in like anyone, search by part of a username, open
   one account's card (username, first name, door, plan, verified and how, age band, gender, today's tokens, daily
   allowance; never listings, matches, hidden details, badges, messages, phone number or email), verify it by hand or
   remove its verification, and set its own daily allowance on Free. Every search, open and change is a receipt; the
@@ -423,12 +417,52 @@ key>"`. That key can only run [belong-update](deploy/belong-update), which repla
 restarts it; it never runs anything from the upload as root and never touches `.env`. Without the
 setup, upload a new archive and run step 3 again (`.env` is kept).
 
+### The account site (app.belong.one) and the demo
+
+One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the account
+page, `/auth/...` the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's
+page, and `/oauth/...` and `/mcp` a person's own AI. It holds real accounts only, matched by the rules alone, with no
+model agent, and needs no demo password. **The demo** (two phones, inspector, trust page, mailboxes) lives under
+`/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
+The connector demo is off.
+
+**On this computer:** `python3 -m belong serve` (the account site at http://localhost:8000/, the demo at
+http://localhost:8000/demo), and for the sign-in page `python3 tools/build_site.py --app http://localhost:8000` then
+`python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
+Locally both parts share one name; on the VM they don't.
+
+**Before merging this change**, on the VM, in this order:
+1. DNS: an `A` record for `app.belong.one` pointing at the VM's static IP. (`belong.one` itself stays on GitHub Pages.)
+2. `/etc/caddy/Caddyfile`, first line: `app.belong.one, demo.34-66-86-34.sslip.io, 34-66-86-34.sslip.io {` (drop
+   `belong.one`, which no longer points at the VM), then `sudo systemctl reload caddy`. sslip.io answers any name under
+   the IP, so the demo's own name needs no DNS.
+3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io,demo.34-66-86-34.sslip.io` (the
+   first name is the one the account page shows for adding Belong to an AI), `BELONG_DEMO_HOSTS=demo.34-66-86-34.sslip.io`
+   (the demo answers only there; with none set the hosted server has no demo), and for Continue with Google
+   `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
+   `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
+   many accounts have no password and no Google (a count only).
+4. Belong staff: `sudo sh -c 'set -a; . /etc/belong/env; cd /opt/belong && exec runuser -u belong -- python3 -m belong
+   staff add USERNAME'` (as the database's own user, never root; `list` and `remove` the same way). That is the only way
+   anyone becomes staff; `BELONG_ADMIN_PASSWORD` is ignored.
+
+**Google Cloud console** (APIs and Services): an OAuth consent screen (External; scopes `openid` and `email` only), then
+Credentials, Create credentials, OAuth client ID, Web application, with the authorized redirect URIs
+`https://app.belong.one/auth/google/callback` and `http://localhost:8000/auth/google/callback`. Copy the client ID and
+secret into `/etc/belong/env` (and `.env` locally). While the consent screen is in Testing, only the test users listed
+there can sign in.
+
+**What moving costs existing trial accounts:** passkeys made at the sslip.io name don't work at app.belong.one (they
+now belong to belong.one); an old phone session on the sslip.io name comes over to the account site once if that name
+stays a product name (as above); accounts with no password are asked to add one on the account page. Connected AIs
+must be added again at `https://app.belong.one/mcp`. There is no password reset by email.
+
 ### Use Belong from your own AI
 
-Belong's MCP server runs inside the same server at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`, today
-`34-66-86-34.sslip.io`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
-`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page (a passkey or this browser's session, or a new
-account with a made-up number while text messages are simulated). Listings still reset when the server restarts; an
+Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
+`app.belong.one`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
+`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
+password, Continue with Google, a passkey, or this browser's session), or makes a new account there. Listings still reset when the server restarts; an
 account and its connected AIs stay.
 
 - **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
@@ -437,8 +471,7 @@ account and its connected AIs stay.
   `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers for that origin only;
   never on the VM), `npx @modelcontextprotocol/inspector`, transport Streamable HTTP, URL
   `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on screen).
-  The Inspector draws MCP Apps cards, so a match card can be looked at there. `/connector` shows the same flow in
-  the browser.
+  The Inspector draws MCP Apps cards, so a match card can be looked at there.
 - **Claude** (web, Desktop and mobile; custom connectors need a plan that has them): Settings, Connectors, *Add custom
   connector*, URL `https://NAME/mcp`, advanced settings left empty, then Connect: Belong's page opens; sign in or up
   and press Connect. Turn Belong on in a chat from its tools menu. **Claude Code:**
@@ -451,7 +484,7 @@ account and its connected AIs stay.
 - **Match cards.** Where the AI app supports MCP Apps (Claude and ChatGPT say they do), a match shows as Belong's card
   with what the other person shows and Yes and No, checking for changes while it is on screen; elsewhere the same reply
   arrives as text. The Belong app always updates too.
-- **Disconnect** from Belong itself: Settings, Connected AIs.
+- **Disconnect** from Belong itself: the account page, Connected AIs.
 
 **Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
 only the compute puzzle for a new listing. A connection is known in one of two ways: its company signs each token
@@ -518,7 +551,7 @@ every page answers 421.
 
 `site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
 the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
-page (`developers.html`), for connecting an app, Sign in (`signin.html`) and the account (`account.html`). The
+page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; the account page is the account site's `/`). The
 technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
 pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
 `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain

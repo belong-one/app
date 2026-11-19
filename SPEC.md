@@ -130,11 +130,10 @@ hash-chained log with no content (`admin_setting`). It shows counts only: accoun
 not, never a name or a person. `python3 -m belong serve` keeps the numbers in `out/admin.json` (git-ignored); tests
 keep them in memory.
 
-**Belong staff's person tools** (`belong/admin_people.py`, the People card on `/admin`; TRUST.md #103 to #106) are on
-only with kept accounts and a password of their own, `BELONG_ADMIN_PASSWORD` (at least 16 characters, not the demo's
-password); never with the demo password alone or from a single-phone link. Staff signed in there (a session in the
-server's memory only: 30 minutes idle, 8 hours at most, at most 4 at once, all gone on a restart; failed sign-ins
-capped per address and across the server) can:
+**Belong staff's person tools** (`belong/admin_people.py`, the People card on the account site's `/staff`; TRUST.md
+#103 to #105 and #126) are for accounts marked as staff on the server alone (`python3 -m belong staff add <username>`;
+no web route or field sets it). A staff account signs in like any account; its session reaches the tools when it was
+made less than 8 hours ago and last used them within 30 minutes; anyone else gets "no such page". Staff can:
 - **search** by part of a username (2 to 20 letters, digits or _, case ignored, _ only ever itself): at most 20
   usernames, and whether more match;
 - **open** one account by its exact username: one card with exactly its username, first name, door, plan, verified or
@@ -163,7 +162,22 @@ an hour per session and 300 a day; actions at 30 or 60 an hour. Every card and s
 **What the prices pay for:** $3 is what the ID check costs; Monthly pays for heavier use of Belong's agents, whose
 model calls cost money. Free's allowance keeps everyday use free.
 
-### Signing in (`belong/accounts.py`)
+### Signing in (`belong/accounts.py`, `belong/signin.py`, `belong/google_signin.py`)
+
+**Real accounts live on the account site** (app.belong.one; TRUST.md #123 to #130), a session of their own with no
+synthetic people, the rules Matchmaker only and no model agent; the demo (`/demo`) keeps its own accounts in memory.
+People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
+routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
+twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,
+username, age (18+) and gender, and a compute puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number
+confirmed once by a code instead), or **Continue with Google** (OpenID Connect with PKCE, state and nonce; only a keyed
+hash of Google's id is kept). They sign in later with their email and password (after a small puzzle: "Confirm you're a
+person"), Google or a passkey (relying party belong.one, so the website and the app share it). A password is kept only
+as scrypt over HMAC-SHA256 with the account key; wrong tries are capped per address and connection, and every wrong
+answer reads the same. There is no reset or confirmation by email. The account page (`/` on the account site) shows the
+account's name, username, sign-in email, password, passkeys, connected AIs, plan and badges, and changes them; logging
+out never deletes an account. Belong staff are accounts marked on the server alone (`python3 -m belong staff`). The
+phone-label sessions below are the demo's.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
 `out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, age band, gender, door,

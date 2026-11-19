@@ -171,7 +171,7 @@ function legendHtml() {
   const rows = data.legend.map((g, n) => {
     const done = g.steps.every(id => played.has(steps().findIndex(s => s.id === id)));
     return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
-</li>`;
+${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></span></span>` : ""}</li>`;
   }).join("");
   // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
@@ -189,8 +189,19 @@ function drawLegend() {
   if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Tour"); document.body.appendChild(el); }
   el.classList.toggle("min", minimized);
   el.innerHTML = legendHtml();
+  showProgress();
   placeLegend();
 }
+// The orange line under the active entry: how far the tour is through it, step by step and, while a step speaks, through
+// its narration.
+function progress() {
+  if (current < 0) return 0;
+  const ids = data.legend[groupOf(current)].steps, k = ids.indexOf(steps()[current].id);
+  let f = played.has(current) ? 1 : 0;
+  if (!f && audio && audio.duration > 0 && isFinite(audio.duration)) f = Math.min(1, audio.currentTime / audio.duration);
+  return Math.max(0, Math.min(1, (k + f) / ids.length));
+}
+function showProgress() { const el = $("tour-seek"); if (el && el.style) el.style.width = (progress() * 100).toFixed(1) + "%"; }
 function card(kind) {
   closeCard();
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
@@ -514,7 +525,7 @@ window.addEventListener("resize", () => {
   }, 120);
 });
 // What a step points at can move as the page settles (a box growing, a pane sliding): the ring follows it.
-setInterval(() => { if (active && running) placeRing(); }, 250);
+setInterval(() => { if (active && running) placeRing(); if (active) showProgress(); }, 250);
 
 window.BelongTour = {
   // A new account's first visit: the tour, with its welcome card.

@@ -722,6 +722,25 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
         self.assertEqual(out["missed"], [])
 
+    def test_the_active_entry_has_a_line_showing_how_far_the_tour_is_through_it(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
+  env.click("tour-start"); out.widths = [];
+  for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(100);
+    const g = env.el("tour-legend").querySelector('[aria-current="step"]');
+    out.widths.push([g ? g.textContent.trim() : null, w()]);
+  }""", self.empty, seen=False)
+        by = {}
+        for name, width in out["widths"]:
+            if name is not None:
+                self.assertIsNotNone(width)
+                by.setdefault(name, []).append(width)
+        self.assertEqual(list(by), ["Your profile", "New listing", "Matches", "Found"])
+        for name, ws in by.items():
+            self.assertEqual(ws, sorted(ws), name)  # it only ever moves forward within an entry
+            self.assertGreater(ws[-1], ws[0], name)
+
     def test_mute_is_remembered_and_works_without_storage(self):
         for storage in ("ok", "throws"):
             with self.subTest(storage=storage):

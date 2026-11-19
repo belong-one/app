@@ -366,7 +366,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn("GET /me/phone", out["afterCalls"])
         self.assertIn("POST /me/do/app_opened", out["afterCalls"])
         self.assertNotIn("Maya", out["after"])
-        self.assertNotIn("Tomás", out["after"])
+        self.assertNotIn("Lucía", out["after"])
         self.assertIn("Dara", out["after"])
         self.assertEqual(out["tourPref"], {"seen": True, "muted": False})
 
@@ -422,8 +422,8 @@ class TheTour(_Page, unittest.TestCase):
   // meddle: delete the new listing, say no to everyone on another, wander off to Found
   env.click("row-t-tennis"); await env.advance(50); env.click("gear-btn"); await env.advance(50); env.click("gear-del"); await env.advance(50);
   env.click("del-go"); await env.advance(50);
-  env.click("row-t-sail"); await env.advance(50);
-  for (const id of ["dno-i-tomas", "dno-i-lena"]) { if (env.el(id)) { env.click(id); await env.advance(50); } }
+  env.click("row-t-movies"); await env.advance(50);
+  for (const id of ["dno-i-lucia", "dno-i-lena"]) { if (env.el(id)) { env.click(id); await env.advance(50); } }
   env.click("nav-found"); await env.advance(50);
   out.meddled = !A.view.listings.some(l => l.id === "t-tennis");
   env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click();   // the new listing again: settings, its last
@@ -432,17 +432,17 @@ class TheTour(_Page, unittest.TestCase):
   await env.advance(300);
   out.settings = [A.view.listings.some(l => l.id === "t-tennis"), A.ui.selected, T.current];   // its checkpoint has it back
   await env.advance(60000);
-  p = T.playGroup(2); await env.advance(60000); await p;   // matches, to say yes: Tomás is there again, and says yes too
-  const sail = A.view.listings.find(l => l.id === "t-sail");
-  out.tomas = sail.intros.find(i => i.intro_id === "i-tomas").status;
-  out.lena = sail.intros.some(i => i.intro_id === "i-lena");
+  p = T.playGroup(2); await env.advance(60000); await p;   // matches, to say yes: Lucía is there again, and says yes too
+  const movies = A.view.listings.find(l => l.id === "t-movies");
+  out.lucia = movies.intros.find(i => i.intro_id === "i-lucia").status;
+  out.lena = movies.intros.some(i => i.intro_id === "i-lena");
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));""", self.empty, seen=False)
         self.assertTrue(out["tennis"])
         # The part is named as its label reads on the profile, never lowercased into the sentence.
         self.assertEqual(out["change"], ["You changed \u201cWhen\u201d on your profile."])
         self.assertTrue(out["meddled"])
         self.assertEqual(out["settings"], [True, "t-tennis", 7], out["settings"])
-        self.assertEqual(out["tomas"], "connected")
+        self.assertEqual(out["lucia"], "connected")
         self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
         self.assertEqual(out["sent"], [])
 
@@ -530,8 +530,8 @@ class TheTour(_Page, unittest.TestCase):
   out.pets = A.view.info.find(i => i.key === "me:pets").values;
   const ten = A.view.listings.find(l => l.id === "t-tennis");
   out.tennis = ten ? [ten.listed, ten.draft.fields.find(f => f.key === "when").value] : null;
-  const tomas = A.view.listings.find(l => l.id === "t-sail").intros.find(i => i.intro_id === "i-tomas");
-  out.thread = (tomas.thread || []).length;
+  const lucia = A.view.listings.find(l => l.id === "t-movies").intros.find(i => i.intro_id === "i-lucia");
+  out.thread = (lucia.thread || []).length;
   out.open = [A.ui.menu, A.ui.editing, A.ui.gear];""" % (at, json.dumps(jumps)), self.empty, seen=False)
                     self.assertEqual((out["missed"], out["warned"]), ([], []), out)
                     self.assertEqual(out["early"], [], out)
@@ -561,10 +561,10 @@ class TheTour(_Page, unittest.TestCase):
   out.rings = [...rings].map(i => T.steps[i]); out.order = order;
   out.missed = T.missed; out.done = !!env.el("tour-use");
   const info = A.view.info.find(i => i.key === "me:pets"), ten = A.view.listings.find(l => l.id === "t-tennis");
-  const sail = A.view.listings.find(l => l.id === "t-sail"), tomas = sail.intros.find(i => i.intro_id === "i-tomas");
+  const movies = A.view.listings.find(l => l.id === "t-movies"), lucia = movies.intros.find(i => i.intro_id === "i-lucia");
   out.pets = info.values; out.tennis = ten && [ten.listed, ten.draft.fields.find(f => f.key === "when").value];
-  out.lena = sail.intros.some(i => i.intro_id === "i-lena"); out.tomas = tomas.status;
-  out.thread = (tomas.thread || []).map(m => [m.mine, m.text]);
+  out.lena = movies.intros.some(i => i.intro_id === "i-lena"); out.lucia = lucia.status;
+  out.thread = (lucia.thread || []).map(m => [m.mine, m.text]);
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
 
     def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
@@ -579,9 +579,9 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["pets"], ["Two cats"])
                 self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
                 self.assertFalse(out["lena"])
-                self.assertEqual(out["tomas"], "connected")
-                self.assertEqual(out["thread"], [[True, "Hi! Free for a sail this Saturday?"],
-                                                 [False, self.data["replies"]["i-tomas"]]])
+                self.assertEqual(out["lucia"], "connected")
+                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched."],
+                                                 [False, self.data["replies"]["i-lucia"]]])
                 self.assertEqual(out["sent"], [])
                 # Every step with something to point at had its ring on screen while it played.
                 self.assertEqual(sorted(set(ringed) - set(out["rings"])), [], out["rings"])
@@ -591,7 +591,7 @@ class TheTour(_Page, unittest.TestCase):
             with self.subTest(turn=turn):
                 out = self.run_page("out.turnAt = %d;" % turn + self.PLAY_ALL, self.empty, width=1440, seen=False)
                 self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
-                self.assertEqual((out["pets"], out["tennis"], out["lena"], out["tomas"]),
+                self.assertEqual((out["pets"], out["tennis"], out["lena"], out["lucia"]),
                                  (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
                 self.assertEqual(len(out["thread"]), 2)
 

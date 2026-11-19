@@ -23,23 +23,23 @@
     {"id": "2d", "audio": "2d", "line": "Start matching when it looks right.", "ring": "#start-t-tennis", "do": [{"wait": 1500}, {"click": "start-t-tennis"}, {"idle": true}]},
     {"id": "4", "audio": "4", "line": "Each listing has its own settings. Pause it any time, or delete it.", "ring": ".gear-pop",
      "do": [{"click": "gear-btn"}, {"wait": 1800}, {"click": "gear-active"}, {"idle": true}, {"wait": 900}, {"click": "gear-active"}, {"idle": true}, {"wait": 1200}, {"click": "gear-del"}, {"wait": 1800}, {"click": "del-cancel"}, {"wait": 600}, {"click": "gear-btn"}]},
-    {"id": "3a", "audio": "3a", "line": "Each match shows only what they've chosen to show, and why you matched.", "ring": {"in": "dyes-i-tomas", "up": "#pane-listing"}, "phone_ring": {"in": "pyes-i-tomas", "up": ".p-matches"},
-     "do": [{"wait": 2000}, {"click": "row-t-sail"}, {"wait": 1500}],
-     "phone_do": [{"wait": 2000}, {"click": "home-btn"}, {"click": "lc-t-sail"}, {"wait": 1500}]},
+    {"id": "3a", "audio": "3a", "line": "Each match shows only what they've chosen to show, and why you matched.", "ring": {"in": "dyes-i-lucia", "up": "#pane-listing"}, "phone_ring": {"in": "pyes-i-lucia", "up": ".p-matches"},
+     "do": [{"wait": 2000}, {"click": "row-t-movies"}, {"wait": 1500}],
+     "phone_do": [{"wait": 2000}, {"click": "home-btn"}, {"click": "lc-t-movies"}, {"wait": 1500}]},
     {"id": "3b", "audio": "3b", "line": "Not now is private. They're never told.", "ring": {"in": "dno-i-lena", "up": ".intro"}, "phone_ring": {"in": "pno-i-lena", "up": ".intro"},
      "do": [{"wait": 1800}, {"click": "dno-i-lena"}, {"idle": true}],
      "phone_do": [{"wait": 1800}, {"click": "pno-i-lena"}, {"idle": true}]},
     {"id": "3c", "audio": "3c", "line": "You're only introduced if you both say yes.",
-     "ring": [{"in": "dyes-i-tomas", "up": ".intro"}, {"in": "dopen-i-tomas", "up": ".intro"}], "phone_ring": [{"in": "pyes-i-tomas", "up": ".intro"}, {"in": "popen-i-tomas", "up": ".intro"}],
-     "do": [{"wait": 1500}, {"click": "dyes-i-tomas"}, {"idle": true}, {"wait": 2600}],
-     "phone_do": [{"wait": 1500}, {"click": "pyes-i-tomas"}, {"idle": true}, {"wait": 2600}]},
+     "ring": [{"in": "dyes-i-lucia", "up": ".intro"}, {"in": "dopen-i-lucia", "up": ".intro"}], "phone_ring": [{"in": "pyes-i-lucia", "up": ".intro"}, {"in": "popen-i-lucia", "up": ".intro"}],
+     "do": [{"wait": 1500}, {"click": "dyes-i-lucia"}, {"idle": true}, {"wait": 2600}],
+     "phone_do": [{"wait": 1500}, {"click": "pyes-i-lucia"}, {"idle": true}, {"wait": 2600}]},
     {"id": "5a", "audio": "5a", "line": "Everyone you've both said yes to is here.", "ring": "#pane-listings", "phone_ring": "#found-list",
-     "do": [{"click": "nav-found"}, {"wait": 1200}, {"click": "frow-i-tomas"}],
+     "do": [{"click": "nav-found"}, {"wait": 1200}, {"click": "frow-i-lucia"}],
      "phone_do": [{"click": "home-btn"}, {"click": "tab-found"}, {"wait": 1200}]},
     {"id": "6a", "audio": "6a", "line": "Only the two of you can see this chat.", "ring": "#pane-thread", "phone_ring": ".thread-pane",
-     "do": [{"wait": 1200}, {"type": "comp-i-tomas", "text": "Hi! Free for a sail this Saturday?"}, {"click": "send-i-tomas"}, {"idle": true}],
-     "phone_do": [{"click": "fc-i-tomas"}, {"wait": 1200}, {"type": "comp-i-tomas", "text": "Hi! Free for a sail this Saturday?"}, {"click": "send-i-tomas"}, {"idle": true}]},
-    {"id": "6b", "audio": "6b", "line": "", "ring": "#pane-thread", "phone_ring": ".thread-pane", "do": [{"reply": "i-tomas"}]},
+     "do": [{"wait": 1200}, {"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched."}, {"click": "send-i-lucia"}, {"idle": true}],
+     "phone_do": [{"click": "fc-i-lucia"}, {"wait": 1200}, {"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched."}, {"click": "send-i-lucia"}, {"idle": true}]},
+    {"id": "6b", "audio": "6b", "line": "", "ring": "#pane-thread", "phone_ring": ".thread-pane", "do": [{"reply": "i-lucia"}]},
     {"id": "7", "audio": "7", "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}
   ],
   "concierge": {
@@ -54,7 +54,7 @@
     "both_yes": "You and {name} both said yes. Your chat is in Found.",
     "suggest": "Would you like a listing for {seeking} in {city}?"
   },
-  "replies": {"i-tomas": "Saturday works! Meet at the north pontoon at 10?"},
+  "replies": {"i-lucia": "Me too! Want to see A House of Dynamite this Saturday? 8 pm at the Lys?"},
   "new_listings": {
     "t-tennis": {
       "id": "t-tennis", "n": 6, "title": "Looking for a tennis partner", "listed": false, "active": true, "has_profile": false, "kind": null,
@@ -91,38 +91,38 @@
     ],
     "main_chat": [
       {"from": "agent", "text": "Hi Maya. I look after all your listings. Ask me anything, or tell me what to change."},
-      {"from": "me", "text": "Can you add to the sailing one that I'm happy to split costs?"},
-      {"from": "agent", "text": "Done. Your share of costs on the sailing crew listing is hidden: used for matching, never shown."},
-      {"from": "agent", "text": "Two new matches for your sailing crew listing, and one for your dinner date."}
+      {"from": "me", "text": "Can you add to the movie one that I'd rather skip horror?"},
+      {"from": "agent", "text": "Done. Skipping horror is on your movie listing, hidden: used for matching, never shown."},
+      {"from": "agent", "text": "Two new matches for your movie listing, and one for your dinner date."}
     ],
     "receipts": [
       {"check": "Listing checked: A chess partner for evenings", "result": "pass", "hash": "3f9a0c21e7b4d2a1"},
       {"check": "Introduction checked: Inés", "result": "pass", "hash": "b07d4a90c1e2f3a4"},
-      {"check": "Listing checked: A sailing crew for weekend trips", "result": "pass", "hash": "e1c477b2a9d0c3f1"},
+      {"check": "Listing checked: Someone to watch movies with", "result": "pass", "hash": "e1c477b2a9d0c3f1"},
       {"check": "Listing checked: A dinner date who loves to cook", "result": "pass", "hash": "92ab0f3d5c6e7a8b"},
       {"check": "Introduction checked: Rafael", "result": "pass", "hash": "07b3de42f1a2b3c4"},
       {"check": "Listing paused: A choir to sing with", "result": "pass", "hash": "c8f019e5d4c3b2a1"}
     ],
     "listings": [
-      {"id": "t-sail", "n": 1, "title": "A sailing crew for weekend trips", "listed": true, "active": true, "has_profile": true, "kind": null,
-       "draft": {"intent_text": "Crew for weekend sailing trips from Valencia marina", "exactness": 0.6, "fields": [
+      {"id": "t-movies", "n": 1, "title": "Someone to watch movies with", "listed": true, "active": true, "has_profile": true, "kind": null,
+       "draft": {"intent_text": "Someone to watch new movies with in Valencia, at the cinema", "exactness": 0.6, "fields": [
          {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
-         {"key": "seeking", "label": "Looking for", "value": "crew for weekend sailing trips", "visibility": "shown", "enabled": true},
-         {"key": "offering", "label": "You are", "value": "a skipper with a shared boat", "visibility": "shown", "enabled": true},
+         {"key": "seeking", "label": "Looking for", "value": "someone to watch movies with", "visibility": "shown", "enabled": true},
+         {"key": "offering", "label": "You are", "value": "a movie lover who sees every new release", "visibility": "shown", "enabled": true},
          {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
          {"key": "when", "label": "When", "value": "Most Saturdays", "visibility": "shown", "enabled": true},
-         {"key": "me:experience", "label": "Experience", "value": ["Day skipper"], "visibility": "shown", "enabled": true, "about": "me", "name": "experience", "compare": "same"},
-         {"key": "boat", "label": "Boat", "value": "Shared 8 m sloop", "visibility": "shown", "enabled": true},
-         {"key": "costs", "label": "Share of costs", "value": "Up to €40 a trip", "visibility": "hidden", "enabled": true}
+         {"key": "me:version", "label": "Watches in", "value": ["Original version"], "visibility": "shown", "enabled": true, "about": "me", "name": "version", "compare": "same"},
+         {"key": "cinema", "label": "Cinema", "value": "Lys, in the city center", "visibility": "shown", "enabled": true},
+         {"key": "genres_skip", "label": "Skips", "value": "Horror", "visibility": "hidden", "enabled": true}
        ]},
        "chat": [{"from": "agent", "text": "Hi Maya, I'm your agent."}],
        "intros": [
-         {"intro_id": "i-tomas", "status": "pending", "close": false, "mutual": true,
-          "view": {"fields": {"first_name": "Tomás", "seeking": "a boat to crew on", "city": "Valencia", "when": "Most Saturdays", "me:experience": {"values": ["Competent crew"]}}, "reason": "You both sail from Valencia most Saturdays."}},
+         {"intro_id": "i-lucia", "status": "pending", "close": false, "mutual": true,
+          "view": {"fields": {"first_name": "Lucía", "seeking": "a movie buddy for new releases", "city": "Valencia", "when": "Most Saturdays", "me:version": {"values": ["Original version"]}}, "reason": "You both go to new movies in Valencia most Saturdays."}},
          {"intro_id": "i-lena", "status": "pending", "close": false,
-          "view": {"fields": {"first_name": "Lena", "seeking": "weekend sailing", "city": "Valencia", "when": "Saturdays", "me:experience": {"values": ["Still learning"]}}, "reason": "You both sail from Valencia on Saturdays."}},
+          "view": {"fields": {"first_name": "Lena", "seeking": "someone for weekend movies", "city": "Valencia", "when": "Saturdays", "me:version": {"values": ["Dubbed"]}}, "reason": "You both watch movies in Valencia on Saturdays."}},
          {"intro_id": "i-joaquin", "status": "pending", "close": true,
-          "view": {"fields": {"first_name": "Joaquín", "seeking": "crew for day trips", "city": "Valencia", "when": "Sundays", "me:experience": {"values": ["Skipper"]}}, "reason": "You both sail from Valencia."}}
+          "view": {"fields": {"first_name": "Joaquín", "seeking": "a film club to join", "city": "Valencia", "when": "Sundays", "me:version": {"values": ["Original version"]}}, "reason": "You both watch movies in Valencia."}}
        ],
        "followups": [], "prefs": {"notify_close": true, "notify_questions": true}, "offers": [], "show_requests": [], "entry": null, "unsaved": false, "agent_busy": false, "wants": null},
       {"id": "t-dinner", "n": 2, "title": "A dinner date who loves to cook", "listed": true, "active": true, "has_profile": true, "kind": "dating",

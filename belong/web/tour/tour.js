@@ -475,7 +475,7 @@ async function begin(welcome) {
   gen++; stopAudio(); closeCard();
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
-  Object.assign(App().ui, { nav: "belong", page: null, selected: "t-sail", drafting: null, thread: null, phone: { screen: "belong" } });
+  Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
   App().render();
   save(0);
   drawLegend();

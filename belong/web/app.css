@@ -437,9 +437,11 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-legend .t-step[aria-current="step"] .t-mark { border-color: var(--accent-ai); }
 .tour-legend .t-line { margin: 2px var(--space-2) var(--space-2) 30px; font: var(--text-body-s); color: var(--text-primary); }
 .tour-legend .t-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--border-subtle); }
-.tour-legend.min { width: auto; }
-.tour-legend.min .t-steps, .tour-legend.min .t-actions { display: none; }
-.tour-legend.min .t-head { border-bottom: 0; }
+.tour-legend.min, .tour-legend.fit2 { width: auto; }
+.tour-legend.min .t-steps, .tour-legend.min .t-actions, .tour-legend.fit2 .t-steps, .tour-legend.fit2 .t-actions { display: none; }
+.tour-legend.min .t-head, .tour-legend.fit2 .t-head { border-bottom: 0; }
+/* Squeezed out of the way of what a step shows: only the step it is on, its line and its buttons. */
+.tour-legend.fit1 .t-steps li:not(.cur) { display: none; }
 .tour-welcome { position: fixed; inset: 0; z-index: 44; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface-overlay); }
 .tour-welcome .card { max-width: 420px; text-align: center; }
 .tour-welcome .row { justify-content: center; flex-wrap: wrap; margin-top: var(--space-5); }

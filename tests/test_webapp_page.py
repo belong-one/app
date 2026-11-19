@@ -55,12 +55,12 @@ def world():
 
 class _Page:
     def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
-                 tour: bool = True, extra: str = "") -> dict:
+                 tour: bool = True, extra: str = "", tour_json: str | None = None) -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
         cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage,
-               "tourJson": (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
+               "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
         code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
 const env = makeEnv({json.dumps(cfg)});
 {extra}
@@ -412,6 +412,147 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(out["tomas"], "connected")
         self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
         self.assertEqual(out["sent"], [])
+
+    # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
+    # what it points at, and the story ends as written.
+    PLAY_ALL = """
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-all");
+  const rings = new Set();
+  for (let n = 0; n < 2400 && !env.el("tour-use"); n++) {
+    await env.advance(500); if (env.el("tour-ring")) rings.add(T.current);
+    if (out.turnAt && n === out.turnAt) env.resize(375, 812);   // turned to a phone mid-tour
+  }
+  out.rings = [...rings].map(i => T.steps[i]);
+  out.missed = T.missed; out.done = !!env.el("tour-use");
+  const info = A.view.info.find(i => i.key === "me:pets"), ten = A.view.listings.find(l => l.id === "t-tennis");
+  const sail = A.view.listings.find(l => l.id === "t-sail"), tomas = sail.intros.find(i => i.intro_id === "i-tomas");
+  out.pets = info.values; out.tennis = ten && [ten.listed, ten.draft.fields.find(f => f.key === "when").value];
+  out.lena = sail.intros.some(i => i.intro_id === "i-lena"); out.tomas = tomas.status;
+  out.thread = (tomas.thread || []).map(m => [m.mine, m.text]);
+  out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
+
+    def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
+        ringed = [s["id"] for s in self.data["steps"] if s.get("ring") or s.get("phone_ring")]
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
+                self.assertEqual(out["missed"], [])
+                self.assertEqual(out["warned"], [])
+                self.assertTrue(out["done"])
+                self.assertEqual(out["pets"], ["Two cats"])
+                self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
+                self.assertFalse(out["lena"])
+                self.assertEqual(out["tomas"], "connected")
+                self.assertEqual(out["thread"], [[True, "Hi! Free for a sail this Saturday?"],
+                                                 [False, self.data["replies"]["i-tomas"]]])
+                self.assertEqual(out["sent"], [])
+                # Every step with something to point at had its ring on screen while it played.
+                self.assertEqual(sorted(set(ringed) - set(out["rings"])), [], out["rings"])
+        # Turned from the dashboard to a phone in the middle of a step (at several moments): the step starts again from
+        # its checkpoint in the phone's layout, and the story still ends as written.
+        for turn in (12, 30, 55, 70, 90, 120, 140):
+            with self.subTest(turn=turn):
+                out = self.run_page("out.turnAt = %d;" % turn + self.PLAY_ALL, self.empty, width=1440, seen=False)
+                self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
+                self.assertEqual((out["pets"], out["tennis"], out["lena"], out["tomas"]),
+                                 (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
+                self.assertEqual(len(out["thread"]), 2)
+
+    def test_a_step_that_cannot_find_its_target_says_so_and_stops(self):
+        data = json.loads(json.dumps(self.data))
+        step = next(s for s in data["steps"] if s["id"] == "1a")
+        step["do"][0] = step["phone_do"][0] = {"click": "not-on-any-screen"}
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-all"); await env.advance(120000);
+  out.missed = T.missed; out.current = T.steps[T.current];
+  out.nextOn = !env.el("tour-next").hasAttribute("disabled");""", self.empty, width=width, seen=False,
+                                    tour_json=json.dumps(data))
+                self.assertEqual([(m["step"], m["what"]) for m in out["missed"]], [("1a", "not-on-any-screen")])
+                self.assertEqual(len(out["warned"]), 1)
+                self.assertEqual(out["current"], "1a")  # play-all stopped there: the story never runs on without it
+                self.assertTrue(out["nextOn"])
+
+    # A stand-in layout: the legend is 300 wide (fewer rows when squeezed), the panels sit where the test puts them.
+    LAYOUT = """
+  const W = () => env.ctx.window.innerWidth, H = () => env.ctx.window.innerHeight;
+  const boxes = {};
+  const legendBox = el => { const f2 = el.classList.contains("fit2") || el.classList.contains("min"), f1 = el.classList.contains("fit1");
+    const w = f2 ? 200 : 300, h = f2 ? 44 : f1 ? 180 : 520;
+    const left = el.style.left ? parseFloat(el.style.left) : W() - w - 16, top = el.style.top ? parseFloat(el.style.top) : 16;
+    return { left, top, right: left + w, bottom: top + h, width: w, height: h }; };
+  env.rectOf = el => {
+    if (el.id === "tour-legend") return legendBox(el);
+    for (const [sel, r] of Object.entries(boxes)) if (el.matches(sel)) return Object.assign({ width: r.right - r.left, height: r.bottom - r.top }, r);
+    return null;
+  };
+  const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const inside = r => r.left >= 0 && r.top >= 0 && r.right <= W() && r.bottom <= H();
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); await env.advance(5000);
+  const lg = env.el("tour-legend");
+  Object.defineProperty(lg, "offsetWidth", { get: () => legendBox(lg).width });
+  Object.defineProperty(lg, "offsetHeight", { get: () => legendBox(lg).height });
+  const legend = () => env.rectOf(lg);
+"""
+
+    def test_the_legend_moves_out_of_the_way_of_the_step_and_its_panel_and_stays_in_the_window(self):
+        out = self.run_page(self.LAYOUT + """
+  // Matches on the right where the legend starts: the match card it points at, and the matches column it's in.
+  boxes[".intro"] = { left: 920, top: 100, right: 1420, bottom: 400 };
+  boxes["#pane-listing"] = { left: 900, top: 60, right: 1440, bottom: 900 };
+  let p = T.playGroup(6);                                 // Not now, while it plays
+  for (let n = 0; n < 200 && T.steps[T.current] !== "3b"; n++) await env.advance(100);
+  await env.advance(500);
+  out.during = [meets(legend(), boxes[".intro"]), meets(legend(), boxes["#pane-listing"]), inside(legend())];
+  await env.advance(60000); await p;
+  out.after = [meets(legend(), boxes[".intro"]), meets(legend(), boxes["#pane-listing"]), inside(legend())];
+  // A rotation to a phone: still wholly inside the window.
+  env.resize(375, 812); await env.advance(500);
+  out.rotated = [inside(legend()), legend()];
+  env.resize(812, 375); await env.advance(500);
+  out.rotatedBack = [inside(legend()), legend()];""", self.empty, seen=False)
+        self.assertEqual(out["during"], [False, False, True])
+        self.assertEqual(out["after"], [False, False, True])
+        self.assertTrue(out["rotated"][0], out["rotated"][1])
+        self.assertTrue(out["rotatedBack"][0], out["rotatedBack"][1])
+
+    def test_the_legend_squeezes_rather_than_cover_a_big_target(self):
+        out = self.run_page(self.LAYOUT + """
+  // On a phone, a target that leaves room only for the current step's line above it.
+  env.resize(375, 812); await env.advance(500);
+  boxes['[data-pane="phone"]'] = { left: 0, top: 56, right: 375, bottom: 812 };
+  boxes[".main-profile"] = { left: 8, top: 220, right: 367, bottom: 804 };
+  const p = T.playGroup(1); await env.advance(60000); await p;
+  out.r = legend(); out.cls = lg.className;
+  out.clear = !meets(legend(), boxes[".main-profile"]) && inside(legend());""", self.empty, width=375, seen=False)
+        self.assertTrue(out["clear"], out)
+        self.assertIn("fit1", out["cls"])
+
+    def test_a_dragged_legend_stays_until_a_step_needs_it_elsewhere(self):
+        out = self.run_page(self.LAYOUT + """
+  const drag = (x, y) => { const head = lg.querySelector("[data-tour-drag]"), r = legend();
+    const ev = (t, cx, cy) => new env.ctx.Event(t, { bubbles: true, button: 0, pointerId: 1, clientX: cx, clientY: cy });
+    head.dispatchEvent(ev("pointerdown", r.left + 10, r.top + 10)); head.dispatchEvent(ev("pointermove", x + 10, y + 10)); head.dispatchEvent(ev("pointerup", x + 10, y + 10)); };
+  boxes[".main-profile"] = { left: 1000, top: 600, right: 1400, bottom: 880 };
+  boxes[".main-profile .hidden-band"] = { left: 1000, top: 800, right: 1400, bottom: 880 };
+  drag(500, 300);
+  out.dragged = [legend().left, legend().top];
+  let p = T.playGroup(1); await env.advance(60000); await p;    // its target is elsewhere: kept
+  out.kept = [legend().left, legend().top];
+  boxes[".main-profile .hidden-band"] = { left: 400, top: 250, right: 900, bottom: 500 };
+  p = T.playGroup(2); await env.advance(60000); await p;        // its target is under it: moved
+  out.moved = !meets(legend(), boxes[".main-profile .hidden-band"]) && inside(legend());""", self.empty, seen=False)
+        self.assertEqual(out["dragged"], [500, 300])
+        self.assertEqual(out["kept"], [500, 300])
+        self.assertTrue(out["moved"])
 
     def test_mute_is_remembered_and_works_without_storage(self):
         for storage in ("ok", "throws"):

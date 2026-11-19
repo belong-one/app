@@ -5028,13 +5028,21 @@ class DemoSession:
         return value.strip()[:2000]
 
     def _main_said(self, slot: str, generation: int, listing_id: str) -> tuple:
-        """After a listing's agent replied: (the listing's title, its agent's last reply)."""
+        """After a listing's agent replied: (the listing's title, its agent's last reply, as the person may read it)."""
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
             said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
+            return self._listing_state(mine)["title"], said
+
+    def _main_for_model(self, slot: str, generation: int, listing_id: str, said: str) -> str:
+        """What a model's tool call is told back about a listing: whether it is live, and to say its agent's reply as
+        its own words. An instruction for the model only: the rule-based agent's reply never carries it."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, listing_id)
             live = "live" if mine.id in self.board else "a draft, not live yet (it goes live when they start matching)"
-            return self._listing_state(mine)["title"], f"It is {live}. Say next, as your own words: {said}"
+        return f"It is {live}. Say next, as your own words: {said}"
 
     def _main_create(self, slot: str, generation: int, request: str, typed: str) -> tuple:
         """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes
@@ -5053,7 +5061,7 @@ class DemoSession:
         lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)
         done.append(f"I started a draft listing{': ' + title if title else ''}.")
-        return f"Started listing {lid} ({title or 'untitled'}). {said}"
+        return f"Started listing {lid} ({title or 'untitled'}). {self._main_for_model(slot, generation, lid, said)}"
 
     def _main_message_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         text = self._main_text(args, "text", "Say what to pass on.")
@@ -5064,7 +5072,7 @@ class DemoSession:
         title, said = self._main_said(slot, generation, lid)
         opened.append(lid)
         done.append(f"I took that into {title or 'your listing'}.")
-        return said
+        return self._main_for_model(slot, generation, lid, said)
 
     def _main_set_listing_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("active"), bool):

@@ -23,11 +23,29 @@ let state = null;       // the tour's own phone view (the only thing its actions
 let seq = 0;            // the order things were said in, for the concierge's one log
 let fast = false;       // replaying to a checkpoint: no cursor, no waiting
 let running = false, gen = 0, playAll = false, current = -1, played = new Set(), lastDone = false;
-let checkpoints = {};   // step index -> { state, seq, ui }
+let checkpoints = {};   // step index -> { state, seq, ui, desk }
 let audio = null, timers = [], legendPos = null, minimized = false;
+let missed = [];        // anything a step could not find to press or type into: said out loud (console), never skipped quietly
 const App = () => window.BelongApp;
 const steps = () => data.steps;
 const groupOf = i => data.legend.findIndex(g => g.steps.includes(steps()[i].id));
+// The dashboard and the phone's layout draw different controls, so a step may say what it presses on the phone
+// (phone_do) and what it points at there (phone_ring); otherwise the same serves both.
+const onPhone = () => !App().isDesk();
+const doOf = s => (onPhone() && s.phone_do) || s.do;
+const ringOf = s => (onPhone() && s.phone_ring !== undefined ? s.phone_ring : s.ring);
+// A ring is a selector, {in: an id, up: the nearest enclosing selector}, or a list of those (the first one on screen).
+function findRing(spec) {
+  for (const o of [].concat(spec || [])) {
+    let el = null;
+    try {
+      if (typeof o === "string") el = document.querySelector(o);
+      else if (o && o.in) { const b = $(o.in); el = b && (o.up ? b.closest(o.up) : b); }
+    } catch (e) { el = null; }
+    if (el && el.getBoundingClientRect) return el;
+  }
+  return null;
+}
 
 // ---------- the tour's own transport: every action changes only its copy ----------
 const later = (ms, f) => { if (fast) { f(); return; } const t = setTimeout(f, ms); timers.push(t); };
@@ -151,7 +169,7 @@ function legendHtml() {
   const line = current >= 0 ? steps()[current].line : "";
   const rows = data.legend.map((g, n) => {
     const done = g.steps.every(id => played.has(steps().findIndex(s => s.id === id)));
-    return `<li><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
+    return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
       ${n === cur && line ? `<p class="t-line" role="status">${esc(line)}</p>` : ""}</li>`;
   }).join("");
   const nextLabel = running ? "Playing" : "Play next step";
@@ -168,7 +186,7 @@ function drawLegend() {
   if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Tour"); document.body.appendChild(el); }
   el.classList.toggle("min", minimized);
   el.innerHTML = legendHtml();
-  if (legendPos) Object.assign(el.style, { left: legendPos.x + "px", top: legendPos.y + "px", right: "auto" });
+  placeLegend();
 }
 function card(kind) {
   closeCard();
@@ -192,22 +210,83 @@ function cursor() {
     c.style.transform = `translate(${(window.innerWidth || 800) / 2}px, ${(window.innerHeight || 600) / 2}px)`; document.body.appendChild(c); }
   return c;
 }
-// The legend steps aside from whatever the tour is about to press or point at: to the first corner where it covers
-// neither (unless the person has dragged it somewhere themselves).
+// The legend never covers what a step is showing: the thing it points at, the panel that thing is in (a listing's
+// profile column, Found's chat), and whatever the pointer is about to press. It keeps its place while that holds;
+// otherwise it moves to the first place that covers none of them, shrinking to the current step (then to its title bar)
+// only when nothing else fits. It always stays wholly inside the window, after a resize or a rotation too. A place the
+// person dragged it to is kept until a step needs it elsewhere.
 const meets = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-function stepAside(...rects) {
-  const box = $("tour-legend"); if (!box || legendPos || !box.getBoundingClientRect) return;
-  const w = box.offsetWidth, h = box.offsetHeight, W = window.innerWidth, H = window.innerHeight;
-  const corners = [{ left: W - w - 16, top: 16 }, { left: 60, top: 16 }, { left: W - w - 16, top: H - h - 16 }, { left: 60, top: H - h - 16 }];
-  const fits = c => !rects.some(r => meets(r, { left: c.left, top: c.top, right: c.left + w, bottom: c.top + h }));
-  const now = box.getBoundingClientRect();
-  if (!rects.some(r => meets(r, now))) return;
-  const pick = corners.find(fits) || corners[0];
-  Object.assign(box.style, { left: pick.left + "px", top: pick.top + "px", right: "auto" });
+const overlap = (a, b) => meets(a, b) ? (Math.min(a.right, b.right) - Math.max(a.left, b.left)) * (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0;
+let pointed = null;     // what the pointer is on now
+let fit = 0;            // 0 the whole legend, 1 the current step only, 2 the title bar only
+function panelOf(el) {
+  const p = el.closest ? el.closest("[data-pane]") : null;
+  if (!p || p === el || !p.getBoundingClientRect) return null;
+  const r = p.getBoundingClientRect();
+  // The phone's whole screen is no panel to keep clear of: there, the step's own part is.
+  return r.width * r.height > window.innerWidth * window.innerHeight * 0.6 ? null : r;
 }
+function keepClear() {
+  const el = current >= 0 && !fast ? findRing(ringOf(steps()[current])) : null;
+  const target = [], panel = [];
+  if (el) { target.push(el.getBoundingClientRect()); const p = panelOf(el); if (p) panel.push(p); }
+  if (pointed) target.push(pointed);
+  // The welcome and the last step's card are what the tour shows then.
+  const card = document.querySelector ? document.querySelector("#tour-card .card") : null;
+  if (card && card.getBoundingClientRect) target.push(card.getBoundingClientRect());
+  return { target, panel };
+}
+function setFit(box, n) { fit = n; box.classList.toggle("fit1", n === 1); box.classList.toggle("fit2", n === 2); }
+function placeLegend() {
+  const box = $("tour-legend"); if (!box || !box.getBoundingClientRect) return;
+  const W = window.innerWidth, H = window.innerHeight, m = W < 600 ? 8 : 16, x0 = onPhone() ? m : 60;
+  const { target, panel } = keepClear();
+  const now = box.getBoundingClientRect();
+  const at = (x, y, w, h) => { const left = Math.round(Math.max(m, Math.min(W - w - m, x))), top = Math.round(Math.max(m, Math.min(H - h - m, y)));
+    return { left, top, right: left + w, bottom: top + h }; };
+  const clear = (c, rs) => !rs.some(r => meets(r, c));
+  const put = c => Object.assign(box.style, { left: c.left + "px", top: c.top + "px", right: "auto", bottom: "auto" });
+  const places = (w, h, from, any) => {
+    if (!any && (w > W - 2 * m || h > H - 2 * m)) return [];  // too big for the window at this size: a smaller one
+    const xs = [W - w - m, x0], ys = [m, H - h - m];
+    for (const r of [...target, ...panel]) { xs.push(r.right + m, r.left - w - m); ys.push(r.bottom + m, r.top - h - m); }
+    const out = [from ? at(from.x, from.y, w, h) : null];
+    for (const y of ys) for (const x of xs) out.push(at(x, y, w, h));
+    return out.filter(Boolean);
+  };
+  const levels = minimized ? [2] : [0, 1, 2];
+  // A place the person chose: kept while it covers nothing this step shows (or they chose it during this step).
+  if (legendPos) {
+    for (const n of levels) {
+      setFit(box, n);
+      const w = box.offsetWidth, h = box.offsetHeight;
+      if (n !== levels[levels.length - 1] && (w > W - 2 * m || h > H - 2 * m)) continue;
+      const c = at(legendPos.x, legendPos.y, w, h);
+      if (legendPos.step === current || clear(c, target)) { put(c); return; }
+      break;
+    }
+    legendPos = null;
+  }
+  for (const rs of [[...target, ...panel], target]) {
+    for (const n of levels) {
+      setFit(box, n);
+      const w = box.offsetWidth, h = box.offsetHeight;
+      const c = places(w, h, { x: now.left, y: now.top }).find(p => clear(p, rs));
+      if (c) { put(c); return; }
+    }
+  }
+  // Nothing fits clear of it (a target as big as the window): the title bar, where it covers the least.
+  setFit(box, levels[levels.length - 1]);
+  const w = box.offsetWidth, h = box.offsetHeight;
+  const best = places(w, h, { x: now.left, y: now.top }, true).map(p => [target.reduce((s, r) => s + overlap(r, p), 0), p]).sort((a, b) => a[0] - b[0])[0];
+  if (best) put(best[1]);
+}
+// What the tour shows or presses is brought on screen first (a match card below a listing's profile on the phone).
+function bringIn(el, where) { try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
 async function pointAt(el) {
   if (fast || !el || !el.getBoundingClientRect) return;
-  stepAside(el.getBoundingClientRect());
+  bringIn(el, "center");
+  pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect(), c = cursor();
   c.style.opacity = "1";
   c.style.transform = `translate(${Math.round(r.left + r.width / 2)}px, ${Math.round(r.top + r.height / 2)}px)`;
@@ -218,15 +297,13 @@ async function pointAt(el) {
   await sleep(200);
 }
 function placeRing() {
-  const sel = current >= 0 && !fast ? steps()[current].ring : null;
+  const el = current >= 0 && !fast ? findRing(ringOf(steps()[current])) : null;
   let ring = $("tour-ring");
-  let el = null;
-  if (sel) { try { el = document.querySelector(sel); } catch (e) { el = null; } }
-  if (!el || !el.getBoundingClientRect) { if (ring) ring.remove(); return; }
+  if (!el) { if (ring) ring.remove(); placeLegend(); return; }
   if (!ring) { ring = document.createElement("div"); ring.id = "tour-ring"; ring.className = "tour-ring"; ring.setAttribute("aria-hidden", "true"); document.body.appendChild(ring); }
   const r = el.getBoundingClientRect();
-  if (r.width * r.height < (window.innerWidth * window.innerHeight) / 3) stepAside(r);
   Object.assign(ring.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px" });
+  placeLegend();
 }
 function stopAudio() { if (audio) { try { audio.pause(); } catch (e) { /* gone */ } audio = null; } }
 function playAudio(id) {
@@ -247,16 +324,22 @@ async function run(a) {
   if (a.idle) { await sleep(fast ? 0 : 300); await idle(); return; }
   if (a.revealed) { for (let n = 0; n < 80 && !(App().ui.selected === a.revealed && !App().ui.drafting); n++) await sleep(100); await sleep(fast ? 0 : 400); return; }
   if (a.reply) {
-    const [, i] = intro(a.reply), text = data.replies[a.reply]; if (!i || !text) return;
+    // Only someone both said yes to can write back; anything else is the story gone wrong, and said so.
+    const [, i] = intro(a.reply), text = data.replies[a.reply];
+    if (!i || !text || i.status !== "connected") return miss(a.reply);
     i.typing = true; push();
     await sleep(fast ? 0 : 1600);
-    i.typing = false; i.thread.push({ mine: false, text, at: new Date().toISOString(), reactions: [] }); push();
+    i.typing = false; (i.thread = i.thread || []).push({ mine: false, text, at: new Date().toISOString(), reactions: [] }); push();
     await sleep(fast ? 0 : 600);
     return;
   }
-  const el = $(a.click || a.type);
-  if (!el) return;
+  const id = a.click || a.type, g0 = gen;
+  // What it presses may still be on its way to the screen (a pane sliding in, a reply arriving): wait for it a while.
+  let el = $(id);
+  for (let n = 0; n < 40 && !el; n++) { await sleep(100); el = $(id); }
+  if (!el) { if (gen !== g0) throw new Missed(id); return miss(id); }  // a newer play took over meanwhile: not a miss
   await pointAt(el);
+  pointed = null;
   if (a.click) { el.click(); await sleep(fast ? 0 : 250); return; }
   const text = a.turn !== undefined ? data.concierge.turns[a.turn].text : a.text;
   if (el.focus) el.focus();
@@ -269,7 +352,17 @@ async function run(a) {
   }
   if (fast) { const box = $(a.type) || el; box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); }
 }
-function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapshot() }; }
+// A step that can't find what it presses stops there, says so (console, and BelongTour.missed for the page's tests),
+// and play-all stops with it: the story never carries on as if it had happened.
+class Missed extends Error {}
+function miss(what) {
+  const step = current >= 0 ? steps()[current].id : null;
+  missed.push({ step, what, phone: onPhone() });
+  if (typeof console !== "undefined" && console.warn) console.warn(`Tour step ${step}: ${what} isn't on screen`);
+  throw new Missed(what);
+}
+// Checkpoints remember the layout they were made in: a screen saved on the dashboard means nothing on the phone.
+function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapshot(), desk: App().isDesk() }; }
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();
@@ -280,11 +373,12 @@ function restore(i) {
 }
 // The checkpoint for step i: saved when the step before it finished, else made by replaying from the nearest one.
 async function reach(i) {
-  if (checkpoints[i]) return restore(i);
-  let k = i; while (k > 0 && !checkpoints[k]) k--;
+  const desk = App().isDesk(), usable = k => checkpoints[k] && (k === 0 || checkpoints[k].desk === desk);
+  if (usable(i)) return restore(i);
+  let k = i; while (k > 0 && !usable(k)) k--;
   restore(k);
   fast = true;
-  try { for (let n = k; n < i; n++) { current = n; for (const a of steps()[n].do) await run(a); save(n + 1); } }
+  try { for (let n = k; n < i; n++) { current = n; for (const a of doOf(steps()[n])) await run(a); save(n + 1); } }
   finally { fast = false; }
   return restore(i);
 }
@@ -295,7 +389,7 @@ async function playStep(i, my) {
   current = i; drawLegend(); placeRing();
   const s = steps()[i];
   const voice = playAudio(s.audio);
-  for (const a of s.do) { if (!alive(my)) return; await run(a); placeRing(); }
+  for (const a of doOf(s)) { if (!alive(my)) return; await run(a); bringIn(findRing(ringOf(s)), "nearest"); placeRing(); }
   await voice;
   if (!alive(my)) return;
   played.add(i); save(i + 1);
@@ -311,7 +405,9 @@ async function playGroup(g) {
       if (!playAll || g >= data.legend.length - 1 || !alive(my)) break;
       g++;
     }
-  } finally { if (alive(my)) { running = false; playAll = false; drawLegend(); placeRing(); } }
+  } catch (e) {
+    if (!(e instanceof Missed)) throw e;
+  } finally { pointed = null; if (alive(my)) { running = false; playAll = false; drawLegend(); placeRing(); } }
 }
 const nextGroup = () => { const g = current >= 0 ? groupOf(current) : -1; return Math.min(data.legend.length - 1, g + 1); };
 
@@ -333,7 +429,7 @@ function onDown(e) {
   if (!head || (e.target.closest && e.target.closest("button")) || e.button !== 0) return;
   const box = $("tour-legend"), r0 = box.getBoundingClientRect(), dx = e.clientX - r0.left, dy = e.clientY - r0.top;
   e.preventDefault(); head.setPointerCapture(e.pointerId);
-  const move = ev => { legendPos = { x: Math.round(Math.max(8, Math.min(window.innerWidth - r0.width - 8, ev.clientX - dx))), y: Math.round(Math.max(8, Math.min(window.innerHeight - 48, ev.clientY - dy))) };
+  const move = ev => { legendPos = { step: current, x: Math.round(Math.max(8, Math.min(window.innerWidth - r0.width - 8, ev.clientX - dx))), y: Math.round(Math.max(8, Math.min(window.innerHeight - r0.height - 8, ev.clientY - dy))) };
     Object.assign(box.style, { left: legendPos.x + "px", top: legendPos.y + "px", right: "auto" }); };
   const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up); };
   head.addEventListener("pointermove", move); head.addEventListener("pointerup", up); head.addEventListener("pointercancel", up);
@@ -359,8 +455,8 @@ function fresh() {
 async function begin(welcome) {
   await load();
   gen++; stopAudio(); closeCard();
-  state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false;
-  App().useTour(view(), transport);
+  state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null;
+  App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-sail", drafting: null, thread: null, phone: { screen: "belong" } });
   App().render();
   save(0);
@@ -377,7 +473,23 @@ function leave() {
 let active = false;
 document.addEventListener("click", e => { if (active) onClick(e); }, true);
 document.addEventListener("pointerdown", e => { if (active) onDown(e); });
-window.addEventListener("resize", () => { if (active) placeRing(); });
+// A resize or a rotation: the ring and the legend follow at once. Crossing between the dashboard and the phone's layout
+// mid-step draws different controls, so the step starts again from its checkpoint in the new layout (after the page
+// has redrawn itself for it).
+let deskWas = null, relayout = 0;
+window.addEventListener("resize", () => {
+  if (!active) return;
+  placeRing();
+  clearTimeout(relayout);
+  relayout = setTimeout(() => {
+    const d = App().isDesk(), was = deskWas; deskWas = d;
+    placeRing();
+    if (was === null || was === d || !running || current < 0) return;
+    const g = groupOf(current), all = playAll;
+    gen++; running = false; settle();
+    playAll = all; playGroup(g);
+  }, 120);
+});
 // What a step points at can move as the page settles (a box growing, a pane sliding): the ring follows it.
 setInterval(() => { if (active && running) placeRing(); }, 250);
 
@@ -392,6 +504,7 @@ window.BelongTour = {
   // For the page's tests: the steps in order, and the step the tour is on.
   get steps() { return data ? data.steps.map(s => s.id) : []; },
   get current() { return current; },
+  get missed() { return missed.slice(); },
   playGroup: g => playGroup(g),
   playAll: () => { playAll = true; return playGroup(nextGroup()); },
 };

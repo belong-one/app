@@ -72,6 +72,22 @@ class TheSiteSpeaksLikeBelong(unittest.TestCase):
         for text in texts():
             self.assertEqual(name_mid_sentence(text.read_text(encoding="utf-8")), [], text.name)
 
+    def test_the_pre_launch_gate_shows_the_wordmark_for_its_theme(self):
+        """The gate's ground is the page's own (white, or near black in the dark theme): the ink wordmark on the light
+        theme, the cream one on the dark theme, by the same rules the tokens switch by (the system's dark setting
+        unless a page says light, or a page that says dark)."""
+        for page in pages():
+            html = page.read_text(encoding="utf-8")
+            self.assertIn('class="gate-light" src="ds/logo/belong-wordmark-small-ink.svg"', html, page.name)
+            self.assertIn('class="gate-dark" src="ds/logo/belong-wordmark-small-cream.svg"', html, page.name)
+            css = re.sub(r"\s+", " ", html)
+            self.assertIn(".gate .gate-dark { display: none; }", css, page.name)
+            self.assertRegex(css, r'@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-theme="light"\]\) \.gate '
+                                  r'\.gate-light \{ display: none; \} :root:not\(\[data-theme="light"\]\) \.gate \.gate-dark '
+                                  r'\{ display: block; \} \}', page.name)
+            self.assertIn(':root[data-theme="dark"] .gate .gate-light { display: none; } '
+                          ':root[data-theme="dark"] .gate .gate-dark { display: block; }', css, page.name)
+
     def test_no_metaphor_no_synonyms_for_shown_and_hidden_no_emoji(self):
         """No room, vault, safe, lock or shield; a detail is "shown" or "hidden", never "secret", "public",
         "private" or "visible" ("tokens are secret", "public infrastructure" and "safe to show" are other things)."""

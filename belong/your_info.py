@@ -217,7 +217,7 @@ def item_problems(key, values) -> list:
 def items_from_rules(text: str, first_name: str, age_band: str, words=None) -> list:
     """What the rule-based agent reads about the person in one message (agent.draft_from_message's own reading): rows
     about them only (a place, a sensitive detail under its hidden category, an open detail about "me"), never a wish."""
-    draft = agent.draft_from_message(text, first_name, age_band, words=words)
+    draft = agent.draft_from_message(text, first_name, age_band, words=words, request=False)  # about them, not a request
     return [{"key": f["key"], "value": f["value"], "visibility": f.get("visibility", SHOWN),
              "compare": f.get("compare", "same"), "steps": f.get("steps", [])}
             for f in rows_of(draft) if not item_problems(f["key"], _values(f["value"]))]

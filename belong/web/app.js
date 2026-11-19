@@ -897,7 +897,7 @@ function phoneHtml() {
       <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
   } else if (scr === "found") {
     const fs = foundAll();
-    body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Found</h2></div><div class="stack">${fs.map(i => { const lt = threadOf(i).slice(-1)[0];
+    body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Found</h2></div><div class="stack" id="found-list">${fs.map(i => { const lt = threadOf(i).slice(-1)[0];
       return `<button class="found-card" id="fc-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">${avatar(nameOf(i))}
         <span class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span><span class="caption secondary msg-preview">${esc(lt ? (lt.mine ? "You: " : "") + lt.text : "You both said yes")}</span></span>
         ${foundDot(i) ? '<span class="unread-dot" aria-label="new messages"></span>' : ""}</button>`; }).join("") || `<p class="empty-line">No one yet</p>`}</div>`;
@@ -907,7 +907,7 @@ function phoneHtml() {
     const top2 = `<div class="listing-title-row"><h2 class="heading-m" id="h-phone" tabindex="-1">${esc(titleOf(l))}</h2>${statusBadge(l)}
       <button class="gear" id="gear-btn" aria-expanded="${ui.gear}" aria-label="Settings for ${esc(l.title)}" title="Settings" data-act="gear">${GEAR}</button>${gearPop(l)}</div>`;
     const lastAgent = conciergeLog().slice().reverse().find(m => m.from === "agent");
-    body = `${listingProfileHtml(l, top2)}${statusOf(l) !== "draft" ? `<div style="margin-top: var(--space-4)">${matchesHtml(l, "p")}</div>` : ""}
+    body = `${listingProfileHtml(l, top2)}${statusOf(l) !== "draft" ? `<div class="p-matches" style="margin-top: var(--space-4)">${matchesHtml(l, "p")}</div>` : ""}
       <div class="peek-wrap"><button class="peek-bar" id="peek-${esc(l.id)}" data-act="open-concierge" aria-label="Open the Concierge">
         <span class="row"><span class="eyebrow grow" style="color: var(--text-ai)">Concierge</span>${mainDot ? '<span class="unread-dot" aria-hidden="true"></span>' : ""}<span class="chevron" aria-hidden="true" style="transform: rotate(-135deg); margin-top: 4px"></span></span>
         ${updating() ? `<span class="bubble agent working">Updating your profile</span>` : lastAgent ? `<span class="bubble agent">${esc(lastAgent.text)}</span>` : ""}</button></div>`;

@@ -77,7 +77,8 @@ function makeEnv(cfg) {
     setSelectionRange() {}
     scrollIntoView() {}
     setPointerCapture() {}
-    getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 }; }
+    // A test may lay elements out itself (env.rectOf); otherwise every element is the same small box.
+    getBoundingClientRect() { const r = env.rectOf(this); return r || { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 }; }
     getClientRects() { return [this.getBoundingClientRect()]; }
     addEventListener(t, f) { (this._listeners[t] ||= []).push(f); }
     removeEventListener(t, f) { this._listeners[t] = (this._listeners[t] || []).filter(x => x !== f); }
@@ -184,8 +185,8 @@ function makeEnv(cfg) {
   const width = cfg.width || 1440;
   const win = {
     innerWidth: width, innerHeight: cfg.height || 900,
-    matchMedia: q => { let ok = true; const mn = /min-width:\s*(\d+)/.exec(q), mx = /max-width:\s*(\d+)/.exec(q);
-      if (mn) ok = width >= +mn[1]; if (mx) ok = ok && width <= +mx[1]; if (/prefers-/.test(q)) ok = false;
+    matchMedia: q => { let ok = true; const mn = /min-width:\s*(\d+)/.exec(q), mx = /max-width:\s*(\d+)/.exec(q), w = win.innerWidth;
+      if (mn) ok = w >= +mn[1]; if (mx) ok = ok && w <= +mx[1]; if (/prefers-/.test(q)) ok = false;
       return { matches: ok, addEventListener() {} }; },
     addEventListener(t, f) { (winListeners[t] ||= []).push(f); },
     requestAnimationFrame: f => setTimeout(f, 16), cancelAnimationFrame: clearTimeout,
@@ -207,6 +208,9 @@ function makeEnv(cfg) {
     ctx, calls, audios, replaced, storage, timers,
     view: () => ({ phone: cfg.phone, version: cfg.version || "v1" }),
     onAct: () => ({}),
+    rectOf: () => null,
+    // A resize or a rotation: the window's new size, then the event.
+    resize(w, h) { win.innerWidth = w; win.innerHeight = h; env.fire("resize"); },
     load(file) { vm.runInContext(fs.readFileSync(file, "utf8"), ctx, { filename: file }); },
     async flush() { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); },
     async advance(ms) {

@@ -1049,7 +1049,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
 
 
 def draft_from_message(message: str, first_name: str, age_band: str, kind=None, activity=None,
-                       words=None, earlier=None, gender="") -> dict:
+                       words=None, earlier=None, gender="", request: bool = True) -> dict:
     """Read the person's own words and suggest a listing. Returns a plain dict the
     app shows for review; nothing is submitted until the person says so.
 
@@ -1098,7 +1098,11 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     enabled_sensitive = set()
     notes = []
 
-    here = where_they_are(low, words)  # where they say they are now: a known city (and its country), or a country
+    # Where they say they are now: a known city (and its country), or a country. A message for a listing is a request
+    # however it is phrased (request); after the draft asked "Which city?" (its notes), a reply that is only a city
+    # answers that (bare).
+    asked_where = old is not None and WHICH_CITY in (old.get("notes") or [])
+    here = where_they_are(low, words, request=request, bare=asked_where)
     city, country = here if here[0] else (None, None)  # the draft records a place only with its city (known_city)
     if city:
         v["city"] = city
@@ -1327,7 +1331,9 @@ def city_country(city, words=None):
 #   "I live in Osaka", "I'm (now) based/living/staying in Osaka", "I'm in Osaka", "I (just) moved to Spain",
 #   "Born in Kyoto, based in Berlin" (a clause starting "based/living in"), "Visiting Osaka",
 #   and a request with a place, "Looking for a squash partner in (or at, around, near) Osaka", in a sentence that mentions nobody
-#   else and nothing past ("my parents live in Nigeria", "I grew up in Munich" give nothing).
+#   else and nothing past ("my parents live in Nigeria", "I grew up in Munich" give nothing). What someone writes for a
+#   listing is a request however it is worded (no verb of asking needed: request=True), and once the agent has asked
+#   which city, a reply that is only a known city answers it (bare=True).
 # A country merely named ("turkey sandwiches", "I'd love to visit Japan") is never read. Two places: none.
 # Someone else: family (never what people look for here), anyone with "my/our/his/her/their" (a boyfriend,
 # wife, roommate or friend can be what they're looking for: "Looking for a girlfriend in Osaka"), or he/she/they.
@@ -1359,13 +1365,13 @@ _FROM = _re.compile(r"\bfrom\s+(?:the\s+)?(?:[a-z]+\s+)?$")  # "from Brazil", "f
 _A_WORD = _re.compile(r"[^\W\d_][\w'-]*")
 
 
-def _listed_cities_in(sentence: str) -> list:
+def _listed_cities_in(sentence: str, request: bool = False) -> list:
     """(kind, name, where it starts) for the cities of the world city list a sentence names right where it says where
     the person is (_counts): one to three words, the longest the list knows as a city's own name (never only another
     name it goes by, nor a country's name)."""
     found, words = [], list(_A_WORD.finditer(sentence))
     for i, m in enumerate(words):
-        if not _counts(sentence, sentence[:m.start()], "city"):
+        if not _counts(sentence, sentence[:m.start()], "city", request):
             continue
         for n in (3, 2, 1):
             if i + n <= len(words):
@@ -1377,35 +1383,72 @@ def _listed_cities_in(sentence: str) -> list:
     return found
 
 
-def _places_in(sentence: str, words: Words) -> list:
+def _places_in(sentence: str, words: Words, request: bool = False) -> list:
     """(kind, name, where it starts) for the known cities (the listed places, then the world city list) and countries
     a sentence names."""
     found = [("city", m.group(1), m.start()) for m in words._city_rx.finditer(sentence)] if words._city_rx else []
-    found += [f for f in _listed_cities_in(sentence) if not any(at == f[2] for _, _, at in found)]
+    found += [f for f in _listed_cities_in(sentence, request) if not any(at == f[2] for _, _, at in found)]
     found += [("country", _COUNTRY_BY_PLAIN[m.group(1)], m.start()) for m in _COUNTRY_RX.finditer(sentence)]
     return found
 
 
-def _counts(sentence: str, before: str, kind: str) -> bool:
-    """Does this place (whose sentence text before it is `before`) say where the person is?"""
+# A sentence that denies something ("I don't live in ...", "not there any more") never says where they are by its
+# wording alone.
+_DENIED = _re.compile(r"\b(?:not|no longer|never|nowhere|any ?more)\b|n't\b")
+
+
+def _counts(sentence: str, before: str, kind: str, request: bool = False) -> bool:
+    """Does this place (whose sentence text before it is `before`) say where the person is? request: the text is a
+    request for a listing (what they write to a listing's agent), so any sentence of it says what they're looking
+    for, however it is phrased, with or without a verb of asking."""
     if _FROM.search(before):
         return False
     if _HERE_FORMS.search(before) or (kind == "country" and _PLACE_THEN_COUNTRY.search(before)):
         return True
     # A request with a place: "Looking for a squash partner in Osaka", nobody else and nothing past in it.
-    return bool(_re.search(r"\b(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$", before) and _REQUEST.search(sentence)
+    return bool(_re.search(r"\b(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$", before)
+                and ((request and not _DENIED.search(sentence)) or _REQUEST.search(sentence))
                 and not _OTHERS.search(sentence) and not _PAST.search(sentence))
 
 
-def where_they_are(text, words=None) -> tuple:
+def _only_a_place(low: str, words: Words) -> tuple:
+    """(city, country or None) when the whole text is one known city, with its country after a comma or not (the
+    answer to "Which city?"), else (None, None). A country alone, or a city with a country it isn't in: none."""
+    parts = [p.strip() for p in low.strip().strip(".!").split(",")]
+    if not 1 <= len(parts) <= 2 or not parts[0] or (plain_place(parts[0]) or "") in _COUNTRY_BY_PLAIN:
+        return None, None
+    city = next((m.group(1) for m in words._city_rx.finditer(parts[0]) if m.group(0) == parts[0]), None) \
+        if words._city_rx else None
+    if city is None:
+        named = places.candidates(parts[0], parts[1] if len(parts) == 2 else None, own_name=True)
+        if not named:
+            return None, None
+        city = named[0].name
+    city = _title(city) if city == city.lower() else city
+    country = city_country(city, words)
+    if len(parts) == 2:
+        said = _country(parts[1])
+        if said is None or (country and said != country):
+            return None, None
+        country = said
+    return city, country
+
+
+def where_they_are(text, words=None, request: bool = False, bare: bool = False) -> tuple:
     """(city or None, country or None) for where the person is, only from the explicit forms above, among
-    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries."""
+    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries.
+    request: the text is a request for a listing (see _counts). bare: the person was asked where they are, so a text
+    that is only a known city answers it (_only_a_place)."""
     words = _words(words)
     low = plain_place(" ".join(str(text or "").lower().split())) or ""
+    if bare:
+        city, country = _only_a_place(low, words)
+        if city:
+            return city, country
     cities, countries = [], []
     for sentence in _re.split(r"(?<=[.!?;])\s+|\n", low):
-        for kind, name, at in _places_in(sentence, words):
-            if not _counts(sentence, sentence[:at], kind):
+        for kind, name, at in _places_in(sentence, words, request):
+            if not _counts(sentence, sentence[:at], kind, request):
                 continue
             if kind == "city":
                 cities.append(_title(name) if name == name.lower() else name)  # the world city list's own name

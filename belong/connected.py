@@ -141,10 +141,10 @@ TABLE = [
           "made: the parts (keys) to take, or none to let them go." + ASK,
           {"listing_id": _ID, "keys": {"type": "array", "items": {"type": "string"}, "maxItems": 40}},
           ("listing_id", "keys"), _OWN),
-    _tool("set_listing_options", "listings:write", "A listing's own choices: close matches, questions, verified "
-          "people only." + ASK,
-          {"listing_id": _ID, "close_matches": {"type": "boolean"}, "questions": {"type": "boolean"},
-           "verified_only": {"type": "boolean"}}, ("listing_id",), _OWN),
+    _tool("set_listing_options", "listings:write", "A listing's own choices: close matches (people who almost fit, "
+          "both ways: close matches and questions together), verified people only." + ASK,
+          {"listing_id": _ID, "close_matches": {"type": "boolean"}, "verified_only": {"type": "boolean"}},
+          ("listing_id",), _OWN),
     _tool("start_matching", "listings:write", "Start matching a listing (or save changes to a live one): only once it "
           "has what still_needed lists, then the Warden's entry check decides." + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS),
     _tool("pause_listing", "listings:write", "Pause or resume a live listing." + ASK,
@@ -180,10 +180,9 @@ TABLE = [
     _tool("react_to_message", "messages:send", "React to one of the other person's messages." + ASK,
           {"match_id": _ID, "index": {"type": "integer", "minimum": 0},
            "emoji": {"type": "string", "enum": list(REACTIONS)}}, ("match_id", "index", "emoji"), _OTHERS),
-    _tool("settings", "account:settings", "The person's account settings: always include close matches, always allow "
-          "questions, always verified people only." + ASK,
-          {"always_close": {"type": "boolean"}, "always_questions": {"type": "boolean"},
-           "always_verified": {"type": "boolean"}}, (), _OWN),
+    _tool("settings", "account:settings", "The person's account settings: always include close matches (new listings "
+          "start with close matches and questions on), always verified people only." + ASK,
+          {"always_close": {"type": "boolean"}, "always_verified": {"type": "boolean"}}, (), _OWN),
 ]
 BY_NAME = {t["name"]: t for t in TABLE}
 # The table while the ID check is off (switches.py): no tool offers or mentions verification. (tool, words taken out of
@@ -596,8 +595,8 @@ class Tools:
             act["offers"](s, {**body, "listing_id": args["listing_id"], "keys": args["keys"]})
         elif tool == "set_listing_options":
             current = _listing(view, args["listing_id"]).get("prefs") or {}
-            prefs = {"notify_close": args.get("close_matches", current.get("notify_close") is True),
-                     "notify_questions": args.get("questions", current.get("notify_questions") is True),
+            both = args.get("close_matches", current.get("notify_close") is True)  # one switch: both flags
+            prefs = {"notify_close": both, "notify_questions": both,
                      "verified_only": args.get("verified_only", current.get("verified_only") is True)}
             act["set_prefs"](s, {**body, "listing_id": args["listing_id"], "prefs": prefs})
         elif tool == "start_matching":
@@ -633,8 +632,7 @@ class Tools:
             act["react"](s, {**body, "intro_id": args["match_id"], "index": args["index"], "emoji": args["emoji"]})
         elif tool == "settings":
             current = view.get("settings") or {}
-            merged = {k: args.get(k, current.get(k) is True) for k in ("always_close", "always_questions",
-                                                                       "always_verified")}
+            merged = {k: args.get(k, current.get(k) is True) for k in ("always_close", "always_verified")}
             act["settings"](s, {**body, "settings": merged})
         return None
 

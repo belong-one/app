@@ -365,12 +365,12 @@ draft changes the one it sits within, and a country is never kept with a new cit
 another country (`agent.outside_its_place`); where the list can't tell, it is kept (TRUST.md #34).
 
 **Close matches and questions** are each listing's own choices (`notify_close`, `notify_questions`), both off
-by default and enforced by the Warden. The person's account settings, both off until they turn one on, only
-set those choices: "always allow questions" is where a new listing's questions start, and "always include
-close matches" turns a listing's close matches on, through the usual Warden-checked update, only where the
-Warden would let out "No matches yet. Want to include close matches?" (no match yet, once ever, asked only
-after the run's introductions); the person is told in that listing's chat. They never change a listing's
-choices once it has its own. A yes to that question turns on close matches only (TRUST.md #24, #25).
+by default and enforced by the Warden, each on its own. The app couples them: one "Close matches" switch per
+listing sets both, and the account setting "always include close matches" (off until turned on) starts new
+listings with both on; on a listing made before it, it turns both on, through the usual Warden-checked update,
+only where the Warden would let out "No matches yet. Want to include close matches?" (no match yet, once ever,
+asked only after the run's introductions); the person is told in that listing's chat. Settings never change a
+listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25).
 
 **Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
 by default, dating included); the account setting "always verified people only", off until they turn it on, is where

@@ -2479,16 +2479,18 @@ class DemoSession:
         return {k: prefs[k] is True if k in prefs else current.get(k) is True for k in PREFS}
 
     def set_settings(self, slot: str, settings) -> None:
-        """The person's account settings, all off until they turn one on: "always allow questions" (a new listing's
-        questions start on), "always verified people only" (a new listing's verified people only starts on) and "always
-        include close matches" (where Belong would ask whether to include them, it turns them on by itself and says so:
-        _close_by_setting). They never change a listing's choices once it has any of its own (it was written to, or its
+        """The person's account settings, all off until they turn one on: "always include close matches" (a new listing
+        starts with close matches and questions both on, the one switch the app has for them; on a listing made before,
+        where Belong would ask whether to include them, it turns both on by itself and says so: _close_by_setting) and
+        "always verified people only" (a new listing's verified people only starts on). "always_questions" is kept in
+        the stored settings, always equal to "always_close": nothing reads it on its own. They never change a listing's choices once it has any of its own (it was written to, or its
         choices were set on it), and the Warden enforces each listing's own choices whatever they say. Only a plain true
         turns one on."""
         st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
         before = st.settings.get("always_verified") is True
         st.settings = {k: settings.get(k) is True for k in SETTINGS}
+        st.settings["always_questions"] = st.settings["always_close"]  # one switch: close matches and questions
         if not self.verify_on:  # while the ID check is off, nothing offers this one: it stays as it was, unused
             st.settings["always_verified"] = before
         for listing in st.listings:
@@ -2496,8 +2498,7 @@ class DemoSession:
             if self._untouched(listing) and not listing.own_prefs:
                 listing.prefs = self._starting_prefs(st)
         self._event("in", f"{st.name} changed their settings",
-                    f"Always include close matches {'on' if st.settings['always_close'] else 'off'}, always allow "
-                    f"questions {'on' if st.settings['always_questions'] else 'off'}"
+                    f"Always include close matches {'on' if st.settings['always_close'] else 'off'}"
                     + (f", always verified people only {'on' if st.settings['always_verified'] else 'off'}"
                        if self.verify_on else "") + ". They set a listing's own choices, which the Warden enforces.",
                     slots=[slot])
@@ -2552,10 +2553,11 @@ class DemoSession:
         return listing.id
 
     def _starting_prefs(self, st: _Slot) -> dict:
-        """A new listing's choices, from the person's settings: questions and verified people only as they chose (off
-        unless always; verified people only never while the ID check is off: switches.py); close matches always start
-        off, so a listing looks for exact matches first (_close_by_setting turns them on later)."""
-        return {"notify_close": False, "notify_questions": st.settings["always_questions"],
+        """A new listing's choices, from the person's settings: close matches and questions together, on only with
+        "always include close matches" (the app's one switch for both; the Warden still enforces each on its own), and
+        verified people only as they chose (never while the ID check is off: switches.py)."""
+        both = st.settings["always_close"] is True
+        return {"notify_close": both, "notify_questions": both,
                 "verified_only": st.settings["always_verified"] and self.verify_on}
 
     def set_active(self, slot: str, listing_id: str, active) -> None:
@@ -4211,7 +4213,7 @@ class DemoSession:
         has no match yet and its close matches are still off, and it's the first time ever), so a listing looks for
         exact matches first and is never switched on by its settings twice, even after the person turns them off. The
         listing's own choice then changes through set_prefs, re-checked by the Warden like any update (questions keep
-        their own switch). If the Warden refuses that (the day's update limit, say), nothing changed, and the
+        their own flag, turned on with it). If the Warden refuses that (the day's update limit, say), nothing changed, and the
         question is put to the person as it is without the setting."""
         start = len(self.warden.receipts)
         out = self.warden.exit_followup(fu, self.board)
@@ -4221,7 +4223,7 @@ class DemoSession:
         d = out.to_dict()
         self.outputs["followups"].append(d)  # audited as the question is (R5: once, and while close matches were off)
         try:
-            self.set_prefs(slot, listing.id, {"notify_close": True, "notify_questions": listing.prefs["notify_questions"]},
+            self.set_prefs(slot, listing.id, {"notify_close": True, "notify_questions": True},
                            why="No match yet, and their settings say always include close matches, so Belong turned "
                                "them on instead of asking. The Warden let it happen by the question's own checks, then "
                                "re-checked the listing:", start=start)
@@ -4255,10 +4257,10 @@ class DemoSession:
             fields = list(agent.with_wants_age(tuple(fields), f"{lo}-{hi}"))  # recorded on the listing too
         question = next(q for q in mine.followups if q["question_id"] == question_id)
         if question_id == "broaden" and answer.get("yes"):
-            # A yes is the opt-in to close matches only: questions keep their own switch. The question is used up only
+            # A yes turns on close matches and questions together (the app's one switch). The question is used up only
             # once that's done: if the Warden refuses the update (the day's update limit, say), it stays on the card,
             # to answer again later, and nothing changed.
-            self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": mine.prefs["notify_questions"]})
+            self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": True})
         mine.followups = [q for q in mine.followups if q["question_id"] != question_id]
         mine.asked.add((question_id, question.get("about", "")))
         if question_id == "broaden":
@@ -4876,8 +4878,7 @@ class DemoSession:
             f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
     def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:
-        names = {"always_close": "always include close matches", "always_questions": "always allow questions",
-                 "opportunities": "opportunities"}
+        names = {"always_close": "always include close matches", "opportunities": "opportunities"}
         if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
             raise DemoError("Each setting is on, off, or kept as it is.")
         asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}

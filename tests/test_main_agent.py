@@ -133,15 +133,15 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         self.assertNotIn("me:craft", {r["key"] for r in s.phone_state("A")["info"]})
 
     def test_set_settings_changes_only_what_it_names(self):
-        stub = MainStub([("set_settings", {"always_close": True, "always_questions": None, "opportunities": True})])
+        stub = MainStub([("set_settings", {"always_close": True, "opportunities": True})])
         s = two_people(stub)
         s.main_message("A", "Always include close matches and turn on opportunities")
         st = s.slots["A"]
-        self.assertEqual((st.settings, st.tab["opportunities"]),
-                         ({"always_close": True, "always_questions": False, "always_verified": False}, True))
-        stub.calls = [("set_settings", {"always_close": None, "always_questions": "yes", "opportunities": None})]
-        s.main_message("A", "And questions")
-        self.assertEqual(st.settings, {"always_close": True, "always_questions": False, "always_verified": False})  # an odd value is refused
+        self.assertEqual((st.settings, st.tab["opportunities"]),  # one switch: questions with close matches
+                         ({"always_close": True, "always_questions": True, "always_verified": False}, True))
+        stub.calls = [("set_settings", {"always_close": "yes", "opportunities": None})]
+        s.main_message("A", "And again")
+        self.assertEqual(st.settings, {"always_close": True, "always_questions": True, "always_verified": False})  # an odd value is refused
 
     def test_answer_match_decides_through_decide(self):
         s = DemoSession(seed=7, agent=None)

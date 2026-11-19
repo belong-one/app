@@ -140,8 +140,8 @@ MAIN_TOOLS = [
                           "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}}}}},
     {"name": "set_settings", "description": "Change their account settings. null keeps a setting as it is.",
      "input_schema": {"type": "object", "additionalProperties": False,
-                      "required": ["always_close", "always_questions", "opportunities"],
-                      "properties": {"always_close": _FLAG, "always_questions": _FLAG, "opportunities": _FLAG}}},
+                      "required": ["always_close", "opportunities"],
+                      "properties": {"always_close": _FLAG, "opportunities": _FLAG}}},
     {"name": "answer_match", "description": "Say yes or no to a match waiting on them. Only when they asked, in their "
                                             "latest message, for exactly this.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["intro_id", "yes"],
@@ -247,8 +247,8 @@ def context(phone: dict) -> str:
     lines.append("Their info:" if info else "Their info: empty so far.")
     lines += [f"- {_line(r['label'])}: {_line(', '.join(r['values']))} ({r['visibility']})" for r in info]
     s, tab = phone.get("settings") or {}, phone.get("tab") or {}
-    lines.append(f"Settings: always_close {bool(s.get('always_close'))}, always_questions "
-                 f"{bool(s.get('always_questions'))}, opportunities {bool(tab.get('opportunities'))}.")
+    lines.append(f"Settings: always_close {bool(s.get('always_close'))} (new listings start with close matches and "
+                 f"questions on), opportunities {bool(tab.get('opportunities'))}.")
     scope = (phone.get("scope") or {}).get("filters") or preferences.empty_scope()
     lines.append(f"Opportunity scope: {(phone.get('scope') or {}).get('words') or 'none'} (as data: "
                  f"{_line(json.dumps(scope, ensure_ascii=False), 1200)}).")

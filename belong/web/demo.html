@@ -1354,15 +1354,14 @@ const SCREENS = {
   },
 
   settings(slot, p, L) {
-    // Account-wide, both off until the person turns one on. They only set a listing's own choices (the gear on it).
+    // Account-wide, all off until the person turns one on. They only set a listing's own choices (the gear on it).
     const set = shownSettings(slot, p), change = key => `setSetting('${slot}','${key}',this.checked)`;
     const tab = shownTab(slot, p), tabChange = key => `setTab('${slot}','${key}',this.checked)`;
     return `<h2 class="heading-s page-title">Settings</h2>
       ${keptAccount(p) && p.account ? usernameSettings(slot, p, L) : p.account && !keptAccount(p) && p.taken_over ? `<p class="eyebrow group-title" style="margin-top:0">Username</p><div class="card md"><p class="body-s secondary" style="margin:0">Simulated people have no username.</p></div>` : ""}
       <p class="eyebrow group-title"${keptAccount(p) ? "" : ' style="margin-top:0"'}>Your listings</p>
       <div class="card pop-rows">
-        ${popRow("Always include close matches", "Added without asking if there's no match yet", set.always_close, change("always_close"), false, "always_close")}
-        ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}
+        ${popRow("Always include close matches", "New listings start with them on", set.always_close, change("always_close"), false, "always_close")}
         ${verifyOn(p) ? popRow("Always verified people only", "New listings match only people who passed the ID check", set.always_verified, change("always_verified"), false, "always_verified") : ""}</div>
       <p class="caption secondary settings-foot">Each listing has its own settings too: tap the gear on it.</p>
       <p class="eyebrow group-title">Ideas for you</p>
@@ -1745,8 +1744,7 @@ function listingCard(slot, p, l) {
     : `<div class="gear-pop" role="dialog" aria-label="Settings for ${esc(l.title)}" onkeydown="gearKey(event,'${slot}','${l.id}')">
         ${popRow("Active", !l.listed ? "Once you start matching" : active ? "Being matched" : "Paused, not matched",
                  active, `setActive('${slot}','${l.id}',this.checked)`, !l.listed, `${l.id}:active`)}
-        ${popRow("Close matches", "Almost what you asked for", pr.notify_close, `setPref('${slot}','${l.id}','notify_close',this.checked)`, false, `${l.id}:notify_close`)}
-        ${popRow("Questions", "To help find you a match", pr.notify_questions, `setPref('${slot}','${l.id}','notify_questions',this.checked)`, false, `${l.id}:notify_questions`)}
+        ${popRow("Close matches", "People who almost fit, both ways", pr.notify_close, `setPref('${slot}','${l.id}','close',this.checked)`, false, `${l.id}:close`)}
         ${verifyOn(p) ? popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`) : ""}
         ${holdersRow(slot, p, l)}
         <div class="pop-sep" role="separator"></div>
@@ -2647,8 +2645,9 @@ async function confirmShown(slot, key, yes) {
   await api("confirm_shown", { slot, listing_id: l.id, key, yes });
 }
 
-// No match yet: the one question Belong asks without an opt-in, because a yes is the opt-in to close matches (questions
-// keep their own switch). Asked once per listing; with "Always include close matches" on, they're turned on instead.
+// No match yet: the one question Belong asks without an opt-in, because a yes is the opt-in to close matches (and the
+// questions that go with them: one switch). Asked once per listing; with "Always include close matches" on, new
+// listings start with them on, and older ones have them turned on instead.
 function broadenCard(slot, l) {
   const q = l.followups.find(x => x.question_id === "broaden");
   return `<div class="broaden"><p class="body-s" style="margin:0">${esc(q.question_text)}</p>
@@ -2660,12 +2659,11 @@ function introCard(slot, l, i) {
   const f = i.view.fields;
   const { facts, wishes, wants } = matchFacts(f, (f.kind || l.kind) === "dating");
   let action = "", status = "";
-  if (i.status === "pending") action = `<div class="row" style="margin-top: var(--space-5)"><button class="btn grow" onclick="decide('${slot}','${i.intro_id}',true)">Say yes</button><button class="btn secondary" onclick="decide('${slot}','${i.intro_id}',false)">Not now</button></div>
-    <p class="caption tertiary" style="margin: var(--space-2) 0 0">${i.close ? "They haven't been told about you. If you say yes, they're asked too." : "You're only introduced if you both say yes."}</p>`;
+  if (i.status === "pending") action = `<div class="row" style="margin-top: var(--space-5)"><button class="btn grow" onclick="decide('${slot}','${i.intro_id}',true)">Say yes</button><button class="btn secondary" onclick="decide('${slot}','${i.intro_id}',false)">Not now</button></div>`;
   else if (i.status === "waiting") status = badge("", "Waiting on the other person");
   else if (i.status === "closed") action = `<p class="body-s secondary" style="margin: var(--space-4) 0 0">Not this time.</p>`;
-  else { status = badge("success", "Introduced"); action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">Open chat in Found</button>`; }
-  return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match: not exactly what you asked for</p>` : ""}
+  else { status = badge("success", "Introduced"); action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">Open chat</button>`; }
+  return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${verifiedBadge(i.view)}${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
     <div class="intro-facts" style="margin-top: var(--space-3)">${tags(facts)}</div>
@@ -2953,11 +2951,15 @@ async function setChoice(pending, at, now, key, on, send) {
   p.values = { ...p.values, [key]: on }; p.n++;
   try { await send({ ...p.values }); } finally { if (--p.n === 0) delete pending[at]; }
 }
-// One switch each: close matches, and questions that could find a match.
+// One switch for close matches: "close" turns on close matches and questions together (the Warden still enforces
+// each); verified people only has its own.
 async function setPref(slot, listing_id, key, on) {
   const l = (S.phones[slot].listings || []).find(x => x.id === listing_id);
-  await setChoice(pendingPrefs, `${slot}/${listing_id}`, l ? shownPrefs(slot, l) : {}, key, on,
-                  prefs => api("set_prefs", { slot, listing_id, prefs }));
+  const keys = key === "close" ? ["notify_close", "notify_questions"] : [key];
+  const at = `${slot}/${listing_id}`, pend = pendingPrefs[at] ||= { values: { ...(l ? shownPrefs(slot, l) : {}) }, n: 0 };
+  keys.forEach(k => { pend.values[k] = on; }); pend.n++;
+  try { await api("set_prefs", { slot, listing_id, prefs: { ...pend.values } }); }
+  finally { if (--pend.n === 0) delete pendingPrefs[at]; }
   renderPhone(slot); refocusSwitch(slot, `${listing_id}:${key}`);
 }
 // The person's account settings (the menu's Settings page): where a new listing's choices start.

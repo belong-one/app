@@ -43,10 +43,9 @@ their region, and plain Python.
   yet, Belong asks once: "No matches yet. Want to include close matches?" A yes turns on close
   matches (one-way: the other person isn't told unless you say yes). Follow-up questions ("Someone
   is looking for an air conditioner repair technician. Would that work for you?", never saying
-  who) have a switch of their own. Each listing's gear has both switches, and Settings has two
-  account-wide ones, both off until you turn one on: "Always allow questions" (new listings start
-  with questions on) and "Always include close matches" (instead of asking, Belong turns them on
-  when a listing has no match yet, and says so in its chat). People you've both said yes to appear
+  who) come with close matches: each listing's gear has one "Close matches" switch for both, and
+  Settings has "Always include close matches", off until you turn it on (new listings start with
+  them on). The Warden still enforces each on its own. People you've both said yes to appear
   under **Found**, where you can message each other.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by

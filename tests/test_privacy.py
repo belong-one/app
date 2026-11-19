@@ -345,7 +345,7 @@ class NoRevealAnywhere(unittest.TestCase):
             set(getattr(server, "APP_PHONE_ACTIONS", ())) | set(warden.AI_REPLY_SHAPES)
         try:
             from belong import main_agent
-            names |= {t["name"] for t in getattr(main_agent, "TOOLS", ()) if isinstance(t, dict) and "name" in t}
+            names |= {t["name"] for t in getattr(main_agent, "MAIN_TOOLS", ()) if isinstance(t, dict) and "name" in t}
         except ImportError:
             pass
         self.assertEqual(sorted(n for n in names if "reveal" in n.lower() or "compare" in n.lower()), [])

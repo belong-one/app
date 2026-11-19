@@ -244,7 +244,10 @@ ACTIONS = {
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
     "set_active": lambda s, b: s.set_active(b.get("slot"), b.get("listing_id"), b.get("active")),
-    "set_prefs": lambda s, b: s.set_prefs(b.get("slot"), b.get("listing_id"), b.get("prefs")),
+    # "close": the app's one switch, close matches and questions together; "prefs": each flag (the demo's tests).
+    "set_prefs": lambda s, b: s.set_prefs(b.get("slot"), b.get("listing_id"),
+                                          {"notify_close": b["close"] is True, "notify_questions": b["close"] is True}
+                                          if isinstance(b.get("close"), bool) else b.get("prefs")),
     "settings": lambda s, b: s.set_settings(b.get("slot"), b.get("settings")),
     "message": lambda s, b: s.send_message(b.get("slot"), b.get("intro_id"), b.get("text")),
     "react": lambda s, b: s.react(b.get("slot"), b.get("intro_id"), b.get("index"), b.get("emoji")),

@@ -170,12 +170,13 @@ class Drafts(unittest.TestCase):
         self.assertEqual(fields["religion"], "hidden")
 
     def test_settings_and_listing_options_merge_with_what_the_view_shows(self):
-        self.assertEqual(self.a.data("settings", {"always_questions": True})["settings"],
-                         {"always_close": False, "always_questions": True, "always_verified": False})
-        self.assertEqual(self.a.data("settings", {"always_close": True})["settings"]["always_questions"], True)
+        self.assertEqual(self.a.data("settings", {"always_verified": True})["settings"],
+                         {"always_close": False, "always_questions": False, "always_verified": True})
+        self.assertEqual(self.a.data("settings", {"always_close": True})["settings"],
+                         {"always_close": True, "always_questions": True, "always_verified": True})  # one switch
         lid = self.a.data("save_listing", kiln())["listing"]["listing_id"]
         opts = self.a.data("set_listing_options", {"listing_id": lid, "close_matches": True})["listing"]["options"]
-        self.assertEqual(opts["notify_close"], True)
+        self.assertEqual((opts["notify_close"], opts["notify_questions"]), (True, True))
         self.assertEqual(self.a.data("set_listing_options", {"listing_id": lid, "verified_only": True})[
             "listing"]["options"]["notify_close"], True)
 

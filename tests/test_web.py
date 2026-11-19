@@ -83,9 +83,9 @@ class MailboxPage(unittest.TestCase):
 
     def test_it_is_served_and_the_presenter_links_to_it(self):
         from belong import server
-        self.assertEqual(server.FILES["/mail"][0], PAGE_DIR / "mail.html")
-        self.assertIn('<a href="/mail" target="_blank">', PAGE)
-        self.assertIn('<script src="/nav.js"></script>', self.MAIL)
+        self.assertEqual(server.FILES["/demo/mail"][0], PAGE_DIR / "mail.html")
+        self.assertIn('<a href="/demo/mail" target="_blank">', PAGE)
+        self.assertIn('<script src="/demo/nav.js"></script>', self.MAIL)
 
     def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
         from belong import server

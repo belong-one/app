@@ -11,7 +11,11 @@ import re
 from unittest import mock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import secrets
+
 from belong import accounts, oauth, server
+from belong.accounts import AccountStore
+from belong.demo import DemoSession
 from tests.oauth_helpers import verifier
 from tests.test_signin import Browser, Served
 
@@ -45,7 +49,21 @@ class Http:
 
 
 class Flow(Served):
+    """The person's own AI connects to the account site (server.APP, a session of real accounts over its own store);
+    the demo's session stays the one Served made."""
     REDIRECT = "http://127.0.0.1:7777/cb"
+    PASSWORD = "harbour lights 42"
+
+    def setUp(self):
+        super().setUp()
+        demo_store = self.store
+        self.addCleanup(demo_store.close)
+        self.store = AccountStore(":memory:")
+        self.session = DemoSession(seed=7, people=0, real=True, store=self.store, account_key=secrets.token_bytes(32))
+        self.session.run_inline = True
+        patch = mock.patch.object(server, "APP", self.session)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def ai(self, **kw):
         return Http(self.port, **kw)
@@ -69,11 +87,13 @@ class Flow(Served):
         key = re.search(r'data-request="([^"]+)"', page).group(1)
         return key, v
 
-    def sign_up(self, b, key, number="+447700900123", name="Ines"):
+    def sign_up(self, b, key, number="+447700900123", name="Ines", email=None):
         status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": number})
         self.assertEqual(status, 200, out)
         status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": name, "age": 30, "gender": "woman",
-                                                     "number": number, "code": out["code"]})
+                                                     "number": number, "code": out["code"],
+                                                     "email": email or f"{name.lower()}.{number[-4:]}@example.org",
+                                                     "password": self.PASSWORD, "password_again": self.PASSWORD})
         self.assertEqual(status, 200, out)
 
     def connect(self, b=None, client_id=None, number="+447700900123"):
@@ -111,9 +131,10 @@ class OpenPaths(Flow):
             status, page = b.get("/oauth/authorize?client_id=nope")
             self.assertEqual(status, 400)
             self.assertIn("This AI can", page)
-            for path in ("/api/state", "/connector", "/trust", "/admin", "/"):
+            for path in ("/api/state", "/demo/trust", "/demo/admin", "/demo"):
                 status, _ = b.get(path)
                 self.assertIn(status, (303, 401), path)
+            self.assertEqual(b.get("/connector")[0], 404)  # the connector demo is off
 
     def test_the_issuer_is_the_allowed_name_never_the_raw_header(self):
         status, out, _ = self.ai().request("GET", "/.well-known/oauth-authorization-server")
@@ -231,13 +252,14 @@ class ThePage(Flow):
 
     def test_an_existing_session_continues(self):
         b = self.page()
-        b.sign_up("A", name="Odile")
+        first, _ = self.start(b, self.register())
+        self.sign_up(b, first, name="Odile")
         key, _ = self.start(b, self.register())
         status, out = b.post("/oauth/flow/start", {"request": key})
         self.assertEqual([a["first_name"] for a in out["accounts"]], ["Odile"])
         status, out = b.post("/oauth/flow/continue", {"request": key, "label": "B"})
         self.assertEqual(status, 401)
-        status, out = b.post("/oauth/flow/continue", {"request": key, "label": "A"})
+        status, out = b.post("/oauth/flow/continue", {"request": key, "label": "me"})
         self.assertEqual(status, 200, out)
         status, out = b.post("/oauth/flow/approve", {"request": key})
         self.assertEqual(status, 200, out)
@@ -250,7 +272,9 @@ class ThePage(Flow):
         key2, _ = self.start(b2, self.register())
         status, out = b2.post("/oauth/flow/sms_start", {"request": key2, "number": "+447700900155"})
         status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "age": 30, "gender": "woman",
-                                                      "number": "+447700900155", "code": out["code"]})
+                                                      "number": "+447700900155", "code": out["code"],
+                                                      "email": "other@example.org", "password": self.PASSWORD,
+                                                      "password_again": self.PASSWORD})
         self.assertEqual((status, out["error"]), (400, "That number already has an account."))
         status, out = b2.post("/oauth/flow/approve", {"request": key2})
         self.assertEqual(status, 401)
@@ -264,7 +288,8 @@ class ThePage(Flow):
             status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": "+447700900124"})
             status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": "Ines", "age": 30,
                                                          "gender": "woman", "number": "+447700900124",
-                                                         "code": out["code"]})
+                                                         "code": out["code"], "email": "third@example.org",
+                                                         "password": self.PASSWORD, "password_again": self.PASSWORD})
             self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
             self.browser().sign_up("A")  # the app's sign-up still works
         self.assertEqual(self.store.count(ai=True), 1)
@@ -334,68 +359,66 @@ class Tokens(Flow):
 
 
 class Settings(Flow):
-    def phone(self, b):
-        labels = [n for n in b.jar if n.startswith("belong_a_")]
-        label = labels[0].removeprefix("belong_a_")
-        status, out = b.get(f"/api/state?phone={label}")
-        return label, out["phones"][label]
+    """Connected AIs on the account page (GET /me/state, POST /me/disconnect_ai)."""
+
+    def page_state(self, b):
+        status, out = b.get("/me/state")
+        self.assertEqual(status, 200, out)
+        return out["account"]
 
     def test_connected_ais_on_the_persons_own_phone_and_disconnect(self):
         b, client_id, tokens = self.connect()
-        label, phone = self.phone(b)
-        rows = phone["connected_ais"]
+        page = self.page_state(b)
+        rows = page["connected_ais"]
         self.assertEqual([(r["label"], r["returns_to"]) for r in rows], [("A program on this computer",
                                                                            "this computer")])
-        self.assertEqual(phone["connector"], f"http://localhost:{self.port}/mcp")
-        self.assertTrue(any("Connected A program on this computer, which calls itself Tester" in m["text"]
-                            for m in phone["main_chat"]))
-        self.assertIn("ai_connected", [r["check"] for r in phone["receipts"]])
+        self.assertEqual(page["connector"], f"http://localhost:{self.port}/mcp")
         with self.session.lock:  # never in phone_state, which other replies carry
-            self.assertNotIn("connected_ais", self.session.phone_state(next(iter(self.session.seats.values()))))
-        status, out = b.post("/api/account/disconnect_ai", {"slot": label, "id": "g" + "0" * 24})
+            slot = next(iter(self.session.seats.values()))
+            self.assertNotIn("connected_ais", self.session.phone_state(slot))
+            st = self.session.slots[slot]
+            self.assertTrue(any("Connected A program on this computer, which calls itself Tester" in m["text"]
+                                for m in st.main_chat))
+            self.assertIn("ai_connected", [r["check"] for r in st.receipts])
+        status, out = b.post("/me/disconnect_ai", {"id": "g" + "0" * 24})
         self.assertEqual(status, 400)
-        status, out = b.post("/api/account/disconnect_ai", {"slot": label, "id": rows[0]["id"]})
+        status, out = b.post("/me/disconnect_ai", {"id": rows[0]["id"]})
         self.assertEqual(status, 200, out)
-        self.assertEqual(out["phones"][label]["connected_ais"], [])
+        self.assertEqual(out["account"]["connected_ais"], [])
         status, _, _ = self.mcp(tokens["access_token"])
         self.assertEqual(status, 401)
-        self.assertIn("ai_disconnected", [r["check"] for r in out["phones"][label]["receipts"]])
 
     def test_another_account_cannot_disconnect_it(self):
         b, client_id, tokens = self.connect()
-        _, phone = self.phone(b)
-        other = self.browser()
-        other.sign_up("A")
-        status, out = other.post("/api/account/disconnect_ai", {"slot": "A", "id": phone["connected_ais"][0]["id"]})
+        rows = self.page_state(b)["connected_ais"]
+        other, _, _ = self.connect(self.page(), number="+447700900177")
+        status, out = other.post("/me/disconnect_ai", {"id": rows[0]["id"]})
         self.assertEqual(status, 400)
         status, _, _ = self.mcp(tokens["access_token"])
         self.assertEqual(status, 200)
 
     def test_log_out_everywhere_disconnects_and_a_connection_keeps_the_account_after_log_out(self):
         b, client_id, tokens = self.connect()
-        label, _ = self.phone(b)
-        status, out = b.post("/api/account/logout", {"slot": label})
-        self.assertFalse(out["account_deleted"])  # a live connection keeps it reachable
-        self.assertEqual(self.store.count(ai=True), 1)
+        status, out = b.post("/me/logout", {})
+        self.assertEqual((status, out["account"]), (200, None))
+        self.assertEqual(self.store.count(ai=True), 1)  # logging out never deletes an account
         status, _, _ = self.mcp(tokens["access_token"])
         self.assertEqual(status, 200)
         b, client_id, tokens = self.connect(self.page(), number="+447700900199")
-        label, _ = self.phone(b)
-        status, out = b.post("/api/account/logout_all", {"slot": label})
-        self.assertTrue(out["account_deleted"])
+        status, out = b.post("/me/logout_all", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.store.count(ai=True), 2)  # it signs in with its password again
         status, _, _ = self.mcp(tokens["access_token"])
         self.assertEqual(status, 401)
 
     def test_an_ai_revoking_leaves_the_account_on_the_grace_clock(self):
         b, client_id, tokens = self.connect()
-        label, _ = self.phone(b)
-        b.post("/api/account/logout", {"slot": label})
+        b.post("/me/logout", {})
         account = next(r["id"] for r in self.store._db.execute("SELECT id FROM accounts WHERE front='ai'"))
         self.ai().request("POST", "/oauth/revoke", {"token": tokens["refresh_token"]}, form=True)
-        self.assertIsNotNone(self.store.get(account)["unreachable_since"])
         with self.session.lock:
             self.session.purge_accounts()
-        self.assertIsNotNone(self.store.get(account))  # not deleted at once
+        self.assertIsNotNone(self.store.get(account))  # it has a password: never purged
 
 
 try:
@@ -414,12 +437,13 @@ class PasskeySignIn(Flow):
 
     def test_a_passkey_signs_in_and_connects_and_another_accounts_passkey_doesnt(self):
         home = self.page()
-        home.sign_up("A", name="Odile")
+        first, _ = self.start(home, self.register())
+        self.sign_up(home, first, name="Odile")
         auth = Authenticator()
         origin = f"http://localhost:{self.port}"
-        status, out = home.post("/api/passkey/register/options", {"slot": "A"})
-        status, out = home.post("/api/passkey/register/finish", {"slot": "A", **auth.register(out["passkey"], origin),
-                                                                 "label": "Laptop"})
+        status, out = home.post("/me/passkey/register/options", {})
+        status, out = home.post("/me/passkey/register/finish", {**auth.register(out["passkey"], origin),
+                                                               "label": "Laptop"})
         self.assertEqual(status, 200, out)
         b = self.page()  # another browser: no session here
         key, v = self.start(b, self.register())

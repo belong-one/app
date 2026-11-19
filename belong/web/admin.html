@@ -9,8 +9,9 @@
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/belong.css">
 <style>
-  /* The admin panel (presenter only): the numbers behind plans and doors (belong/plans.py), counts of accounts, and,
-     behind their own password, Belong staff's person tools (admin_people.py). Styled only from the design system's
+  /* The admin panel: on the account site Belong staff's page (/staff: real accounts' numbers behind plans and doors,
+     belong/plans.py, counts of accounts, badges, words and the person tools, admin_people.py); in the demo the demo's
+     numbers and badges alone (/demo/admin). Styled only from the design system's
      tokens and components. */
   body { margin: 0; }
   .wrap { max-width: var(--content-max); margin: 0 auto; padding: var(--space-10) var(--page-margin, 24px) var(--space-16); }
@@ -109,17 +110,12 @@
     </section>
     </div>
   </div>
-  <!-- Belong staff's person tools (admin_people.py; SPEC §2): only behind their own password (BELONG_ADMIN_PASSWORD),
-       and only the fields of one account's card. Everything from a person or the store is set as text. -->
+  <!-- Belong staff's person tools (admin_people.py; SPEC §2): only on the account site, for a staff account's own
+       session, and only the fields of one account's card. Everything from a person or the store is set as text. -->
   <section class="card people" id="people" aria-labelledby="people-title">
     <h2 class="heading-s" id="people-title">People</h2>
     <p class="body-s lead"><!--#verify-->Find an account by its username to verify it by hand, remove its verification, or set its daily allowance on Free. You see only its username, first name, way in, plan, whether it's verified and how, age band, gender and today's token use.<!--#/verify--><!--#noverify-->Find an account by its username to set its daily allowance on Free. You see only its username, first name, way in, plan, age band, gender and today's token use.<!--#/noverify--> Never its listings, matches, hidden details, badges, messages, connected AIs, phone number or email. Every search, look and change is written to the receipt log.</p>
     <p class="ok" id="people-off" hidden>Person tools are off on this server.</p>
-    <form id="staff-signin" novalidate hidden>
-      <label class="field-label" for="staff-password">Admin password</label>
-      <div class="find-row"><input class="input" id="staff-password" type="password" autocomplete="current-password">
-        <button class="btn secondary sm" type="submit">Sign in</button></div>
-    </form>
     <div id="people-tools" hidden>
       <div class="people-grid">
         <div>
@@ -130,7 +126,6 @@
           </form>
           <ul class="results" id="people-results"></ul>
           <p class="note" id="people-more" hidden>More match: type more.</p>
-          <button class="btn ghost sm" type="button" id="staff-signout" style="margin-top: var(--space-4)">Sign out of the person tools</button>
         </div>
         <div class="person" id="person"></div>
       </div>

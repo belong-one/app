@@ -562,7 +562,7 @@
 </style>
 </head>
 <body>
-<script src="/nav.js"></script>
+<script src="/demo/nav.js"></script>
 <div class="stage">
   <div class="phone-wrap" data-slot="A"><p class="eyebrow">Person A's phone</p><div class="phone" id="phone-A"></div></div>
   <div class="panel" id="room" data-theme="dark"></div>
@@ -3119,7 +3119,7 @@ function renderRoom() {
   $("room").innerHTML = `
     <p class="eyebrow">Presenter view</p>
     <h2 class="display-s" style="margin-top: var(--space-2)">Behind the scenes</h2>
-    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people. An accepted badge counts from the next batch, within 15 minutes, or at once with Run the badge batch.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
+    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/demo/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/demo/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/demo/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people. An accepted badge counts from the next batch, within 15 minutes, or at once with Run the badge batch.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/demo/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
       What private matching reads and what Belong sends out. Matching internals like these are shown here only because the data is synthetic; no one using Belong would see them.</p>
     <div class="controls">
       <select class="select" id="scenario" aria-label="Scenario" onchange="scenario=this.value; resetLocal(false); render(['A','B'])">${Object.entries(SCENARIOS).map(([k, s]) => `<option value="${k}" ${k === scenario ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>

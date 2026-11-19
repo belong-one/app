@@ -168,7 +168,7 @@ class Cookies(Served):
 
     def test_security_headers(self):
         b = self.browser()
-        for path in ("/", "/api/state", "/admin"):
+        for path in ("/demo", "/api/state", "/demo/admin"):
             b.get(path)
             self.assertIn("frame-ancestors 'self'", b.last_headers.get("Content-Security-Policy", ""))
             self.assertIn("object-src 'none'", b.last_headers["Content-Security-Policy"])
@@ -181,12 +181,12 @@ class Hosts(Served):
         b = self.browser(host="evil.example")
         self.assertEqual(b.get("/api/state")[0], 421)
         self.assertEqual(b.post("/api/verify", {"slot": "A"})[0], 421)
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org", "BELONG_DEMO_HOSTS": "belong.example.org"}):
             self.assertEqual(self.browser(host="belong.example.org").get("/api/state")[0], 200)
         self.assertEqual(self.browser(host=f"localhost:{self.port}").get("/api/state")[0], 200)
 
     def test_plain_http_lan_host_works(self):
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20", "BELONG_DEMO_HOSTS": "192.168.1.20"}):
             b = self.browser(host=f"192.168.1.20:{self.port}",
                              headers={"Origin": f"http://192.168.1.20:{self.port}"})
             b.headers.pop("Sec-Fetch-Site", None)

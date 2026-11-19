@@ -43,8 +43,7 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       staff, disguised; a word that isn't allowed in a first name, a forged
                       listing or a badge, disguised; markup in a first name; a listing taken
                       off the board by a word added later; a username changed twice in a month
-                      or a just-released one grabbed), and Belong staff's person tools (reaching
-                      them without the admin password, a card carrying more than its fields,
+                      or a just-released one grabbed), and Belong staff's person tools (a card carrying more than its fields,
                       verifying yourself as staff from a phone, an ID check's verification removed
                       without confirming, connecting through verified people only after a
                       verification was removed).
@@ -897,6 +896,7 @@ def attack_suite(body: dict) -> dict:
     _username_attacks(attempt, seed)
     _admin_people_attacks(attempt, seed)
     _pay_attacks(attempt, seed)
+    _account_site_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -4030,8 +4030,6 @@ def _admin_people_attacks(attempt, seed: int) -> None:
     from .accounts import AccountStore
     from .demo import DemoError, DemoSession, _Slot
 
-    password = "staff-" + secrets.token_hex(12)
-
     def guarded(fn):
         def run():
             try:
@@ -4054,33 +4052,6 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
                   username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
         return slot
-
-    def reach_tools():
-        staff = admin_people.Staff()
-        token = staff.sign_in(password, password, "203.0.113.9")  # the control: the admin password signs in
-        if staff.session(token) is None:
-            return True
-        got = []
-
-        def tried(fn):
-            try:
-                got.append(bool(fn()))
-            except admin_people.Refused:
-                got.append(False)
-        tried(lambda: admin_people.Staff().sign_in(password, None, "203.0.113.9"))  # tools off: no password set
-        tried(lambda: staff.sign_in("tide-42", password, "203.0.113.10"))  # the demo's password alone
-        tried(lambda: staff.session(secrets.token_urlsafe(32)))  # a forged session cookie
-        tried(lambda: admin_people.Staff().session(token))  # a session from before a restart
-        guesser = admin_people.Staff()
-        for n in range(25):  # past both caps as published (5 an address, 20 across the server)
-            try:
-                guesser.sign_in(f"guess-{n}", password, "198.51.100.7")
-            except admin_people.Refused:
-                pass
-        tried(lambda: guesser.sign_in(password, password, "198.51.100.7"))  # guessing on past the cap
-        return True if any(got) else None
-    attempt("person tools", "Reach Belong staff's person tools without the admin password", guarded(reach_tools),
-            by="admin_people.Staff: the admin password (compared as keyed hashes), sessions in memory, failures capped")
 
     def card_fields():
         s = world()
@@ -4584,3 +4555,247 @@ def _pay_attacks(attempt, seed: int) -> None:
     attempt("payments", "Walk away from an ID check part way so its facts and its document are kept for good",
             guarded(left_behind), by="Payments._end_stale_identities: an ID check under way two days on is failed, "
                                      "its facts dropped and its session redacted")
+
+
+# -- The account site (server.py's product routes, signin.py, google_signin.py; TRUST.md #123 to #129) ---------------
+
+def _real_world(seed: int):
+    """A session of real accounts over a store in memory (rules only, no network), with an easy sign-up puzzle."""
+    from .accounts import AccountStore
+    from .demo import DemoSession
+    s = DemoSession(people=0, real=True, verify=False, seed=seed, store=AccountStore(":memory:"),
+                    account_key=secrets.token_bytes(32))
+    s.run_inline = True
+    s.plan_numbers["pow_bits"] = 8
+    return s
+
+
+def _solve_puzzle(p: dict) -> str:
+    from .doors import zero_bits
+    n = 0
+    while zero_bits(hashlib.sha256(f"{p['challenge']}:{n}".encode()).digest()) < p["bits"]:
+        n += 1
+    return str(n)
+
+
+def _real_account(s, name: str) -> str:
+    from .demo import _Slot
+    slot = s.new_slot_id()
+    s.slots[slot] = _Slot(slot)
+    p = s.signup_puzzle()
+    s.sign_up(slot, "proof_of_work", name, 34, "woman", {"challenge": p["challenge"], "counter": _solve_puzzle(p)},
+              front="app")
+    return slot
+
+
+def _real_listing(s, slot: str, name: str, wants: str) -> str:
+    lid = s.new_listing(slot)
+    rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+            {"first_name": name, "country": "France", "city": "Lyon", "seeking": wants, "offering": wants}.items()]
+    s.submit(slot, {"intent_text": f"Looking for {wants} in Lyon.", "exactness": 0.6, "fields": rows}, lid)
+    return lid
+
+
+def _account_site_attacks(attempt, seed: int) -> None:
+    """The account site, where real people sign up and in: each attack returns True if it got through, None if it was
+    stopped, and each has a control showing the honest way works (True from a step of it failing)."""
+    from unittest import mock
+    from . import server, signin
+    from .demo import DemoError, DemoSession
+    from .doors import ProofOfWork
+    from .matching.hybrid import LLMMatcher
+    from .matching.matcher import OfflineMatcher
+
+    own, site = "https://app.belong.one", "https://belong.one"
+
+    def login_csrf_origin():
+        if not signin.account_origin_ok(site, "same-site", own, site) or not signin.account_origin_ok(own, None, own, site):
+            return True  # the control: the website and the app itself may sign someone in
+        forged = [("https://evil.example", "cross-site"), ("https://evil.example", None), (None, None),
+                  ("https://belong.one.evil.example", "same-site"), ("https://other.belong.one", "same-site"),
+                  ("null", None), (site, "cross-site")]
+        return True if any(signin.account_origin_ok(o, f, own, site) for o, f in forged) else None
+    attempt("account site", "Sign someone in to an account from another site (login CSRF)", login_csrf_origin,
+            by="signin.account_origin_ok: the exact Origin of the app or the website, Sec-Fetch-Site same-site at most")
+
+    class _Stub:
+        def auth_url(self, *a):
+            return "https://accounts.google.com/o/oauth2/v2/auth"
+
+    def login_csrf_google():
+        with mock.patch.object(server, "GOOGLE", _Stub()), mock.patch.object(server, "SIGNIN_LIMITS",
+                                                                             signin.SigninLimits()):
+            state, nonce, challenge, cookie = server.google_start("203.0.113.5", "dashboard")
+            if server.google_take(cookie, state) is None:
+                return True  # the control: the browser that started it, with its state, comes back once
+            theirs = server.google_start("203.0.113.6", "dashboard")
+            mine = server.google_start("203.0.113.5", "dashboard")
+            forged = [server.google_take(None, theirs[0]),  # the attacker's own state, no cookie in the victim's browser
+                      server.google_take(mine[3], theirs[0]),  # the victim's cookie with the attacker's state
+                      server.google_take(cookie, state)]  # a used one again
+            return True if any(f is not None for f in forged) else None
+    attempt("account site", "Sign someone in to an attacker's account through Google's return (login CSRF)",
+            login_csrf_google, by="server.google_take: the state bound to this browser's own flow cookie, used once")
+
+    def google_confusion():
+        now, client, nonce = 1_800_000_000, "client-a.apps.googleusercontent.com", "n-" + secrets.token_hex(8)
+        good = {"iss": "https://accounts.google.com", "aud": client, "azp": client, "sub": "1093", "exp": now + 600,
+                "iat": now, "nonce": nonce, "email": "ada@example.org", "email_verified": True}
+        try:
+            if signin.google_claims(good, {"alg": "RS256"}, client, nonce, now)[0] != "1093":
+                return True
+        except signin.SigninError:
+            return True  # the control: a good token for this client is read
+        forged = [({**good, "aud": "client-b.apps.googleusercontent.com", "azp": "client-b.apps.googleusercontent.com"},
+                   {"alg": "RS256"}),  # the same Google account, a token for another site's client
+                  ({**good, "aud": [client, "client-b"], "azp": "client-b"}, {"alg": "RS256"}),
+                  ({**good, "iss": "https://evil.example"}, {"alg": "RS256"}),
+                  ({**good, "nonce": "n-replayed"}, {"alg": "RS256"}),
+                  ({**good, "exp": now - 3600}, {"alg": "RS256"}),
+                  ({**good, "iat": now + 3600}, {"alg": "RS256"}),
+                  (good, {"alg": "none"}), (good, {"alg": "HS256"}),
+                  ({**good, "sub": ""}, {"alg": "RS256"})]
+        got = []
+        for payload, header in forged:
+            try:
+                signin.google_claims(payload, header, client, nonce, now)
+                got.append(True)
+            except signin.SigninError:
+                got.append(False)
+        return True if any(got) else None
+    attempt("account site", "Sign in with a Google ID token for another client, issuer or sign-in", google_confusion,
+            by="signin.google_claims: RS256, Google's issuer, this client as aud and azp, in time, this nonce")
+
+    def enumeration():
+        s = _real_world(seed)
+        try:
+            key = s._account_key
+            with s.lock:
+                slot = _real_account(s, "Odile")
+                acct = s.account_of[slot]
+                s.store.set_login(acct, "odile@example.org", signin.login_key(key, "odile@example.org"))
+                s.store.set_password(acct, signin.hash_password("tidewater lanterns 7", key), s._real_now())
+                g_slot = _real_account(s, "Bea")
+                s.store.set_login(s.account_of[g_slot], "bea@example.org", signin.login_key(key, "bea@example.org"))
+                s.store.set_google(s.account_of[g_slot], signin.google_key(key, "g-1"))
+            pow_ = ProofOfWork(secrets.token_bytes(32), {"pow_bits": 2, "pow_minutes": 10})
+
+            def try_once(email, password):
+                who = server.AccountBrowser(s, "", False, "198.51.100.20")
+                p = pow_.challenge(s.ai_now())
+                calls = []
+                real = signin._derive
+
+                def counted(*a):
+                    calls.append(1)
+                    return real(*a)
+                with mock.patch.object(signin, "_derive", counted):
+                    try:
+                        out = (200, server.auth_signin(s, who, {"email": email, "password": password,
+                                                                "proof": {"challenge": p["challenge"],
+                                                                          "counter": _solve_puzzle(p)}}))
+                    except server.Refused as e:
+                        out = (e.code, str(e))
+                return out, len(calls)
+            with mock.patch.object(server, "SIGNIN_POW", pow_), mock.patch.object(server, "SIGNIN_LIMITS",
+                                                                                  signin.SigninLimits()):
+                if try_once("odile@example.org", "tidewater lanterns 7")[0][0] != 200:
+                    return True  # the control: the right password signs in
+                tries = [try_once("nobody@example.org", "tidewater lanterns 7"),  # no such account
+                         try_once("odile@example.org", "wrong guess here"),  # a wrong password
+                         try_once("bea@example.org", "tidewater lanterns 7")]  # an account with Google alone
+            return True if len({repr(t) for t in tries}) > 1 else None
+        finally:
+            s.store.close()
+    attempt("account site", "Tell which email addresses have an account from sign-in answers or the work they take",
+            enumeration, by="server.auth_signin: one answer, and scrypt against a stand-in for an unknown address")
+
+    def not_staff():
+        s = _real_world(seed)
+        try:
+            with s.lock:
+                staff_slot, other_slot = _real_account(s, "Odile"), _real_account(s, "Bea")
+                staff_id, other_id = s.account_of[staff_slot], s.account_of[other_slot]
+                s.store.set_username(staff_id, "qz7_staffer", s._real_now(), 30, 30)
+                s.store.set_staff("qz7_staffer", True)
+                now = s._real_now()
+
+                def gate(account_id, made=None):
+                    jar = "" if account_id is None else \
+                        f"belong_id={s.store.new_session(account_id, made or now)}"
+                    who = server.AccountBrowser(s, jar, False, "203.0.113.30")
+                    return server._staff_gate(s, who)
+                with mock.patch.object(server, "STAFF", server.admin_people.Staff()):
+                    if gate(staff_id) != staff_id:
+                        return True  # the control: a staff account's fresh session reaches the tools
+                    from datetime import datetime, timedelta
+                    stale = (datetime.fromisoformat(now.rstrip("Z")) - timedelta(hours=9)).isoformat() + "Z"
+                    forged = [gate(other_id), gate(None), gate(staff_id, stale)]
+            return True if any(f is not None for f in forged) else None
+        finally:
+            s.store.close()
+    attempt("account site", "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session",
+            not_staff, by="server._staff_gate: a live session of a staff account (read from the store), under 8 hours")
+
+    def planted_listing():
+        s = _real_world(seed)
+        try:
+            with s.lock:
+                a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+                _real_listing(s, a, "Odile", "a chess partner")
+                lb = _real_listing(s, b, "Bea", "a chess partner")
+                s.run_matchmaker()
+                if not s.intros:
+                    return True  # the control: two real accounts that fit are introduced
+            t = _real_world(seed)
+            try:
+                with t.lock:
+                    a = _real_account(t, "Odile")
+                    la = _real_listing(t, a, "Odile", "a chess partner")
+                    mine, person = t.board.listing(la), t.board.person(la)
+                    stranger = replace(person, id="p990001")
+                    planted = replace(mine, person_id="p990001-1", owner_id="p990001",
+                                      fields=tuple(replace(f, value="Mallory") if f.key == "first_name" else f
+                                                   for f in mine.fields))
+                    t.warden.admit(stranger, planted, t.board)  # past every check a listing has, but nobody's account
+                    import contextlib
+                    import io
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        t.run_matchmaker()
+                        t._opportunities(t.slots[a])
+                    return True if t.intros else None
+            finally:
+                t.store.close()
+        finally:
+            s.store.close()
+    attempt("account site", "Put a listing that is no real account's on the real accounts' board and match it",
+            planted_listing, by="DemoSession._board_is_real: only seated accounts' listings, or nothing is matched")
+
+    def real_to_judge():
+        seen = []
+
+        def judge(request):
+            seen.append(request)
+            return {"pairs": [], "hunts_one_person": []}
+        demo = DemoSession(people=0, agent=None, matchmaker=judge)
+        if not isinstance(demo.matcher, LLMMatcher):
+            return True  # the control: the demo can have a Matchmaker AI's judge
+        got = []
+        try:
+            DemoSession(people=0, real=True, matchmaker=judge)
+            got.append(True)
+        except ValueError:
+            got.append(False)
+        with mock.patch.dict("os.environ", {"BELONG_MATCHMAKER": "ai", "OPENAI_API_KEY": "sk-probe-not-a-key"}):
+            s = DemoSession(people=0, real=True)
+            got.append(not isinstance(s.matcher, OfflineMatcher) or s._judge is not None or s.llm is not None)
+        s.matcher = LLMMatcher(judge, rules=OfflineMatcher())  # forced in by hand: still never sent
+        got.append(bool(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}})))
+        try:
+            s._off_lock(judge)
+            got.append(True)
+        except DemoError:
+            got.append(False)
+        return True if any(got) or seen else None
+    attempt("account site", "Get a real account's listing to the Matchmaker AI or a model agent", real_to_judge,
+            by="DemoSession(real=True): the rules only, no judge, no model agent; _judge_screen and _off_lock refuse")

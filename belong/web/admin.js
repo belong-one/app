@@ -1,5 +1,12 @@
 // The admin panel's script (belong/web/admin.html), served from this server alone: the page allows no inline script
 // (server.py, ADMIN_CSP), so even a value drawn by mistake as markup can't run with the staff session's cookie.
+// Two places serve it: Belong staff's page on the account site (/staff: real accounts' numbers, badges, words and the
+// person tools, for a staff account's own session) and the demo's (/demo/admin: the demo's numbers and badges alone).
+const STAFF_PAGE = location.pathname === "/staff";
+const API = STAFF_PAGE
+  ? {state: "/staff/api/numbers", numbers: "/staff/api/numbers", badges: "/staff/api/badges", banned: "/staff/api/banned",
+     people: "/staff/api/people/"}
+  : {state: "/api/admin", numbers: "/api/admin", badges: "/api/admin/badges", banned: null, people: null};
 // Each number in belong/plans.py, under the heading it belongs to, with what it means. The server holds the ranges
 // and checks every change (plans.validated); the page only shows them.
 const GROUPS = [
@@ -60,7 +67,7 @@ function wordSay(text, error) {
   $("words-status").textContent = text;
 }
 async function wordCall(body, done) {
-  const res = await fetch("/api/admin/banned", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const res = await fetch(API.banned, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const data = await res.json();
   if (!res.ok) return wordSay(data.error || "Couldn't change the list.", true);
   renderWords(data.banned_extra);
@@ -112,7 +119,7 @@ function say(text, error) {
 }
 
 async function load() {
-  const res = await fetch("/api/admin");
+  const res = await fetch(API.state);
   const data = await res.json();
   if (!res.ok) return say(data.error || "Couldn't load the admin panel.", true);
   render(data);
@@ -133,7 +140,7 @@ $("numbers-form").addEventListener("submit", async ev => {
   if (!Object.keys(changes).length) return say("Nothing changed.");
   $("save").disabled = true;
   try {
-    const res = await fetch("/api/admin", {method: "POST", headers: {"Content-Type": "application/json"},
+    const res = await fetch(API.numbers, {method: "POST", headers: {"Content-Type": "application/json"},
                                            body: JSON.stringify({numbers: changes})});
     const data = await res.json();
     // The server names a number by its key: say it as the page labels it.
@@ -165,7 +172,7 @@ function renderBadges(data) {
       : `<button class="btn secondary sm" type="button" data-badge="ask">Revoke</button>`}</div></div>`;
 }
 async function badgeCall(body) {
-  const res = await fetch("/api/admin/badges", body ? {method: "POST", headers: {"Content-Type": "application/json"},
+  const res = await fetch(API.badges, body ? {method: "POST", headers: {"Content-Type": "application/json"},
                                                          body: JSON.stringify(body)} : undefined);
   const data = await res.json();
   if (!res.ok) { badgeSay(data.error || "Couldn't reach the badges.", true); return null; }
@@ -199,7 +206,7 @@ async function revokeBadge() {
   renderBadges(data);
 }
 
-// Belong staff's person tools (admin_people.py): a sign-in with their own password, a search by part of a username,
+// Belong staff's person tools (admin_people.py): for a staff account's own session, a search by part of a username,
 // and one account's card with its three actions. Everything that came from a person or the store is set with
 // textContent on elements made here, never as markup.
 const GENDER_WORDS = {woman: "Female", man: "Male", nonbinary: "Other"};
@@ -209,15 +216,17 @@ function peopleSay(text, error) {
   $("people-status").textContent = text || "";
 }
 function people(state) {
+  // On the account site staff are signed in with their own account; the demo has no person tools and no word list.
+  $("people").hidden = !STAFF_PAGE;
+  $("words-title").closest("section").hidden = !STAFF_PAGE;
   $("people-off").hidden = !!state.on;
-  $("staff-signin").hidden = !state.on || !!state.signed_in;
   $("people-tools").hidden = !state.on || !state.signed_in;
 }
 async function staffCall(path, body) {
   const res = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
-  if (res.status === 401 && path !== "/api/admin/signin") people({on: true, signed_in: false});
+  if (res.status === 404 || res.status === 401) { location.reload(); return null; }
   if (!res.ok) { peopleSay(data.error || "That didn't work.", true); return null; }
   return data;
 }
@@ -227,28 +236,11 @@ function el(tag, cls, text) {
   if (text !== undefined) node.textContent = String(text);
   return node;
 }
-$("staff-signin").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const data = await staffCall("/api/admin/signin", {password: $("staff-password").value});
-  $("staff-password").value = "";
-  if (!data) return;
-  peopleSay("Signed in.");
-  people({on: true, signed_in: true});
-  $("people-q").focus();
-});
-$("staff-signout").addEventListener("click", async () => {
-  await staffCall("/api/admin/signout", {});
-  person = null; drawPerson();
-  $("people-results").replaceChildren();
-  $("people-more").hidden = true;
-  people({on: true, signed_in: false});
-  peopleSay("Signed out.");
-});
 $("people-search").addEventListener("submit", async ev => {
   ev.preventDefault();
   const q = $("people-q").value.trim();
   if (!/^[A-Za-z0-9_]{2,20}$/.test(q)) return peopleSay("Type at least 2 letters, digits or _.", true);
-  const data = await staffCall("/api/admin/people/search", {q});
+  const data = await staffCall(API.people + "search", {q});
   if (!data) return;
   peopleSay(data.usernames.length ? "" : "No username has that in it.");
   $("people-results").replaceChildren(...data.usernames.map(name => {
@@ -262,7 +254,7 @@ $("people-search").addEventListener("submit", async ev => {
   $("people-more").hidden = !data.more;
 });
 async function openPerson(name) {
-  const data = await staffCall("/api/admin/people/open", {username: name});
+  const data = await staffCall(API.people + "open", {username: name});
   if (!data) return;
   person = data.card; removing = false;
   peopleSay("");
@@ -303,7 +295,7 @@ function drawPerson() {
   } else if (!c.verified) {
     const v = el("button", "btn secondary sm", "Verify by hand");
     v.type = "button";
-    v.addEventListener("click", () => act("/api/admin/people/verify", {confirm: true}, "Verified."));
+    v.addEventListener("click", () => act(API.people + "verify", {confirm: true}, "Verified."));
     actions.append(v);
   } else if (c.door === ID_CHECK_DOOR) {
     // opened through the ID check itself: the server never removes it (DemoSession.unverify_problem), so no button
@@ -327,7 +319,7 @@ function drawPerson() {
     cancel.addEventListener("click", () => { removing = false; drawPerson(); });
     const go = el("button", "btn destructive sm", "Remove verification");
     go.type = "button";
-    go.addEventListener("click", () => act("/api/admin/people/unverify", {confirm: true, id_check_confirmed: c.verified_by === "id_check"}, "Verification removed."));
+    go.addEventListener("click", () => act(API.people + "unverify", {confirm: true, id_check_confirmed: c.verified_by === "id_check"}, "Verification removed."));
     row2.append(cancel, go);
     sheet.append(row2);
     card.append(sheet);
@@ -346,7 +338,7 @@ function drawPerson() {
   const back = el("button", "btn ghost sm", "Back to the Free default");
   back.type = "button";
   back.disabled = lim.own === null;
-  back.addEventListener("click", () => act("/api/admin/people/limit", {tokens: null}, "Back to the Free default."));
+  back.addEventListener("click", () => act(API.people + "limit", {tokens: null}, "Back to the Free default."));
   const line = el("div", "limit-row");
   line.append(input, save, back);
   form.append(label, line, el("p", "range", "0 pauses their agents until it changes. On Monthly its own cap applies, so subscribing lifts a 0."));
@@ -354,7 +346,7 @@ function drawPerson() {
     ev.preventDefault();
     const n = Number(input.value);
     if (input.value.trim() === "" || !Number.isInteger(n) || n < 0) return peopleSay("A daily allowance is a whole number, 0 or more.", true);
-    act("/api/admin/people/limit", {tokens: n}, "Saved.");
+    act(API.people + "limit", {tokens: n}, "Saved.");
   });
   card.append(form);
   box.replaceChildren(card);

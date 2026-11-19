@@ -1237,7 +1237,7 @@ class Dashboard(Served):
 
     def test_the_page_is_served(self):
         b = self.browser()
-        status, page = b.get("/badges")
+        status, page = b.get("/demo/badges")
         self.assertEqual(status, 200)
         self.assertIn("Badge dashboard", page)
         self.assertIn("Memo (optional)", page)

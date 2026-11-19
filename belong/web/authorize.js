@@ -9,7 +9,7 @@
   const MADE_UP = "A made-up number, like +44 7700 900123";
   const ANY_NUMBER = "Starting with + and your country code";
   const STOPPED = "The passkey step was cancelled or timed out.";
-  let gender = null, sent = false, busy = false;
+  let gender = null, sent = false, busy = false, viaGoogle = false;
   // Text messages off (the server's switch): no phone number on the page, and Create account solves the server's
   // compute puzzle here (only its answer is sent) in place of a code.
   const texts = () => !!$("number");
@@ -78,7 +78,13 @@
     const signin = state.signin || {};
     const passkeys = !!(signin.available && signin.rp_ok);
     show("passkey", passkeys);
-    show("or", passkeys || (state.accounts || []).length > 0);
+    for (const b of document.querySelectorAll(".google")) b.hidden = !state.google;
+    // Back from Google with an account still to make: its details only (no email or password), on New user?.
+    viaGoogle = !!state.pending_google;
+    for (const r of document.querySelectorAll(".with-email")) r.hidden = viaGoogle;
+    show("up-others", !viaGoogle);
+    show("up-or", !viaGoogle);
+    if (viaGoogle) pickTab($("tab-up"));
     if (texts()) $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
     show("signin", true);
     show("consent", false);
@@ -157,22 +163,56 @@
     }
   }
 
-  async function signUp() {
+  async function signUp(e) {
+    if (e) e.preventDefault();
     const typed = { name: $("name").value.trim(), age: $("age").value.trim(), gender,
                     username: $("uname").value.trim() || null };
+    if (viaGoogle) typed.via = "google";
+    else {
+      if ($("up-email").value.trim() !== $("up-email-2").value.trim()) return error("signin-err", "The two email addresses aren't the same.");
+      Object.assign(typed, { email: $("up-email").value.trim(), password: $("up-password").value,
+                             password_again: $("up-password-2").value });
+    }
     if (!texts()) {
       const p = await step("puzzle");
       if (!p || !p.puzzle) return;
       $("signup").disabled = true;
       let counter;
       try { counter = await solve(p.puzzle); } finally { $("signup").disabled = false; }
-      const out = await step("sign_up", { ...typed, challenge: p.puzzle.challenge, counter });
+      const out = await step("sign_up", { ...typed, proof: { challenge: p.puzzle.challenge, counter } });
       if (out) start();
       return;
     }
     if (!sent) return sendCode();
     const out = await step("sign_up", { ...typed, number: $("number").value.trim(), code: $("code").value.trim() });
     if (out) start();
+  }
+
+  async function signIn(e) {
+    e.preventDefault();
+    if (!$("in-person").checked) return error("signin-err", "Confirm you're a person first.");
+    const p = await step("signin_puzzle");
+    if (!p || !p.puzzle) return;
+    $("in-go").disabled = true;
+    let counter;
+    try { counter = await solve(p.puzzle); } finally { $("in-go").disabled = false; }
+    const out = await step("signin", { email: $("in-email").value.trim(), password: $("in-password").value,
+                                       proof: { challenge: p.puzzle.challenge, counter } });
+    if (out) start();
+  }
+
+  async function google() {
+    const out = await step("google", { back: location.pathname + location.search });
+    if (out && typeof out.redirect === "string" && out.redirect.startsWith("/auth/google/start?")) location.assign(out.redirect);
+  }
+
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  function pickTab(t) {
+    for (const b of tabs) {
+      const on = b === t;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+      $(b.getAttribute("aria-controls")).hidden = !on;
+    }
   }
 
   function pick(button) {
@@ -191,7 +231,10 @@
 
   if (!request) return;  // a refusal shown on the page itself
   $("passkey").addEventListener("click", passkey);
-  $("signup").addEventListener("click", signUp);
+  $("up-form").addEventListener("submit", signUp);
+  $("in-form").addEventListener("submit", signIn);
+  for (const b of document.querySelectorAll(".google")) b.addEventListener("click", google);
+  for (const t of tabs) t.addEventListener("click", () => pickTab(t));
   if (texts()) {
     $("resend").addEventListener("click", sendCode);
     $("number").addEventListener("input", () => { if (sent) { sent = false; show("code-row", false); $("signup").textContent = "Send code"; } });

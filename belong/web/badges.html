@@ -75,7 +75,7 @@
 </style>
 </head>
 <body>
-<script src="/nav.js"></script>
+<script src="/demo/nav.js"></script>
 <main class="wrap">
   <div class="intro">
     <h1 class="display-s">Badge dashboard</h1>
@@ -128,7 +128,7 @@ function blocked(text) {
 function choose(labels) {
   $("app").innerHTML = `<div class="card" style="max-width: 560px"><h2 class="heading-s" style="margin-top:0">Which account?</h2>
     <p class="body-s secondary">This browser is signed in to more than one account. Pick the one that issues these badges.</p>
-    <div class="actions">${labels.map(l => `<a class="btn secondary sm" href="/badges?phone=${encodeURIComponent(l)}">Phone ${esc(l)}</a>`).join("")}</div></div>`;
+    <div class="actions">${labels.map(l => `<a class="btn secondary sm" href="/demo/badges?phone=${encodeURIComponent(l)}">Phone ${esc(l)}</a>`).join("")}</div></div>`;
 }
 
 async function load() {

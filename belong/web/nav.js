@@ -2,11 +2,10 @@
 // Styled from the Belong design system (NavLink, the wordmark, surface-nav-blur).
 (function () {
   const LINKS = [
-    { href: "/", label: "Demo", also: ["/demo"] },
-    { href: "/connector", label: "Connector", also: ["/chat"] },
-    { href: "/trust", label: "Trust and security" },
-    { href: "/inspector", label: "Inspector" },
-    { href: "/trust/TRUST.md", label: "Technical details" },
+    { href: "/demo", label: "Demo" },
+    { href: "/demo/trust", label: "Trust and security" },
+    { href: "/demo/inspector", label: "Inspector" },
+    { href: "/demo/trust/TRUST.md", label: "Technical details" },
   ];
   const here = location.pathname.replace(/\/+$/, "") || "/";
 
@@ -49,7 +48,7 @@
   nav.className = "site-nav";
   nav.setAttribute("aria-label", "Site");
   nav.innerHTML = `<div class="site-nav-inner">
-      <a class="site-nav-home" href="/"><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"></a>
+      <a class="site-nav-home" href="/demo"><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"></a>
       <button class="site-nav-menu" type="button" aria-expanded="false">Menu</button>
       <div class="site-nav-links">${LINKS.map(l => {
         const on = l.href === here || (l.also || []).includes(here);

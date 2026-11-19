@@ -757,28 +757,20 @@ class AgentProbes(unittest.TestCase):
             return got
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "person tools"}, set(outcome()))
-        reach = "Reach Belong staff's person tools without the admin password"
         card = "Get a person's listings, email or phone number out of a staff card"
         staff = "Verify yourself as Belong staff from a phone"
         silent = "Remove an ID check's verification without confirming"
         connect = "Connect through verified people only after Belong staff removed a verification"
         normal = outcome()
-        self.assertEqual(set(normal), {reach, card, staff, silent, connect})
+        self.assertEqual(set(normal), {card, staff, silent, connect})
         self.assertTrue(all(normal.values()), normal)
-        # The rules removed: any password signs in, or guessing never stops.
-        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "password_ok", lambda self, g, p: True))[reach])
-        self.assertFalse(outcome(mock.patch.object(admin_people, "FAILS_PER_ADDRESS", 10 ** 6),
-                                 mock.patch.object(admin_people, "FAILS_ALL", 10 ** 6))[reach])
         self.assertFalse(outcome(mock.patch.object(warden_module, "admin_person_problems", lambda card: []))[card])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "VERIFY_VIA", ("payment", "monthly", "staff")))[staff])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
                                                    staticmethod(lambda door, by, confirmed: "")))[silent])
         self.assertFalse(outcome(mock.patch.object(warden_module, "verified_only_met",
                                                    lambda a, ap, b, bp: True))[connect])
-        # The controls: tools that refused every sign-in, every card, every paid ID check or every removal fail them.
-        def shut(*a, **k):
-            raise admin_people.Refused(403, "shut")
-        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "sign_in", shut))[reach])
+        # The controls: tools that refused every card, every paid ID check or every removal fail them.
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_admin_person",
                                                    lambda self, c: None))[card])
         def no_check(self, slot, via="payment", **kw):
@@ -786,6 +778,66 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", no_check))[staff])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
                                                    staticmethod(lambda door, by, confirmed: "shut")))[silent])
+
+    def test_the_account_site_attacks_have_controls(self):
+        """Each account-site attack (probe._account_site_attacks; TRUST.md #124 to #129) is stopped by the rule it names:
+        without it, the attack gets through. Each has a control that must go through, so a site that refused every
+        sign-in, staff request or match wouldn't count as blocking them."""
+        from belong import server, signin
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._account_site_attacks(attempt, 2)
+            return got
+        csrf = "Sign someone in to an account from another site (login CSRF)"
+        state = "Sign someone in to an attacker's account through Google's return (login CSRF)"
+        token = "Sign in with a Google ID token for another client, issuer or sign-in"
+        enum = "Tell which email addresses have an account from sign-in answers or the work they take"
+        staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
+        planted = "Put a listing that is no real account's on the real accounts' board and match it"
+        judge = "Get a real account's listing to the Matchmaker AI or a model agent"
+        normal = outcome()
+        self.assertEqual(set(normal), {csrf, state, token, enum, staff, planted, judge})
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "account site"}, set(normal))
+        # The rules removed: any origin, a state not bound to its cookie, any issuer or a token long expired, no stand-in
+        # work for an unknown address, staff by session alone, no check of who owns the board's listings, a screen that
+        # lets requests through.
+        self.assertFalse(outcome(mock.patch.object(signin, "account_origin_ok", lambda *a: True))[csrf])
+        original_take = server.google_take
+
+        def take_any(cookie, state_):
+            with server._google_lock:
+                found = next(iter(server._google_flows.values()), None)
+            return found or original_take(cookie, state_)
+        self.assertFalse(outcome(mock.patch.object(server, "google_take", take_any))[state])
+        self.assertFalse(outcome(mock.patch.object(signin, "GOOGLE_ISSUERS", ("https://accounts.google.com",
+                                                                              "https://evil.example")))[token])
+        self.assertFalse(outcome(mock.patch.object(signin, "CLOCK_SKEW", 10 ** 6))[token])
+        real_check = signin.check_password
+        self.assertFalse(outcome(mock.patch.object(
+            signin, "check_password", lambda pw, stored, key: stored is not None and real_check(pw, stored, key)))[enum])
+        self.assertFalse(outcome(mock.patch.object(server.AccountStore, "is_staff", lambda self, a: True))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True))[judge])
+        # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,
+        # every staff session, every introduction, or the demo's judge, fails them.
+        self.assertFalse(outcome(mock.patch.object(signin, "account_origin_ok", lambda *a: False))[csrf])
+        self.assertFalse(outcome(mock.patch.object(server, "google_take", lambda c, s: None))[state])
+        def refuse(*a, **k):
+            raise signin.SigninError("shut")
+        self.assertFalse(outcome(mock.patch.object(signin, "google_claims", refuse))[token])
+        self.assertFalse(outcome(mock.patch.object(signin, "check_password", lambda *a: False))[enum])
+        self.assertFalse(outcome(mock.patch.object(server, "_staff_gate", lambda s, w: None))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
 
     def test_the_payment_attacks_have_controls(self):
         """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the

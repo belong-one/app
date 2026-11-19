@@ -393,14 +393,14 @@ class AdminServer(unittest.TestCase):
                 return e.code, e.read().decode()
 
     def test_the_page_is_served_and_uses_the_design_system(self):
-        self.assertTrue(self.server.FILES["/admin"][0].exists())
-        page = self.server.FILES["/admin"][0].read_text()
+        self.assertTrue(self.server.FILES["/demo/admin"][0].exists())
+        page = self.server.FILES["/demo/admin"][0].read_text()
         self.assertIn('href="/ds/tokens.css"', page)
         self.assertIn('href="/ds/belong.css"', page)
         self.assertIn('<script src="/nav.js"></script>', page)
         self.assertEqual(page.count('class="btn"'), 1)  # one primary button
-        self.assertEqual(self.call("/admin")[0], 200)
-        script = self.server.FILES["/admin.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
+        self.assertEqual(self.call("/demo/admin")[0], 200)
+        script = self.server.FILES["/demo/admin.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
         self.assertIn('<script src="/admin.js"></script>', page)
         self.assertNotIn("<script>", page)
         self.assertNotIn("onclick", page + script)

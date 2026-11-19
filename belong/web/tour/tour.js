@@ -282,20 +282,20 @@ async function zoomOn(el, most = 1.5, share = 0.6) {
   placeRing();
 }
 // What the tour shows or presses is brought on screen first (a match card below a listing's profile on the phone).
-function bringIn(el, where) { try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
+// Only on the phone's layout: on the dashboard the camera shows things, and scrolling a zoomed page would pan it under the
+// pointer.
+function bringIn(el, where) { if (!onPhone()) return; try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
 async function pointAt(el) {
   if (fast || !el || !el.getBoundingClientRect) return;
   bringIn(el, "center");
   // Something inside the part a step is about (a detail on the profile, the Concierge's box): the camera frames that part
   // once and holds; anything else (the menu button, New listing) it zooms in on itself.
-  const area = current >= 0 ? findRing(ringOf(steps()[current])) : null;
-  if (area && area !== el && area.contains && area.contains(el)) {
-    // Framed once, that part stays framed for the rest of its part of the list, even as it grows or changes (an edit
-    // sheet opening), unless what's pressed has gone out of view.
-    const key = JSON.stringify(ringOf(steps()[current])) + "|" + groupOf(current), r = el.getBoundingClientRect();
-    const inView = r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
-    if (!(camLock === key && inView)) { await zoomOn(area, 1.6, 0.9); camLock = cam.s > 1 ? key : null; }
-  } else await zoomOn(el, 1.6, 0.35);
+  // Once a part of the list has framed what it is about, the camera stays fixed for the rest of it: whatever is pressed
+  // in view, it doesn't move (only something out of view brings it along).
+  const r0 = el.getBoundingClientRect();
+  const inView = r0.left >= 0 && r0.top >= 0 && r0.right <= window.innerWidth && r0.bottom <= window.innerHeight;
+  if (camLock && camLock.endsWith("|" + groupOf(current)) && inView) { /* fixed */ }
+  else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect(), c = cursor();
   c.style.opacity = "1";
@@ -418,7 +418,14 @@ async function playStep(i, my) {
     const r = el.getBoundingClientRect(), seen = r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
     if (!(cam.s > 1 && seen) && !(camLock && camLock.endsWith("|" + groupOf(i)))) await zoomOn(el, 1.35, 0.9);
   };
-  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); }
+  // The moment what the step is about is on screen (the profile, as soon as Profile is pressed), the camera frames it, and
+  // then holds for the rest of this part of the list.
+  const frame = async () => {
+    const el = findRing(ringOf(s)), key = JSON.stringify(ringOf(s)) + "|" + groupOf(i);
+    if (!alive(my) || !el || !el.getBoundingClientRect || (camLock && camLock.endsWith("|" + groupOf(i)))) return;
+    await zoomOn(el, 1.6, 0.9); if (cam.s > 1) camLock = key;
+  };
+  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); if (a.click) await frame(); }
   await focus();
   await voice;
   if (!alive(my)) return;

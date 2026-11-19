@@ -50,9 +50,11 @@
     $("v-password").textContent = a.password_set ? (a.password_on ? "Changed " + day(a.password_on) : "Set") : "None";
     $("google-row").hidden = !a.google;
     const needs = !a.password_set && !a.google;
-    $("addpw").hidden = !needs;
+    // No password yet: a small "Add" on the Password row opens the form in place.
+    $("addpw-open").hidden = !needs;
+    $("pw-change").hidden = needs;
+    if (!needs) $("addpw").hidden = true;
     $("addpw-email-row").hidden = !!a.login_email;
-    $("pw-row").hidden = needs;
     // Passkeys
     $("passkeys-part").hidden = !a.passkeys_here && !a.passkeys.length;
     $("passkey-add").hidden = !a.passkeys_here;
@@ -78,7 +80,7 @@
     $("plan-monthly").classList.toggle("now", monthly); $("monthly-now").hidden = !monthly;
     $("monthly-price").textContent = a.prices && a.prices.monthly_usd != null ? "$" + a.prices.monthly_usd + " a month" : "";
     $("subscribe").hidden = monthly; $("end-plan").hidden = !monthly;
-    $("subscribe").classList.toggle("secondary", needs);
+    $("subscribe").classList.remove("secondary");
     if ($("verify-row")) $("verify-row").hidden = !!a.verified;  // one coral button: Add a password comes first
     const u = a.usage || { used: 0, allowance: 1 };
     const pct = Math.min(100, Math.round(100 * (u.used || 0) / Math.max(1, u.allowance || 1)));
@@ -129,6 +131,8 @@
     });
   });
 
+  $("addpw-open").addEventListener("click", () => { $("addpw").hidden = false; $("addpw-open").hidden = true; ($("addpw-email-row").hidden ? $("addpw-new") : $("addpw-email")).focus(); });
+  $("addpw-cancel").addEventListener("click", () => { $("addpw").hidden = true; $("addpw-open").hidden = false; $("addpw-open").focus(); });
   $("addpw-form").addEventListener("submit", async e => {
     e.preventDefault();
     await call("/me/password", { email: $("addpw-email").value.trim(), new: $("addpw-new").value,

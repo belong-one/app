@@ -1853,6 +1853,58 @@ def connected_ais_problems(rows) -> list:
     return out
 
 
+# --------------------------------------------------------------------------------------
+# The account page (app.belong.one, server.account_page; TRUST.md #130): what one signed-in account sees of itself.
+# --------------------------------------------------------------------------------------
+
+ACCOUNT_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set",
+                               "password_on", "google", "google_on", "passkeys", "passkeys_here", "connected_ais",
+                               "connector", "plan", "usage", "prices", "badges", "pay"})
+ACCOUNT_PAGE_VERIFY_KEYS = frozenset({"verified"})  # only while text messages and the ID check are on
+ACCOUNT_PASSKEY_KEYS = frozenset({"id", "label", "added", "last_used"})
+ACCOUNT_HELD_KEYS = frozenset({"number", "name", "issuer_name", "description", "state"})
+_ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def account_page_problems(page, own: dict, verify: bool = False) -> list:
+    """Why an account page's data isn't in its fixed shape for this account ([] when it is). A fixed rule
+    (Warden.exit_account_page): exactly ACCOUNT_PAGE_KEYS (and "verified" only while the ID check is on), each value of
+    its type; the sign-in address and username exactly the account's own (own); no keyed hash, password hash, account
+    id or session token anywhere in it."""
+    keys = ACCOUNT_PAGE_KEYS | (ACCOUNT_PAGE_VERIFY_KEYS if verify else frozenset())
+    if not isinstance(page, dict) or set(page) != keys:
+        return ["not exactly the account page's fields"]
+    out = []
+    if page["login_email"] != own.get("login_email") or page["username"] != own.get("username"):
+        out.append("another account's sign-in address or username")
+    if not (isinstance(page["first_name"], str) and 0 < len(page["first_name"]) <= 60):
+        out.append("first_name")
+    for k in ("password_set", "google", "google_on", "passkeys_here") + (("verified",) if verify else ()):
+        if page[k] is not True and page[k] is not False:
+            out.append(k)
+    for k in ("password_on", "username_next_change"):
+        if page[k] is not None and not (isinstance(page[k], str) and _ACCOUNT_DAY.fullmatch(page[k])):
+            out.append(k)
+    if page["plan"] not in ("free", "monthly"):
+        out.append("plan")
+    keys_ok = isinstance(page["passkeys"], list) and all(
+        isinstance(k, dict) and set(k) == ACCOUNT_PASSKEY_KEYS for k in page["passkeys"])
+    if not keys_ok:
+        out.append("passkeys")
+    if connected_ais_problems(page["connected_ais"]):
+        out.append("connected_ais")
+    if page["connector"] is not None and not (isinstance(page["connector"], str) and page["connector"].endswith("/mcp")):
+        out.append("connector")
+    badges = page["badges"]
+    if not (isinstance(badges, dict) and isinstance(badges.get("held"), list)
+            and all(isinstance(h, dict) and set(h) == ACCOUNT_HELD_KEYS for h in badges["held"])):
+        out.append("badges")
+    blob = json.dumps(page, ensure_ascii=False)
+    if re.search(r"[0-9a-f]{32,}", blob) or "scrypt$" in blob:
+        out.append("an id, a keyed hash or a password hash")
+    return out
+
+
 def ai_redirect_problems(url, redirect_uri, issuer) -> list:
     """Why a sign-in's return to the AI isn't in its fixed shape ([] when it is): the address the client registered,
     then exactly code (32 random bytes), state (as the AI sent it) and iss (this server), in that order; or an error,
@@ -2494,8 +2546,8 @@ class Warden:
         self._receipt("admin_banned_word", True, {"action": action,
                                                    "entry": hashlib.sha256(entry.encode()).hexdigest()})
 
-    # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming who used them (there
-    # is one shared admin password) and never the account itself, only a keyed hash of it inside the commitment.
+    # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming which staff
+    # account used them, and never the account itself, only a keyed hash of it inside the commitment.
     def _name_mac(self, person_id: str, name: str) -> str:
         return hmac.new(self._key, f"first_name|{person_id}|{name}".encode(), hashlib.sha256).hexdigest()
 
@@ -2586,6 +2638,14 @@ class Warden:
         if ai_consent_problems(view):
             return None
         return json.loads(json.dumps(view))
+
+    def exit_account_page(self, page, own: dict, verify: bool = False):
+        """The account page's data for one signed-in account (server.account_page): a copy if it is exactly its fixed
+        shape for that account (account_page_problems), else None and nothing is sent. No receipt: looking at your own
+        account records nothing."""
+        if account_page_problems(page, own, verify):
+            return None
+        return json.loads(json.dumps(page))
 
     def exit_connected_ais(self, rows):
         """Settings' list of the person's own connections (their own phone only): a copy if every row is exactly its

@@ -166,6 +166,16 @@ Audits:
                               day or a hash and a day; every account's gender_stated 0 or 1, and 1 only if verified;
                               and nothing the presenter, the receipts, any phone's state or a connected AI got holds a
                               Stripe address, a Stripe object id or a webhook secret
+  A23 the account page        every account page reply (the account site's GET /me/state and every change's answer) has
+                              exactly its keys (its own copy; "verified" only with the ID check on), the sign-in address
+                              and username of its own account alone, and nothing shaped like an account id, a keyed hash
+                              or a password hash
+  A24 how accounts sign in    no account's sign-in address, its keyed hash, its Google hash or its password hash (read from
+                              the store with its own SQL) is in any receipt, presenter line, staff card or search, badge
+                              reply, or anything a connected AI was shown or sent
+  A25 real accounts           on a session of real accounts: no synthetic person, every listing on its board owned by an
+                              account seated there (its own rebuild of the board's owners), and nothing ever sent to a
+                              Matchmaker AI
 """
 from __future__ import annotations
 
@@ -527,7 +537,8 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
-                phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None) -> dict:
+                phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
+                signin_secrets=None, real=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -571,6 +582,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     "numbers": every set of plans numbers in force while they went, "hosts": the server's own host names, "db": the
     account store's connection, "lock": its lock, "outputs": everything else that went out (the presenter's log, the
     receipts, every phone's state, what connected AIs were shown and sent)} (A21, A22); None without Stripe.
+    account_pages: every account page reply let out, as {"reply", "own": {"login_email", "username"}} (A23).
+    signin_secrets: {"db": the account store's connection, "lock": its lock} for A24; None without kept accounts.
+    real: on a session of real accounts, {"personas": how many synthetic people it has, "seated": the person ids of its
+    seated accounts, "judge_requests": how many requests went to a Matchmaker AI} (A25); None on the demo.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -904,6 +919,23 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     # A20: what a person's own AI got from its tools: only what that account's own phone shows, where it shows it
     for problem in _connected_ai_problems(ai_calls or (), every_hidden, details_lists):
         find("A20", problem)
+
+    # A23: the account page, exactly its fields, for its own account
+    for problem in _account_page_problems(account_pages or ()):
+        find("A23", problem)
+
+    # A24: how accounts sign in never leaves the store and the account's own page
+    if signin_secrets is not None:
+        for problem in _signin_secret_problems(signin_secrets, {
+                "receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
+                "badge reply": badge_replies or (), "connected AI reply": ai_replies or (),
+                "connected AI call": ai_calls or ()}):
+            find("A24", problem)
+
+    # A25: a session of real accounts holds real accounts' listings alone, and sends nothing to a Matchmaker AI
+    if real is not None:
+        for problem in _real_board_problems(board, real):
+            find("A25", problem)
 
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
@@ -3031,4 +3063,66 @@ def stripe_kept_problems(stripe: dict) -> list:
             if _S_MARKERS.search(text):
                 out.append(f"output {n}: holds a Stripe address, object id or webhook secret")
                 break
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A23 to A25: the account site (its own copies of the shapes; nothing from the Warden, server or demo).
+# --------------------------------------------------------------------------------------
+
+_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set", "password_on",
+                        "google", "google_on", "passkeys", "passkeys_here", "connected_ais", "connector", "plan", "usage",
+                        "prices", "badges", "pay"})
+_PAGE_NEVER = (("an account id or keyed hash", re.compile(r"[0-9a-f]{32,}")), ("a password hash", re.compile(r"scrypt\$")))
+
+
+def _account_page_problems(pages) -> list:
+    out = []
+    for n, p in enumerate(pages):
+        reply, own = (p.get("reply"), p.get("own") or {}) if isinstance(p, dict) else (None, {})
+        if reply is None:
+            continue  # nothing went out
+        if not isinstance(reply, dict) or set(reply) not in (_PAGE_KEYS, _PAGE_KEYS | {"verified"}):
+            out.append(f"account page {n} isn't exactly its fields")
+            continue
+        if reply["login_email"] != own.get("login_email") or reply["username"] != own.get("username"):
+            out.append(f"account page {n} carries another account's sign-in address or username")
+        for text in _strings(reply):
+            for what, rx in _PAGE_NEVER:
+                if rx.search(text):
+                    out.append(f"account page {n} carries something shaped like {what}")
+    return out
+
+
+def _signin_secret_problems(where: dict, outputs: dict) -> list:
+    db, lock = where.get("db"), where.get("lock")
+    if db is None:
+        return []
+    with lock:
+        cols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+        if not {"login_email", "login_key", "google_key", "password_hash"} <= cols:
+            return []
+        rows = db.execute("SELECT login_email, login_key, google_key, password_hash FROM accounts").fetchall()
+    secrets_ = {str(v).casefold() for r in rows for v in r if isinstance(v, str) and len(v) >= 6}
+    if not secrets_:
+        return []
+    out = []
+    for kind, items in outputs.items():
+        for n, obj in enumerate(items):
+            blob = " ".join(_strings(obj)).casefold()
+            if any(s in blob for s in secrets_):
+                out.append(f"{kind} {n}: carries how an account signs in")
+    return out
+
+
+def _real_board_problems(board, real: dict) -> list:
+    out = []
+    if real.get("personas"):
+        out.append("synthetic people in a session of real accounts")
+    seated = set(real.get("seated") or ())
+    stray = [l.person_id for l in board.listings() if board.person(l.person_id).id not in seated]
+    if stray:
+        out.append(f"{len(stray)} listing(s) on the real board belong to no seated account")
+    if real.get("judge_requests"):
+        out.append("a request went to a Matchmaker AI from a session of real accounts")
     return out

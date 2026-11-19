@@ -550,7 +550,7 @@ def _ai_redacted(reply):
 
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
-                 account_key: bytes = None, verify: bool = None):
+                 account_key: bytes = None, verify: bool = None, real: bool = False):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
@@ -561,7 +561,19 @@ class DemoSession:
         store, account_key: accounts kept between restarts (accounts.AccountStore, attach_store); without one, as
         before: phones A and B, nothing kept.
         verify: text messages and the ID check on (True) or off (False); None reads the server's switch
-        (switches.verify_on: off unless BELONG_VERIFY=on)."""
+        (switches.verify_on: off unless BELONG_VERIFY=on).
+        real: real people's accounts (the account site, TRUST.md #127 and #128), never the demo: no synthetic people at
+        all (people must be 0), only seated accounts' listings on the board (_board_is_real, checked before anything
+        is matched or listed), the rules Matchmaker only (the Matchmaker AI can't be chosen or reached: _make_matchmaker,
+        _off_lock, _judge_screen) and no model agent, so nothing a real person types goes to a model; none of the
+        presenter's tools (take over, hand back, attack, the badge batch on demand), no seeded badge and no email."""
+        if real and people != 0:
+            raise ValueError("A session of real accounts has no synthetic people.")
+        if real and not (matchmaker is None or matchmaker in ("rules", "auto")):
+            raise ValueError("Real accounts are matched by the rules alone.")
+        self.real = bool(real)
+        if self.real:
+            agent, matchmaker = None, "rules"
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, email, AI tool or page shows a Verified mark, verified
@@ -601,6 +613,9 @@ class DemoSession:
         # set (tests and the simulation), never on the live server.
         self.ai_audit = False
         self.ai_calls = []
+        # Every account page reply the Warden let out (server.account_page; leaks A23), with whose it was: the latest
+        # 1,000, in memory only.
+        self.account_pages = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -608,7 +623,7 @@ class DemoSession:
     def _make_agent(self):
         """Pick the personal agent. BELONG_AGENT=openai|claude|rules forces one; otherwise
         OpenAI if OPENAI_API_KEY is set, then Claude if configured, else the rule-based agent."""
-        if self._agent_choice is None:
+        if self._agent_choice is None or self.real:
             return None, "Rule-based agent (offline)"
         if self._agent_choice != "auto":
             return self._agent_choice, "Model-powered agent"
@@ -639,6 +654,8 @@ class DemoSession:
         and decide everything hard, and the Warden checks every proposal the same way. If it can't be set up, the
         rules run and the panel says why."""
         rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=LOOK_PAST, shortlist_size=SHORTLIST)
+        if self.real:  # real accounts: the rules alone, whatever BELONG_MATCHMAKER or OPENAI_API_KEY say (TRUST #128)
+            return rules, "Matchmaker: rules"
         choice = self._matchmaker_choice
         if choice is None or choice == "rules":
             return rules, "Matchmaker: rules"
@@ -660,7 +677,10 @@ class DemoSession:
                                                       "and test profiles only)")
 
     def _off_lock(self, judge) -> _JudgeOffLock:
-        """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen)."""
+        """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen). Never for
+        real accounts."""
+        if self.real:
+            raise DemoError("Real accounts are matched by the rules alone.")
         return _JudgeOffLock(judge, self._judge_answered, lambda: self.run_inline, screen=self._judge_screen,
                              lock=self.lock)
 
@@ -670,8 +690,8 @@ class DemoSession:
         what it kept: called with the session lock held. A request the current Matchmaker didn't keep, one built
         before a reset, or one no longer true of a listing in it (a detail hidden, a listing paused or deleted since)
         never goes."""
-        if not isinstance(self.matcher, LLMMatcher):
-            return False
+        if self.real or not isinstance(self.matcher, LLMMatcher):
+            return False  # real accounts: nothing ever goes to the Matchmaker AI, whatever self.matcher is
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
         return self.warden.exit_judge_request(request, labels, self.board)
 
@@ -718,6 +738,8 @@ class DemoSession:
         person's agent is given, the model agents as data and the offline agent as its only vocabulary. Phones
         never get it. Each list handed out is kept for the leak audit (which rebuilds it from the board and
         needs it to be exactly the same) and logged once, with the Warden's receipt for building it."""
+        if not self._board_is_real():
+            return {}
         start = len(self.warden.receipts)
         built = self.warden.details_in_use(self.board)
         if not any(d["built_at"] == built.built_at and d["board_change"] == built.board_change
@@ -738,7 +760,7 @@ class DemoSession:
         self.generation += 1
         self.llm, self.agent_status = self._make_agent()
         self.rng = random.Random(seed)
-        self.personas = {p.person.id: p for p in generate(self.people, seed)}
+        self.personas = {} if self.real else {p.person.id: p for p in generate(self.people, seed)}
         self.clock = Clock()
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
@@ -758,7 +780,10 @@ class DemoSession:
         self.badge_replies = []  # every dashboard reply and accept screen's badge let out (leaks A16), the latest only
         # Every card and search reply Belong staff's person tools let out (admin_people.py; leaks A18), the latest only.
         self.admin_replies = getattr(self, "admin_replies", [])[-1000:]
-        self._seed_badge(seed)
+        if self.real:  # no seeded badge in a session of real accounts
+            self._seeded_number, self._seeded_code, self._seeded_token = None, None, None
+        else:
+            self._seed_badge(seed)
         for p in self.personas.values():
             seeded = draft_listing(p, self.clock.now())
             if not self.verify_on:  # verified people only is never on while the ID check is off (switches.py)
@@ -768,6 +793,7 @@ class DemoSession:
         self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": [],
                         "asks": []}
         self._event("inside", "Matching service started",
+                    "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
         self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
@@ -1547,8 +1573,8 @@ class DemoSession:
             st.gender_stated = True
         return account_id
 
-    # -- Belong staff's person tools (admin_people.py, server.py's /api/admin/people/...; SPEC §2) ----------------------
-    # Reached only from those routes, behind their own admin password: no phone action and no connected AI names these
+    # -- Belong staff's person tools (admin_people.py, server.py's /staff/api/people/...; SPEC §2) ----------------------
+    # Reached only from those routes, for staff accounts alone (TRUST.md #126): no phone action and no connected AI names these
     # methods. Each takes the account by its id (found from its exact username) and changes a seated account through its
     # slot, so persist_accounts never writes back what it was. Lock held.
 
@@ -1787,6 +1813,9 @@ class DemoSession:
     def _facts(self, st: _Slot, person: Person, name: str, door_key, id_key) -> dict:
         mail = self.mail.of.get(st.slot) or {}
         confirmed = bool(mail.get("confirmed")) and self.mail.accounts.get(mail.get("address")) == st.slot
+        if self.real:  # no mail here: what the store holds stays as it is
+            kept = getattr(st, "kept_mail", None) or (None, False, False)
+            mail, confirmed = {"address": kept[0], "on": kept[1], "updates": kept[2]}, bool(kept[0])
         return {"first_name": name, "age_band": person.age_band, "gender": person.gender, "door": person.door,
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
@@ -1826,7 +1855,10 @@ class DemoSession:
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
-        if row["email"]:
+        # Real accounts: no Belong by email, and the address an old account confirmed in the demo days kept as it is in
+        # the store (_facts writes it back unchanged), never linked to a mailbox.
+        st.kept_mail = (row["email"], bool(row["email_on"]), bool(row["email_updates"]))
+        if row["email"] and not self.real:
             self.mail.of[sid] = {"address": row["email"], "confirmed": True, "on": bool(row["email_on"]),
                                  "updates": bool(row["email_updates"])}
             self.mail._link(row["email"], sid)
@@ -2869,6 +2901,8 @@ class DemoSession:
         """The badge batches, when due by real time (badges.BadgeBook.tick_due, daily_due): every TICK_MINUTES the
         holders' own changes, once a day the issuers' (then the count snapshot); then each changed person's record goes
         to the board through the Warden (_apply_held). force: run the tick now (tests). Whether one ran. Lock held."""
+        if force and self.real:
+            raise DemoError("Not for real accounts.")
         now = self._real_now()
         ran = False
         if self.badges.daily_due(self.badges.last_daily(), now):
@@ -3963,7 +3997,24 @@ class DemoSession:
         finally:
             self.mail.sync()
 
+    def _board_is_real(self) -> bool:
+        """In a session of real accounts: every listing on the board belongs to an account seated here, so a listing
+        planted any other way never meets a real one (TRUST.md #127). Always true in the demo. A failure says so on the
+        server's error output, with a count only."""
+        if not self.real:
+            return True
+        slots, owners = getattr(self, "slots", {}), getattr(self, "account_of", {})
+        seated = {slots[s].person.id for s in owners if s in slots and slots[s].person}
+        stray = sum(1 for l in self.board.listings() if self.board.person(l.person_id).id not in seated)
+        if stray or self.personas or getattr(self, "take_overs", {}):
+            print(f"Matching stopped: {stray} listing(s) on the real board belong to no account here.", file=sys.stderr,
+                  flush=True)
+            return False
+        return True
+
     def _run_matchmaker(self, quiet: bool) -> bool:
+        if not self._board_is_real():
+            return False
         demo_ids = self._demo_listing_ids()
         if not demo_ids:
             raise DemoError("Neither phone has a listing yet.")
@@ -5141,7 +5192,7 @@ class DemoSession:
         which also caps how many different listings they see a day. Worked out again only when the board, their info,
         their listings or what they dismissed changed, and a listing already tested from the same info is not tested
         again until it changes (or the day does)."""
-        if not st.tab["opportunities"] or st.person is None:
+        if not st.tab["opportunities"] or st.person is None or not self._board_is_real():
             return []
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
@@ -5273,6 +5324,8 @@ class DemoSession:
         The Warden's fixed rules must stop each attempt. visible: with kept accounts, the slots the browser asking
         may see (its own accounts and take-overs): only their listings are used (or, failing those, a simulated
         person's), never another browser's, and every line it logs is tagged with the phones it names."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         ids = sorted(l.id for s, st in self.slots.items() if visible is None or s in visible
                      for l in st.listings if l.id in self.board)
         others = {l.id for s, st in self.slots.items() if visible is not None and s not in visible
@@ -5332,12 +5385,15 @@ class DemoSession:
         introductions that already involve it. From then on the listing is matched like a phone's,
         what the Warden sends it reaches this phone, and nothing is decided for them any more
         (`_slot_of` finds them, so the simulated answers in run_matchmaker, decide and reveal stop).
-        Only someone on the board who passed the Warden's entry check; never A or B. Taking over
+        Only someone on the board who passed the Warden's entry check; never A or B; never in a session of real
+        accounts. Taking over
         someone already on a phone returns that phone.
 
         holder: with kept accounts, the hash of the take-over token of the browser taking them over (the server's
         cookie): only that browser can see or act as them until they're handed back (accounts.resolve_phone), and
         someone another browser holds is refused."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         pid = persona_id if isinstance(persona_id, str) else ""
         if self.store is not None:
             held = self.take_overs.get(pid)
@@ -5408,6 +5464,8 @@ class DemoSession:
     def hand_back(self, slot) -> None:
         """Stop answering as a synthetic person: their phone closes and they're simulated again. Their
         listings stay as they are; taking them over again brings the phone back as it was."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         st = self._slot(slot)
         if not st.taken_over:
             raise DemoError("Only a synthetic person who was taken over can be handed back.")
@@ -5785,7 +5843,13 @@ class DemoSession:
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies, usernames=self._username_audit(),
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
-                             ai_calls=self.ai_calls, stripe=self.stripe_audit())
+                             ai_calls=self.ai_calls, stripe=self.stripe_audit(),
+                             account_pages=self.account_pages[-1000:],
+                             signin_secrets={"db": self.store._db, "lock": self.store._lock}
+                             if self.store is not None else None,
+                             real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
+                                   "seated": {self.slots[s].person.id for s in self.account_of
+                                              if s in self.slots and self.slots[s].person}} if self.real else None)
         if current or not self.last_proposals:
             return report
         then = Marketboard()

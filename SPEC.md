@@ -314,6 +314,34 @@ token keyed from the seed, settled 30 days before the board starts; no simulated
 unchanged; `sim.run` seeds the same). Its one invite gets a new code each time the demo starts, shown on the presenter's
 panel only. Once Belong revokes it, it is never made again in that database.
 
+### The web app (app.belong.one; `belong/web/app.html`, `server.py`'s `/me/phone` and `/me/do`)
+
+Signed in, app.belong.one/ is the web app; the account page moves to `/account` (the menu's Account item). Sign-in
+(belong.one/signin.html, Google, a passkey) lands on `/`. It runs on the real accounts' session only (real time:
+TRUST.md #131) and does exactly what a person's own phone can, for their own account (TRUST.md #134):
+
+- **Reads** `GET /me/phone[?light=1]`: the account's own `phone_state`, without `holder`, through
+  `Warden.exit_app_view`, with a version (an unchanged one skips a redraw). `light=1` (a hidden tab) has no effects.
+- **Acts** through `POST /me/do/<action>`, only `server.APP_PHONE_ACTIONS`, the slot always the signed-in account's;
+  the reply is the new view.
+- **Layout** (desktop): a thin rail with the "Belong." and "Found." tabs; the listings column; one listing frame with its
+  Matches and its Listing profile; the Concierge beneath (pinned, floating or minimized). Phone-sized windows get the
+  phone's own layout. Menu: Profile (the main profile, Your info, with the Concierge), Settings, Account, Receipts,
+  Tour, Log out. Light and dark themes from the design system's tokens.
+- **The Concierge** is the person's main agent (§6.2) in one chat: every message carries what is open (`context`:
+  "me" for their profile, "new" for a new listing, one of their listing ids, or none), and its log merges the main
+  chat with each listing's own by `chat_seq` (a listing agent's reply to a relayed turn is marked `via: "main"`). A new
+  listing joins the listings column once it has its profile. "Start a listing" on a suggestion makes it ask first
+  (`suggest_ask`). The first time the web app opens after the person's own AI made listings, it says once that it can
+  look after them; an empty account is asked for its first listing (`app_opened`). A connected AI is told only that
+  the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
+- **The main profile** is Your info (§6.1): a new listing's profile is filled from it; editing a listing changes only
+  that listing.
+- **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
+  that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
+- **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
+  (`belong/web/tour/voice/*.mp3`), saves and sends nothing, and leaves for the person's own empty dashboard.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |

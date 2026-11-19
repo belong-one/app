@@ -418,14 +418,20 @@ setup, upload a new archive and run step 3 again (`.env` is kept).
 
 ### The account site (app.belong.one) and the demo
 
-One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the account
-page, `/auth/...` the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's
-page, and `/oauth/...` and `/mcp` a person's own AI. It holds real accounts only, matched by the rules alone, with no
-model agent, and needs no demo password. **The demo** (two phones, inspector, trust page, mailboxes) lives under
+One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
+once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `GET /me/phone`, its actions through
+`POST /me/do/<action>`, exactly what a person's own phone can do: TRUST.md #134), `/account` the account page, `/auth/...`
+the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's page, and
+`/oauth/...` and `/mcp` a person's own AI. The web app's tour plays fixed files from `belong/web/tour/` (`tour.json`,
+`tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
+`server.TOUR_FILES`. It holds real accounts only, matched by the rules alone; each person's own agent is OpenAI's model
+when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
+password. **The demo** (two phones, inspector, trust page, mailboxes) lives under
 `/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
 The connector demo is off.
 
-**On this computer:** `python3 -m belong serve` (the account site at http://localhost:8000/, the demo at
+**On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
+http://localhost:8000/account, the demo at
 http://localhost:8000/demo), and for the sign-in page `python3 tools/build_site.py --app http://localhost:8000` then
 `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
 Locally both parts share one name; on the VM they don't.
@@ -550,7 +556,7 @@ every page answers 421.
 
 `site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
 the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
-page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; the account page is the account site's `/`). The
+page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; signing in lands on the web app at the account site's `/`, the account page is `/account`). The
 technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
 pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
 `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain

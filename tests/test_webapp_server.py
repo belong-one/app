@@ -124,6 +124,18 @@ class WebApp(Site):
             self.assertEqual(b.get(path)[0], 404, path)
         self.assertEqual(sorted(server.TOUR_VOICE), sorted(p.stem for p in (server.WEB / "tour" / "voice").glob("*.mp3")))
 
+    def test_no_product_python_reads_the_tours_data(self):
+        """The tour's sample data is content only: no Python under belong/ names its files or folder, except the
+        server's fixed list of files it serves."""
+        root = server.WEB.parent
+        for path in root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            if path.name == "server.py":
+                self.assertEqual(sum("tour.json" in line for line in text.splitlines()), 1)  # TOUR_FILES alone
+                continue
+            for word in ("tour.json", "tour.js", '"tour"', "web/tour", "tour/voice"):
+                self.assertNotIn(word, text, path.relative_to(root))
+
     def test_payments_come_back_to_the_account_page(self):
         import inspect
         source = inspect.getsource(server._Handler._pay_post)

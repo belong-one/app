@@ -175,7 +175,7 @@ def build(out: Path, verify: bool = None, app: str = None) -> list[Path]:
             page, own = dst.with_suffix(".html"), src.parent / f"_{src.stem}.html"
             layout = strip_verify(include((own if own.exists() else src.parent / "_page.html").read_text(encoding="utf-8")),
                                   verify)
-            page.write_text(doc_page(dst, layout), encoding="utf-8")
+            page.write_text(doc_page(dst, layout).replace("{{app}}", app), encoding="utf-8")
             written.append(page)
     for sub in ("fonts", "logo"):
         (out / "ds" / sub).mkdir(parents=True, exist_ok=True)

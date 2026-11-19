@@ -601,8 +601,10 @@ class Pages(unittest.TestCase):
         self.assertIn("Get verified", switches.strip_verify(account, True))
         self.assertNotIn("Get verified", switches.strip_verify(account, False))
         self.assertIn("verified or not", on_pages["use.md"])
-        self.assertIn("Email or SMS", on_pages["use.html"])
-        self.assertIn("<h2>Email</h2>", off_pages["use.html"])
+        # Email is no longer a way to use Belong (owner, 2026-11-19): neither state offers it.
+        for pages in (on_pages, off_pages):
+            self.assertNotIn("Email or SMS", pages["use.html"])
+            self.assertNotIn("<h2>Email</h2>", pages["use.html"])
 
 
 if __name__ == "__main__":

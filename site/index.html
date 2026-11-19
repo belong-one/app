@@ -302,6 +302,7 @@
     .ways[data-way="1"] .s-ai, .ways[data-way="2"] .s-mail { transform: none; }
   }
 </style>
+<meta name="belong-app" content="{{app}}">
 </head>
 <body>
 <canvas class="web" aria-hidden="true"></canvas>
@@ -417,7 +418,7 @@
     <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
     <nav aria-label="Site">
       <a href="use.html">Usage</a>
-      <a href="signin.html">Sign in</a>
+      <a href="signin.html" id="nav-signin">Sign in</a>
     </nav>
   </div>
 </header>
@@ -629,6 +630,20 @@
         slides[next].animate([{ transform: "translateX(-115%)" }, { transform: "none" }], timing);
       }
     }));
+  })();
+</script>
+<script>
+  /* Signed in at the account site already? The nav's Sign in becomes Account. Only asks the app's whoami, which
+     answers this site's own address alone; nothing is read or kept here. */
+  (async () => {
+    const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
+    if (!m || !a) return;
+    try {
+      const r = await fetch(m.content + "/auth/whoami", { credentials: "include" });
+      if (!r.ok) return;
+      const me = await r.json();
+      if (me && me.signed_in) { a.textContent = "Account"; a.href = m.content + "/"; }
+    } catch (_) { /* the app is unreachable: keep Sign in */ }
   })();
 </script>
 </body>

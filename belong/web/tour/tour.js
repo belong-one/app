@@ -179,8 +179,9 @@ ${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></sp
     <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
     <div class="t-actions">${running ? `<button class="btn sm" id="tour-pause" data-tour="pause">Pause</button>`
       : paused ? `<button class="btn sm" id="tour-resume" data-tour="resume">Resume</button>`
+      : current < 0 && !$("tour-card") ? `<button class="btn sm" id="tour-play" data-tour="play">Play</button>`
       : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play next step</button>`}
-      <button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>
+      ${current < 0 && !running && !$("tour-card") ? "" : `<button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>`}
       <button class="btn ghost sm" id="tour-mute" aria-pressed="${muted}" data-tour="mute">${muted ? "Unmute" : "Mute"}</button>
       <button class="btn ghost sm" id="tour-leave" data-tour="leave">${lastDone ? "Finish" : "Skip tour"}</button></div>`;
 }
@@ -207,7 +208,7 @@ function card(kind) {
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
   const first = kind === "welcome";
   el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t"><img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="40" height="40" style="margin: 0 auto var(--space-4)">
-    <p class="body-l" id="tour-card-t" style="margin:0">${esc(steps()[first ? 0 : steps().length - 1].line)}</p>
+    <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : steps()[steps().length - 1].line)}</p>
     <div class="row">${first ? `<button class="btn" id="tour-start" data-tour="start">Start the tour</button><button class="btn ghost" id="tour-skip" data-tour="leave">Skip to your own Belong</button>`
       : `<button class="btn" id="tour-use" data-tour="leave">Start using Belong</button>`}</div></div>`;
   document.body.appendChild(el);
@@ -429,6 +430,13 @@ async function playGroup(g, from = -1) {
 }
 const nextGroup = () => { const g = current >= 0 ? groupOf(current) : -1; return Math.min(data.legend.length - 1, g + 1); };
 
+// The intro: Start the tour closes the welcome card and Maya says hello, then the tour waits, paused, for Play. The intro
+// is no step of the list; pressing Play while she speaks starts the tour at once.
+function playIntro() {
+  closeCard(); drawLegend();
+  const my = gen;
+  playAudio(data.intro.audio).then(() => { if (my === gen && !running) drawLegend(); });
+}
 // Pause: the play stops where it is (its voice too), the camera zooms back out and the pointer goes; Resume plays that
 // step again from its checkpoint, and on through the tour if it was playing all.
 function pause() {
@@ -446,7 +454,8 @@ function onClick(e) {
   const el = e.target && e.target.closest ? e.target.closest("[data-tour]") : null;
   if (!el) return;
   const what = el.dataset.tour;
-  if (what === "start") { running = false; playAll = true; playGroup(0); }  // Start the tour plays it all
+  if (what === "start") playIntro();
+  else if (what === "play") { stopAudio(); playAll = true; playGroup(0); }  // Play from the start plays it all
   else if (what === "pause") pause();
   else if (what === "resume" && paused) { const p = paused; playAll = p.all; playGroup(groupOf(p.step), p.step); }
   else if (what === "next") playGroup(nextGroup());

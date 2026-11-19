@@ -22,7 +22,7 @@ WEB = ROOT / "belong" / "web"
 DOM = Path(__file__).resolve().parent / "webapp_dom.js"
 # One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
-TOUR_ORDER = ["0", "1a", "1b", "2a", "2b", "2c", "2d", "4", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
 
 
 def app_view(s, slot) -> dict:
@@ -333,14 +333,15 @@ class TheTour(_Page, unittest.TestCase):
         for step in self.data["steps"]:
             self.assertNotIn("[", step["line"])
             self.assertTrue((WEB / "tour" / "voice" / f"{step['audio']}.mp3").is_file(), step["audio"])
-        self.assertEqual(self.data["steps"][0]["line"], "This is Maya's Belong. Feel free to click around; nothing here is saved.")
+        self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong. Feel free to click around; nothing here is saved.")
+        self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
         self.assertEqual(self.data["steps"][-1]["line"], "That's Belong. Your own is empty and ready.")
 
     def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
         out = self.run_page("""
   out.offered = !!env.el("tour-card") && env.page().includes("Start the tour");
   out.appOpenedBefore = env.calls.some(c => c.url === "/me/do/app_opened");
-  env.click("tour-start"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   out.bars = [];
   for (let g = 0; g < 4; g++) {   // each entry of the legend, the first one taking over from the play Start began
     // clicking around between steps: pressing things the person may press
@@ -400,7 +401,7 @@ class TheTour(_Page, unittest.TestCase):
 
     def test_leaving_while_a_tour_reply_is_on_its_way_leaves_the_real_page_idle_and_its_own(self):
         out = self.run_page("""
-  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
   const A = env.ctx.window.BelongApp;
   env.type("comp-main", "Something to say to the tour"); env.click("send-main"); await env.advance(10);
   out.busyInTour = A.busy;
@@ -414,7 +415,7 @@ class TheTour(_Page, unittest.TestCase):
 
     def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
         out = self.run_page("""
-  env.click("tour-start"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   let p = T.playGroup(1); await env.advance(60000); await p;   // a new listing, to the end of its steps (taking over)
   out.tennis = A.view.listings.some(l => l.id === "t-tennis" && l.listed);
@@ -441,7 +442,7 @@ class TheTour(_Page, unittest.TestCase):
         # The part is named as its label reads on the profile, never lowercased into the sentence.
         self.assertEqual(out["change"], ["You changed \u201cWhen\u201d on your profile."])
         self.assertTrue(out["meddled"])
-        self.assertEqual(out["settings"], [True, "t-tennis", 7], out["settings"])
+        self.assertEqual(out["settings"], [True, "t-tennis", 6], out["settings"])  # step 4, the seventh of the list
         self.assertEqual(out["lucia"], "connected")
         self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
         self.assertEqual(out["sent"], [])
@@ -452,7 +453,7 @@ class TheTour(_Page, unittest.TestCase):
             with self.subTest(width=width):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour, order = [];
-  env.click("tour-start");
+  env.click("tour-start"); env.click("tour-play");
   for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
     await env.advance(250); const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
   }
@@ -507,13 +508,13 @@ class TheTour(_Page, unittest.TestCase):
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp, at = %d, jumps = %s;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
   const jump = n => env.ctx.document.querySelector('[data-tour="jump"][data-n="' + n + '"]').click();
-  env.click("tour-start");
+  env.click("tour-start"); env.click("tour-play");
   for (let k = 0; k < 200 && T.steps[T.current] !== "1a"; k++) await env.advance(100);
   await env.advance(at);
   jump(jumps[0]);
   if (jumps.length > 1) { await env.advance(500); out.replaying = T.steps[T.current]; jump(jumps[1]); }
   const n = jumps[jumps.length - 1];
-  const first = { 0: "0", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4", 3: "7" }[n];
+  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4", 3: "7" }[n];
   // Until the newest play's own first step is under way, nothing it hasn't done yet may happen: the menu stays shut
   // (the profile's first press opens it), no new listing starts matching.
   out.early = []; const t0 = env.now;
@@ -551,7 +552,7 @@ class TheTour(_Page, unittest.TestCase):
     PLAY_ALL = """
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
-  env.click("tour-start");   // plays the whole tour by itself
+  env.click("tour-start"); env.click("tour-play");   // plays the whole tour by itself
   const rings = new Set(), order = [];
   for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
     await env.advance(250); if (env.el("tour-ring")) rings.add(T.current);
@@ -604,7 +605,7 @@ class TheTour(_Page, unittest.TestCase):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
-  env.click("tour-start"); await env.advance(120000);   // Start the tour plays on, to the step that can't
+  env.click("tour-start"); env.click("tour-play"); await env.advance(120000);   // Start the tour plays on, to the step that can't
   out.missed = T.missed; out.current = T.steps[T.current];
   out.nextOn = !env.el("tour-next").hasAttribute("disabled");""", self.empty, width=width, seen=False,
                                     tour_json=json.dumps(data))
@@ -701,7 +702,7 @@ class TheTour(_Page, unittest.TestCase):
     def test_pause_stops_the_play_zooms_out_and_resume_plays_on_from_that_step(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, app = env.el("app");
-  env.click("tour-start");
+  env.click("tour-start"); env.click("tour-play");
   for (let n = 0; n < 400 && T.steps[T.current] !== "2b"; n++) await env.advance(100);
   out.pauseShown = !!env.el("tour-pause") && !env.el("tour-next");
   env.click("tour-pause"); await env.advance(50);
@@ -725,7 +726,7 @@ class TheTour(_Page, unittest.TestCase):
     def test_the_active_entry_has_a_line_showing_how_far_the_tour_is_through_it(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
-  env.click("tour-start"); out.widths = [];
+  env.click("tour-start"); env.click("tour-play"); out.widths = [];
   for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
     await env.advance(100);
     const g = env.el("tour-legend").querySelector('[aria-current="step"]');
@@ -746,7 +747,7 @@ class TheTour(_Page, unittest.TestCase):
             with self.subTest(storage=storage):
                 out = self.run_page("""env.click("tour-mute"); await env.advance(10);
   out.label = env.el("tour-mute").textContent;
-  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
   out.audios = env.audios.length;
   out.pref = (() => { try { return env.storage.getItem("belong.tour"); } catch (e) { return null; } })();""",
                                     self.empty, seen=False, storage=storage)
@@ -757,6 +758,21 @@ class TheTour(_Page, unittest.TestCase):
                 else:
                     # Nothing can be remembered: the tour still runs (and, unable to recall a mute, plays its voice).
                     self.assertIn(out["label"], ("Mute", "Unmute"))
+
+    def test_start_plays_the_intro_then_the_tour_waits_for_play(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); await env.advance(30000);
+  out.card = !!env.el("tour-card"); out.current = T.current; out.play = !!env.el("tour-play");
+  out.rows = [...env.el("tour-legend").querySelectorAll(".t-step")].map(b => b.textContent.trim());
+  env.click("tour-play"); await env.advance(4000);
+  out.after = T.steps[T.current]; out.pause = !!env.el("tour-pause");""", self.empty, seen=False)
+        self.assertFalse(out["card"])
+        self.assertEqual(out["current"], -1)   # the intro is no step, and nothing plays until Play
+        self.assertTrue(out["play"])
+        self.assertEqual(out["rows"], ["Your profile", "New listing", "Matches", "Found"])
+        self.assertEqual(out["after"], "1a")
+        self.assertTrue(out["pause"])
 
     def test_audio_starts_only_after_start_the_tour(self):
         out = self.run_page("""out.before = env.audios.length; env.click("tour-start"); await env.advance(100);
@@ -783,7 +799,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual((out["before"], out["legend"], out["hash"]), (False, True, ""))
 
     def test_the_legend_lists_only_step_names_and_says_the_line_to_screen_readers(self):
-        out = self.run_page("""env.click("tour-start"); await env.advance(4000);
+        out = self.run_page("""env.click("tour-start"); env.click("tour-play"); await env.advance(4000);
   const lg = env.el("tour-legend"); out.html = lg ? lg.innerHTML : "";""", self.empty, seen=False)
         self.assertNotIn('class="t-line"', out["html"])
         self.assertIn('class="t-said" role="status"', out["html"])

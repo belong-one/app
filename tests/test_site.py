@@ -56,8 +56,8 @@ def text_of(page: Path) -> str:
 class TheSiteSpeaksLikeBelong(unittest.TestCase):
     def test_the_pages_are_there(self):
         """Five pages, by the owner's choice: the landing page, the Use page, which carries badges too, Sign in, the
-        account and the developer page."""
-        self.assertEqual({str(p.relative_to(OUT)) for p in pages()}, {"index.html", "use.html", "signin.html", "account.html", "developers.html"})
+        developer page. The account page lives on the account site (belong/web/account.html), not here."""
+        self.assertEqual({str(p.relative_to(OUT)) for p in pages()}, {"index.html", "use.html", "signin.html", "developers.html"})
         self.assertEqual({str(p.relative_to(OUT)) for p in texts()}, {"use.md", "developers.md", "llms.txt"})
 
     def test_the_name_has_no_stop_and_the_logo_is_the_design_systems(self):
@@ -181,6 +181,39 @@ class TheBuiltSite(unittest.TestCase):
             if path.suffix in (".html", ".css"):
                 text = path.read_text(encoding="utf-8")
                 self.assertFalse(re.search(r"url\(['\"]?(?:https?:)?//|@import", text), path.name)
+
+
+class TheSignInPageUsesTheAccountSite(unittest.TestCase):
+    """Sign in and New user? on the website call the account site's routes (TRUST.md #129): its origin comes from the
+    build (APP_ORIGIN, or --app for a local preview), nothing else is called, and no page links an account page here."""
+
+    def test_the_app_origin_comes_from_the_build(self):
+        page = (OUT / "signin.html").read_text(encoding="utf-8")
+        self.assertIn('<meta name="belong-app" content="https://app.belong.one">', page)
+        with tempfile.TemporaryDirectory() as d:
+            build_site.build(Path(d) / "s", app="http://localhost:8000")
+            local = (Path(d) / "s" / "signin.html").read_text(encoding="utf-8")
+        self.assertIn('<meta name="belong-app" content="http://localhost:8000">', local)
+        for bad in ("http://belong.one", "https://evil.example/x", "javascript:alert(1)", "http://localhost"):
+            with self.assertRaises(ValueError, msg=bad):
+                build_site.app_origin(bad)
+
+    def test_it_calls_only_the_account_sites_sign_in_routes(self):
+        page = (OUT / "signin.html").read_text(encoding="utf-8")
+        called = set(re.findall(r'call\("(/[a-z/_]+)"', page))
+        self.assertEqual(called, {"/auth/whoami", "/auth/pending", "/auth/passkey/options", "/auth/passkey/finish",
+                                  "/auth/puzzle", "/auth/signin", "/auth/sms_start", "/auth/signup"})
+        # (sms_start only where the page has a phone number field, which is there only with text messages on.)
+        self.assertIn('credentials: "include"', page)
+        own = (SITE / "signin.html").read_text(encoding="utf-8")  # its own script (the pre-launch gate is shared)
+        self.assertNotIn("localStorage", own)
+        self.assertNotIn("document.cookie", own)
+        self.assertIn('/auth/google/start?to=dashboard', page)
+        self.assertNotRegex(page, r"[Ff]orgot")  # no reset by email: nothing about one
+
+    def test_no_page_links_an_account_page_here(self):
+        for page in pages():
+            self.assertNotRegex(page.read_text(encoding="utf-8"), r'href="[^"]*account\.html', page.name)
 
 
 class TheMarkdownReader(unittest.TestCase):

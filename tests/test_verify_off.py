@@ -443,9 +443,9 @@ class Routes(unittest.TestCase):
                    ("/api/get_verified", {"slot": "A"}), ("/api/pay_gender", {"slot": "A", "gender": "woman"}),
                    ("/api/mail/sms", {"token": "x", "number": "+447700900123"}),
                    ("/oauth/flow/sms_start", {"request": "x", "number": "+447700900123"}),
-                   ("/api/admin/people/verify", {"username": "x", "confirm": True}),
-                   ("/api/admin/people/unverify", {"username": "x", "confirm": True})]
-        with mock.patch.object(server.SESSION, "verify_on", False):
+                   ("/staff/api/people/verify", {"username": "x", "confirm": True}),
+                   ("/staff/api/people/unverify", {"username": "x", "confirm": True})]
+        with mock.patch.object(server.SESSION, "verify_on", False), mock.patch.object(server.APP, "verify_on", False):
             for path, body in on_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             status, text = self.call("/api/signup_puzzle", {"slot": "A"})
@@ -453,16 +453,16 @@ class Routes(unittest.TestCase):
             self.assertRegex(json.loads(text)["puzzle"]["challenge"], r"^b1\.")
             demo = json.loads(self.call("/api/demo")[1])
             self.assertIs(demo["verify"], False)
-            trust = self.call("/trust")[1]
+            trust = self.call("/demo/trust")[1]
             for words in ("Getting verified is optional", "verified people only", "a code by text message"):
                 self.assertNotIn(words, trust)
             self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?verify")
-            self.assertNotIn("verify it by hand", self.call("/admin")[1])
-        with mock.patch.object(server.SESSION, "verify_on", True):
+            self.assertNotIn("verify it by hand", self.call("/demo/admin")[1])
+        with mock.patch.object(server.SESSION, "verify_on", True), mock.patch.object(server.APP, "verify_on", True):
             for path, body in off_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             self.assertNotEqual(self.call("/api/sms_start", {"slot": "A", "number": "+447700900123"})[0], 404)
-            self.assertIn("Getting verified is optional", self.call("/trust")[1])
+            self.assertIn("Getting verified is optional", self.call("/demo/trust")[1])
 
     def test_the_ai_sign_in_page_asks_no_number(self):
         page = (WEB / "authorize.html").read_text()
@@ -598,7 +598,9 @@ class Pages(unittest.TestCase):
                           'id="up-number"', "phone number or code", "text you a code", "SMS"):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn('id="up-number"', on_pages["signin.html"])
-        self.assertIn("Get verified", on_pages["account.html"])
+        account = (WEB / "account.html").read_text()  # the account page, on the account site
+        self.assertIn("Get verified", switches.strip_verify(account, True))
+        self.assertNotIn("Get verified", switches.strip_verify(account, False))
         self.assertIn("verified or not", on_pages["use.md"])
         self.assertIn("Email or SMS", on_pages["use.html"])
         self.assertIn("<h2>Email</h2>", off_pages["use.html"])

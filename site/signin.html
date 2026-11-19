@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="site.css">
 <link rel="icon" type="image/svg+xml" href="ds/logo/belong-icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="belong-app" content="{{app}}">
 <!--#include _gate.html-->
 <style>
   /* Sign in: one narrow column with two tabs. Signing in takes Google, a passkey, or an email address and then a
@@ -87,10 +88,11 @@
     <div class="panel" id="in" role="tabpanel" aria-labelledby="tab-in">
       <div id="in-start">
       <div class="others">
-        <button type="button" class="btn secondary block"><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
-        <button type="button" class="btn secondary block">Sign in with a passkey</button>
+        <button type="button" class="btn secondary block google" hidden><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
+        <button type="button" class="btn secondary block" id="in-passkey" hidden>Sign in with a passkey</button>
       </div>
       <p class="or"><span>or with your email</span></p>
+      <p class="text-error" id="in-start-err" role="alert" hidden></p>
       <form class="tight" id="in-email-form">
         <div class="form-row">
           <label class="field-label" for="in-email">Email address</label>
@@ -101,7 +103,7 @@
       </div>
 
       <div id="in-password-step" hidden>
-        <form class="tight" onsubmit="return false">
+        <form class="tight" id="in-password-form" novalidate>
           <div class="form-row">
             <label class="field-label" for="in-email-2">Email address</label>
             <input class="input who" id="in-email-2" type="email" autocomplete="username" readonly>
@@ -111,7 +113,8 @@
             <input class="input" id="in-password" type="password" autocomplete="current-password">
           </div>
           <label class="check card sm"><input type="checkbox" id="in-person"><span>Confirm you're a person</span></label>
-          <button type="submit" class="btn block lg">Sign in</button>
+          <p class="text-error" id="in-err" role="alert" hidden></p>
+          <button type="submit" class="btn block lg" id="in-go">Sign in</button>
           <button type="button" class="btn block lg cancel" id="in-back">Cancel</button>
         </form>
       </div>
@@ -120,7 +123,7 @@
     <div class="panel" id="up" role="tabpanel" aria-labelledby="tab-up" hidden>
       <div id="up-start">
       <div class="others">
-        <button type="button" class="btn secondary block"><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
+        <button type="button" class="btn secondary block google" hidden><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
         <a class="btn secondary block" href="use.html#connect-from-an-ai-assistant">Sign up through your own AI agent</a>
       </div>
       <p class="or"><span>or with your email</span></p>
@@ -139,7 +142,7 @@
       </div>
 
       <div id="up-details" hidden>
-        <form class="pairs" onsubmit="return false">
+        <form class="pairs" id="up-details-form" novalidate>
           <div class="form-row">
             <label class="field-label" for="up-name">Name</label>
             <input class="input" id="up-name" autocomplete="name">
@@ -148,28 +151,41 @@
             <label class="field-label" for="up-id">User ID</label>
             <input class="input" id="up-id" autocomplete="username" autocapitalize="none" spellcheck="false">
           </div>
-          <div class="form-row">
+          <div class="form-row with-email">
             <label class="field-label" for="up-email-2">Email address</label>
             <input class="input" id="up-email-2" type="email" autocomplete="email" data-nocopy>
           </div>
-          <div class="form-row">
+          <div class="form-row with-email">
             <label class="field-label" for="up-email-3">Confirm email address</label>
             <input class="input" id="up-email-3" type="email" autocomplete="off" data-nopaste>
+          </div>
+          <div class="form-row">
+            <label class="field-label" for="up-age">Age</label>
+            <input class="input" id="up-age" type="number" inputmode="numeric" min="18" max="120">
+          </div>
+          <div class="form-row">
+            <label class="field-label" for="up-gender">Gender</label>
+            <select class="select input" id="up-gender"><option value=""></option><option value="woman">Female</option><option value="man">Male</option><option value="nonbinary">Other</option></select>
           </div>
           <!--#verify--><div class="form-row wide">
             <label class="field-label" for="up-number">Phone number</label>
             <input class="input" id="up-number" type="tel" inputmode="tel" autocomplete="tel">
             <p class="hint">We will text you a code for confirmation.</p>
+          </div>
+          <div class="form-row wide" id="up-code-row" hidden>
+            <label class="field-label" for="up-code">Code</label>
+            <input class="input" id="up-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
           </div><!--#/verify-->
-          <div class="form-row">
+          <div class="form-row with-email">
             <label class="field-label" for="up-password">Password</label>
             <input class="input" id="up-password" type="password" autocomplete="new-password" data-nocopy>
           </div>
-          <div class="form-row">
+          <div class="form-row with-email">
             <label class="field-label" for="up-password-2">Confirm password</label>
             <input class="input" id="up-password-2" type="password" autocomplete="new-password" data-nopaste>
           </div>
-          <button type="submit" class="btn block lg wide">Create account</button>
+          <p class="text-error wide" id="up-err" role="alert" hidden></p>
+          <button type="submit" class="btn block lg wide" id="up-go">Create account</button>
           <button type="button" class="btn block lg wide cancel" id="up-cancel">Cancel</button>
         </form>
       </div>
@@ -218,6 +234,112 @@
     // pasted or dropped into.
     document.querySelectorAll("[data-nocopy]").forEach(f => ["copy", "cut"].forEach(t => f.addEventListener(t, e => e.preventDefault())));
     document.querySelectorAll("[data-nopaste]").forEach(f => ["paste", "drop"].forEach(t => f.addEventListener(t, e => e.preventDefault())));
+
+    /* The account site (app.belong.one) does the signing in: this page only calls its sign-in routes, which answer
+       this site's own address and nothing else, and then goes there. Nothing here reads or keeps a token: the
+       session is the app's own cookie. */
+    const APP = document.querySelector('meta[name="belong-app"]').content;
+    const $ = id => document.getElementById(id);
+    const say = (id, text) => { const el = $(id); el.textContent = text || ""; el.hidden = !text; };
+    const home = () => location.assign(APP + "/");
+    async function call(path, body, err) {
+      try {
+        const r = await fetch(APP + path, { method: body === undefined ? "GET" : "POST", credentials: "include",
+          headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+        let data = {};
+        try { data = await r.json(); } catch (_) { data = {}; }
+        if (!r.ok) { if (err) say(err, data.error || "That didn't work. Try again."); return null; }
+        if (err) say(err, "");
+        return data;
+      } catch (_) { if (err) say(err, "Belong couldn't be reached. Try again."); return null; }
+    }
+    // The check that it's a person: a small puzzle from the app, solved here; only its answer is sent.
+    function zeroBits(bytes) {
+      let n = 0;
+      for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+      return n;
+    }
+    async function solve(p) {
+      const enc = new TextEncoder();
+      for (let n = 0; ; n++) {
+        const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(p.challenge + ":" + n)));
+        if (zeroBits(d) >= p.bits) return { challenge: p.challenge, counter: String(n) };
+        if (n % 2000 === 1999) await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+      }
+    }
+    const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+
+    let viaGoogle = false, codeSent = false;
+    (async () => {
+      const me = await call("/auth/whoami");
+      if (!me) return;
+      if (me.signed_in) return location.replace(APP + "/");
+      document.querySelectorAll(".google").forEach(b => { b.hidden = !me.google; });
+      $("in-passkey").hidden = !(me.passkeys && window.PublicKeyCredential);
+      if (location.hash === "#google-failed") say("in-start-err", "That didn't work. Try again.");
+      if (location.hash === "#finish") {
+        const p = await call("/auth/pending", {});
+        if (p && p.pending) {
+          viaGoogle = true;
+          document.querySelectorAll(".with-email").forEach(r => { r.hidden = true; });
+          pick(tabs[1]); step(true); $("up-name").focus();
+        }
+      }
+    })();
+    document.querySelectorAll(".google").forEach(b => b.addEventListener("click", () => location.assign(APP + "/auth/google/start?to=dashboard")));
+
+    $("in-passkey").addEventListener("click", async () => {
+      const o = await call("/auth/passkey/options", {}, "in-start-err");
+      if (!o || !o.passkey) return;
+      let cred;
+      try {
+        cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(o.passkey.challenge), rpId: o.passkey.rpId,
+          timeout: o.passkey.timeout, userVerification: "required", allowCredentials: [] } });
+      } catch (_) { return; }
+      const r = cred.response;
+      if (await call("/auth/passkey/finish", { rawId: b64u(cred.rawId), response: { clientDataJSON: b64u(r.clientDataJSON),
+        authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature),
+        userHandle: r.userHandle ? b64u(r.userHandle) : "" } }, "in-start-err")) home();
+    });
+
+    $("in-password-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      if (!$("in-person").checked) return say("in-err", "Confirm you're a person first.");
+      const p = await call("/auth/puzzle", {}, "in-err");
+      if (!p) return;
+      $("in-go").disabled = true;
+      let proof;
+      try { proof = await solve(p.puzzle); } finally { $("in-go").disabled = false; }
+      if (await call("/auth/signin", { email: $("in-email-2").value.trim(), password: $("in-password").value, proof }, "in-err")) home();
+    });
+
+    $("up-details-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const body = { name: $("up-name").value.trim(), username: $("up-id").value.trim() || null,
+                     age: $("up-age").value.trim(), gender: $("up-gender").value };
+      if (viaGoogle) body.via = "google";
+      else {
+        if ($("up-email-2").value.trim() !== $("up-email-3").value.trim()) return say("up-err", "The two email addresses aren't the same.");
+        if ($("up-password").value !== $("up-password-2").value) return say("up-err", "The two passwords aren't the same.");
+        Object.assign(body, { email: $("up-email-2").value.trim(), password: $("up-password").value,
+                              password_again: $("up-password-2").value });
+      }
+      const number = $("up-number");
+      if (number) {  // text messages on: a code to the number first, then the code with the rest
+        if (!codeSent) {
+          if (!(await call("/auth/sms_start", { number: number.value.trim() }, "up-err"))) return;
+          codeSent = true; $("up-code-row").hidden = false; $("up-code").focus(); return;
+        }
+        Object.assign(body, { number: number.value.trim(), code: $("up-code").value.trim() });
+      } else {
+        const p = await call("/auth/puzzle", { for: "signup" }, "up-err");
+        if (!p) return;
+        $("up-go").disabled = true;
+        try { body.proof = await solve(p.puzzle); } finally { $("up-go").disabled = false; }
+      }
+      if (await call("/auth/signup", body, "up-err")) home();
+    });
   })();
 </script>
 

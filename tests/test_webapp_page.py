@@ -524,7 +524,7 @@ class TheTour(_Page, unittest.TestCase):
   }
   out.took = env.now - t0;   // the replay to its first step runs fast: no pointer, no waiting
   if (n !== 0) for (let k = 0; k < 30; k++) { await env.advance(100); if (A.ui.menu) out.early.push([T.steps[T.current], "menu"]); }
-  for (let k = 0; k < 1500 && !(T.steps[T.current] === last && !env.el("tour-next").hasAttribute("disabled")) && !env.el("tour-use"); k++) await env.advance(100);
+  for (let k = 0; k < 1500 && !(T.steps[T.current] === last && !env.el("tour-pause")) && !env.el("tour-use"); k++) await env.advance(100);
   await env.advance(5000);
   out.missed = T.missed; out.current = T.steps[T.current];
   out.pets = A.view.info.find(i => i.key === "me:pets").values;
@@ -697,6 +697,30 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(out["dragged"], [500, 300])
         self.assertEqual(out["seen"], ["500,300"])
         self.assertTrue(out["small"])
+
+    def test_pause_stops_the_play_zooms_out_and_resume_plays_on_from_that_step(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, app = env.el("app");
+  env.click("tour-start");
+  for (let n = 0; n < 400 && T.steps[T.current] !== "2b"; n++) await env.advance(100);
+  out.pauseShown = !!env.el("tour-pause") && !env.el("tour-next");
+  env.click("tour-pause"); await env.advance(50);
+  out.at = T.steps[T.current]; out.zoom = app.style.transform || "";
+  out.resumeShown = !!env.el("tour-resume");
+  const typedBefore = JSON.stringify(env.ctx.window.BelongApp.view.main_chat.length);
+  await env.advance(20000);
+  out.stillAt = T.steps[T.current]; out.quiet = JSON.stringify(env.ctx.window.BelongApp.view.main_chat.length) === typedBefore;
+  env.click("tour-resume");
+  for (let n = 0; n < 2400 && !env.page().includes("Start using Belong"); n++) await env.advance(100);
+  out.done = env.page().includes("Start using Belong"); out.missed = T.missed;""", self.empty, seen=False)
+        self.assertTrue(out["pauseShown"])
+        self.assertEqual(out["at"], "2b")
+        self.assertEqual(out["zoom"], "")
+        self.assertTrue(out["resumeShown"])
+        self.assertEqual(out["stillAt"], "2b")
+        self.assertTrue(out["quiet"])  # nothing more happens while paused
+        self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
+        self.assertEqual(out["missed"], [])
 
     def test_mute_is_remembered_and_works_without_storage(self):
         for storage in ("ok", "throws"):

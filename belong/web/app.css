@@ -424,12 +424,13 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 
 /* ---------- the tour ---------- */
 .tour-legend { position: fixed; z-index: 45; top: 16px; right: 16px; width: 228px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
-               /* Frosted and inverted, by the owner's choice: the page shows through blurred, inverted and without color,
-                  about a quarter tinted with the text color, so the panel reads bright on a dark page and dark on a bright
+               /* Frosted and inverted, by the owner's choice: the page shows through blurred, inverted, without color and
+                  at half its contrast (so it looks the same whatever is behind it at the moment),
+                  a tenth tinted with the text color, so the panel reads bright on a dark page and dark on a bright
                   one; everything inside it takes the opposite theme's colors (below). */
                color: var(--surface-card);
-               background: color-mix(in srgb, var(--text-primary) 25%, transparent);
-               -webkit-backdrop-filter: blur(14px) invert(1) grayscale(1); backdrop-filter: blur(14px) invert(1) grayscale(1);
+               background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+               -webkit-backdrop-filter: blur(14px) invert(1) grayscale(1) contrast(.5); backdrop-filter: blur(14px) invert(1) grayscale(1) contrast(.5);
                border-radius: var(--radius-lg); border: 1.5px solid color-mix(in srgb, var(--surface-card) 55%, transparent);
                box-shadow: var(--shadow-lg); }
 /* Inside the legend, the text and line colors swap to the other theme's, to match its inverted ground. */

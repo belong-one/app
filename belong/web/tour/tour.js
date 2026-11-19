@@ -25,7 +25,7 @@ let fast = false;       // replaying to a checkpoint: no cursor, no waiting
 let fastBy = -1;        // the play (gen) whose replay that is
 let running = false, gen = 0, playAll = false, current = -1, played = new Set(), lastDone = false;
 let checkpoints = {};   // step index -> { state, seq, ui, desk }
-let audio = null, timers = [], legendPos = null, minimized = false;
+let audio = null, timers = [], legendPos = null, minimized = false, paused = null;  // paused: { step, all } while paused part-way
 let missed = [];        // anything a step could not find to press or type into: said out loud (console), never skipped quietly
 const App = () => window.BelongApp;
 const steps = () => data.steps;
@@ -173,11 +173,13 @@ function legendHtml() {
     return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
 </li>`;
   }).join("");
-  const nextLabel = running ? "Playing" : "Play next step";
+  // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
     <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
-    <div class="t-actions"><button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${running || current === last ? "disabled" : ""}>${nextLabel}</button>
+    <div class="t-actions">${running ? `<button class="btn sm" id="tour-pause" data-tour="pause">Pause</button>`
+      : paused ? `<button class="btn sm" id="tour-resume" data-tour="resume">Resume</button>`
+      : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play next step</button>`}
       <button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>
       <button class="btn ghost sm" id="tour-mute" aria-pressed="${muted}" data-tour="mute">${muted ? "Unmute" : "Mute"}</button>
       <button class="btn ghost sm" id="tour-leave" data-tour="leave">${lastDone ? "Finish" : "Skip tour"}</button></div>`;
@@ -394,13 +396,19 @@ async function playStep(i, my) {
 // One entry of the legend: its steps in order (the profile's three, a new listing's five). However it starts (a button of
 // the welcome card or the legend, a resize, BelongTour's own calls), the welcome or last card goes first: no step plays
 // underneath it.
-async function playGroup(g) {
+// from: a step of that entry to begin at (Resume after a pause), else its first.
+async function playGroup(g, from = -1) {
   const my = ++gen;
   closeCard();
-  running = true; drawLegend();
+  paused = null; running = true; drawLegend();
   try {
     for (;;) {
-      for (const id of data.legend[g].steps) { if (!alive(my)) return; await playStep(steps().findIndex(s => s.id === id), my); }
+      for (const id of data.legend[g].steps) {
+        const i = steps().findIndex(s => s.id === id);
+        if (i < from) continue;
+        if (!alive(my)) return; await playStep(i, my);
+      }
+      from = -1;
       if (!playAll || g >= data.legend.length - 1 || !alive(my)) break;
       g++;
     }
@@ -410,12 +418,26 @@ async function playGroup(g) {
 }
 const nextGroup = () => { const g = current >= 0 ? groupOf(current) : -1; return Math.min(data.legend.length - 1, g + 1); };
 
+// Pause: the play stops where it is (its voice too), the camera zooms back out and the pointer goes; Resume plays that
+// step again from its checkpoint, and on through the tour if it was playing all.
+function pause() {
+  if (!running) return;
+  const step = current, all = playAll;
+  gen++; running = false; playAll = false; stopAudio(); settle(); pointed = null;
+  zoomOut();
+  const c = $("tour-cursor"); if (c) c.style.opacity = "0";
+  paused = step >= 0 ? { step, all } : null;
+  drawLegend(); placeRing();
+}
+
 // ---------- events of the tour's own controls ----------
 function onClick(e) {
   const el = e.target && e.target.closest ? e.target.closest("[data-tour]") : null;
   if (!el) return;
   const what = el.dataset.tour;
   if (what === "start") { running = false; playAll = true; playGroup(0); }  // Start the tour plays it all
+  else if (what === "pause") pause();
+  else if (what === "resume" && paused) { const p = paused; playAll = p.all; playGroup(groupOf(p.step), p.step); }
   else if (what === "next") playGroup(nextGroup());
   else if (what === "all") { playAll = true; playGroup(nextGroup()); }
   else if (what === "jump") { stopAudio(); playAll = false; playGroup(+el.dataset.n); }
@@ -454,7 +476,7 @@ function fresh() {
 async function begin(welcome) {
   await load();
   gen++; stopAudio(); closeCard();
-  state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null;
+  state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
   App().render();

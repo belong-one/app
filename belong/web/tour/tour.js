@@ -243,12 +243,12 @@ function placeLegend() {
 // The camera: on the dashboard the page zooms in on what a step is pressing or showing (the menu button, the Concierge's
 // box, the profile), then back out. It scales the page itself (#app); the tour's own pointer, ring and legend sit above
 // it, unscaled, and follow what they point at on screen. Never on the phone's layout or while catching up.
-let cam = { s: 1, x: 0, y: 0 };
+let cam = { s: 1, x: 0, y: 0 }, camLock = null;   // camLock: the part (and part of the list) the camera has framed
 const CAM_MS = 600;
 const GAP_STEP = 900, GAP_PART = 1600;   // the pause after a step, and after the last step of a part of the list
 function setCam(c) {
   const app = $("app"); if (!app || !app.style) return;
-  cam = c;
+  cam = c; if (c.s === 1) camLock = null;
   const on = c.s !== 1 || c.x || c.y;
   Object.assign(app.style, { transformOrigin: "0 0", transition: fast ? "none" : `transform ${CAM_MS}ms var(--ease-standard)`,
     transform: on ? `translate(${c.x}px, ${c.y}px) scale(${c.s})` : "" });
@@ -289,8 +289,13 @@ async function pointAt(el) {
   // Something inside the part a step is about (a detail on the profile, the Concierge's box): the camera frames that part
   // once and holds; anything else (the menu button, New listing) it zooms in on itself.
   const area = current >= 0 ? findRing(ringOf(steps()[current])) : null;
-  if (area && area !== el && area.contains && area.contains(el)) await zoomOn(area, 1.6, 0.9);
-  else await zoomOn(el, 1.6, 0.35);
+  if (area && area !== el && area.contains && area.contains(el)) {
+    // Framed once, that part stays framed for the rest of its part of the list, even as it grows or changes (an edit
+    // sheet opening), unless what's pressed has gone out of view.
+    const key = JSON.stringify(ringOf(steps()[current])) + "|" + groupOf(current), r = el.getBoundingClientRect();
+    const inView = r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+    if (!(camLock === key && inView)) { await zoomOn(area, 1.6, 0.9); camLock = cam.s > 1 ? key : null; }
+  } else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect(), c = cursor();
   c.style.opacity = "1";
@@ -411,7 +416,7 @@ async function playStep(i, my) {
     const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing();
     if (!alive(my) || !el || !el.getBoundingClientRect) return;
     const r = el.getBoundingClientRect(), seen = r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
-    if (!(cam.s > 1 && seen)) await zoomOn(el, 1.35, 0.9);
+    if (!(cam.s > 1 && seen) && !(camLock && camLock.endsWith("|" + groupOf(i)))) await zoomOn(el, 1.35, 0.9);
   };
   for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); }
   await focus();

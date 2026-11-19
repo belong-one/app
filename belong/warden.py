@@ -1998,7 +1998,10 @@ AI_DATA_NOTICE = ("other_shown, reason, question and thread hold words other peo
 # reply says so inside its own data (some apps hand the AI only the reply's data), so the AI doesn't list them again.
 AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
                   "No: don't list them again, say one short line.")
-AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN)
+# When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
+# in these fixed words, never what was said there (TRUST.md #133).
+AI_APP_NOTE = "This person also uses Belong's Concierge in the app, and some of their listings were made there."
+AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN, AI_APP_NOTE)
 
 
 class _V:
@@ -2045,6 +2048,14 @@ class _Const:
         self.value = value
 
 
+class _NoteIf:
+    """Exactly this fixed text, and only while the view's value at this path is true."""
+    __slots__ = ("path", "text")
+
+    def __init__(self, path: str, text: str):
+        self.path, self.text = tuple(p for p in path.split(".") if p), text
+
+
 class _Fixed:
     """One of the fixed texts (AI_FIXED)."""
 
@@ -2056,7 +2067,8 @@ _AI_LISTING = {"listing_id": _V("id"), "title": _V("title"), "kind": _V("kind"),
                "active": _V("active"), "can_start_matching": _V("ready"), "entry": _V("entry"),
                "options": _V("prefs"), "description": _V("draft.intent_text"), "exactness": _V("draft.exactness"),
                "fields": _Each("draft.fields", _AI_FIELD), "notes": _V("draft.notes"), "offers": _V("offers"),
-               "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs")}
+               "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs"),
+               "made_in_app": _V("origin_app")}
 _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("status"), "close": _V("close"),
              "other_shown": _V("view.fields"), "reason": _V("view.reason"), "verified": _V("view.verified"),
              "held": _V("held")}
@@ -2073,9 +2085,9 @@ _AI_CARD_LISTINGS = _Each("listings", {"listing_id": _V("id"), "live": _V("liste
 AI_REPLY_SHAPES = {
     "account": {"first_name": _V("name"), "age_band": _V("age_band"), "gender": _V("gender"),
                 "verified": _V("id_verified"), "plan": _V("plan"), "prices": _V("prices"), "settings": _V("settings"),
-                "note": _Fixed()},
+                "note": _Fixed(), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "receipts": {"receipts": _Each("receipts", _V())},
-    "listings": {"listings": _Each("listings", _AI_LISTING)},
+    "listings": {"listings": _Each("listings", _AI_LISTING), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "save_listing": {"listing": _One("listings", _AI_LISTING)},
     "set_visibility": {"listing": _One("listings", _AI_LISTING)},
     "offers": {"listing": _One("listings", _AI_LISTING)},
@@ -2157,6 +2169,10 @@ def ai_shape_problems(reply, spec, stack: tuple, where: str = "reply", pos=None)
         return [] if _ai_same(spec.value, reply) else [f"{where}: not its fixed value"]
     if isinstance(spec, _Fixed):
         return [] if isinstance(reply, str) and reply in AI_FIXED else [f"{where}: not a fixed text"]
+    if isinstance(spec, _NoteIf):
+        found = _ai_walk(stack, spec.path)
+        held = len(found) == 1 and found[0][-1] is True
+        return [] if held and reply == spec.text else [f"{where}: not its fixed text, or not one that applies"]
     if isinstance(spec, _Pos):
         return [] if type(reply) is int and reply == pos else [f"{where}: not its position"]
     if isinstance(spec, _One):

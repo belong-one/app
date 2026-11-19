@@ -145,6 +145,8 @@ NOTICES = {
 # close matches on by itself, where Belong would otherwise ask whether to include them (DemoSession._close_by_setting);
 # "verified" is where a new listing's verified people only starts (SPEC §5: never on unless they turn it on).
 SETTINGS = ("always_close", "always_questions", "always_verified")
+# The web app's lines said once per account (DemoSession.app_opened), kept with its settings.
+SAID_ONCE = ("handover_app", "web_start")
 # A listing's own choices (DemoSession.set_prefs): close matches, questions, and verified people only (private, like
 # the other two: matched only with people whose account passed the ID check). All off unless the person turns one on.
 PREFS = ("notify_close", "notify_questions", "verified_only")
@@ -419,6 +421,9 @@ class _Listing:
         # Whether the phone shows this listing's profile: from the first time it's live or its draft is ready, for
         # good (DemoSession._has_profile). Until then the phone shows only the chat with their agent.
         self.has_profile = False
+        # Where it was made: "app" (the phone or the web app), or "ai" (the person's own AI made it through Belong's
+        # tools: ai_save_listing). In memory with the listing; on their own view only, never on the board.
+        self.origin = "app"
         self.entry = None  # {"accepted": bool, "problems": [...]}
         self.followups = []  # pending [{"question_id", "question_text"}]
         self.intro_ids = []
@@ -521,6 +526,9 @@ class _Slot:
         # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
         # city}, until they answer it; None otherwise.
         self.offered_suggestion = None
+        # The web app's once-only lines already said (app_opened): "handover_app", "web_start". Kept in the account's
+        # settings in the store, so a restart never repeats them.
+        self.said = set()
         # The main agent's one question before opportunities are on (_opportunity_ask): what each was about (canonical,
         # never asked again), the one waiting on their answer (its words for it, or None), and the categories they said
         # no to; and what the last search for it was worked out from.
@@ -631,15 +639,17 @@ class DemoSession:
         real: real people's accounts (the account site, TRUST.md #127 and #128), never the demo: no synthetic people at
         all (people must be 0), only seated accounts' listings on the board (_board_is_real, checked before anything
         is matched or listed), the rules Matchmaker only (the Matchmaker AI can't be chosen or reached: _make_matchmaker,
-        _off_lock, _judge_screen) and no model agent, so nothing a real person types goes to a model; none of the
-        presenter's tools (take over, hand back, attack, the badge batch on demand), no seeded badge and no email."""
+        _off_lock, _judge_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
+        Claude, whatever BELONG_AGENT says; a stub object in tests; None: the rules), which is sent only what that person
+        is shown plus their own hidden details (TRUST.md #132); none of the presenter's tools (take over, hand back,
+        attack, the badge batch on demand), no seeded badge and no email."""
         if real and people != 0:
             raise ValueError("A session of real accounts has no synthetic people.")
         if real and not (matchmaker is None or matchmaker in ("rules", "auto")):
             raise ValueError("Real accounts are matched by the rules alone.")
         self.real = bool(real)
         if self.real:
-            agent, matchmaker = None, "rules"
+            matchmaker = "rules"
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, email, AI tool or page shows a Verified mark, verified
@@ -679,6 +689,9 @@ class DemoSession:
         # set (tests and the simulation), never on the live server.
         self.ai_audit = False
         self.ai_calls = []
+        # With ai_audit on: everything a person's own model agent was handed, with whose turn it was (_agent_call;
+        # leaks A27). Never on the live server.
+        self.agent_sent = []
         # Every account page reply the Warden let out (server.account_page; leaks A23), with whose it was: the latest
         # 1,000, in memory only.
         self.account_pages = []
@@ -691,11 +704,18 @@ class DemoSession:
 
     def _make_agent(self):
         """Pick the personal agent. BELONG_AGENT=openai|claude|rules forces one; otherwise
-        OpenAI if OPENAI_API_KEY is set, then Claude if configured, else the rule-based agent."""
-        if self._agent_choice is None or self.real:
+        OpenAI if OPENAI_API_KEY is set, then Claude if configured, else the rule-based agent. Real accounts: OpenAI when
+        OPENAI_API_KEY is set, else the rules; never Claude, and BELONG_AGENT is not read (TRUST.md #132)."""
+        if self._agent_choice is None:
             return None, "Rule-based agent (offline)"
         if self._agent_choice != "auto":
             return self._agent_choice, "Model-powered agent"
+        if self.real:
+            try:
+                llm = OpenAIAgent()
+                return llm, f"OpenAI agent ({llm.model})"
+            except AgentUnavailable as e:
+                return None, f"Rule-based agent: {e}"
         wanted = os.environ.get("BELONG_AGENT", "auto").strip().lower()
         if wanted == "rules":
             return None, "Rule-based agent (BELONG_AGENT=rules)"
@@ -715,6 +735,21 @@ class DemoSession:
             except Exception as e:  # e.g. the SDK found no credentials
                 reasons.append(f"Claude not configured ({type(e).__name__})")
         return None, "Rule-based agent: " + "; ".join(reasons)
+
+    def _agent_call(self, st, fn, *args, **kw):
+        """One call to a person's own model agent. With the leak audit's record on (ai_audit: tests and the simulation,
+        never the live server), what it was handed is kept first, with whose turn it is (leaks A27: no other person's
+        hidden data, no other account's sign-in data)."""
+        if self.ai_audit:
+            try:
+                sent = json.loads(json.dumps({"args": list(args), "kw": {k: v for k, v in kw.items()
+                                                                         if not callable(v)}}, default=str))
+            except (TypeError, ValueError):
+                sent = repr((args, kw))
+            self.agent_sent.append({"person": st.person.id if st.person is not None else st.person_id,
+                                    "method": getattr(fn, "__name__", "?"), "sent": sent})
+            del self.agent_sent[:-1000]
+        return fn(*args, **kw)
 
     def _make_matchmaker(self) -> tuple:
         """(the Matchmaker, what the presenter's panel says about it). BELONG_MATCHMAKER=ai|rules forces one; otherwise
@@ -1890,7 +1925,8 @@ class DemoSession:
         return {"first_name": name, "age_band": person.age_band, "gender": person.gender, "door": person.door,
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
-                             **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS}},
+                             **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS},
+                             **{f"said_{k}": k in st.said for k in SAID_ONCE}},
                 "email": mail["address"] if confirmed else None, "email_on": confirmed and mail.get("on") is True,
                 "email_updates": confirmed and mail.get("updates") is True, "front": st.front,
                 "verified_by": (st.verified_by if st.verified_by in accounts.VERIFIED_BY else "id_check")
@@ -1923,6 +1959,7 @@ class DemoSession:
         kept = row["settings"] or {}
         st.settings = {k: kept.get(k) is True for k in SETTINGS}
         st.tab = {k: kept.get(f"tab_{k}", v) is True for k, v in TAB_SETTINGS.items()}
+        st.said = {k for k in SAID_ONCE if kept.get(f"said_{k}") is True}
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
@@ -2314,6 +2351,7 @@ class DemoSession:
             if pay is not None:
                 pay()  # a new listing from an AI Belong doesn't know: its compute puzzle (connected.py), only now
             mine = st.listing(self.new_listing(slot))
+            mine.origin = "ai"  # made by their own AI (TRUST.md #133)
         before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
@@ -3194,13 +3232,13 @@ class DemoSession:
             if llm is not None:
                 try:
                     if knows:  # build_draft holds each save to the rule, and tells the agent
-                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said,
+                        reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, said=said,
                                                    **gender)
                     else:  # an agent of its own that doesn't know the rule: held to it below all the same
-                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+                        reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, **gender)
                 except AgentUnavailable as e:
                     with self.lock:
-                        if self.llm is llm:
+                        if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
 
         with self.lock:
@@ -3743,13 +3781,13 @@ class DemoSession:
         with usage.metering() as meter:
             try:
                 if "edit" in inspect.signature(llm.respond).parameters:
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes,
+                    reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, edit=changes,
                                                **gender)
                 else:  # an agent of its own that doesn't know the rule: corrected by it below all the same
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+                    reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable as e:
                 with self.lock:
-                    if self.llm is llm:
+                    if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                         self.llm, self.agent_status = None, f"Rule-based agent: {e}"
             except Exception:  # off the request: a turn that fails otherwise changes nothing and never leaves them waiting
                 reply = draft = None
@@ -4391,9 +4429,9 @@ class DemoSession:
         with usage.metering() as meter:
             try:
                 if "said" in inspect.signature(llm.respond).parameters:
-                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
+                    _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
                 else:
-                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, **gender)
+                    _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable:
                 pass
         with self.lock:
@@ -4536,7 +4574,7 @@ class DemoSession:
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
-                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng)
+                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng, real=self.real)
         except Exception:  # the model is unavailable: answer simply rather than not at all
             text, react = persona_chat.fallback(thread, me, REACTIONS, rng)
         if not self.run_inline:
@@ -4692,10 +4730,10 @@ class DemoSession:
                 return your_info.save_result(rows, no) + (f" Taken out: {len(out)}." if out else "")
             with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
                 try:
-                    reply = llm.info_respond(conversation, text, name, so_far, save)
+                    reply = self._agent_call(st, llm.info_respond, conversation, text, name, so_far, save)
                 except AgentUnavailable as e:
                     with self.lock:
-                        if self.llm is llm:
+                        if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
             tokens = meter.tokens
         else:
@@ -4788,7 +4826,7 @@ class DemoSession:
                 # own (agent_message opens a meter of its own).
                 with usage.metering() as meter:
                     try:
-                        reply = main_agent.reply(llm.main_respond(conversation, text, name, ctx, run), done, refused)
+                        reply = main_agent.reply(self._agent_call(st, llm.main_respond, conversation, text, name, ctx, run), done, refused)
                     except AgentUnavailable:
                         # Only this turn failed: nothing is guessed from their words, and the listing agents stay as
                         # they are (each falls back on its own if it can't be reached).
@@ -4849,6 +4887,29 @@ class DemoSession:
         with self.lock:
             mine = self._main_listing(self._main_check(slot, generation), listing_id)
             return next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
+
+    def _used_app(self, st: _Slot) -> bool:
+        return any(m.get("from") == "me" for m in st.main_chat) or any(
+            l.origin == "app" and (l.id in self.board or l.draft is not None
+                                   or any(m.get("from") == "me" and not m.get("via") for m in l.chat))
+            for l in st.listings)
+
+    def app_opened(self, slot: str) -> None:
+        """The web app opened on its own dashboard (never the tour): once per account, the Concierge says that it can see
+        the listings made with their own AI and look after them here (main_agent.HANDOVER_APP), or, on an account with
+        no listings and nothing said to it yet, asks for their first listing (main_agent.web_start). Fixed words."""
+        st = self._signed_up(slot)
+        changed = False
+        if "handover_app" not in st.said and any(l.origin == "ai" for l in st.listings):
+            st.main_chat.append({"from": "agent", "text": main_agent.HANDOVER_APP})
+            st.said.add("handover_app")
+            changed = True
+        if "web_start" not in st.said and not st.listings and not any(m.get("from") == "me" for m in st.main_chat):
+            st.main_chat.append({"from": "agent", "text": main_agent.web_start(st.name)})
+            st.said.add("web_start")
+            changed = True
+        if changed and self.store is not None:
+            self.persist_accounts()
 
     def suggest_ask(self, slot: str) -> None:
         """"Start a listing" on the suggestion (the web app): the Concierge asks first, in fixed words built from the
@@ -5685,6 +5746,7 @@ class DemoSession:
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
                 "ready": self._ready(mine.draft), "has_profile": self._has_profile(mine),
+                "origin": mine.origin, "origin_app": mine.origin == "app",
                 # What Start matching still needs (agent.still_needs, the rule _ready is): fixed phrases, never words.
                 "needs": agent.still_needs(mine.draft),
                 # What their phone offers to change too, after a change they made themselves (keep_change).
@@ -5778,6 +5840,19 @@ class DemoSession:
         for n, p in enumerate(self.account_pages[-1000:]):
             if p.get("person") is not None:
                 out.append({"person": p["person"], "reply": p.get("reply"), "where": f"account page {n}"})
+        return out
+
+    def _agent_accounts(self) -> dict:
+        """For the leak audit (A27): each seated account's username and sign-in address, read from the store, by person."""
+        out = {}
+        if self.store is None:
+            return out
+        for slot, account in self.account_of.items():
+            st = self.slots.get(slot)
+            if st is None or st.person is None:
+                continue
+            out[st.person.id] = {"username": self.store.username_of(account),
+                                 "login_email": (self.store.login_facts(account) or {}).get("login_email")}
         return out
 
     def _own_words(self) -> dict:
@@ -5877,6 +5952,9 @@ class DemoSession:
                 # merges its Concierge log by it; the phone ignores it.
                 "chat_seq": {"main": st.main_chat.seqs(), "info": st.info_chat.seqs(),
                              "listings": {l.id: l.chat.seqs() for l in st.listings}},
+                # Whether they use Belong's Concierge in the app: they typed to it, or a listing made in the app was saved.
+                # A connected AI is told so in fixed words (warden.AI_APP_NOTE), never what was said.
+                "used_app": self._used_app(st),
                 # The suggestion their main agent asked about (suggest_ask) and is waiting on an answer to, or None.
                 "offered_suggestion": dict(st.offered_suggestion) if st.offered_suggestion else None,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
@@ -5949,7 +6027,7 @@ class DemoSession:
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
                len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
-               len(self.connections), len(self.phone_replies), id(self.last_proposals), self._judge_sent_count(),
+               len(self.connections), len(self.phone_replies), len(self.agent_sent), id(self.last_proposals), self._judge_sent_count(),
                len(self.mail.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
                len(self.payments.stripe.sent) if self.payments is not None else 0, self.changes)
         if getattr(self, "_audit", (None, None))[0] != key:
@@ -6029,6 +6107,7 @@ class DemoSession:
                              ai_calls=self.ai_calls, stripe=self.stripe_audit(),
                              account_pages=self.account_pages[-1000:],
                              received=self._received(), own_words=self._own_words(),
+                             agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,
                              real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),

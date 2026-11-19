@@ -237,6 +237,16 @@ def suggest_text(seeking: str, city: str) -> str:
     return f"Would you like a listing for {_line(seeking, 120)} in {_line(city, 80)}?"
 
 
+# The web app's once-only lines (DemoSession.app_opened): fixed words.
+HANDOVER_APP = ("I can see the listings you made with your own AI, and I can look after them here too. Just tell me "
+                "what to change.")
+
+
+def web_start(first_name: str) -> str:
+    hello = f"Hi {_line(first_name, 60)}." if first_name else "Hi."
+    return f"{hello} What are you looking for? Tell me in your own words and I'll start your first listing."
+
+
 OFFER_YES = "I've started a draft listing for that. Tell me anything you'd like to add."
 OFFER_NO = "All right, I won't start it."
 OFFER_GONE = "That suggestion isn't there any more, so I didn't start it."

@@ -4548,7 +4548,7 @@ def _real_world(seed: int):
     """A session of real accounts over a store in memory (rules only, no network), with an easy sign-up puzzle."""
     from .accounts import AccountStore
     from .demo import DemoSession
-    s = DemoSession(people=0, real=True, verify=False, seed=seed, store=AccountStore(":memory:"),
+    s = DemoSession(people=0, real=True, verify=False, seed=seed, agent=None, store=AccountStore(":memory:"),
                     account_key=secrets.token_bytes(32))
     s.run_inline = True
     s.plan_numbers["pow_bits"] = 8
@@ -4819,9 +4819,13 @@ def _account_site_attacks(attempt, seed: int) -> None:
             got.append(True)
         except ValueError:
             got.append(False)
-        with mock.patch.dict("os.environ", {"BELONG_MATCHMAKER": "ai", "OPENAI_API_KEY": "sk-probe-not-a-key"}):
+        from .agent_openai import OpenAIAgent
+        with mock.patch.dict("os.environ", {"BELONG_MATCHMAKER": "ai", "OPENAI_API_KEY": "sk-probe-not-a-key",
+                                            "BELONG_AGENT": "claude"}):
             s = DemoSession(people=0, real=True)
-            got.append(not isinstance(s.matcher, OfflineMatcher) or s._judge is not None or s.llm is not None)
+            # Their own agent may be OpenAI's model (TRUST.md #132), never Claude; the Matchmaker never the AI.
+            got.append(not isinstance(s.matcher, OfflineMatcher) or s._judge is not None
+                       or not (s.llm is None or isinstance(s.llm, OpenAIAgent)))
         s.matcher = LLMMatcher(judge, rules=OfflineMatcher())  # forced in by hand: still never sent
         got.append(bool(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}})))
         try:
@@ -4830,8 +4834,8 @@ def _account_site_attacks(attempt, seed: int) -> None:
         except DemoError:
             got.append(False)
         return True if any(got) or seen else None
-    attempt("account site", "Get a real account's listing to the Matchmaker AI or a model agent", real_to_judge,
-            by="DemoSession(real=True): the rules only, no judge, no model agent; _judge_screen and _off_lock refuse")
+    attempt("account site", "Get a real account's listing to the Matchmaker AI", real_to_judge,
+            by="DemoSession(real=True): the rules only, no judge; _judge_screen and _off_lock refuse")
 
 
 # -- The web app and real accounts' time (server.py's /me/phone and /me/do, DemoSession(real=True); TRUST.md #131 on) --
@@ -4944,3 +4948,46 @@ def _webapp_attacks(attempt, seed: int) -> None:
         return True if any(server.same_origin_ok(f, o, own) for f, o in forged) else None
     attempt("web app", "Act in someone's web app from another site or the website", app_cross_site,
             by="server.same_origin_ok: Sec-Fetch-Site same-origin, or the app's exact Origin")
+
+    def other_hidden_to_agent():
+        s = _real_world(seed)
+        seen = []
+
+        class Agent:  # a stand-in for the person's own model agent: it keeps what it was handed (no network)
+            def respond(self, conversation, text, *a, **kw):
+                seen.append(json.dumps([conversation, text, a, {k: v for k, v in kw.items() if not callable(v)}],
+                                       default=str))
+                return "Noted.", None
+
+            def main_respond(self, conversation, text, name, context, run):
+                seen.append(json.dumps([conversation, text, context], default=str))
+                return "Noted."
+        try:
+            s.llm, s.ai_audit = Agent(), True
+            canary = {}
+            with s.lock:
+                slots = [_real_account(s, n) for n in ("Odile", "Bea")]
+                for slot, name in zip(slots, ("Odile", "Bea")):
+                    s.slots[slot].greeted = False
+                    canary[slot] = _token()
+                    lid = s.new_listing(slot)
+                    rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                            {"first_name": name, "country": "France", "city": "Lyon", "seeking": "a chess partner",
+                             "offering": "a chess partner"}.items()]
+                    rows.append({"key": "neighborhood", "value": canary[slot], "visibility": HIDDEN})
+                    s.submit(slot, {"intent_text": "Looking for a chess partner in Lyon.", "exactness": 0.6,
+                                    "fields": rows}, lid)
+                s.run_matchmaker()
+            a, b = slots
+            s.main_message(a, "What's waiting for me?")
+            s.agent_message(a, "Weekday evenings suit me.", s.slots[a].listings[0].id)
+            blob = "\n".join(seen)
+            if "Bea" not in blob or canary[a] not in blob:
+                return True  # the control: what they're shown, and their own hidden detail, reach their own agent
+            with s.lock:
+                audit = [f for f in s._leak_report()["findings"] if f["audit"] == "A27"]
+            return True if canary[b] in blob or audit else None
+        finally:
+            s.store.close()
+    attempt("web app", "Get another person's hidden detail to someone's own model agent", guarded(other_hidden_to_agent),
+            by="main_agent.context and the listing agent's turn read only the person's own phone view (A27)")

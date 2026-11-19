@@ -3,7 +3,7 @@
 Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128):
 
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
-synthetic people, the rules Matchmaker, no model agent). Open without the demo's password; each part has its own
+synthetic people, the rules Matchmaker, each person's own agent OpenAI's model or the rules). Open without the demo's password; each part has its own
 sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
   /                         the account page (belong/web/account.html, /account.js) for a signed-in account, else 303 to
                             the website's sign-in page (site_origin() + "/signin.html")
@@ -166,6 +166,7 @@ from pathlib import Path
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
                passkeys, payments, places, probe, signin, stripe_api, switches, usernames)
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
+from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
 from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
@@ -225,9 +226,9 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
 SESSION = DemoSession(people=PEOPLE)
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
-# synthetic people, only seated accounts' listings on its board, the rules Matchmaker only and no model agent
-# (DemoSession(real=True); TRUST.md #127, #128). It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent=None, matchmaker="rules", real=True)
+# synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
+# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). It shares no store, key, board, Matchmaker or sign-in state with the demo.
+APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True)
 
 # action -> function(session, body)
 ACTIONS = {
@@ -290,6 +291,7 @@ ACTIONS = {
     # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
     "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context")),
     "suggest_ask": lambda s, b: s.suggest_ask(b.get("slot")),
+    "app_opened": lambda s, b: s.app_opened(b.get("slot")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
     "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
@@ -326,7 +328,7 @@ APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
-    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "take_opportunity", "opportunity_ask"})
+    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask"})
 
 
 class AppLimits(connected.Limits):
@@ -3873,7 +3875,7 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
     checks = [(app.real, "the account site's session isn't one of real accounts"),
               (not app.personas, "the account site's session has synthetic people"),
               (isinstance(app.matcher, OfflineMatcher), "real accounts aren't matched by the rules alone"),
-              (app.llm is None, "real accounts have a model agent"),
+              (app.llm is None or isinstance(app.llm, OpenAIAgent), "real accounts have an agent other than OpenAI's"),
               (app._judge is None, "real accounts have a Matchmaker AI's judge"),
               (app.clock is app.wall, "real accounts don't run on real time"),
               (app is not demo, "the account site and the demo are one session"),
@@ -3918,7 +3920,8 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
     print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
-          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: the rules Matchmaker, no model agent",
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: the rules Matchmaker, "
+          + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),
           flush=True)
     if os.environ.get("BELONG_ADMIN_PASSWORD"):
         print("BELONG_ADMIN_PASSWORD is ignored: Belong staff are accounts marked with python3 -m belong staff.",

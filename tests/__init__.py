@@ -11,7 +11,9 @@ os.environ["BELONG_MATCHMAKER"] = "rules"
 # off in each of its tests (DemoSession(verify=False), or verify_on on the server's session), and checks that unset
 # means off and that every surface hides them then.
 os.environ["BELONG_VERIFY"] = "on"
-for _name in ("STRIPE_SECRET_KEY", "STRIPE_PUBLISHABLE_KEY", "STRIPE_WEBHOOK_SECRET"):
+# A model agent's key likewise: real accounts' sessions pick OpenAI's model agent whenever OPENAI_API_KEY is set, so a
+# test sets one itself (with a stub HTTP layer) when it wants one.
+for _name in ("STRIPE_SECRET_KEY", "STRIPE_PUBLISHABLE_KEY", "STRIPE_WEBHOOK_SECRET", "OPENAI_API_KEY"):
     os.environ.pop(_name, None)
 
 

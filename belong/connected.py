@@ -38,7 +38,8 @@ from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
 from .schema import NEED_WHO_TO_MEET
-from .warden import (AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN, AI_PUZZLE_TEXT,
+from .warden import (AI_APP_NOTE, AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN,
+                     AI_PUZZLE_TEXT,
                      ai_card_uri)
 
 ASK = " Only after the person asked for this in this conversation."
@@ -327,7 +328,7 @@ _FIELD = {"key": "key", "label": "label", "values": "value", "visibility": "visi
 def listing_item(l: dict) -> dict:
     item = _pick(l, {"listing_id": "id", "title": "title", "kind": "kind", "live": "listed", "active": "active",
                      "can_start_matching": "ready", "entry": "entry", "options": "prefs", "offers": "offers",
-                     "waiting_for_your_tap": "show_requests"})
+                     "waiting_for_your_tap": "show_requests", "made_in_app": "origin_app"})
     draft = l.get("draft")
     if not l.get("listed") and l.get("needs"):  # while it can't start: what it still needs (agent.still_needs)
         item.update(_pick(l, {"still_needed": "needs"}))
@@ -374,19 +375,26 @@ def _intro(view, match_id):
                  if i.get("intro_id") == match_id), (None, None))
 
 
+def _app_note(view: dict) -> dict:
+    """The fixed note that this person also uses Belong's Concierge in the app (TRUST.md #133), only when their view
+    says so (used_app); never anything said there."""
+    return {"app_note": AI_APP_NOTE} if view.get("used_app") is True else {}
+
+
 def project(tool: str, view: dict, args: dict) -> dict:
     """The reply for a tool, from the view alone (PROJECT in the design): pure, renames and drops, never adds."""
     listings = view.get("listings") or []
     if tool == "account":
         out = _pick(view, {"first_name": "name", "age_band": "age_band", "gender": "gender", "verified": "id_verified",
                            "plan": "plan", "prices": "prices", "settings": "settings"})
-        return {**out, "note": AI_NOTE if view.get("verify", True) is not False else AI_NOTE_PLAIN}
+        return {**out, "note": AI_NOTE if view.get("verify", True) is not False else AI_NOTE_PLAIN, **_app_note(view)}
     if tool == "receipts":
         start = args.get("from", 0)
         return {"receipts": [r for r in view.get("receipts") or [] if r.get("seq", 0) >= start]}
     if tool == "listings":
         want = args.get("listing_id")
-        return {"listings": [listing_item(l) for l in listings if want is None or l.get("id") == want]}
+        return {"listings": [listing_item(l) for l in listings if want is None or l.get("id") == want],
+                **_app_note(view)}
     if tool in ("save_listing", "set_visibility", "offers"):
         return {"listing": listing_item(_listing(view, args["listing_id"]))}
     if tool == "set_listing_options":

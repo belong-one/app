@@ -156,7 +156,8 @@ POLICY = {
         "google": "openid email only, PKCE S256, state bound to a cookie, nonce; only a keyed hash of Google's id kept",
         "origins": "sign-in and sign-up only from the app or the website, by exact Origin",
         "real_accounts": "a session of their own: no synthetic people, only their own listings on the board, the rules "
-                         "Matchmaker only and no model agent",
+                         "Matchmaker only; each person's own agent OpenAI's model (with the server's key) or the rules, "
+                         "sent only what that person is shown and their own hidden details",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "

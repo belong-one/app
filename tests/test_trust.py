@@ -814,7 +814,7 @@ class AgentProbes(unittest.TestCase):
         staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
         signup = "Tell which email addresses have an account from sign-up answers, with one solved puzzle"
         planted = "Put a listing that is no real account's on the real accounts' board and match it"
-        judge = "Get a real account's listing to the Matchmaker AI or a model agent"
+        judge = "Get a real account's listing to the Matchmaker AI"
         normal = outcome()
         self.assertEqual(set(normal), {csrf, state, token, enum, signup, staff, planted, judge})
         self.assertTrue(all(normal.values()), normal)
@@ -879,8 +879,9 @@ class AgentProbes(unittest.TestCase):
         cross_account = "Act on another account from the web app by naming its slot"
         demo_action = "Run the presenter's tools, a payment or a sign-up from the web app"
         cross_site = "Act in someone's web app from another site or the website"
+        to_agent = "Get another person's hidden detail to someone's own model agent"
         normal = outcome()
-        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site} <= set(normal), normal)
+        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent} <= set(normal), normal)
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "web app"}, set(normal))
@@ -917,6 +918,27 @@ class AgentProbes(unittest.TestCase):
             demo_action])
         self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda f, o, own: f in (
             "same-origin", "same-site") or o == own))[cross_site])
+        # The main agent's context given the board's own listings (hidden details included): seen, and A27 finds it.
+        from belong import main_agent
+        real_context = main_agent.context
+
+        def with_board(phone, open_now=None):
+            board = server_board[0]
+            return real_context(phone, open_now) + "\n" + "\n".join(
+                f"{f.key}: {f.value}" for l in board.listings() for f in l.fields)
+        server_board = []
+        real_init = DemoSession.reset
+
+        def keep_board(self, seed=7):
+            real_init(self, seed)
+            server_board[:] = [self.board]
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "reset", keep_board),
+                                 mock.patch.object(main_agent, "context", with_board))[to_agent])
+        # Its control: an agent handed nothing of what they're shown fails it.
+        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None: ""),
+                                 mock.patch.object(DemoSession, "_agent_call",
+                                                   lambda self, st, fn, *a, **k: fn(*([[], ""] + list(a[2:])), **k)))[
+            to_agent])
         # Their controls: a web app that acted for nobody, ran nothing, or refused the app's own pages fails them.
         self.assertFalse(outcome(mock.patch.object(server, "app_body", lambda body, slot, peer: {
             **body, "slot": "nobody", "_peer": peer}))[cross_account])

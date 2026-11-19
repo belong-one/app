@@ -88,7 +88,8 @@ _COOKIE_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,256}")
 TOUCH_EVERY = timedelta(hours=1)  # a session's last visit is written at most this often
 PER_CONNECTION_PER_HOUR = 10  # new accounts from one connection's address in an hour
 SIGNUP_STARTS_PER_HOUR = 10  # sign-ups through Stripe started from one connection's address in an hour
-SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_suggestions", "tab_opportunities")
+SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_suggestions", "tab_opportunities",
+                 "said_handover_app", "said_web_start")
 DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
 PLAN_NAMES = ("free", "monthly")
 FRONTS = ("app", "email", "ai")  # where an account was opened: the app, Belong by email, an AI's sign-in page

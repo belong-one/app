@@ -181,6 +181,9 @@ Audits:
                               word of it is their own (their own listings, info and what they typed, or a message in a
                               chat of theirs). A mutual yes changes nothing: hidden details are never shown to anyone.
                               Every web app view has only its own keys (its own copy), for the account it was sent to
+  A27 what a person's own     everything a person's own model agent was handed holds nothing hidden of anyone else (read
+      agent was sent          as A26 reads it: their own hidden details, sensitive ones included, are theirs to send),
+                              and no other account's username or sign-in address
 """
 from __future__ import annotations
 
@@ -543,7 +546,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
-                signin_secrets=None, real=None, received=None, own_words=None) -> dict:
+                signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
+                agent_accounts=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -593,7 +597,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     received: everything handed to a person, as {"person": their person id, "reply": what they got, "where": a label,
     and for a web app view "app": True with "account" (the signed-in account) and "account_of_slot" (the account its
     slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
-    their drafts, the messages in their chats} (A26).
+    their drafts, the messages in their chats} (A26). agent_sent: everything a person's own model agent was handed, as
+    {"person": whose turn, "method", "sent"} (A27); agent_accounts: {person id: {"username", "login_email"}} of the
+    accounts seated (A27).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -926,6 +932,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     for problem in _received_problems(listings, received or (), own_words or {}):
         find("A26", problem)
 
+    # A27: what a person's own agent was sent: nothing hidden of anyone else, no other account's sign-in
+    for problem in _agent_sent_problems(listings, agent_sent or (), own_words or {}, agent_accounts or {}):
+        find("A27", problem)
+
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
         for problem in stripe_sent_problems(stripe, board):
@@ -948,6 +958,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         "emails": len(email.get("mails", [])) if email is not None else 0,
         "connected_ai_calls": len(ai_calls or ()),
         "received": len(received or ()),
+        "agent_requests": len(agent_sent or ()),
     }
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
@@ -1625,7 +1636,9 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "options": ("=", "prefs"), "description": ("=", "draft/intent_text"),
                 "exactness": ("=", "draft/exactness"), "fields": ("each", "draft/fields", _A20_FIELD),
                 "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests"),
-                "still_needed": ("=", "needs")}
+                "still_needed": ("=", "needs"), "made_in_app": ("=", "origin_app")}
+# Its own copy of the fixed note that the person also uses Belong's Concierge in the app (only with used_app).
+_A20_APP_NOTE = "This person also uses Belong's Concierge in the app, and some of their listings were made there."
 _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state": ("=", "status"),
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
               "verified": ("=", "view/verified"), "held": ("=", "held")}
@@ -1643,9 +1656,9 @@ _A20_THREAD = {"match_id": ("=", "intro_id"),
 _A20_SHAPES = {
     "account": {"first_name": ("=", "name"), "age_band": ("=", "age_band"), "gender": ("=", "gender"),
                 "verified": ("=", "id_verified"), "plan": ("=", "plan"), "prices": ("=", "prices"),
-                "settings": ("=", "settings"), "note": ("note",)},
+                "settings": ("=", "settings"), "note": ("note",), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
     "receipts": {"receipts": ("each", "receipts", ("=", ""))},
-    "listings": {"listings": ("each", "listings", _A20_LISTING)},
+    "listings": {"listings": ("each", "listings", _A20_LISTING), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
     "save_listing": {"listing": ("one", "listings", _A20_LISTING)},
     "set_visibility": {"listing": ("one", "listings", _A20_LISTING)},
     "offers": {"listing": ("one", "listings", _A20_LISTING)},
@@ -1778,6 +1791,9 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
         return _a20_same(reply, shape[1])
     if kind == "note":
         return reply in (_A20_NOTE, _A20_NOTE_PLAIN)
+    if kind == "note_if":
+        found = _a20_reach(trail, shape[1])
+        return len(found) == 1 and found[0][-1] is True and reply == shape[2]
     if kind == "pos":
         return type(reply) is int and reply == pos
     items = [(i, t + [x]) for t in _a20_reach(trail, shape[1]) if isinstance(t[-1], list)
@@ -3202,4 +3218,31 @@ def _received_problems(listings: dict, received, own_words: dict) -> list:
             if c in shown or c in canon or set(_TOKENS.findall(c)) <= own:
                 continue
             out.append(f"{where}: a hidden detail of someone else reached {pid}")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A27: what a person's own model agent was sent (its own code; nothing from the Warden or demo). A person's agent may be
+# given what they are shown and their own hidden details, never another person's hidden data or sign-in.
+# --------------------------------------------------------------------------------------
+
+def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict) -> list:
+    out = []
+    as_received = [{"person": r.get("person"), "reply": r.get("sent"), "where": f"agent request {n}"}
+                   for n, r in enumerate(sent) if isinstance(r, dict)]
+    out += _received_problems(listings, as_received, own_words)
+    for n, r in enumerate(sent):
+        if not isinstance(r, dict):
+            out.append(f"agent request {n} isn't a record")
+            continue
+        text = "\n".join(_received_leaves(r.get("sent"))).lower()
+        words = set(_USERNAME_TOKEN.findall(text))
+        for pid, acct in accounts.items():
+            if pid == r.get("person") or not isinstance(acct, dict):
+                continue
+            name, email = acct.get("username"), acct.get("login_email")
+            if isinstance(name, str) and name and name.lower() in words:
+                out.append(f"agent request {n}: another account's username reached {r.get('person')}'s agent")
+            if isinstance(email, str) and email and email.lower() in text:
+                out.append(f"agent request {n}: another account's sign-in address reached {r.get('person')}'s agent")
     return out

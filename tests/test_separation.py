@@ -1,6 +1,7 @@
 """Real accounts and the demo are apart (DemoSession(real=True), server.APP and server.SESSION, separation_problems;
 TRUST.md #127, #128): no synthetic people with real accounts, only seated accounts' listings on their board, the rules
-Matchmaker only and no model agent whatever the environment says, separate stores and keys, and a token of one never
+Matchmaker only whatever the environment says, as each person's own agent OpenAI's model (with OPENAI_API_KEY) or the
+rules and never Claude, separate stores and keys, and a token of one never
 works on the other. Sessions over stores in memory; no network."""
 from __future__ import annotations
 
@@ -11,13 +12,14 @@ from unittest import mock
 
 from belong import probe, server
 from belong.accounts import AccountStore
+from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.matching.hybrid import LLMMatcher
 from belong.matching.matcher import OfflineMatcher
 
 
 def real(**kw):
-    return DemoSession(people=0, real=True, verify=False, store=AccountStore(":memory:"),
+    return DemoSession(people=0, real=True, verify=False, agent="auto", store=AccountStore(":memory:"),
                        account_key=secrets.token_bytes(32), **kw)
 
 
@@ -46,9 +48,19 @@ class RealSession(unittest.TestCase):
             s = real()
             self.assertIsInstance(s.matcher, OfflineMatcher)
             self.assertIsNone(s._judge)
-            self.assertIsNone(s.llm)  # no model agent: nothing a real person types goes to a model
+            self.assertIsInstance(s.llm, OpenAIAgent)  # their own agent: OpenAI's model, never Claude (TRUST #132)
             s.reset()
             self.assertIsInstance(s.matcher, OfflineMatcher)
+            self.assertIsInstance(s.llm, OpenAIAgent)
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-not-a-key", "BELONG_AGENT": "claude"}):
+            t = real()
+            self.assertIsInstance(t.llm, OpenAIAgent)  # BELONG_AGENT isn't read for real accounts
+            t.store.close()
+        with mock.patch.dict(os.environ, {"BELONG_AGENT": "claude"}):
+            os.environ.pop("OPENAI_API_KEY", None)
+            t = real()
+            self.assertIsNone(t.llm)  # no key: the rules, never Claude
+            t.store.close()
         s.matcher = LLMMatcher(judge, rules=OfflineMatcher())  # forced in by hand
         self.assertFalse(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}}))
         with self.assertRaises(DemoError):
@@ -110,7 +122,7 @@ class TwoSessions(unittest.TestCase):
         shared.store = demo.store
         self.assertIn("the account site and the demo share a store", server.separation_problems(shared, demo))
         app.llm = object()
-        self.assertIn("real accounts have a model agent", server.separation_problems(app, demo))
+        self.assertIn("real accounts have an agent other than OpenAI's", server.separation_problems(app, demo))
         app.store.close()
         demo.store.close()
 

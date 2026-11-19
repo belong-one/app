@@ -165,7 +165,8 @@ model calls cost money. Free's allowance keeps everyday use free.
 ### Signing in (`belong/accounts.py`, `belong/signin.py`, `belong/google_signin.py`)
 
 **Real accounts live on the account site** (app.belong.one; TRUST.md #123 to #130), a session of their own with no
-synthetic people, the rules Matchmaker only and no model agent; the demo (`/demo`) keeps its own accounts in memory.
+synthetic people and the rules Matchmaker only (each person's own agent is OpenAI's model when the server has
+`OPENAI_API_KEY`, else the rules: TRUST.md #132); the demo (`/demo`) keeps its own accounts in memory.
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
 routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
 twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,

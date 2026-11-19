@@ -17,8 +17,8 @@ from tests.test_account_site import Site
 # account page's (paying, a plan, the name and username, email).
 DEMO_ONLY = {"reset", "match", "attack", "badge_batch", "take_over", "hand_back", "sign_up", "signup_puzzle", "verify",
              "sms_start", "get_verified", "pay_gender"}
-ACCOUNT_PAGE = {"subscribe", "end_plan", "pay_return", "set_username", "update_profile", "email_address",
-                "email_confirm", "email_settings", "badge_accept", "badge_confirm", "badge_decline", "badge_leave",
+ACCOUNT_PAGE = {"subscribe", "end_plan", "pay_return", "set_username", "update_profile", "channel_address",
+                "channel_confirm", "channel_settings", "badge_accept", "badge_confirm", "badge_decline", "badge_leave",
                 "badge_preview"}
 
 

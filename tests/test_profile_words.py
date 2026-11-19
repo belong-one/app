@@ -16,7 +16,7 @@ from belong.schema import HIDDEN
 from tests.test_dating import _js
 
 FUNCTIONS = ("const hasValue", "const cap", "const val", "const KIND_LABELS", "const KIND_WORDS", "const UNDERSTOOD",
-             "const detailParts", "const GENDER_WORDS",
+             "const detailParts", "const GENDER_LABELS", "const genderText", "const shownText",
              "const spanOf", "const agesText", "function wantsText", "const CLIENT_WORDS", "const FILLER", "const words",
              "function sides", "function draftValues", "function layoutFor", "function lookingFor", "function checklist",
              "function canSave", "function progressOf",
@@ -157,7 +157,7 @@ class InYourWords(unittest.TestCase):
         outs = words_for([nowhere, nobody, hidden_city])
         blanks = [[w["label"] for s in o["sentences"] for w in s if isinstance(w, dict) and w.get("blank")] for o in outs]
         self.assertIn("Where", blanks[0])
-        self.assertIn("Who you'd like to meet", blanks[1])  # dating, but who isn't said
+        self.assertIn("Interested in", blanks[1])  # dating, but who isn't said
         self.assertIn("Where", blanks[2])  # a hidden place isn't on the profile: it never decides a match
         for o in outs:
             for s in o["sentences"]:

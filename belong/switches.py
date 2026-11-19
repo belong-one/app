@@ -1,4 +1,5 @@
-"""Server-side switches (SPEC §2): the one that turns text messages and the ID check on.
+"""Server-side switches (SPEC §2): the one that turns text messages and the ID check on, and the one that turns the
+message channel on (SPEC §6.3).
 
 BELONG_VERIFY=on turns on everything that asks for or sends a text message code (the sign-up door doors.SmsDoor) and
 everything about the ID check (Stripe Identity or its simulation, "Get verified", its fee, the Verified mark, verified
@@ -18,19 +19,45 @@ import os
 import re
 
 VERIFY_ENV = "BELONG_VERIFY"
+CHANNEL_ENV = "BELONG_CHANNEL"
 
 _OPEN, _CLOSE = r"(?:<!--|/\*)", r"(?:-->|\*/)"
-_BLOCK = re.compile(_OPEN + r"#(no)?verify" + _CLOSE + r"(.*?)" + _OPEN + r"#/(?(1)no)verify" + _CLOSE, re.S)
-_STRAY = re.compile(_OPEN + r"#/?(?:no)?verify" + _CLOSE)
+
+
+def _markers(name: str):
+    block = re.compile(_OPEN + r"#(no)?" + name + _CLOSE + r"(.*?)" + _OPEN + r"#/(?(1)no)" + name + _CLOSE, re.S)
+    return block, re.compile(_OPEN + r"#/?(?:no)?" + name + _CLOSE)
+
+
+_BLOCK, _STRAY = _markers("verify")
+_CHANNEL_BLOCK, _CHANNEL_STRAY = _markers("channel")
+
+
+def _on(environ, name: str) -> bool:
+    env = os.environ if environ is None else environ
+    return str(env.get(name, "")).strip().lower() == "on"
 
 
 def verify_on(environ=None) -> bool:
     """Are text messages and the ID check on? Only when BELONG_VERIFY is exactly "on" (any case, spaces around it)."""
-    env = os.environ if environ is None else environ
-    return str(env.get(VERIFY_ENV, "")).strip().lower() == "on"
+    return _on(environ, VERIFY_ENV)
+
+
+def channel_on(environ=None) -> bool:
+    """Is the message channel on? Only when BELONG_CHANNEL is exactly "on" (any case, spaces around it)."""
+    return _on(environ, CHANNEL_ENV)
+
+
+def _strip(text: str, on: bool, block, stray) -> str:
+    out = block.sub(lambda m: m.group(2) if (m.group(1) is None) == bool(on) else "", text)
+    return stray.sub("", out)
 
 
 def strip_verify(text: str, on: bool) -> str:
     """The text with each marked part kept or taken out (see the module's docstring), and every marker gone."""
-    out = _BLOCK.sub(lambda m: m.group(2) if (m.group(1) is None) == bool(on) else "", text)
-    return _STRAY.sub("", out)
+    return _strip(text, on, _BLOCK, _STRAY)
+
+
+def strip_channel(text: str, on: bool) -> str:
+    """The text with each part marked for the message channel kept or taken out, and every such marker gone."""
+    return _strip(text, on, _CHANNEL_BLOCK, _CHANNEL_STRAY)

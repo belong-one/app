@@ -36,20 +36,20 @@ the hosted server only on the names in BELONG_DEMO_HOSTS (with BELONG_HOSTS set 
                             synthetic person a phone in the live demo (/demo?phone=<their id>)
   /demo/admin               the demo's numbers and badges (belong/web/admin.html), presenter only
   /demo/badges              the badge dashboard (belong/web/badges.html) for a demo phone's own badges
-  /demo/mail                the demo's mailboxes for Belong by email (belong/web/mail.html)
+  /demo/channel             the demo's inboxes for the message channel (belong/web/channel.html), only while it is on
   /api/...                  demo actions (all but Stripe's webhook); each POST returns the full demo state, or, with
                             ?phone=<slot> (a single-phone page), that phone's state alone (sms_start adds "door": the
                             sign-up code; signup_puzzle, "puzzle": the sign-up's compute puzzle). While text messages
                             and the ID check are off (switches.py, the default), the actions only they need (sms_start,
                             verify, get_verified, pay_gender) answer 404 as unknown ones do, and signup_puzzle only
                             then. A "slot" must be a phone that exists: A, B, someone taken over, or someone who signed
-                            up by email (E1, E2, ...)
-  The demo's old page paths (/welcome, /trust, /inspector, /mail, /admin, /login, ...) answer 308 to their /demo path.
+                            up through the message channel (C1, C2, ...)
+  The demo's old page paths (/welcome, /trust, /inspector, /admin, /login, ...) answer 308 to their /demo path.
   The connector demo (/connector, /chat, /api/connector/...) is off: the account site's OAuth now opens real accounts.
 
 Kept accounts (belong/accounts.py, SPEC §2 "Signing in"): serve() alone opens the accounts' database (open_accounts:
 BELONG_DB, else out/belong.db; the key from BELONG_ACCOUNT_KEY, else out/account.key) and says which. Then a "slot" in
-a request or ?phone= is the browser's own label (A, B, e1, e2, ..., or a simulated person it took over), read with its
+a request or ?phone= is the browser's own label (A, B, c1, c2, ..., or a simulated person it took over), read with its
 cookies through accounts.resolve_phone: an account's phone only with that account's session cookie, A or B without
 one only to open an account, anything else "No such phone.". Every reply is shaped by view(): this browser's phones,
 and the presenter's view filtered to them (DemoSession.presenter_view). Only Belong's own pages may act: the Host must
@@ -72,20 +72,22 @@ be one of allowed_hosts() (else 421), and a POST must come from the same origin 
   POST /api/passkey/remove              {slot, id}: after a confirmation
   A phone's state carries "signin": whether passkeys work here, and an account's own passkeys.
 
-Belong by email (belong/mail.py, SPEC §6.3), simulated: each address has a mailbox in memory, and nothing is sent.
-  GET  /api/mail?address=<a>            that address's own mailbox (or ?phone=<slot>: the mailbox of the address
-                                        that phone has confirmed, and nothing before it's confirmed)
-  POST /api/mail/send                   {from, to, subject, body, auth: "pass"|"forged"}: an email arriving at Belong
+The message channel (belong/channel.py, SPEC §6.3), simulated: each address has an inbox in memory, and nothing is
+sent. Off unless BELONG_CHANNEL=on (switches.channel_on): while off, every route below, the page
+/demo/channel and the phone actions channel_address, channel_confirm and channel_settings answer 404 as unknown ones do.
+  GET  /api/channel?address=<a>         that address's own inbox (or ?phone=<slot>: the inbox of the address that
+                                        phone has confirmed, and nothing before it's confirmed)
+  POST /api/channel/send                {from, to, subject, body, auth: "pass"|"forged"}: a message arriving at Belong
                                         (with ?phone=, only as that phone's confirmed address)
-  POST /api/mail/sms                    {token, number}: the sign-up link's code by text message (simulated: the
+  POST /api/channel/sms                 {token, number}: the sign-up link's code by text message (simulated: the
                                         answer is {code, note}, and no text message is sent)
-  POST /api/mail/signup                 {token, name, age, gender}: the sign-up link's page, through the ID check; or
+  POST /api/channel/signup              {token, name, age, gender}: the sign-up link's page, through the ID check; or
                                         with {number, code}, an unverified account through the text message door;
                                         while text messages are off, with {proof: {challenge, counter}} from
-  POST /api/mail/puzzle                 {token}: the sign-up link's compute puzzle (only while they are off; then
-                                        /api/mail/sms answers 404)
+  POST /api/channel/puzzle              {token}: the sign-up link's compute puzzle (only while they are off; then
+                                        /api/channel/sms answers 404)
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
-  go through /api/email_address, /api/email_confirm and /api/email_settings, like any phone action.
+  go through /api/channel_address, /api/channel_confirm and /api/channel_settings, like any phone action.
 
 The admin panel (presenter only: never from a single-phone page, ?phone=). That is all "presenter only" means: the
 demo's password is the one credential, and a single-phone link is a view, not a permission, so whoever has the
@@ -109,7 +111,7 @@ per day.
 
 The badge dashboard (SPEC §2, "Badges"; kept accounts only, else 503), each for one of this browser's own account
 phones (?phone=<label> or {phone}), through accounts.resolve_phone (401 without its session); the account must be
-Verified and reachable by a passkey or a confirmed email address (403 with what to do):
+Verified and reachable by a passkey, a password, Google or a confirmed channel address (403 with what to do):
   GET  /api/badges                      without ?phone=: {"phones": the labels this browser holds accounts for}; with
                                         it, {"badges": ...} as Warden.exit_badge_counts lets it out
   POST /api/badges                      {phone, action: create|edit|end|invite_new|invite_enable|invite_replace|
@@ -169,7 +171,7 @@ from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
-from .mail import TEST_ONLY, TOKEN_DAYS, MailError, address as mail_address, simulated_auth, test_address
+from .channel import TEST_ONLY, TOKEN_DAYS, ChannelError, address as channel_address, simulated_auth, test_address
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -183,7 +185,7 @@ DEMO_FILES = {
     "/demo/trust": (WEB / "trust.html", _HTML),
     "/demo/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
     "/demo/inspector": (WEB / "index.html", _HTML),
-    "/demo/mail": (WEB / "mail.html", _HTML),
+    "/demo/channel": (WEB / "channel.html", _HTML),
     "/demo/admin": (WEB / "admin.html", _HTML),
     "/demo/admin.js": (WEB / "admin.js", _JS),
     "/demo/badges": (WEB / "badges.html", _HTML),
@@ -211,7 +213,7 @@ TOUR_FILES = {"/tour/tour.json": (WEB / "tour" / "tour.json", "application/json"
               "/tour/tour.js": (WEB / "tour" / "tour.js", _JS),
               **{f"/tour/voice/{n}.mp3": (WEB / "tour" / "voice" / f"{n}.mp3", "audio/mpeg") for n in TOUR_VOICE}}
 # The demo's old page paths: a permanent redirect to their /demo path (behind the password), where the demo is served.
-OLD_DEMO_PATHS = {"/welcome", "/trust", "/trust/TRUST.md", "/inspector", "/mail", "/admin", "/admin.js", "/nav.js",
+OLD_DEMO_PATHS = {"/welcome", "/trust", "/trust/TRUST.md", "/inspector", "/admin", "/admin.js", "/nav.js",
                   "/run.json", "/login"}
 # The connector demo is off: it played an AI connecting through OAuth, and the product's OAuth now makes real accounts,
 # so it is never pointed at it (TRUST.md #127). Its paths answer as unknown ones.
@@ -233,8 +235,8 @@ APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True)
 # action -> function(session, body)
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"), b.get("email"),
-                                    b.get("username")),
+    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"),
+                                    b.get("channel_address"), b.get("username")),
     # The door (doors.py): a sign-up code by text message (simulated: the reply carries the code), an unverified
     # account through it, and the ID check that makes an account verified (simulated payment, or included with Monthly).
     "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
@@ -242,7 +244,7 @@ ACTIONS = {
     # sign_up's "proof_of_work".
     "signup_puzzle": lambda s, b: s.signup_puzzle(b.get("slot")),
     "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
-                                      b.get("proof"), b.get("email"), username=b.get("username")),
+                                      b.get("proof"), b.get("channel_address"), username=b.get("username")),
     # The account's own username (usernames.py), chosen or changed in Settings: kept accounts only.
     "set_username": lambda s, b: s.set_username(b.get("slot"), b.get("username")),
     "get_verified": lambda s, b: s.get_verified(b.get("slot"), b.get("via") or "payment"),
@@ -301,10 +303,11 @@ ACTIONS = {
     "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
     # A yes or no to the main agent's one question before opportunities are on (its buttons in the chat).
     "opportunity_ask": lambda s, b: s.answer_ask(b.get("slot"), b.get("yes")),
-    # Belong by email (mail.py): the phone's own address (confirmed by email), and its choices.
-    "email_address": lambda s, b: s.set_email(b.get("slot"), b.get("address")),
-    "email_confirm": lambda s, b: s.confirm_email(b.get("slot"), b.get("code")),
-    "email_settings": lambda s, b: s.set_email_prefs(b.get("slot"), b.get("settings")),
+    # The message channel (channel.py), only while it is on: the phone's own address (confirmed by a code sent to
+    # it), and its choices.
+    "channel_address": lambda s, b: s.set_channel_address(b.get("slot"), b.get("address")),
+    "channel_confirm": lambda s, b: s.confirm_channel(b.get("slot"), b.get("code")),
+    "channel_settings": lambda s, b: s.set_channel_prefs(b.get("slot"), b.get("settings")),
     # Private badges (badges.py; SPEC §2, "Badges"): a phone's own. Opening a code and declining record nothing.
     # "_peer": the connection's address, always set by the server (never the request's own), for the cap on failed
     # invite codes per connection (badges.Attempts).
@@ -363,17 +366,28 @@ def same_origin_ok(fetch_site, origin, own: str) -> bool:
 # number or an identity document, or sends a code, while they are off.
 VERIFY_ACTIONS = {"verify", "sms_start", "get_verified", "pay_gender"}
 NO_VERIFY_ACTIONS = {"signup_puzzle"}
-VERIFY_MAIL = {"sms"}
-NO_VERIFY_MAIL = {"puzzle"}
+VERIFY_CHANNEL = {"sms"}
+NO_VERIFY_CHANNEL = {"puzzle"}
 VERIFY_FLOW = {"sms_start"}
 NO_VERIFY_FLOW = {"puzzle"}
 VERIFY_ADMIN = {"/api/admin/people/verify", "/api/admin/people/unverify"}
+
+
+# The message channel (switches.channel_on; DemoSession.channel_on): its phone actions, answered as unknown routes while
+# it is off, as are its own routes (/api/channel, /api/channel/..., /demo/channel).
+CHANNEL_ACTIONS = {"channel_address", "channel_confirm", "channel_settings"}
 
 
 def route_on(session: DemoSession, name: str, on_only: set, off_only: set) -> bool:
     """Does this route exist now: one only text messages and the ID check need exists only while they're on, one that
     stands in for them only while they're off, any other always."""
     return not ((name in on_only and not session.verify_on) or (name in off_only and session.verify_on))
+
+
+def channel_route_on(session: DemoSession, name: str = None) -> bool:
+    """Does this route exist now: the message channel's (CHANNEL_ACTIONS, or name None: its own routes and page) only
+    while it is on; any other always."""
+    return session.channel_on or (name is not None and name not in CHANNEL_ACTIONS)
 # With Stripe on (SESSION.payments): what goes to payments.py instead of the simulated paths, off the session's lock
 # (calls to Stripe take seconds); "verify" only for a phone with no account here (a new account through the ID check).
 PAY_ACTIONS = {"get_verified", "subscribe", "end_plan", "pay_return", "pay_gender"}
@@ -438,25 +452,25 @@ def staff_card(session: DemoSession, card: dict) -> dict:
 PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 
-def mailbox(session: DemoSession, address: str, who=None) -> dict:
-    """One address's own mailbox, for the demo's mailbox page: its mail both ways, the phone it's linked to (or
+def inbox(session: DemoSession, address: str, who=None) -> dict:
+    """One address's own inbox, for the demo's channel page: its messages both ways, the phone it's linked to (or
     None: no account yet), and the ID check's fee for its sign-up page (the same for everyone; simulated payment).
     Call with the session's lock held.
 
-    who: with kept accounts, the browser asking (Browser). A browser reads only its own messages (Browser.mail_owners:
-    what it wrote, and the codes its own accounts asked for), and the mail to a kept account's address only with that
+    who: with kept accounts, the browser asking (Browser). A browser reads only its own messages (Browser.channel_owners:
+    what it wrote, and the codes its own accounts asked for), and the messages to a kept account's address only with that
     account's session in this browser; otherwise the answer is exactly that of an address nobody holds, so the page
     never says whether an address has an account, and a sign-up link or code sent for someone else's sign-up is never
     on it. The phone is named by this browser's label."""
-    a = mail_address(address)
+    a = channel_address(address)
     prices = {"verification_usd": session.plan_numbers["verification_fee_usd"]} if session.verify_on else {}
     if session.store is None or who is None:
-        return {"address": a, "slot": session.mail.accounts.get(a), "messages": session.mail.mailbox(a),
+        return {"address": a, "slot": session.channel.accounts.get(a), "messages": session.channel.inbox(a),
                 "prices": prices, "verify": session.verify_on}
     label = who.label_of_address(a)
-    owners = who.mail_owners() | ({None} if label is not None else set())
-    return {"address": a, "slot": label, "messages": session.mail.mailbox(a, owners), "prices": prices,
-            "made_up_only": True, "verify": session.verify_on}  # only test addresses and made-up numbers here (mail.test_address)
+    owners = who.channel_owners() | ({None} if label is not None else set())
+    return {"address": a, "slot": label, "messages": session.channel.inbox(a, owners), "prices": prices,
+            "made_up_only": True, "verify": session.verify_on}  # only test addresses and made-up numbers here (channel.test_address)
 
 
 def phone_address(session: DemoSession, phone) -> str | None:
@@ -464,66 +478,66 @@ def phone_address(session: DemoSession, phone) -> str | None:
     or None. An address it only added (unconfirmed, perhaps someone else's) is never one. Lock held."""
     if phone not in session.slots:
         return None
-    return session.mail._to(phone)
+    return session.channel._to(phone)
 
 
-def mail_post(session: DemoSession, name: str, body: dict, phone=None, who=None) -> dict:
-    """The mailbox page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
+def channel_post(session: DemoSession, name: str, body: dict, phone=None, who=None) -> dict:
+    """The channel page's actions. send and signup run off the lock (the agents take it themselves), as "agent" does.
     With ?phone=, only that phone's own confirmed address may send. who: with kept accounts, the browser asking
-    (Browser): only test addresses (mail.test_address); ?phone= is one of its labels; a kept account's address acts
+    (Browser): only test addresses (channel.test_address); ?phone= is one of its labels; a kept account's address acts
     only with that account's session here (otherwise, as for an address another browser is signing up with, nothing is
-    done and this browser alone gets the answer a free address gets: Mailer._stand_in); a sign-up link works only in
-    the browser that wrote for it; and an account made by email is signed in on this browser under its next email
-    label."""
+    done and this browser alone gets the answer a free address gets: Channel._stand_in); a sign-up link works only in
+    the browser that wrote for it; and an account made through the channel is signed in on this browser under its next
+    channel label."""
     if name == "send":
         sender = body.get("from")
         if phone is not None:
             with session.lock:
                 slot = who.phone_slot(phone) if who is not None else phone
                 mine = phone_address(session, slot)
-            if mine is None or mail_address(sender) != mine:
-                raise MailError("This page is another address.")
+            if mine is None or channel_address(sender) != mine:
+                raise ChannelError("This page is another address.")
         auth = body.get("auth")
-        mail = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
-                "auth": auth if isinstance(auth, dict) else simulated_auth(str(sender or ""), auth)}
+        msg = {"from": sender, "to": body.get("to"), "subject": body.get("subject"), "body": body.get("body"),
+               "auth": auth if isinstance(auth, dict) else simulated_auth(str(sender or ""), auth)}
         owner, closed = None, False
         if who is not None:
             with session.lock:
-                a = mail_address(sender)
+                a = channel_address(sender)
                 if a and not test_address(a):
-                    raise MailError(TEST_ONLY)
-                owner = who.mail_binding(create=True)
+                    raise ChannelError(TEST_ONLY)
+                owner = who.channel_binding(create=True)
                 closed = phone is None and bool(a) and who.address_closed(a, who.label_of_address(a))
-        result = session.mail.receive(mail, owner, closed)
+        result = session.channel.receive(msg, owner, closed)
         with session.lock:
-            return {"result": result, **mailbox(session, sender, who)}
+            return {"result": result, **inbox(session, sender, who)}
     if name == "sms":  # the sign-up link's code by text message (simulated: the reply carries it)
         with session.lock:
-            return session.mail.sms_start(body.get("token"), body.get("number"),
-                                          who.mail_owners() if who is not None else None)
+            return session.channel.sms_start(body.get("token"), body.get("number"),
+                                          who.channel_owners() if who is not None else None)
     if name == "puzzle":  # while text messages are off: the sign-up link's compute puzzle, for its page to solve
         with session.lock:
-            session.mail.puzzle_for(body.get("token"), who.mail_owners() if who is not None else None)
+            session.channel.puzzle_for(body.get("token"), who.channel_owners() if who is not None else None)
             return {"puzzle": session.signup_puzzle()}
     if name == "signup":
         owners = None
         if who is not None:
             with session.lock:
                 who.may_open_account()
-                owners = who.mail_owners()
+                owners = who.channel_owners()
                 if body.get("username") is not None and isinstance(body.get("token"), str) and not CHECKS.allow(
                         who.peer, "t:" + hashlib.sha256(body["token"].encode()).hexdigest()):
                     raise Refused(429, usernames.Checks.REFUSED)
-        slot = session.mail.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
+        slot = session.channel.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
                                    body.get("number"), body.get("code"), owners, username=body.get("username"),
                                    proof=body.get("proof"))
         with session.lock:
-            label = who.signed_up(slot, email=True) if who is not None else slot
-            return {**mailbox(session, session.mail.of[slot]["address"], who), "slot": label}
+            label = who.signed_up(slot, channel=True) if who is not None else slot
+            return {**inbox(session, session.channel.of[slot]["address"], who), "slot": label}
     raise KeyError(name)
 
 
-MAIL_POSTS = {"send", "sms", "signup", "puzzle"}
+CHANNEL_POSTS = {"send", "sms", "signup", "puzzle"}
 
 
 # -- Kept accounts: who is asking (accounts.py; SPEC §2, "Signing in") ----------------------------------------------
@@ -554,7 +568,7 @@ UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
 # The availability check's rate limit, shared with the username sign-in (usernames.Checks; addresses in memory only).
 CHECKS = usernames.Checks()
 # Every action that can look a typed username up in the store (and so tell a taken name from a free one, by its refusal
-# or by getting further) shares that rate limit, whatever else it then checks: the sign-ups (the phone's and the email
+# or by getting further) shares that rate limit, whatever else it then checks: the sign-ups (the phone's and the channel's
 # sign-up link's) and the change in Settings.
 USERNAME_ACTIONS = {"sign_up", "verify", "set_username"}
 
@@ -571,7 +585,7 @@ def username_next_change(changed_on, now) -> str | None:
 def username_check(session: DemoSession, who, body: dict, peer: str) -> dict:
     """POST /api/username/check (lock held): {"username": "available" | "not_available" | "invalid"} and nothing else.
     Bound to one of this browser's phones (A or B with no account, to sign up; an account's own phone, to change it), a
-    live email sign-up link's token, or the connector's sign-up ("chat": true). Rate-limited per address and browser
+    live channel sign-up link's token, or the connector's sign-up ("chat": true). Rate-limited per address and browser
     (usernames.Checks). Taken, held back, reserved, id-shaped and not allowed all read "not_available"; both store
     lookups run first, whatever the name, so the answer takes the same time. "invalid" only for the shape, which the
     page already knows."""
@@ -579,7 +593,7 @@ def username_check(session: DemoSession, who, body: dict, peer: str) -> dict:
     account, browser = None, None
     if session.store is not None and who is not None:
         if isinstance(body.get("token"), str):
-            if not session.mail.signup_token_live(body["token"], who.mail_owners()):
+            if not session.channel.signup_token_live(body["token"], who.channel_owners()):
                 raise Refused(400, "That sign-up link has expired or was already used.")
             browser = "t:" + hashlib.sha256(body["token"].encode()).hexdigest()
         elif body.get("chat") is True:
@@ -653,7 +667,7 @@ class Browser:
         """A phone's own state; for kept accounts also "signin": whether passkeys work on this server and this
         address, and on an account's phone its own passkeys (id, name, dates) and whether it just confirmed it's them."""
         # made_up_only: the text-message door takes only numbers set aside for fiction (doors.MADE_UP_NUMBERS), and
-        # an email address only a test one (mail.test_address), so the phone's forms say so.
+        # a channel address only a test one (channel.test_address), so the phone's forms say so.
         signin = {"available": passkeys.available(), "rp_ok": self.rp is not None,
                   "made_up_only": self.session.doors.sms.made_up_only}
         if phone.kind == "anonymous":
@@ -709,18 +723,18 @@ class Browser:
         return next((label for label, p in self.account_phones().items() if p.account == account), None)
 
     def _address_account(self, address: str):
-        slot = self.session.mail.accounts.get(address)
-        return self.session.account_of.get(slot) or self.store.find_by_email(address)
+        slot = self.session.channel.accounts.get(address)
+        return self.session.account_of.get(slot) or self.store.find_by_channel(address)
 
     def address_closed(self, address: str, label) -> bool:
         """A kept account's address, without that account's session in this browser: answered as an address nobody
         holds."""
         return label is None and self._address_account(address) is not None
 
-    def mail_binding(self, create: bool = False):
-        """Whose mail this browser wrote: a hash of its one mail cookie (random, TOKEN_DAYS), made on its first send
+    def channel_binding(self, create: bool = False):
+        """Whose messages this browser wrote: a hash of its one channel cookie (random, TOKEN_DAYS), made on its first send
         when create; None without one."""
-        name = cookie_name("mail", self.secure)
+        name = cookie_name("channel", self.secure)
         token = self.jar.get(name)
         if token is None or len(token) < 20:
             if not create:
@@ -729,11 +743,11 @@ class Browser:
             self._cookie(name, token, TOKEN_DAYS * 86400)
         return "m:" + hashlib.sha256(token.encode()).hexdigest()
 
-    def mail_owners(self) -> set:
-        """The mail this browser may read in a mailbox: what it wrote (mail_binding), and the codes its own accounts
-        asked for (Mailer.set_email's "slot:<slot>")."""
+    def channel_owners(self) -> set:
+        """The messages this browser may read in an inbox: what it wrote (channel_binding), and the codes its own
+        accounts asked for (Channel.set_address's "slot:<slot>")."""
         out = {"slot:" + p.slot for p in self.account_phones().values()}
-        mine = self.mail_binding()
+        mine = self.channel_binding()
         if mine is not None:
             out.add(mine)
         return out
@@ -748,7 +762,7 @@ class Browser:
         return token
 
     def may_open_account(self, ai: bool = False) -> None:
-        """The caps on new accounts: the phone's and Belong by email's (accounts_per_hour, accounts_max, counting only
+        """The caps on new accounts: the phone's and the message channel's (accounts_per_hour, accounts_max, counting only
         their own), or, with ai, an AI's sign-in page's own (ai_accounts_per_hour, ai_accounts_max), so filling one
         never stops the other; both also per connection's address."""
         n = self.session.plan_numbers
@@ -769,18 +783,18 @@ class Browser:
         SIGNUP_STARTS.record(self.peer)
 
     def next_label(self) -> str:
-        """The next email-style label (e1, e2, ...) this browser holds no account under."""
+        """The next channel-style label (c1, c2, ...) this browser holds no account under."""
         held = set(accounts.account_labels(self.jar, self.secure))
         n = 1
-        while f"e{n}" in held:
+        while f"c{n}" in held:
             n += 1
-        return f"e{n}"
+        return f"c{n}"
 
-    def signed_up(self, slot: str, label: str = None, email: bool = False, ai: bool = False) -> str:
-        """A new account on this slot signs this browser in (signed_in; an email account, or one opened on an AI's
+    def signed_up(self, slot: str, label: str = None, channel: bool = False, ai: bool = False) -> str:
+        """A new account on this slot signs this browser in (signed_in; a channel account, or one opened on an AI's
         sign-in page, gets the next free e-label here), and counts towards the caps on new accounts (with ai, the AI
         page's own). Returns the label."""
-        if email or ai:
+        if channel or ai:
             label = self.next_label()
         self.signed_in(self.session.account_of[slot], label)
         (AI_LIMITS if ai else LIMITS).record(self.peer)
@@ -932,7 +946,7 @@ class AccountBrowser(Browser):
     def next_label(self) -> str:
         return self.LABEL
 
-    def signed_up(self, slot: str, label: str = None, email: bool = False, ai: bool = False) -> str:
+    def signed_up(self, slot: str, label: str = None, channel: bool = False, ai: bool = False) -> str:
         self.signed_in(self.session.account_of[slot], self.LABEL)
         (AI_LIMITS if ai else LIMITS).record(self.peer)
         return self.LABEL
@@ -954,10 +968,10 @@ class AccountBrowser(Browser):
     def take_cookie(self, slot: str, token: str = None) -> None:
         raise DemoError("Not for real accounts.")
 
-    def mail_binding(self, create: bool = False):
+    def channel_binding(self, create: bool = False):
         return None
 
-    def mail_owners(self) -> set:
+    def channel_owners(self) -> set:
         return set()
 
     def fresh(self, phone: accounts.Phone) -> bool:
@@ -1144,7 +1158,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             except StoreError:
                 session.delete_account(slot)
                 raise DemoError(signin.EMAIL_TAKEN)
-        except (DemoError, MailError) as e:
+        except (DemoError, ChannelError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)
             if not sms and not via_google:
@@ -1311,7 +1325,7 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
         if mine:
             try:  # an issuer keeps a passkey or a confirmed address (DemoSession.badges_keep_reach)
                 session.badges_keep_reach(found.account, len(store.passkeys_of(found.account)) - 1,
-                                          bool((session.mail.of.get(found.slot) or {}).get("confirmed")))
+                                          bool((session.channel.of.get(found.slot) or {}).get("confirmed")))
             except DemoError as e:
                 raise Refused(409, str(e))
         if not store.remove_passkey(found.account, cred_id):
@@ -2171,21 +2185,23 @@ class _Handler(BaseHTTPRequestHandler):
                 # presenter's view and its leak audit. With kept accounts, only what this browser holds (view).
                 who = self._browser(SESSION) if SESSION.store is not None else None
                 return self._json(*view(SESSION, who, phone))
-        if path == "/api/mail":
+        if path == "/api/channel":
+            if not channel_route_on(SESSION):  # off (switches.channel_on): as an unknown route
+                return self.send_error(404)
             q = self._query()
             with SESSION.lock:
                 _match_if_due(SESSION)
-                SESSION.mail.sync()
+                SESSION.channel.sync()
                 who = self._browser(SESSION) if SESSION.store is not None else None
                 if q.get("phone") is not None:
                     slot = who.phone_slot(q["phone"]) if who is not None else q["phone"]
                     mine = phone_address(SESSION, slot)
                     if mine is None:
-                        return self._json(404, {"error": "That phone has no confirmed email address."})
-                    return self._json(200, mailbox(SESSION, mine, who))
-                if not mail_address(q.get("address")):
-                    return self._json(400, {"error": "Give an email address."})
-                return self._json(200, mailbox(SESSION, q["address"], who))
+                        return self._json(404, {"error": "That phone has no confirmed address."})
+                    return self._json(200, inbox(SESSION, mine, who))
+                if not channel_address(q.get("address")):
+                    return self._json(400, {"error": "Give an address."})
+                return self._json(200, inbox(SESSION, q["address"], who))
         if path in ("/api/admin", "/api/admin/badges"):
             if self._query().get("phone") is not None:
                 return self._json(403, {"error": "The admin panel is for the presenter only."})
@@ -2204,14 +2220,18 @@ class _Handler(BaseHTTPRequestHandler):
             # The profile's rows for a kind of match, when the person changes the kind in the editor.
             return self._json(200, SESSION.layout(self._query().get("kind")))
         route = DEMO_FILES.get(path)
+        if path == "/demo/channel" and not channel_route_on(SESSION):  # off (switches.channel_on): no such page
+            route = None
         if path == "/demo/run.json" and route and not route[0].exists():
             return self._json(503, {"preparing": True})  # the inspector's run is still being built
         if route is None or not route[0].exists():
             return self.send_error(404)
         body = route[0].read_bytes()
         if route[1].startswith(("text/html", "text/javascript")):
-            # A page's parts that exist only while text messages and the ID check are on (switches.strip_verify).
-            body = switches.strip_verify(body.decode(), SESSION.verify_on).encode()
+            # A page's parts that exist only while text messages and the ID check are on (switches.strip_verify), or
+            # only while the message channel is (switches.strip_channel).
+            body = switches.strip_channel(switches.strip_verify(body.decode(), SESSION.verify_on),
+                                          SESSION.channel_on).encode()
         if path == "/demo/admin":
             body = body.replace(b'src="/nav.js"', b'src="/demo/nav.js"').replace(b'src="/admin.js"',
                                                                               b'src="/demo/admin.js"')
@@ -2343,9 +2363,10 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, username_check(SESSION, who, body, self._peer()))
                 except Refused as e:
                     return self._json(e.code, {"error": str(e)})
-        if path.startswith("/api/mail/"):
-            name = path.removeprefix("/api/mail/")
-            if name not in MAIL_POSTS or not route_on(SESSION, name, VERIFY_MAIL, NO_VERIFY_MAIL):
+        if path.startswith("/api/channel/"):
+            name = path.removeprefix("/api/channel/")
+            if name not in CHANNEL_POSTS or not channel_route_on(SESSION) or \
+                    not route_on(SESSION, name, VERIFY_CHANNEL, NO_VERIFY_CHANNEL):
                 return self.send_error(404)
             length = self._body_length()
             if length is None:
@@ -2363,8 +2384,8 @@ class _Handler(BaseHTTPRequestHandler):
                 with SESSION.lock:
                     who = self._browser(SESSION)
             try:
-                out = mail_post(SESSION, name, body, self._query().get("phone"), who)
-            except (DemoError, MailError) as e:
+                out = channel_post(SESSION, name, body, self._query().get("phone"), who)
+            except (DemoError, ChannelError) as e:
                 return self._json(400, {"error": str(e)})
             except Refused as e:
                 return self._json(e.code, {"error": str(e)})
@@ -2396,7 +2417,8 @@ class _Handler(BaseHTTPRequestHandler):
             shape = lambda s: {"phones": {phone: s.phone_state(phone)} if phone in s.slots else {}}
         action = ACTIONS.get(path.removeprefix("/api/"))
         if not path.startswith("/api/") or action is None or \
-                not route_on(session, path.removeprefix("/api/"), VERIFY_ACTIONS, NO_VERIFY_ACTIONS):
+                not route_on(session, path.removeprefix("/api/"), VERIFY_ACTIONS, NO_VERIFY_ACTIONS) or \
+                not channel_route_on(session, path.removeprefix("/api/")):
             return self.send_error(404)
         length = self._body_length()
         if length is None:
@@ -3488,14 +3510,13 @@ class _Handler(BaseHTTPRequestHandler):
                     who.may_open_account()
                     first, band, gender = session._stated(body.get("name"), body.get("age"), body.get("gender"))
                     username = session._username_ok(body.get("username"))
-                    email = (body.get("email") or "").strip() or None
-                    if email and not mail_address(email):
-                        raise DemoError("That doesn't look like an email address.")
+                    address = (body.get("channel_address") or "").strip() or None
+                    session._address_ok(address)  # only while the message channel is on, and only an address
                     if not isinstance(body.get("pay_ref"), str):
                         who.may_start_signup()
                 except DemoError as e:
                     return fail(400, str(e))
-                typed = {"name": first, "age_band": band, "gender": gender, "username": username, "email": email}
+                typed = {"name": first, "age_band": band, "gender": gender, "username": username, "channel_address": address}
                 if not (isinstance(token, str) and len(token) >= 20):
                     token = secrets.token_urlsafe(32)
                     who._cookie(cookie_name("signup", who.secure), token, SIGNUP_SECONDS)
@@ -3574,7 +3595,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not pay.signup_opened(row, account_id):
                 session.delete_account(slot)
                 raise DemoError(payments.NOTHING)
-        except (DemoError, MailError) as e:
+        except (DemoError, ChannelError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)
             raise DemoError(str(e))
@@ -3666,17 +3687,17 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if name == "sign_up":
                 session.sign_up(slot, body.get("door"), body.get("name"), body.get("age"), body.get("gender"),
-                                body.get("proof"), body.get("email"), asker=asker, username=body.get("username"))
+                                body.get("proof"), body.get("channel_address"), asker=asker, username=body.get("username"))
             elif name == "verify":
-                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"), body.get("email"),
-                               body.get("username"))
+                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"),
+                               body.get("channel_address"), body.get("username"))
             elif name == "signup_puzzle":
                 return session.signup_puzzle()
             else:
                 return session.sms_start(slot, body.get("number"), asker=asker)
-        except (DemoError, MailError) as e:
+        except (DemoError, ChannelError) as e:
             if slot in session.account_of:
-                session.delete_account(slot)  # opened, then its email refused: nothing is kept
+                session.delete_account(slot)  # opened, then its address refused: nothing is kept
             raise DemoError(str(e))
         finally:
             if slot not in session.account_of:

@@ -112,7 +112,7 @@ class Store(unittest.TestCase):
     def make(self, username=None, number=1):
         facts = {"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
                  "door_key": f"k{number}", "verified": False, "id_key": None, "plan": "free", "settings": {},
-                 "email": None, "front": "app"}
+                 "channel_address": None, "front": "app"}
         return self.store.create(facts, NOW, username)
 
     def test_unique_ignoring_case_capitals_kept(self):
@@ -278,7 +278,7 @@ class Session(unittest.TestCase):
         with self.assertRaises(DemoError):  # checked even so
             s.verify("B", "Mia", 30, "woman", username="admin")
 
-    def test_never_on_the_board_in_a_view_the_log_receipts_or_mail(self):
+    def test_never_on_the_board_in_a_view_the_log_receipts_or_channel(self):
         """A17 over a full flow: two accounts with canary usernames list, match and connect; the audit reads the
         store itself and must pass, and none of the canaries is in anything sent or logged."""
         a_name, b_name = canary(), canary()
@@ -299,7 +299,7 @@ class Session(unittest.TestCase):
                                    phones=[self.s.phone_state(x) for x in self.s.slots])
         self.assertTrue(phones["ok"], phones["findings"])
         blob = json.dumps([self.s.board.history(), self.s.events, [r.to_dict() for r in self.s.warden.receipts],
-                           self.s.presenter_view(), self.s.mail.audit_input(),
+                           self.s.presenter_view(), self.s.channel.audit_input(),
                            [i.to_dict() for i in self.s.intros.values()]], default=str)
         for name in (a_name, b_name):
             self.assertNotIn(name, blob)
@@ -394,12 +394,12 @@ class OverHTTP(Served):
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
         m = self.browser()
         address = "maud@example.com"
-        m.post("/api/mail/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
+        m.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
                                   "auth": "pass"})
-        token = server.SESSION.mail.pending[address]["token"]
+        token = server.SESSION.channel.pending[address]["token"]
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
-                code, out = m.post("/api/mail/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman",
+                code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman",
                                                         "username": "free_name"})
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
 

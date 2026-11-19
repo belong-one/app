@@ -423,7 +423,7 @@ class Drafting(unittest.TestCase):
         args = {"kind": "dating", "exactness": 0.6, "intent_text": "Looking for a relationship in Lisbon, aged 30 to 39.",
                 "fields": [{"key": "city", "values": ["Lisbon"], "visibility": SHOWN}]}
         draft, problems, _ = build_draft(args, "Inês", "30-34")
-        self.assertTrue(any("who they want to meet" in m for m in draft["missing"]))
+        self.assertTrue(any("who they're interested in" in m for m in draft["missing"]))
 
 
 class Conversation(unittest.TestCase):

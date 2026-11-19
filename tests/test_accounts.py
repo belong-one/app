@@ -532,7 +532,7 @@ class Endpoints(unittest.TestCase):
             self.assertNotIn(gone, server.ACTIONS)
             self.assertNotIn(gone, server.ANONYMOUS)
         self.assertFalse(hasattr(server, "CHAT_ACTIONS"))  # the old connector mockup's own session is gone
-        self.assertIn("sms", server.MAIL_POSTS)
+        self.assertIn("sms", server.CHANNEL_POSTS)
 
     def test_the_actions_open_an_account_through_the_door(self):
         s = session()
@@ -543,23 +543,23 @@ class Endpoints(unittest.TestCase):
         self.assertTrue(s.slots["B"].person.verified)
 
 
-class ByEmail(unittest.TestCase):
+class ByChannel(unittest.TestCase):
     def test_the_sign_up_link_opens_an_account_through_the_text_message_door(self):
-        from belong import mail as M
+        from belong import channel as M
         s = session()
-        s.mail.receive({"from": "ren@mail.example", "to": M.BELONG_ADDRESS, "subject": "", "body": "Hello",
-                        "auth": M.simulated_auth("ren@mail.example", "pass")})
-        token = s.mail.pending["ren@mail.example"]["token"]
-        with self.assertRaises(M.MailError):
-            s.mail.sms_start("f" * 32, "+447700900123")  # only for a link Belong gave out
-        code = s.mail.sms_start(token, "+447700900123")["code"]
+        s.channel.receive({"from": "ren@post.example", "to": M.BELONG_ADDRESS, "subject": "", "body": "Hello",
+                        "auth": M.simulated_auth("ren@post.example", "pass")})
+        token = s.channel.pending["ren@post.example"]["token"]
+        with self.assertRaises(M.ChannelError):
+            s.channel.sms_start("f" * 32, "+447700900123")  # only for a link Belong gave out
+        code = s.channel.sms_start(token, "+447700900123")["code"]
         with self.assertRaises(DemoError):
-            s.mail.signup(token, "Ren", 29, "man", "+447700900123", "000000" if code != "000000" else "1")
+            s.channel.signup(token, "Ren", 29, "man", "+447700900123", "000000" if code != "000000" else "1")
         self.assertEqual(set(s.slots), {"A", "B"})  # nothing made
-        slot = s.mail.signup(token, "Ren", 29, "man", "+447700900123", code)
+        slot = s.channel.signup(token, "Ren", 29, "man", "+447700900123", code)
         p = s.slots[slot].person
         self.assertEqual((p.verified, p.door, p.age_band, p.gender), (False, "sms", "25-29", "man"))
-        self.assertEqual(s.mail.accounts["ren@mail.example"], slot)
+        self.assertEqual(s.channel.accounts["ren@post.example"], slot)
         # The same number can't open another account, in the app or by email.
         with self.assertRaisesRegex(DemoError, "already has an account"):
             by_text(s, "A", number="+447700900123")

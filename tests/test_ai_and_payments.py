@@ -238,9 +238,26 @@ class OneMigrationPath(unittest.TestCase):
         self.assertLessEqual({"accounts_login", "accounts_google"}, indexes)
         self.assertEqual(tuple(row), (None, None, None, None, 0))
         got = store.get("a1")
-        self.assertEqual(got["email"], "odile@example.org")
+        self.assertEqual(got["channel_address"], "odile@example.org")
         self.assertFalse(set(got) & {"password_hash", "login_email", "login_key", "google_key", "staff"})
         self.assertEqual(store.no_way_in(), 1)
+
+    def test_from_version_5_to_6_the_channel_columns_renamed(self):
+        """Version 6: the message channel's columns and its way in under their own names, keeping what they hold; the
+        old names are gone."""
+        store = self.open_old("5", extra=", gender_stated INTEGER NOT NULL DEFAULT 0, unreachable_since TEXT, "
+                                         "password_hash TEXT, password_on TEXT, login_email TEXT, login_key TEXT, "
+                                         "google_key TEXT, staff INTEGER NOT NULL DEFAULT 0",
+                              cols=", email, email_on, email_updates", vals=", 'odile@example.org', 1, 1",
+                              more="UPDATE accounts SET front='email';")
+        with store._lock:
+            columns = {r[1] for r in store._db.execute("PRAGMA table_info(accounts)")}
+        self.assertLessEqual({"channel_address", "channel_on", "channel_updates"}, columns)
+        self.assertFalse({"email", "email_on", "email_updates"} & columns)
+        got = store.get("a1")
+        self.assertEqual((got["channel_address"], got["channel_on"], got["channel_updates"], got["front"]),
+                         ("odile@example.org", 1, 1, "channel"))
+        self.assertEqual(store.find_by_channel("odile@example.org"), "a1")
 
     def test_a_newer_database_is_refused_not_written(self):
         import os

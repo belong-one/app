@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from . import your_info
 from .places import km_between
-from .schema import AGE_BANDS, GENDERS, canonical, meeting_format, split_key, text_problems
+from .schema import AGE_BANDS, GENDER_LABELS, GENDERS, canonical, meeting_format, split_key, text_problems
 
 # -- the scope ----------------------------------------------------------------------------------------------------
 
@@ -27,7 +27,6 @@ SCOPE_ITEMS_MAX = 8  # values in one list
 SCOPE_KM_MAX = 1000
 EMPTY_SCOPE = {"include_categories": [], "exclude_categories": [], "age_bands": [], "genders": [], "formats": [],
                "max_km": None, "details": []}
-_GENDER_WORDS = {"woman": "women", "man": "men", "nonbinary": "nonbinary people"}
 
 
 def empty_scope() -> dict:
@@ -113,7 +112,7 @@ def scope_words(scope) -> str:
     if scope["age_bands"]:
         parts.append("ages " + _or(scope["age_bands"]))
     if scope["genders"]:
-        parts.append("only " + _or([_GENDER_WORDS[g] for g in scope["genders"]]))
+        parts.append("gender " + _or([GENDER_LABELS[g] for g in scope["genders"]]))
     if scope["formats"]:
         parts.append(_or(scope["formats"]) + (" only" if len(scope["formats"]) == 1 else ""))
     if scope["max_km"] is not None:

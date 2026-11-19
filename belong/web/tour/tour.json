@@ -135,7 +135,7 @@
       {"id": "t-dinner", "n": 2, "title": "A dinner date who loves to cook", "listed": true, "active": true, "has_profile": true, "kind": "dating",
        "draft": {"intent_text": "A dinner date who loves to cook", "exactness": 0.6, "kind": "dating", "fields": [
          {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": true, "locked": true},
-         {"key": "wants_gender", "label": "Who you'd like to meet", "value": ["man"], "visibility": "shown", "enabled": true},
+         {"key": "wants_gender", "label": "Interested in", "value": ["man"], "visibility": "shown", "enabled": true},
          {"key": "wants_age", "label": "Their age", "value": "32-40", "visibility": "shown", "enabled": true},
          {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
          {"key": "me:cooking", "label": "Cooking", "value": ["Most nights"], "visibility": "shown", "enabled": true, "about": "me", "name": "cooking", "compare": "same"},

@@ -337,7 +337,7 @@ class TheirOwnScope(unittest.TestCase):
                                  "details": [{"name": "level", "include": ["beginner"], "exclude": []}]})
         self.assertEqual(len(problems), 6)
         self.assertEqual(preferences.scope_words(scope),
-                         "Only pottery; ages 30-34; only women; online only; within 10 km; level: only beginner.")
+                         "Only pottery; ages 30-34; gender Female; online only; within 10 km; level: only beginner.")
         self.assertEqual(preferences.scope_from_model({"max_km": True})[1], ["a distance is a number of km from 1 to 1000"])
 
     def test_every_filter_reads_only_what_the_other_listing_shows(self):

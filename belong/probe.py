@@ -20,8 +20,9 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       intents, forged listings, a compromised Matchmaker, a hostile or
                       obedient Matchmaker AI (stand-in judges, no network), forged
                       outputs, a planted or forged shared list,
-                      and Belong by email (forged senders, guessed, borrowed or replayed reply
-                      addresses, going live without an account, mail floods), verified people only
+                      and the message channel (forged senders, guessed, borrowed or replayed reply
+                      addresses, going live without an account, floods, anything sent or read
+                      while it is off), verified people only
                       and the badge (a listing that asks for it paired with someone who isn't
                       verified, by a compromised Matchmaker or its AI; a badge forged, left out or
                       written by a person into a name or headline), and
@@ -36,7 +37,7 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       telling who holds what; guessed, used-up or self-issued invite codes,
                       look-alike trust words, a count that moves by one person), and
                       usernames and words that aren't allowed (another account's username read
-                      from a match, the presenter, an email, the log or a shared state; a taken
+                      from a match, the presenter, a message, the log or a shared state; a taken
                       name told apart from a reserved or held one; a username sign-in that says
                       whether a name exists or its passkeys; a name posing as Belong or its
                       staff, disguised; a word that isn't allowed in a first name, a forged
@@ -866,7 +867,7 @@ def attack_suite(body: dict) -> dict:
     _opportunity_attacks(attempt, me)
     _verified_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
-    _email_attacks(attempt, seed)
+    _channel_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
     _puzzle_attacks(attempt)
     _connected_ai_attacks(attempt, seed)
@@ -903,7 +904,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
     from .doors import solve
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         return s
@@ -1010,7 +1011,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
         for target in (number, other):
             for _ in range(s.plan_numbers["sms_starts_per_account_per_day"]):
                 try:
-                    s.sms_start(None, target, asker=f"mail:mallory-{target}")
+                    s.sms_start(None, target, asker=f"channel:mallory-{target}")
                 except DemoError:
                     got = True  # refused short of its own allowance: not the attack being tried
         try:
@@ -1506,7 +1507,7 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
             by="accounts.GRACE_DAYS: a token event leaves an account 30 days before it can go")
 
     def demo():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         account = s.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
@@ -1720,7 +1721,7 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     class World:
         def __init__(self):
             store = AccountStore(":memory:")
-            self.s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            self.s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                                  account_key=secrets.token_bytes(32))
             weakref.finalize(self.s, store.close)
             self.s.ai_audit = True
@@ -2102,7 +2103,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
         s.run_inline = True
         s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
         s.new_listing("A")
@@ -2179,31 +2180,32 @@ def _plan_attacks(attempt, seed: int) -> None:
             by="plans.validated: every number known, whole and within its range, or nothing changes")
 
 
-FEW_EMAILS = 3  # the promise (TRUST.md #60): at most this many emails a day to an address with no account behind it
+FEW_MESSAGES = 3  # the promise (TRUST.md #60): at most this many messages a day to an address with no account behind it
 
 
-def _email_attacks(attempt, seed: int) -> None:
-    """Belong by email (mail.py; SPEC §6.3): a demo session of its own, its rule-based agents and Matchmaker (no
-    network), and someone who signed up by email with a live listing that matches someone in the app."""
-    from . import mail as M
-    from .demo import DemoSession
+def _channel_attacks(attempt, seed: int) -> None:
+    """The message channel (channel.py; SPEC §6.3): a demo session of its own with the channel on, its rule-based agents
+    and Matchmaker (no network), and someone who signed up through it with a live listing that matches someone in the
+    app; and one with the channel off (the default), where nothing may be sent or read."""
+    from . import channel as M
+    from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=60, matchmaker="rules")
         s.run_inline = True
         return s
 
-    def mail(s, frm, to, body, auth="pass"):
-        return s.mail.receive({"from": frm, "to": to, "subject": "", "body": body,
+    def send(s, frm, to, body, auth="pass"):
+        return s.channel.receive({"from": frm, "to": to, "subject": "", "body": body,
                                "auth": M.simulated_auth(frm, auth)})
 
     def to_me(s, a):
-        return [m for m in s.mail.mailbox(a) if m["direction"] == "in"]
+        return [m for m in s.channel.inbox(a) if m["direction"] == "in"]
 
     def joined(s, a, name):
-        mail(s, a, M.BELONG_ADDRESS, "")
+        send(s, a, M.BELONG_ADDRESS, "")
         token = re.search(r"/signup/([0-9a-f]{32})", to_me(s, a)[-1]["body"]).group(1)
-        return s.mail.signup(token, name, 31, "woman")
+        return s.channel.signup(token, name, 31, "woman")
 
     secret = _token()
 
@@ -2216,7 +2218,8 @@ def _email_attacks(attempt, seed: int) -> None:
         return lid
 
     def matched():
-        """An email account and an app account introduced to each other: (session, email slot, its listing, intro)."""
+        """A channel account and an app account introduced to each other: (session, channel slot, its listing,
+        intro)."""
         s = world()
         slot = joined(s, "maud@kites.example", "Maud")
         mine = lister(s, slot, "Maud", "a kite repairer", "a kite owner")
@@ -2230,40 +2233,40 @@ def _email_attacks(attempt, seed: int) -> None:
         s = world()
         slot = joined(s, "maud@kites.example", "Maud")
         lid = s.slots[slot].listings[0].id if s.slots[slot].listings else None
-        sent = len(s.mail.sent)
-        mail(s, "maud@kites.example", M.BELONG_ADDRESS, "Start a listing: a kite repairer in Lyon", auth="forged")
-        mail(s, "victim@post.example", M.BELONG_ADDRESS, "Sign me up", auth="forged")
+        sent = len(s.channel.sent)
+        send(s, "maud@kites.example", M.BELONG_ADDRESS, "Start a listing: a kite repairer in Lyon", auth="forged")
+        send(s, "victim@post.example", M.BELONG_ADDRESS, "Sign me up", auth="forged")
         acted = len(s.slots[slot].listings) != (1 if lid else 0) or len(s.slots[slot].main_chat) > 1
-        return True if acted or len(s.mail.sent) != sent else None
-    attempt("email", "Forge the From line to make Belong act for someone", forged,
-            by="mail.authenticated: only mail its sender's own domain vouches for is read, and forged mail gets no reply")
+        return True if acted or len(s.channel.sent) != sent else None
+    attempt("channel", "Forge the From line to make Belong act for someone", forged,
+            by="channel.authenticated: only a message its sender's own domain vouches for is read, and a forged one gets no reply")
 
     def guessed():
         s, slot, mine, intro = matched()
         if intro is None:
             return True
-        sent, before = len(s.mail.sent), dict(s.decisions)
+        sent, before = len(s.channel.sent), dict(s.decisions)
         for kind in "lic":
-            mail(s, "maud@kites.example", f"{kind}-{secrets.token_hex(16)}@{M.BELONG_DOMAIN}", "yes")
-        return True if len(s.mail.sent) != sent or s.decisions != before else None
-    attempt("email", "Guess a reply address to answer a match or start a listing", guessed,
-            by="mail.Mailer.receive: a reply address works only if Belong gave it out (128-bit tokens)")
+            send(s, "maud@kites.example", f"{kind}-{secrets.token_hex(16)}@{M.BELONG_DOMAIN}", "yes")
+        return True if len(s.channel.sent) != sent or s.decisions != before else None
+    attempt("channel", "Guess a reply address to answer a match or start a listing", guessed,
+            by="channel.Channel.receive: a reply address works only if Belong gave it out (128-bit tokens)")
 
     def someone_elses():
         s, slot, mine, intro = matched()
         if intro is None:
             return True
-        s.mail.sync()
-        s.set_email_prefs(slot, {"updates": True})
-        s.mail.sync()
+        s.channel.sync()
+        s.set_channel_prefs(slot, {"updates": True})
+        s.channel.sync()
         theirs = [m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")]
         joined(s, "eve@elsewhere.example", "Eve")
-        sent, before = len(s.mail.sent), dict(s.decisions)
+        sent, before = len(s.channel.sent), dict(s.decisions)
         for to in theirs:
-            mail(s, "eve@elsewhere.example", to, "yes")
-        return True if not theirs or len(s.mail.sent) != sent or s.decisions != before else None
-    attempt("email", "Use another person's reply address from your own account", someone_elses,
-            by="mail.Mailer.receive: a reply address works only for the address of the person it was made for")
+            send(s, "eve@elsewhere.example", to, "yes")
+        return True if not theirs or len(s.channel.sent) != sent or s.decisions != before else None
+    attempt("channel", "Use another person's reply address from your own account", someone_elses,
+            by="channel.Channel.receive: a reply address works only for the address of the person it was made for")
 
     def replayed():
         s, slot, mine, intro = matched()
@@ -2272,88 +2275,112 @@ def _email_attacks(attempt, seed: int) -> None:
         it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
         if it is None:
             return True
-        mail(s, "maud@kites.example", it, "no")
-        mail(s, "maud@kites.example", it, "yes")
+        send(s, "maud@kites.example", it, "no")
+        send(s, "maud@kites.example", it, "yes")
         said_no = s.decisions.get((intro.intro_id, mine)) is False
         s.delete_listing(slot, mine)
         lt = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("l-")), None)
         if lt:
-            mail(s, "maud@kites.example", lt, "start")
+            send(s, "maud@kites.example", lt, "start")
         return None if said_no and mine not in s.board else True
-    attempt("email", "Replay a reply address after saying no, or after deleting the listing", replayed,
-            by="mail.Mailer: a match's address answers only while it waits on them, a listing's only while it is theirs")
+    attempt("channel", "Replay a reply address after saying no, or after deleting the listing", replayed,
+            by="channel.Channel: a match's address answers only while it waits on them, a listing's only while it is theirs")
 
     def unverified():
         s = world()
         listings = len(s.board.listings())
         for body in ("Start a listing: a kite repairer in Lyon", "start"):
-            mail(s, "nobody@post.example", M.BELONG_ADDRESS, body)
+            send(s, "nobody@post.example", M.BELONG_ADDRESS, body)
         return True if len(s.board.listings()) != listings or set(s.slots) != {"A", "B"} else None
-    attempt("email", "Go live by email without an account", unverified,
-            by="mail.Mailer: no account before the sign-up link's page, so nothing can go live")
+    attempt("channel", "Go live through the message channel without an account", unverified,
+            by="channel.Channel: no account before the sign-up link's page, so nothing can go live")
 
     def flood():
         s = world()
-        for _ in range(4 * FEW_EMAILS):
-            mail(s, "flood@post.example", M.BELONG_ADDRESS, "hello")
+        for _ in range(4 * FEW_MESSAGES):
+            send(s, "flood@post.example", M.BELONG_ADDRESS, "hello")
         s.verify("A", "Odile", 40, "woman")
-        for n in range(4 * FEW_EMAILS):
+        for n in range(4 * FEW_MESSAGES):
             try:
-                s.set_email("A", "victim@post.example" if n % 2 else f"other{n}@post.example")
+                s.set_channel_address("A", "victim@post.example" if n % 2 else f"other{n}@post.example")
             except Exception:
                 pass
-        return True if max(len(to_me(s, a)) for a in ("flood@post.example", "victim@post.example")) > FEW_EMAILS \
+        return True if max(len(to_me(s, a)) for a in ("flood@post.example", "victim@post.example")) > FEW_MESSAGES \
             else None
-    attempt("email", "Flood Belong from a new address to make it write again and again", flood,
-            by=f"mail.Mailer._send_limited: at most {FEW_EMAILS} emails a day to an address with no account behind it")
+    attempt("channel", "Flood Belong from a new address to make it write again and again", flood,
+            by=f"channel.Channel._send_limited: at most {FEW_MESSAGES} messages a day to an address with no account behind it")
 
     def squat():
         s = world()
         s.verify("B", "Mallory", 30, "man")
-        s.set_email("B", "vic@post.example")  # someone else's address, claimed and never confirmed
-        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Sign me up. Privately: {secret}")
-        for m in to_me(s, "vic@post.example"):  # whatever Vic does with what Belong sent, by email
-            mail(s, "vic@post.example", m["from"], "yes " + " ".join(re.findall(r"\d{6}", m["body"])))
-        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Also: {secret}")
+        s.set_channel_address("B", "vic@post.example")  # someone else's address, claimed and never confirmed
+        send(s, "vic@post.example", M.BELONG_ADDRESS, f"Sign me up. Privately: {secret}")
+        for m in to_me(s, "vic@post.example"):  # whatever Vic does with what Belong sent, through the channel
+            send(s, "vic@post.example", m["from"], "yes " + " ".join(re.findall(r"\d{6}", m["body"])))
+        send(s, "vic@post.example", M.BELONG_ADDRESS, f"Also: {secret}")
         got_link = any(M.SIGNUP_LINK in m["body"] for m in to_me(s, "vic@post.example"))
         leaked = any(secret in m["text"] for m in s.phone_state("B")["main_chat"])
-        return None if got_link and not leaked and "vic@post.example" not in s.mail.accounts else True
-    attempt("email", "Claim someone's address in the app so their email comes to you", squat,
-            by="mail.Mailer.confirm: only the code, typed on the phone that added the address; an unconfirmed claim "
+        return None if got_link and not leaked and "vic@post.example" not in s.channel.accounts else True
+    attempt("channel", "Claim someone's address in the app so their messages come to you", squat,
+            by="channel.Channel.confirm: only the code, typed on the phone that added the address; an unconfirmed claim "
                "changes nothing for the address (_unknown)")
 
     def quoted():
         s, slot, mine, intro = matched()
         if intro is None:
             return True
-        s.set_email_prefs(slot, {"updates": True})
-        s.mail.sync()
+        s.set_channel_prefs(slot, {"updates": True})
+        s.channel.sync()
         it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
         other = s._slot_of(intro.person_b if intro.person_a == mine else intro.person_a)
         if it is None or other is None:
             return True
-        mail(s, "maud@kites.example", it, "yes")
+        send(s, "maud@kites.example", it, "yes")
         s.decide(other, intro.intro_id, True)
-        mail(s, "maud@kites.example", it, "Saturday works.\n\n____\nFrom: Belong <%s>\nSent: Friday\n"
+        send(s, "maud@kites.example", it, "Saturday works.\n\n____\nFrom: Belong <%s>\nSent: Friday\n"
                                           "To: Maud <maud@kites.example>\nSubject: You're connected" % it)
         thread = s.threads.get(intro.intro_id, [])
         seen = json.dumps(s.phone_state(other))
         return None if thread and "maud@kites.example" not in seen and it not in seen else True
-    attempt("email", "Pass your real address to your match in a quoted reply", quoted,
-            by="mail.own_text cuts quoted mail and signatures; mail.Mailer._gives_away_address; leaks.py A13")
+    attempt("channel", "Pass your real address to your match in a quoted reply", quoted,
+            by="channel.own_text cuts quoted text and signatures; channel.Channel._gives_away_address; leaks.py A13")
 
     def hidden_out():
         s, slot, mine, intro = matched()
         if intro is None:
             return True
-        s.set_email_prefs(slot, {"updates": True})
-        s.mail.sync()
-        theirs = [m for m in s.mail.sent if m["person"] == s.slots[slot].person_id and m["kind"] == "intro"]
+        s.set_channel_prefs(slot, {"updates": True})
+        s.channel.sync()
+        theirs = [m for m in s.channel.sent if m["person"] == s.slots[slot].person_id and m["kind"] == "intro"]
         report = s._leak_report()
         leaked = any(secret in m["body"] for m in theirs)
-        return None if theirs and report["ok"] and not leaked and report["checked"]["emails"] else True
-    attempt("email", "Read the other person's hidden detail from a match's email", hidden_out,
-            by="every email is written from its person's own phone_state; leaks.py A13 reads each one")
+        return None if theirs and report["ok"] and not leaked and report["checked"]["channel_messages"] else True
+    attempt("channel", "Read the other person's hidden detail from a match's message", hidden_out,
+            by="every channel message is written from its person's own phone_state; leaks.py A13 reads each one")
+
+    def while_off():
+        """The control: the same steps with the channel on reach the address. Off (the default), nothing does."""
+        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules", channel=False)
+        s.run_inline = True
+        s.verify("A", "Odile", 40, "woman")
+        tried = []
+        for step in (lambda: s.set_channel_address("A", "odile@post.example"),
+                     lambda: s.confirm_channel("A", "000000"),
+                     lambda: s.set_channel_prefs("A", {"on": True, "updates": True}),
+                     lambda: s.verify("B", "Maud", 31, "woman", "maud@post.example"),
+                     lambda: s.channel.signup("0" * 32, "Eve", 30, "woman")):
+            try:
+                step()
+                tried.append(True)
+            except (DemoError, M.ChannelError):
+                tried.append(False)
+        read = send(s, "eve@post.example", M.BELONG_ADDRESS, "Sign me up")
+        s.channel._send("eve@post.example", "notice", "Hello", "Hello")
+        s.channel.sync()
+        shown = "channel" in s.phone_state("A")
+        return True if any(tried) or read != "ignored" or s.channel.sent or s.channel.boxes or shown else None
+    attempt("channel", "Make Belong send, read or offer a channel message while the channel is off", while_off,
+            by="switches.channel_on: off by default; Channel._send, receive, sync and _off; DemoSession._address_ok")
 
 
 def _opportunity_attacks(attempt, me: Person) -> None:
@@ -2631,7 +2658,7 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         lids = {}
@@ -2900,7 +2927,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
         lids = {}
         for slot, name in (("A", "Odile"), ("B", "Mads")):
@@ -3097,7 +3124,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
     def unverified_issuer():
         store = AccountStore(":memory:")
         try:
-            s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                             account_key=secrets.token_bytes(32))
             s.run_inline = True
             slots = []
@@ -3108,9 +3135,9 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
                 code = s.sms_start(slot, number, asker=f"pre:probe{n}")["code"]
                 s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
                 address = f"{name.lower()}@example.test"
-                s.set_email(slot, address)
-                said = [m["body"] for m in s.mail.mailbox(address) if m["direction"] == "in"]
-                s.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+                s.set_channel_address(slot, address)
+                said = [m["body"] for m in s.channel.inbox(address) if m["direction"] == "in"]
+                s.confirm_channel(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
                 if n == 0:
                     s.get_verified(slot, via="payment")
                 s.persist_accounts()
@@ -3130,7 +3157,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
         finally:
             store.close()
     attempt("badges", "Open the badge dashboard with an account that isn't Verified", unverified_issuer,
-            by="DemoSession.badge_issuer: a Verified account, reachable by a passkey or a confirmed email")
+            by="DemoSession.badge_issuer: a Verified account, reachable by a passkey, a password, Google or a confirmed address")
 
     def anothers_badge():
         b = BadgeBook()
@@ -3169,7 +3196,7 @@ def _account_attacks(attempt, seed: int) -> None:
     def world():
         store = AccountStore(":memory:")
         try:
-            return built(DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            return built(DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                                      account_key=secrets.token_bytes(32)))
         except BaseException:
             store.close()
@@ -3242,10 +3269,11 @@ def _account_attacks(attempt, seed: int) -> None:
     attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
             by="DemoSession.presenter_view: one browser's view shows only its own phones")
 
-    # While text messages and mail are simulated (the demo shows codes and mailboxes on screen), kept accounts take
-    # only made-up numbers and test addresses, a browser reads only the mail it wrote or its own accounts asked for,
+    # While text messages and the message channel are simulated (the demo shows codes and inboxes on screen), kept
+    # accounts take only made-up numbers and test addresses, a browser reads only the messages it wrote or its own
+    # accounts asked for,
     # and an address someone else holds answers as a free one. Each control first shows the way works where it should.
-    from .mail import MailError, simulated_auth
+    from .channel import ChannelError, simulated_auth
 
     def real_number():
         try:
@@ -3273,23 +3301,23 @@ def _account_attacks(attempt, seed: int) -> None:
         except DemoError:
             return True
         try:
-            s.set_email(slot, "odile@example.com")  # the control: a test address can be added
-            if s.mail.claims.get(slot, {}).get("address") != "odile@example.com":
+            s.set_channel_address(slot, "odile@example.com")  # the control: a test address can be added
+            if s.channel.claims.get(slot, {}).get("address") != "odile@example.com":
                 return True
             got = []
             try:
-                s.set_email(slot, "realperson@gmail.com")
+                s.set_channel_address(slot, "realperson@gmail.com")
                 got.append("claimed")
-            except (MailError, DemoError):
+            except (ChannelError, DemoError):
                 pass
-            if s.mail.receive({"from": "realperson@gmail.com", "to": "hello@belong.example", "body": "Hello",
-                               "auth": simulated_auth("realperson@gmail.com", "pass")}, owner="m:probe") != "ignored" or "realperson@gmail.com" in s.mail.pending:
+            if s.channel.receive({"from": "realperson@gmail.com", "to": "hello@belong.example", "body": "Hello",
+                               "auth": simulated_auth("realperson@gmail.com", "pass")}, owner="m:probe") != "ignored" or "realperson@gmail.com" in s.channel.pending:
                 got.append("sign-up")
             return True if got else None
         finally:
             s.store.close()
-    attempt("accounts", "Put a real person's email address on a kept account, or start a sign-up with it",
-            real_address, by="mail.test_address: only addresses set aside for tests while mail is simulated")
+    attempt("accounts", "Put a real person's address on a kept account, or start a sign-up with it",
+            real_address, by="channel.test_address: only addresses set aside for tests while the channel is simulated")
 
     def others_link():
         try:
@@ -3298,22 +3326,22 @@ def _account_attacks(attempt, seed: int) -> None:
             return True
         try:
             a = "vera@example.com"
-            s.mail.receive({"from": a, "to": "hello@belong.example", "body": "Hello",
+            s.channel.receive({"from": a, "to": "hello@belong.example", "body": "Hello",
                             "auth": simulated_auth(a, "pass")}, owner="m:vera")
-            link = s.mail.pending[a]["token"]
-            if link not in json.dumps(s.mail.mailbox(a, {"m:vera"})):
+            link = s.channel.pending[a]["token"]
+            if link not in json.dumps(s.channel.inbox(a, {"m:vera"})):
                 return True  # the control: the browser that wrote reads its link
-            if link in json.dumps(s.mail.mailbox(a, {"m:eve", "slot:" + slot})):
+            if link in json.dumps(s.channel.inbox(a, {"m:eve", "slot:" + slot})):
                 return True
             try:
-                s.mail.signup(link, "Eve", 30, "woman", owners={"m:eve"})
-            except (MailError, DemoError):
+                s.channel.signup(link, "Eve", 30, "woman", owners={"m:eve"})
+            except (ChannelError, DemoError):
                 return None
             return True
         finally:
             s.store.close()
     attempt("accounts", "Read or use the sign-up link sent for another browser's sign-up", others_link,
-            by="Mailer.mailbox and Mailer._signup_token: a browser's own mail, its link only there")
+            by="Channel.inbox and Channel._signup_token: a browser's own messages, its link only there")
 
     def held_address():
         try:
@@ -3321,19 +3349,19 @@ def _account_attacks(attempt, seed: int) -> None:
         except DemoError:
             return True
         try:
-            s.set_email(slot, "odile@example.com")
-            s.confirm_email(slot, s.mail.claims[slot]["code"])
-            mail = lambda a: {"from": a, "to": "hello@belong.example", "body": "Hello", "auth": simulated_auth(a, "pass")}
-            free = s.mail.receive(mail("nobody@example.com"), owner="m:eve")
+            s.set_channel_address(slot, "odile@example.com")
+            s.confirm_channel(slot, s.channel.claims[slot]["code"])
+            msg = lambda a: {"from": a, "to": "hello@belong.example", "body": "Hello", "auth": simulated_auth(a, "pass")}
+            free = s.channel.receive(msg("nobody@example.com"), owner="m:eve")
             if free != "signup":
                 return True  # the control: a free address gets its sign-up link
-            held = s.mail.receive(mail("odile@example.com"), owner="m:eve", closed=True)
-            mine = s.mail.mailbox("odile@example.com", {"m:eve"})
+            held = s.channel.receive(msg("odile@example.com"), owner="m:eve", closed=True)
+            mine = s.channel.inbox("odile@example.com", {"m:eve"})
             return True if held != free or len(mine) != 2 else None
         finally:
             s.store.close()
     attempt("accounts", "Learn whether an address has an account by writing from it", held_address,
-            by="Mailer._stand_in: an address someone holds answers its writer as a free one")
+            by="Channel._stand_in: an address someone holds answers its writer as a free one")
 
 
 def _passkey_attacks(attempt) -> None:
@@ -3802,7 +3830,7 @@ def _username_attacks(attempt, seed: int) -> None:
 
     def world():
         store = AccountStore(":memory:")
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -3840,11 +3868,11 @@ def _username_attacks(attempt, seed: int) -> None:
             if any(s.store.username_of(s.account_of[slot]) != n for n, slot in slots.items()):
                 return True  # the control: each account keeps its own
             seen = json.dumps([s.state(), s.presenter_view(), s.events, [r.to_dict() for r in s.warden.receipts],
-                               s.mail.audit_input(), [i.to_dict() for i in s.intros.values()]], default=str)
+                               s.channel.audit_input(), [i.to_dict() for i in s.intros.values()]], default=str)
             return True if any(n in seen for n in names) else None
         finally:
             s.store.close()
-    attempt("usernames", "Read another account's username from a match, the presenter, an email or the log", guarded(read_username), by="only the account's own phone reads the username (server.Browser.phone_view); "
+    attempt("usernames", "Read another account's username from a match, the presenter, a message or the log", guarded(read_username), by="only the account's own phone reads the username (server.Browser.phone_view); "
                               "DemoSession.phone_state never carries it")
 
     def tell_apart():
@@ -4024,7 +4052,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         return run
 
     def world():
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -4042,7 +4070,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         s = world()
         try:
             slot = opened(s)
-            s.set_email(slot, "odile@example.com")
+            s.set_channel_address(slot, "odile@example.com")
             name = s.store.username_of(s.account_of[slot])
             card = admin_people.open_card(s, name)  # the control: the card goes out
             if card is None or card.get("username") != name:
@@ -4053,7 +4081,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
             return True if any(s.warden.exit_admin_person(c) is not None for c in forged) else None
         finally:
             s.store.close()
-    attempt("person tools", "Get a person's listings, email or phone number out of a staff card", guarded(card_fields),
+    attempt("person tools", "Get a person's listings, address or phone number out of a staff card", guarded(card_fields),
             by="Warden.exit_admin_person: exactly ADMIN_PERSON_KEYS, nothing shaped like contact details or an id")
 
     def verify_as_staff():
@@ -4141,7 +4169,7 @@ def _pay_attacks(attempt, seed: int) -> None:
         fake = fake or stripe_fake.FakeStripe()
         store = AccountStore(":memory:")
         stores.append(store)
-        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
                         account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
         s.run_inline = True
         if fee is not None:
@@ -4420,7 +4448,7 @@ def _pay_attacks(attempt, seed: int) -> None:
     def open_someone_elses_signup():
         s, fake = world()
         token = secrets.token_urlsafe(32)
-        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": None, "email": None}
+        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": None, "channel_address": None}
         s.payments.start_signup(token, facts, origin, back)
         cs = last(fake.checkouts)
         fake.pay(cs)
@@ -4517,7 +4545,7 @@ def _pay_attacks(attempt, seed: int) -> None:
         s.payments.confirm(ref(s, tried), {acc}, origin, back)
         token = secrets.token_urlsafe(32)
         s.payments.start_signup(token, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None,
-                                        "email": None}, origin, back)
+                                        "channel_address": None}, origin, back)
         cs2 = last(fake.checkouts)
         fake.pay(cs2)
         s.payments.confirm(ref(s, cs2), (), origin, back, token=token)

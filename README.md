@@ -50,13 +50,16 @@ their region, and plain Python.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
-- **Belong by email (simulated).** People can use Belong entirely by email (`belong/mail.py`, SPEC §6.3):
-  sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to their agent, start matching by replying
-  "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
-  address. Nothing is really sent: each address has a mailbox in memory. The demo's mailbox page, `/mail`
-  (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
-  write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Someone registered in
-  the app adds their address at sign-up or in Settings, and it counts once they type the code Belong emails to it. Forged mail is ignored; TRUST.md #58 to #64 say what Belong's emails can and can't contain.
+- **The message channel (off by default, simulated).** With `BELONG_CHANNEL=on` (below), people can use Belong
+  entirely by sending it messages from an address (`belong/channel.py`, SPEC §6.3; meant for text messages or messaging
+  apps later): sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to
+  their agent, start matching by replying "start", answer a match with "yes" or "no", and message people they're
+  connected with through Belong's relay address. Nothing is really sent: each address has an inbox in memory. The
+  demo's channel page, `/demo/channel` (linked from the presenter panel), shows one address's own messages at a time:
+  pick phone A, B or any address, write to Belong as it (with a "Sender check" of passes or forged), and answer in a
+  thread. Someone registered in the app adds their address at sign-up or in Settings, and it counts once they type the
+  code Belong sends to it. A forged message is ignored; TRUST.md #58 to #64 say what Belong's channel messages can and
+  can't contain, and #136 what off means.
 - **Your own AI.** Belong is an OAuth 2.1 authorization server and an MCP server for a person's own AI:
   add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`); the AI
   sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, then calls
@@ -88,7 +91,7 @@ their region, and plain Python.
   is Belong staff's person tools, on the account site's `/staff` page for accounts marked as staff on the server
   (`python3 -m belong staff add <username>`; see "Belong staff" below): staff sign in like anyone, search by part of a username, open
   one account's card (username, first name, door, plan, verified and how, age band, gender, today's tokens, daily
-  allowance; never listings, matches, hidden details, badges, messages, phone number or email), verify it by hand or
+  allowance; never listings, matches, hidden details, badges, messages, phone number or address), verify it by hand or
   remove its verification, and set its own daily allowance on Free. Every search, open and change is a receipt; the
   person's own receipts and chat say what staff did. TRUST.md #103 to #106.
 - **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
@@ -97,7 +100,7 @@ their region, and plain Python.
   before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
   usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
 - **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
-  passkey or a confirmed email address) creates private badges and makes invite links and codes for them (single
+  passkey, a password, Google or a confirmed channel address) creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
   holder count floored, once a day, never who. On a phone, an invite link or a code typed under Badges in the menu
   opens the accept screen; a listing's gear can then ask for that badge ("Holders only"), and a match through it
@@ -131,12 +134,12 @@ their region, and plain Python.
 understood as details on your listing, where you can see and change them: the kind of match (dating,
 or something else: what you want to meet someone *for*: "I enjoy sailing" in a dating request is a
 hobby, not a search for a sailing partner); for dating, who you'd like to meet and their ages
-("Looking for: a woman, 30–49"); otherwise your "looking for" and "you are" phrases; and any details
+("Interested in: Female, 30–49"); otherwise your "looking for" and "you are" phrases; and any details
 that matter, named on the spot: about you ("My instrument is cello."), what you'd like in the other
 person ("I'd like their skill to be middle or high.", required unless you said "ideally"), or what
 the request needs from both of you ("The tempo is brisk."). It works the ages out from what you said:
 "early 30s", "late 20s to mid 30s", "around my age" (one age band either side of yours). When your
-words could mean two things (meeting a woman, and a sport; or just "a partner"), it should ask you
+words could mean two things (dating someone, and a sport; or just "a partner"), it should ask you
 one short question before saving, and "both" makes two listings, each with its own kind. The Claude
 or OpenAI agent is told to ask, and to reuse the names and scales on the shared list when it means
 the same thing (instructions, not something the code can check; a name on the list can't be reused
@@ -246,7 +249,8 @@ above):
 - **What you didn't say isn't a strict preference.** A wish you didn't make is no wish: any value
   will do. No ages: people within one age band of your own (25 to 39 if you're 30 to 34). If you've
   turned on questions, Belong may ask what ages you'd like, to narrow it.
-- **Your gender** is how people looking for a woman or a man find you. It's an account fact:
+- **Your gender** (shown as Female, Male or Other everywhere; who a dating listing is interested in shows the same,
+  with Anyone for all three) is how people interested in a gender find you. It's an account fact:
   what you said at sign-up (Male, Female or Other), or your ID check's once you're verified, so no agent asks for it: a dating listing carries it by
   itself, and you only choose whether it's shown. You can keep it hidden, but a hidden detail never decides a match, so then only
   people open to anyone can match you, and you may get fewer matches. Without knowing who you'd
@@ -304,12 +308,19 @@ OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, 
 default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
 text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
-every page, email, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
+every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
 with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
 accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
 switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
 `<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
 messages and the ID check with it on, and `tests/test_verify_off.py` the default (TRUST.md #122).
+
+**The message channel** (`belong/channel.py`) is off unless the server's environment has `BELONG_CHANNEL=on` (exactly
+"on", the same way). Off is the default: its routes (`/api/channel`, `/api/channel/...`, `/demo/channel` and the
+phone actions `channel_address`, `channel_confirm`, `channel_settings`) answer 404, no page, phone, AI tool, website or
+trust page offers it or shows an address for it (marked parts: `<!--#channel-->`, `<!--#nochannel-->`), and nothing is
+sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
+exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
 
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
 "Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
@@ -357,7 +368,7 @@ everything below stays simulated.
 
 **What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
 month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
-no text message is sent") and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
+no text message is sent") and, when it is on, the message channel (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
 forgets them, except what the accounts' database holds (one account per number and document). The server keeps
 the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
@@ -426,7 +437,7 @@ the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
 `server.TOUR_FILES`. It holds real accounts only, matched by the rules alone; each person's own agent is OpenAI's model
 when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
-password. **The demo** (two phones, inspector, trust page, mailboxes) lives under
+password. **The demo** (two phones, inspector, trust page, and the channel's inboxes when it is on) lives under
 `/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
 The connector demo is off.
 
@@ -642,7 +653,7 @@ belong/                                    [open] = published as open source
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
-  web/             demo.html, trust.html, index.html (inspector), mail.html (mailboxes),
+  web/             demo.html, trust.html, index.html (inspector), channel.html (the channel's inboxes),
                    admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
                    (a new listing's compute puzzle, in the person's browser), match-card.html (the match
                    card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the

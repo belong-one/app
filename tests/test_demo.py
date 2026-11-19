@@ -1522,7 +1522,7 @@ console.log(JSON.stringify(seen));""")
         fields = {"first_name": "Lea", "city": "Lyon", "me:skill": {"values": ["middle"], "compare": "steps", "steps": ["low", "middle"], "required": True},
                   "them:skill": {"values": ["low", "middle"], "compare": "steps", "steps": ["low", "middle"], "required": False},
                   "both:tempo": {"values": ["slow", "medium"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText",
+        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText", "function wantsText",
                            "const UNDERSTOOD", "const detailParts", "const isDetail", "const detailValues", "function matchFacts"),
                           f"console.log(JSON.stringify(matchFacts({json.dumps(fields)}, false)));")
         self.assertEqual(out["facts"], ["Lyon", "Skill: middle", "Tempo: slow or medium"])
@@ -1652,14 +1652,14 @@ class ListsOnThePages(_Node, unittest.TestCase):
                                  "required": True},
                   "both:venue": {"values": ["hall", "yard", "roof"], "compare": "same", "steps": [], "required": True},
                   "me:tools": {"values": ["saw", "drill"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const val", "const andList", "const orList", "const cap", "const GENDER_WORDS", "const spanOf",
+        out = self.run_js(("const val", "const andList", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf",
                            "const agesText", "function wantsText", "const UNDERSTOOD", "const detailParts", "const isDetail",
                            "const detailValues", "function matchFacts"),
                           f"console.log(JSON.stringify([matchFacts({json.dumps(fields)}, false), orList(['a']), orList(['a', 'b']),"
                           f" wantsText(['woman', 'nonbinary'], null)]));")
         self.assertEqual(out[0]["wishes"], ["Tempo: slow, medium or quick"])
         self.assertEqual(out[0]["facts"], ["Venue: hall, yard or roof", "Tools: saw, drill"])
-        self.assertEqual(out[1:], ["a", "a or b", "a woman or a non-binary person"])
+        self.assertEqual(out[1:], ["a", "a or b", "Female or Other"])
 
     def test_one_helper_on_each_page(self):
         import re
@@ -1675,7 +1675,7 @@ class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
 
     def test_an_introduction_without_a_reason_shows_none(self):
         names = ("const esc", "const badge", "const tags", "const val", "const andList", "const orList", "const cap",
-                 "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
+                 "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
                  "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "const BADGE_WORDS",
                  "const verifiedBadge", "function heldLine", "function introCard")
         out = self.run_js(names, """

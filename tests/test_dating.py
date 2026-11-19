@@ -554,7 +554,7 @@ class Checklist(unittest.TestCase):
         lists = self.run_checklist([no_gender, with_suggestions, shown, hidden, nobody])
         for items in lists[:2]:  # with or without the agent's own suggestions
             by = {i["label"]: i for i in items}
-            self.assertTrue(by["Who you'd like to meet"]["done"])
+            self.assertTrue(by["Interested in"]["done"])
             self.assertNotIn("Your gender", by)  # it comes from the ID check: never asked for
             self.assertFalse(by["Their age"]["done"])
             self.assertIn("25–39", by["Their age"]["why"])
@@ -566,8 +566,8 @@ class Checklist(unittest.TestCase):
         self.assertNotIn("ask", by["Your gender"])  # nothing to type: it isn't asked for
         self.assertIn("fewer matches", by["Your gender"]["why"])
         by = {i["label"]: i for i in lists[4]}
-        self.assertFalse(by["Who you'd like to meet"]["done"])
-        self.assertIn("a woman, a man, or anyone", by["Who you'd like to meet"]["why"])
+        self.assertFalse(by["Interested in"]["done"])
+        self.assertIn("Female, Male, Other, or Anyone", by["Interested in"]["why"])
 
 
 class TheReportedCase(unittest.TestCase):

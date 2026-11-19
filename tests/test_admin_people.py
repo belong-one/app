@@ -157,7 +157,7 @@ class Tools(unittest.TestCase):
     def test_the_card_has_exactly_its_fields(self):
         slot = opened(self.s, name="Odile", username="Odile_9")
         st = self.s.slots[slot]
-        self.s.set_email(slot, "odile@example.com")
+        self.s.set_channel_address(slot, "odile@example.com")
         card = admin_people.open_card(self.s, "odile_9")
         self.assertEqual(set(card), set(ADMIN_PERSON_KEYS))
         self.assertEqual(card["username"], "Odile_9")

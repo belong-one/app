@@ -22,7 +22,7 @@ WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
 PAGE = (WEB / "demo.html").read_text()
 CONNECTOR = (WEB / "connector.html").read_text()
 CARD = (WEB / "match-card.html").read_text()
-MAIL = (WEB / "mail.html").read_text()
+CHANNEL_PAGE = (WEB / "channel.html").read_text()
 INSPECTOR = (WEB / "index.html").read_text()
 NUMBER = {"A": "+44 7700 900123", "B": "+44 7700 900456"}
 # A coral primary: a .btn that is neither secondary, ghost nor destructive.
@@ -111,7 +111,7 @@ await createAccount("A");""", answer)
                          {"door": "sms", "name": "Ines", "gender": "woman",
                           "proof": {"number": NUMBER["A"], "code": door["code"]}})
         # What the page sends is what the server takes: an account, not verified.
-        s.sign_up("A", sent["door"], sent["name"], sent["age"], sent["gender"], sent["proof"], sent["email"])
+        s.sign_up("A", sent["door"], sent["name"], sent["age"], sent["gender"], sent["proof"], sent.get("channel_address"))
         self.assertEqual((s.slots["A"].person.verified, s.slots["A"].person.door), (False, "sms"))
 
     def test_no_code_is_asked_for_before_the_rest_is_filled_in(self):
@@ -330,13 +330,13 @@ class Connector(unittest.TestCase):
             self.assertNotIn(gone, CONNECTOR)
 
 
-class MailSignUp(unittest.TestCase):
+class ChannelSignUp(unittest.TestCase):
     """The sign-up link's page: a code by text message (the demo shows it, labeled), or the ID check; no coral."""
 
     def test_both_ways_and_the_code_shown_as_the_demos(self):
-        block = re.findall(r"<script>(.*?)</script>", MAIL, flags=re.S)[0]  # the page's pure helpers
-        state = re.search(r"\nlet signupWay = .*?;\n", MAIL).group(0)
-        form = MAIL[MAIL.index("function idcheckHtml() {"):MAIL.index("// What's typed on the sign-up page so far")]
+        block = re.findall(r"<script>(.*?)</script>", CHANNEL_PAGE, flags=re.S)[0]  # the page's pure helpers
+        state = re.search(r"\nlet signupWay = .*?;\n", CHANNEL_PAGE).group(0)
+        form = CHANNEL_PAGE[CHANNEL_PAGE.index("function idcheckHtml() {"):CHANNEL_PAGE.index("// What's typed on the sign-up page so far")]
         out = node(block + "\nlet idcheck = null, box = null;" + state + form + """
 idcheck = "t"; const sms = idcheckHtml();
 smsSent = { code: "123456", note: "%s" }; const sent = idcheckHtml();
@@ -354,15 +354,15 @@ process.stdout.write(JSON.stringify([sms, sent, verified, paid]));""" % SMS_NOTE
         self.assertIn('id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"', sent)
         self.assertIn("Belong gets only that you're verified, your age band and your gender.", verified)
         self.assertNotIn("id-number", verified)
-        # The ID check's fee, as on the phone (the session's own number, from the mailbox), simulated as it says.
+        # The ID check's fee, as on the phone (the session's own number, from the inbox), simulated as it says.
         self.assertIn("Get verified for $3</button>", paid)
         self.assertIn("for $3. Belong gets only", paid)
         self.assertIn("Simulated: nothing is charged", paid)
         from belong import server
         s = DemoSession(seed=7, agent=None, people=30)
         s.plan_numbers["verification_fee_usd"] = 5
-        self.assertEqual(server.mailbox(s, "ren@mail.example")["prices"], {"verification_usd": 5})
-        self.assertIn('call("/api/mail/sms", { token: idcheck,', MAIL)
+        self.assertEqual(server.inbox(s, "ren@post.example")["prices"], {"verification_usd": 5})
+        self.assertIn('call("/api/channel/sms", { token: idcheck,', CHANNEL_PAGE)
 
 
 if __name__ == "__main__":

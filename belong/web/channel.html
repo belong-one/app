@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Belong mailbox</title>
+<title>Belong message channel</title>
 <link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/belong.css">
 <style>
-  /* The demo's mailbox (SPEC §6.3): Belong by email, simulated. One address's own mail at a time, as a mail client
+  /* The demo's inbox (SPEC §6.3): the message channel, simulated. One address's own messages at a time, as a messaging client
      would show it. Styled only from the design system's tokens and components. */
   .wrap { max-width: var(--content-max); margin: 0 auto; padding: var(--space-10) var(--page-margin, 24px) var(--space-16); }
   .intro { max-width: 720px; margin-bottom: var(--space-8); }
   .intro .body-s { margin: var(--space-3) 0 0; color: var(--text-secondary); }
-  /* Wide: who and the compose form on the left, the mailbox beside them. Narrow: who, the mailbox, then compose. */
+  /* Wide: who and the compose form on the left, the inbox beside them. Narrow: who, the inbox, then compose. */
   .layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto 1fr;
     grid-template-areas: "who box" "compose box"; gap: var(--space-6); align-items: start; }
-  #who-card { grid-area: who; } #compose-card { grid-area: compose; } #mailbox { grid-area: box; }
+  #who-card { grid-area: who; } #compose-card { grid-area: compose; } #inbox { grid-area: box; }
   @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
     grid-template-areas: "who" "box" "compose"; } }
   .who-tabs { margin-bottom: var(--space-4); }
@@ -30,10 +30,10 @@
   .ok { font: var(--text-body-s); color: var(--text-secondary); margin: 0; }
   .addr { font: var(--text-mono-s); color: var(--text-primary); word-break: break-all; }
   .known { display: flex; flex-wrap: wrap; }
-  .mailbox { padding: 0; overflow: hidden; }
-  .mailbox-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
+  .inbox { padding: 0; overflow: hidden; }
+  .inbox-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
     padding: var(--space-4) var(--space-5) 0; }
-  .mailbox-head .tabs { border-bottom: none; }
+  .inbox-head .tabs { border-bottom: none; }
   .threads { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-subtle); }
   .threads li + li { border-top: 1px solid var(--border-subtle); }
   .thread-btn { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-3);
@@ -80,7 +80,7 @@
   .switches { display: flex; flex-direction: column; gap: var(--space-3); }
   @media (max-width: 520px) {
     .wrap { padding-left: 16px; padding-right: 16px; }
-    .mailbox-head, .thread-btn, .msg, .reading-bar { padding-left: var(--space-4); padding-right: var(--space-4); }
+    .inbox-head, .thread-btn, .msg, .reading-bar { padding-left: var(--space-4); padding-right: var(--space-4); }
     .frow { grid-template-columns: minmax(0, 1fr); gap: 0; }
   }
 </style>
@@ -89,27 +89,27 @@
 <main class="wrap">
   <div class="intro">
     <p class="eyebrow">Demo tool</p>
-    <h1 class="display-s" style="margin-top: var(--space-2)">Belong by email</h1>
-    <p class="body-s">People can use Belong entirely by email. Here it's simulated: nothing is really sent and there is no mail
-      provider. Pick a person to see their own mailbox, write to Belong as them, and answer in a thread. Each mailbox shows only
-      that address's own mail.</p>
+    <h1 class="display-s" style="margin-top: var(--space-2)">The message channel</h1>
+    <p class="body-s">People can use Belong entirely by sending it messages. Here it's simulated: nothing is really sent and there is
+      no message provider. Pick a person to see their own inbox, write to Belong as them, and answer in a thread. Each inbox shows only
+      that address's own messages.</p>
   </div>
   <div class="layout">
-    <section class="card md" id="who-card" aria-label="Whose mailbox">
-      <p class="label" style="margin: 0 0 var(--space-2)">Whose mailbox</p>
+    <section class="card md" id="who-card" aria-label="Whose inbox">
+      <p class="label" style="margin: 0 0 var(--space-2)">Whose inbox</p>
       <div class="tabs who-tabs" role="tablist" id="who-tabs"></div>
       <div id="who"></div>
     </section>
-    <section class="card mailbox" id="mailbox" aria-live="polite"></section>
-    <section class="card md" id="compose-card" aria-label="Write an email"></section>
+    <section class="card inbox" id="inbox" aria-live="polite"></section>
+    <section class="card md" id="compose-card" aria-label="Write a message"></section>
   </div>
 </main>
 
 <script>
-// Pure rendering: no page state, no DOM. tests/test_web.py runs this block on its own against real emails.
+// Pure rendering: no page state, no DOM. tests/test_web.py runs this block on its own against real messages.
 const BELONG_ADDRESS = "hello@belong.example";
 const BELONG_DOMAIN = "belong.example";
-const PROFILE_HEAD = "Your profile (only you get this email):";
+const PROFILE_HEAD = "Your profile (only you get this message):";
 const HIDDEN_NOTE = "Hidden, used for matching, never shown";
 const LINK = /https:\/\/belong\.example\/(signup)\/([0-9a-f]{32})/g;
 const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
@@ -117,7 +117,7 @@ const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Oth
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const badge = (kind, text) => `<span class="badge${kind ? " " + kind : ""}">${esc(text)}</span>`;
 
-// Which conversation an email belongs to: the Belong address on the other side of it. A mailbox's "in" is what
+// Which conversation a message belongs to: the Belong address on the other side of it. An inbox's "in" is what
 // this address received, "out" what it sent.
 function threadKey(m) {
   return String(m.direction === "out" ? m.to : m.from).toLowerCase();
@@ -128,7 +128,7 @@ function threadName(key) {
   return kind === "l" ? "Belong, your listing" : kind === "i" ? "Belong, a match"
     : key.endsWith("@" + BELONG_DOMAIN) ? "Belong" : key;
 }
-// Threads, the newest first; each thread's emails oldest first, as a conversation reads.
+// Threads, the newest first; each thread's messages oldest first, as a conversation reads.
 function threadsOf(messages, filter) {
   const by = new Map();
   for (const m of messages) {
@@ -145,7 +145,7 @@ function when(at) {
   return s.length >= 16 ? `${s.slice(0, 10)} ${s.slice(11, 16)}` : s;
 }
 
-// A profile in Belong's draft email: shown details, then hidden ones in the fixed hidden look (theirs alone).
+// A profile in Belong's draft message: shown details, then hidden ones in the fixed hidden look (theirs alone).
 function profileHtml(lines) {
   const shown = [], hidden = [];
   let into = null;
@@ -159,7 +159,7 @@ function profileHtml(lines) {
   const rows = list => `<div class="frows">${list.map(([k, v]) =>
     `<div class="frow"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")}</div>`;
   return `<div class="profile">
-      <div class="profile-title"><span class="heading-s">Your profile</span><span class="caption secondary">Only you get this email</span></div>
+      <div class="profile-title"><span class="heading-s">Your profile</span><span class="caption secondary">Only you get this message</span></div>
       ${shown.length ? `<div><p class="label secondary" style="margin: 0 0 var(--space-2)">Shown</p>${rows(shown)}</div>` : ""}
       ${hidden.length ? `<div class="hidden-well">
         <div class="hidden-head"><span class="label text-ai">Hidden details</span>${badge("ai", "Hidden")}</div>
@@ -208,17 +208,17 @@ if (typeof module !== "undefined") module.exports = { bodyHtml, messageHtml, thr
 </script>
 
 <script>
-// The page: whose mailbox, its threads, and writing to Belong. A and B go through their own phone (?phone=), so the
-// server answers for that phone alone; another address sees only its own mail.
+// The page: whose inbox, its threads, and writing to Belong. A and B go through their own phone (?phone=), so the
+// server answers for that phone alone; another address sees only its own messages.
 const $ = id => document.getElementById(id);
 const PHONES = ["A", "B"];
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
 };
-let who = store.get("belong-mail-who") || "A";   // "A", "B", or "address"
-let other = store.get("belong-mail-address") || "";
-let known = store.get("belong-mail-known") || [];
+let who = store.get("belong-messages-who") || "A";   // "A", "B", or "address"
+let other = store.get("belong-messages-address") || "";
+let known = store.get("belong-messages-known") || [];
 let phone = null;        // the picked phone's own state (A or B), or null
 let box = null;          // {address, slot, messages, prices}
 let openKey = null;      // the thread on screen, or null for the list
@@ -246,25 +246,25 @@ const myAddress = () => box ? box.address : (who === "address" ? other : "");
 function remember(a) {
   if (!a || PHONES.includes(a)) return;
   known = [a, ...known.filter(x => x !== a)].slice(0, 8);
-  store.set("belong-mail-known", known);
+  store.set("belong-messages-known", known);
 }
 
 async function load() {
   try {
     if (who === "address") {
       phone = null;
-      box = other ? await call(`/api/mail?address=${encodeURIComponent(other)}`) : null;
+      box = other ? await call(`/api/channel?address=${encodeURIComponent(other)}`) : null;
     } else {
       const st = await call(`/api/state?phone=${encodeURIComponent(who)}`);
       phone = (st.phones || {})[who] || null;
-      // A phone reads only the mailbox of an address it has confirmed (never one it only added).
-      box = phone && phone.email && phone.email.confirmed ? await call(`/api/mail?phone=${encodeURIComponent(who)}`) : null;
+      // A phone reads only the inbox of an address it has confirmed (never one it only added).
+      box = phone && phone.channel && phone.channel.confirmed ? await call(`/api/channel?phone=${encodeURIComponent(who)}`) : null;
     }
     paneErr = "";
   } catch (e) {
     paneErr = e.message;
   }
-  const seen = JSON.stringify([who, other, phone && phone.email, phone && phone.verified, phone && phone.name,
+  const seen = JSON.stringify([who, other, phone && phone.channel, phone && phone.verified, phone && phone.name,
     box && box.slot, box && box.messages.length]);
   if (seen !== lastSeen) {
     lastSeen = seen;
@@ -272,14 +272,14 @@ async function load() {
   }
 }
 
-// keep: carry what's typed in the compose form over (a re-render after new mail); a caller that has just set the
+// keep: carry what's typed in the compose form over (a re-render after new messages); a caller that has just set the
 // draft itself passes false. The compose form is drawn again only when its sender changed, so typing isn't cut off.
 let composeSeen = "";
 function renderAll(keep = true) {
   renderWhoTabs();
   renderWho();
-  renderMailbox();
-  const seen = JSON.stringify([myAddress(), !!(phone && phone.email)]);
+  renderInbox();
+  const seen = JSON.stringify([myAddress(), !!(phone && phone.channel)]);
   if (!keep || seen !== composeSeen || !$("compose-form")) {
     if (keep) keepDraft();
     renderCompose();
@@ -296,53 +296,53 @@ function renderWho() {
   let html = "";
   if (who === "address") {
     html = `<form class="stack" id="address-form">
-        <div><label class="field-label" for="address">Email address</label>
-        <div class="row"><input class="input" id="address" type="email" autocomplete="off" placeholder="someone@mail.example" value="${esc(other)}">
-        <button class="btn secondary sm" type="submit">Open mailbox</button></div></div>
-        ${box && box.made_up_only ? `<p class="note" style="margin: 0">Use a made-up address at example.com or ending in .test: this demo shows every mailbox on screen.</p>` : ""}
+        <div><label class="field-label" for="address">Address</label>
+        <div class="row"><input class="input" id="address" type="text" autocomplete="off" placeholder="someone@post.example" value="${esc(other)}">
+        <button class="btn secondary sm" type="submit">Open inbox</button></div></div>
+        ${box && box.made_up_only ? `<p class="note" style="margin: 0">Use a made-up address at example.com or ending in .test: this demo shows every inbox on screen.</p>` : ""}
         ${known.length ? `<div><p class="note" style="margin-bottom: var(--space-2)">Opened before on this browser</p>
           <div class="known">${known.map(a => `<button class="tag${a === other ? " on" : ""}" type="button" data-known="${esc(a)}">${esc(a)}</button>`).join("")}</div></div>` : ""}
       </form>`;
     if (box) {
       html += box.slot
         ? `<p class="note" style="margin-top: var(--space-3)">This address has an account: <a href="/demo?phone=${encodeURIComponent(box.slot)}" target="_blank">open its phone</a>.</p>`
-        : `<p class="note" style="margin-top: var(--space-3)">No account yet. Writing to Belong gets one reply with the sign-up link, and at most a few fixed emails a day until it's done.</p>`;
+        : `<p class="note" style="margin-top: var(--space-3)">No account yet. Writing to Belong gets one reply with the sign-up link, and at most a few fixed messages a day until it's done.</p>`;
     }
   } else if (!phone) {
     html = `<p class="note">Loading phone ${esc(who)}…</p>`;
   } else if (!phone.verified) {
     html = `<p class="body-s" style="margin: 0">Phone ${esc(who)} hasn't signed up yet.</p>
-      <p class="note" style="margin-top: var(--space-2)">Sign them up on <a href="/demo?phone=${encodeURIComponent(who)}" target="_blank">their phone</a> first, then add an email address here.</p>`;
-  } else if (!phone.email) {
-    html = `<p class="body-s" style="margin: 0 0 var(--space-3)">${esc(phone.name)} (phone ${esc(who)}) has no email address yet.</p>
+      <p class="note" style="margin-top: var(--space-2)">Sign them up on <a href="/demo?phone=${encodeURIComponent(who)}" target="_blank">their phone</a> first, then add an address here.</p>`;
+  } else if (!phone.channel) {
+    html = `<p class="body-s" style="margin: 0 0 var(--space-3)">${esc(phone.name)} (phone ${esc(who)}) has no address yet.</p>
       <form class="stack" id="add-form">
-        <div><label class="field-label" for="add-address">Their email address</label>
-        <div class="row"><input class="input" id="add-address" type="email" autocomplete="off" placeholder="someone@mail.example">
+        <div><label class="field-label" for="add-address">Their address</label>
+        <div class="row"><input class="input" id="add-address" type="text" autocomplete="off" placeholder="someone@post.example">
         <button class="btn secondary sm" type="submit">Add address</button></div></div>
-        <p class="note">Belong emails a code to it. It counts once the code is typed on this phone, as they would in the app's settings.</p>
+        <p class="note">Belong sends a code to it. It counts once the code is typed on this phone, as they would in the app's settings.</p>
       </form>`;
-  } else if (!phone.email.confirmed) {
+  } else if (!phone.channel.confirmed) {
     html = `<div class="stack">
         <div><p class="body-s" style="margin: 0">${esc(phone.name)} (phone ${esc(who)})</p>
-          <div class="row" style="margin-top: var(--space-1)"><span class="addr">${esc(phone.email.address)}</span>
+          <div class="row" style="margin-top: var(--space-1)"><span class="addr">${esc(phone.channel.address)}</span>
           ${badge("warning", "Not confirmed yet")}</div></div>
         <form class="stack" id="code-form">
-          <div><label class="field-label" for="code">The code Belong emailed to it</label>
+          <div><label class="field-label" for="code">The code Belong sent to it</label>
           <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits">
           <button class="btn secondary sm" type="submit">Confirm</button></div></div>
-          <p class="note">Read it in that address's own mailbox (Another address). This phone can't see that mailbox until the address is confirmed.</p>
+          <p class="note">Read it in that address's own inbox (Another address). This phone can't see that inbox until the address is confirmed.</p>
         </form>
         <div><button class="btn ghost sm" type="button" id="remove-address">Take this address off</button></div>
       </div>`;
   } else {
-    const e = phone.email;
+    const e = phone.channel;
     html = `<div class="stack">
         <div><p class="body-s" style="margin: 0">${esc(phone.name)} (phone ${esc(who)})</p>
           <div class="row" style="margin-top: var(--space-1)"><span class="addr">${esc(e.address)}</span>
           ${badge("success", "Confirmed")}</div></div>
         <div class="switches">
-          <label class="switch"><input type="checkbox" data-pref="on" ${e.on ? "checked" : ""}><span class="track"></span>Belong by email</label>
-          <label class="switch"><input type="checkbox" data-pref="updates" ${e.updates ? "checked" : ""}><span class="track"></span>Email updates (matches, questions, messages)</label>
+          <label class="switch"><input type="checkbox" data-pref="on" ${e.on ? "checked" : ""}><span class="track"></span>The message channel</label>
+          <label class="switch"><input type="checkbox" data-pref="updates" ${e.updates ? "checked" : ""}><span class="track"></span>Message updates (matches, questions, messages)</label>
         </div>
         <p class="note">The same choices as in their phone's settings. Close matches and questions still follow each listing's own switches.</p>
         <div><button class="btn ghost sm" type="button" id="remove-address">Take this address off</button></div>
@@ -352,26 +352,26 @@ function renderWho() {
     + (whoMsg ? `<p class="ok" role="status" style="margin-top: var(--space-3)">${esc(whoMsg)}</p>` : "");
 }
 
-function renderMailbox() {
+function renderInbox() {
   const me = myAddress();
   if (paneErr) {
-    $("mailbox").innerHTML = `<div class="empty"><p class="err" role="alert">${esc(paneErr)}</p></div>`;
+    $("inbox").innerHTML = `<div class="empty"><p class="err" role="alert">${esc(paneErr)}</p></div>`;
     return;
   }
   if (!box) {
-    $("mailbox").innerHTML = `<div class="mailbox-head"><p class="heading-s" style="margin: 0 0 var(--space-4)">Mailbox</p></div>
-      <div class="empty"><p class="body-s secondary" style="margin: 0">${who === "address" ? "Enter an email address to open its mailbox." : "No confirmed email address on this phone yet."}</p></div>`;
+    $("inbox").innerHTML = `<div class="inbox-head"><p class="heading-s" style="margin: 0 0 var(--space-4)">Inbox</p></div>
+      <div class="empty"><p class="body-s secondary" style="margin: 0">${who === "address" ? "Enter an address to open its inbox." : "No confirmed address on this phone yet."}</p></div>`;
     return;
   }
   const threads = threadsOf(box.messages, filter);
   const open = openKey && threadsOf(box.messages, "all").find(t => t.key === openKey);
-  const head = `<div class="mailbox-head">
-      <div><p class="heading-s" style="margin: 0">Mailbox</p><p class="addr" style="margin: 0">${esc(me)}</p></div>
+  const head = `<div class="inbox-head">
+      <div><p class="heading-s" style="margin: 0">Inbox</p><p class="addr" style="margin: 0">${esc(me)}</p></div>
       <div class="tabs" role="tablist">${[["all", "All"], ["in", "Inbox"], ["out", "Sent"]].map(([k, label]) =>
         `<button type="button" role="tab" aria-selected="${k === filter}" class="${k === filter ? "on" : ""}" data-filter="${k}">${label}</button>`).join("")}</div>
     </div>`;
   if (open) {
-    $("mailbox").innerHTML = head + `<div class="reading">
+    $("inbox").innerHTML = head + `<div class="reading">
         <div class="reading-bar"><button class="btn ghost sm" type="button" data-back>Back to threads</button>
           <span class="heading-s">${esc(threadName(open.key))}</span></div>
         ${idcheck ? idcheckHtml() : ""}
@@ -379,7 +379,7 @@ function renderMailbox() {
       </div>`;
     return;
   }
-  $("mailbox").innerHTML = head + (threads.length ? `<ul class="threads">${threads.map(t => {
+  $("inbox").innerHTML = head + (threads.length ? `<ul class="threads">${threads.map(t => {
       const last = t.list[t.list.length - 1];
       return `<li><button class="thread-btn" type="button" data-thread="${esc(t.key)}">
           <span class="who">${esc(threadName(t.key))}${t.list.length > 1 ? ` <span class="tertiary">(${t.list.length})</span>` : ""}</span>
@@ -387,14 +387,14 @@ function renderMailbox() {
           <span class="subj">${esc(last.subject || "(no subject)")}</span>
           <span class="snip">${last.direction === "out" ? "You: " : ""}${esc(String(last.body || "").replace(/\s+/g, " ").slice(0, 120))}</span>
         </button></li>`; }).join("")}</ul>`
-    : `<div class="empty"><p class="body-s secondary" style="margin: 0">${filter === "all" ? "No mail yet. Write to Belong to start." : "Nothing here."}</p></div>`);
+    : `<div class="empty"><p class="body-s secondary" style="margin: 0">${filter === "all" ? "No messages yet. Write to Belong to start." : "Nothing here."}</p></div>`);
 }
 
 // The sign-up link's page: the same sign-up as the app's. A code by text message opens an account that isn't verified
 // (their age and gender as they give them), or the ID check opens a verified one, for its fee as on the phone
 // (simulated: nothing is charged and no document is read). Every button here is secondary: the page's one coral button
 // is Send.
-// While text messages and the ID check are off (the mailbox's "verify": false), neither: Create account has this page
+// While text messages and the ID check are off (the inbox's "verify": false), neither: Create account has this page
 // solve the server's compute puzzle and opens an account with it (solvePuzzle).
 function idcheckHtml() {
   const t = signupTyped, off = !verifyOn(), sms = !off && signupWay === "sms";
@@ -451,12 +451,12 @@ function keepSignup() {
 
 function renderCompose() {
   const me = myAddress();
-  composeSeen = JSON.stringify([me, !!(phone && phone.email)]);
+  composeSeen = JSON.stringify([me, !!(phone && phone.channel)]);
   const replying = draft.to !== BELONG_ADDRESS;
-  const can = !!me && (who === "address" || (phone && phone.email));
+  const can = !!me && (who === "address" || (phone && phone.channel));
   $("compose-card").innerHTML = `<form class="compose" id="compose-form">
-      <div class="compose-head"><p class="heading-s" style="margin: 0">${replying ? "Reply in this thread" : "New email"}</p>
-        ${replying ? `<button class="btn ghost sm" type="button" data-new>New email instead</button>` : ""}</div>
+      <div class="compose-head"><p class="heading-s" style="margin: 0">${replying ? "Reply in this thread" : "New message"}</p>
+        ${replying ? `<button class="btn ghost sm" type="button" data-new>New message instead</button>` : ""}</div>
       <div><span class="field-label">From</span><span class="addr">${esc(me || "Pick an address first")}</span></div>
       <div><label class="field-label" for="c-to">To</label><input class="input" id="c-to" value="${esc(draft.to)}" autocomplete="off"></div>
       <div><label class="field-label" for="c-subject">Subject</label><input class="input" id="c-subject" value="${esc(draft.subject)}" autocomplete="off" maxlength="200"></div>
@@ -466,7 +466,7 @@ function renderCompose() {
           <button type="button" role="radio" aria-checked="${auth === "pass"}" class="${auth === "pass" ? "on" : ""}" data-auth="pass">Passes</button>
           <button type="button" role="radio" aria-checked="${auth === "forged"}" class="${auth === "forged" ? "on" : ""}" data-auth="forged">Forged</button>
         </div></div>
-      <p class="note">What the receiving mail server found (SPF, DKIM and DMARC for the sender's domain). Belong acts only on mail that passes, and never replies to forged mail.</p>
+      <p class="note">What the receiving server found (SPF, DKIM and DMARC for the sender's domain). Belong acts only on messages that pass, and never replies to forged ones.</p>
       <div class="send-row"><button class="btn" type="submit" ${can ? "" : "disabled"}>Send</button>
         ${sendErr ? `<p class="err" role="alert">${esc(sendErr)}</p>` : sendMsg ? `<p class="ok" role="status">${esc(sendMsg)}</p>` : ""}</div>
     </form>`;
@@ -493,7 +493,7 @@ function openThread(key) {
   draft = { to: key.endsWith("@" + BELONG_DOMAIN) ? key : BELONG_ADDRESS,
             subject: subject && !/^re:/i.test(subject) ? "Re: " + subject : subject, body: "" };
   sendMsg = sendErr = "";
-  renderMailbox();
+  renderInbox();
   renderCompose();
 }
 
@@ -502,41 +502,41 @@ document.addEventListener("click", async ev => {
   if (!t) return;
   if (t.dataset.who) {
     keepDraft();
-    who = t.dataset.who; store.set("belong-mail-who", who);
+    who = t.dataset.who; store.set("belong-messages-who", who);
     openKey = null; idcheck = null; box = null; phone = null; whoMsg = whoErr = sendMsg = sendErr = "";
     draft = { to: BELONG_ADDRESS, subject: "", body: "" };
     lastSeen = ""; renderAll(false); await load();
   } else if (t.dataset.known) {
-    other = t.dataset.known; store.set("belong-mail-address", other);
+    other = t.dataset.known; store.set("belong-messages-address", other);
     openKey = null; idcheck = null; lastSeen = ""; await load();
   } else if (t.dataset.filter) {
-    filter = t.dataset.filter; openKey = null; renderMailbox();
+    filter = t.dataset.filter; openKey = null; renderInbox();
   } else if (t.dataset.thread) {
     openThread(t.dataset.thread);
   } else if ("back" in t.dataset) {
     keepDraft(); openKey = null; idcheck = null;
     draft = { to: BELONG_ADDRESS, subject: "", body: draft.to === BELONG_ADDRESS ? draft.body : "" };
-    renderMailbox(); renderCompose();
+    renderInbox(); renderCompose();
   } else if ("new" in t.dataset) {
     keepDraft(); draft = { to: BELONG_ADDRESS, subject: "", body: "" }; renderCompose();
   } else if (t.dataset.auth) {
     keepDraft(); auth = t.dataset.auth; renderCompose();
   } else if (t.dataset.signup) {
-    idcheck = t.dataset.signup; paneErr = ""; signupWay = "sms"; smsSent = null; signupTyped = {}; renderMailbox();
+    idcheck = t.dataset.signup; paneErr = ""; signupWay = "sms"; smsSent = null; signupTyped = {}; renderInbox();
     const f = $("id-name"); if (f) f.focus();
   } else if ("idcheckCancel" in t.dataset) {
-    idcheck = null; renderMailbox();
+    idcheck = null; renderInbox();
   } else if (t.dataset.way) {
-    keepSignup(); signupWay = t.dataset.way; renderMailbox();
+    keepSignup(); signupWay = t.dataset.way; renderInbox();
   } else if ("sms" in t.dataset) {
     keepSignup();
     try {
-      smsSent = await call("/api/mail/sms", { token: idcheck, number: signupTyped.number || "" });
+      smsSent = await call("/api/channel/sms", { token: idcheck, number: signupTyped.number || "" });
       whoErr = "";
     } catch (e) { whoErr = e.message; whoMsg = ""; }
     renderAll();
   } else if (t.id === "remove-address") {
-    await phoneAction("email_address", { slot: who, address: "" }, "The address is off this phone.");
+    await phoneAction("channel_address", { slot: who, address: "" }, "The address is off this phone.");
   }
 });
 
@@ -561,7 +561,7 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("change", async ev => {
   const p = ev.target.dataset && ev.target.dataset.pref;
-  if (p) await phoneAction("email_settings", { slot: who, settings: { [p]: ev.target.checked } }, "Saved.");
+  if (p) await phoneAction("channel_settings", { slot: who, settings: { [p]: ev.target.checked } }, "Saved.");
 });
 
 async function phoneAction(name, body, done) {
@@ -576,29 +576,29 @@ document.addEventListener("submit", async ev => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === "address-form") {
-    other = $("address").value.trim().toLowerCase(); store.set("belong-mail-address", other);
+    other = $("address").value.trim().toLowerCase(); store.set("belong-messages-address", other);
     openKey = null; idcheck = null; whoErr = whoMsg = "";
     lastSeen = ""; await load();
     if (box) { remember(box.address); renderWho(); }
   } else if (f.id === "add-form") {
-    await phoneAction("email_address", { slot: who, address: $("add-address").value.trim() },
-                      "Added. Belong emailed a code to it.");
+    await phoneAction("channel_address", { slot: who, address: $("add-address").value.trim() },
+                      "Added. Belong sent a code to it.");
   } else if (f.id === "code-form") {
-    await phoneAction("email_confirm", { slot: who, code: $("code").value.trim() },
-                      "The address is confirmed: it can use Belong by email now.");
+    await phoneAction("channel_confirm", { slot: who, code: $("code").value.trim() },
+                      "The address is confirmed: it can use the message channel now.");
   } else if (f.id === "idcheck-form") {
     if (solving) return;
     try {
       keepSignup();
       let proof = {};
       if (!verifyOn()) {  // the compute puzzle, solved here, in place of a code or the ID check
-        solving = true; renderMailbox();
+        solving = true; renderInbox();
         try {
-          const c = (await call("/api/mail/puzzle", { token: idcheck })).puzzle;
+          const c = (await call("/api/channel/puzzle", { token: idcheck })).puzzle;
           proof = { proof: { challenge: c.challenge, counter: await solvePuzzle(c) } };
         } finally { solving = false; }
       }
-      const d = await call("/api/mail/signup", { token: idcheck, username: (signupTyped.username || "").trim(), name: signupTyped.name, age: signupTyped.age,
+      const d = await call("/api/channel/signup", { token: idcheck, username: (signupTyped.username || "").trim(), name: signupTyped.name, age: signupTyped.age,
                                                  gender: signupTyped.gender, ...proof,
                                                  ...(verifyOn() && signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
       box = d; idcheck = null; paneErr = "";
@@ -612,13 +612,13 @@ document.addEventListener("submit", async ev => {
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true; btn.textContent = "Sending…";
     try {
-      const d = await call(`/api/mail/send${scope()}`, { from, to: draft.to.trim(), subject: draft.subject,
+      const d = await call(`/api/channel/send${scope()}`, { from, to: draft.to.trim(), subject: draft.subject,
                                                         body: draft.body, auth });
       sendErr = ""; sendMsg = RESULT[d.result] || "Sent.";
       if (who === "address") remember(from);
       draft = { to: draft.to, subject: draft.subject, body: "" };
       box = { address: d.address, slot: d.slot, messages: d.messages, prices: d.prices };
-      // The conversation the email went to (once it's in the mailbox: forged or flooding mail isn't).
+      // The conversation the message went to (once it's in the inbox: a forged or flooding message isn't).
       const key = draft.to.trim().toLowerCase();
       if (threadsOf(d.messages, "all").some(x => x.key === key)) openKey = key;
     } catch (e) { sendErr = e.message; sendMsg = ""; }
@@ -628,7 +628,7 @@ document.addEventListener("submit", async ev => {
 
 renderAll();
 load();
-// New mail (a match, a message, an agent's reply) arrives without the page asking: look again every few seconds.
+// New messages (a match, a message, an agent's reply) arrive without the page asking: look again every few seconds.
 setInterval(() => { if (!document.hidden && !idcheck) load(); }, 4000);
 </script>
 <script src="/demo/nav.js"></script>

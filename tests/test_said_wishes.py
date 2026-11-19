@@ -1302,7 +1302,7 @@ class OnThePhone(_Node, unittest.TestCase):
                          ["I'd like their voice part to be alto", "The rehearsal night is thursday"])
         card = {"city": "Bergen", **{f["key"]: {"values": f["value"], "compare": f["compare"], "steps": f["steps"],
                                                 "required": f["required"]} for f in rows}}
-        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_WORDS", "const spanOf", "const agesText",
+        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText",
                            "function wantsText", "const UNDERSTOOD", "const detailParts", "const isDetail",
                            "const detailValues", "function matchFacts"),
                           f"console.log(JSON.stringify(matchFacts({json.dumps(card)}, false)));")

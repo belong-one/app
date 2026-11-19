@@ -101,14 +101,14 @@ class RealSession(unittest.TestCase):
         key = secrets.token_bytes(32)
         account = store.create({"first_name": "Ines", "age_band": "30-34", "gender": "woman", "door": "sms",
                                 "verified": False, "plan": "free", "settings": {}, "front": "app",
-                                "email": "ines@example.org"}, "2026-11-01T00:00:00Z")
+                                "channel_address": "ines@example.org"}, "2026-11-01T00:00:00Z")
         s = DemoSession(people=0, real=True, verify=False, store=store, account_key=key)
         with s.lock:
             slot = s.seat(account)
             s.update_profile(slot, "Inês")
             s.persist_accounts()
-        self.assertEqual(store.get(account)["email"], "ines@example.org")  # never cleared by a save
-        self.assertEqual(s.mail.accounts, {})  # never linked to a mailbox
+        self.assertEqual(store.get(account)["channel_address"], "ines@example.org")  # never cleared by a save
+        self.assertEqual(s.channel.accounts, {})  # never linked to an inbox
         store.close()
 
 

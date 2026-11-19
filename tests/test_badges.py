@@ -572,7 +572,7 @@ class Phones(unittest.TestCase):
     def test_a_yes_the_warden_didnt_count_reads_as_waiting_everywhere(self):
         # TRUST.md #92: losing a badge changes nothing anyone sees. A yes the Warden didn't count reads on both phones,
         # in Found and in mail exactly like a yes still waiting for the other person, never as connected.
-        from tests.test_mail import confirmed
+        from tests.test_channel import confirmed
 
         def run(lose: bool, answers=("A", "B")):
             s = self.session()
@@ -581,7 +581,7 @@ class Phones(unittest.TestCase):
             s.verify("B", "Bo", 30, "man")
             for slot, address in (("A", "ana@example.com"), ("B", "bo@example.com")):
                 confirmed(s, slot, address)
-                s.set_email_prefs(slot, {"updates": True})
+                s.set_channel_prefs(slot, {"updates": True})
             la, lb = self.listed(s, "A", "Ana"), self.listed(s, "B", "Bo")
             number, code = self.issued(s)
             _, more = s.badges.invite_new("s|issuer", number, "More", s._real_now())
@@ -603,7 +603,7 @@ class Phones(unittest.TestCase):
                 mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
                 item = next(i for i in mine["intros"] if i["intro_id"] == iid)
                 seen[slot] = {k: v for k, v in item.items() if k != "held"}  # B's own holding differs, A's doesn't
-            kinds = [m["kind"] for m in s.mail.sent]
+            kinds = [m["kind"] for m in s.channel.sent]
             return s, iid, seen, kinds
 
         s, iid, seen, kinds = run(False)
@@ -955,7 +955,7 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual(line(t), [{"number": number, "name": "Kiln circle"}])
         s.badge_leave("A", number)
         self.assertEqual(line(t), [])
-        s.slots["A"].front = "email"
+        s.slots["A"].front = "channel"
         self.assertEqual(line(t), [])
 
     def test_a_taken_over_listing_keeps_its_holders_only(self):
@@ -976,10 +976,10 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual(next(l for l in s.slots[slot].listings).badge, 4242424)
         self.assertEqual(live.holders_only, "")  # synthetic listings never ask for a badge themselves
 
-    def test_email_only_and_taken_over_people_hold_no_badges(self):
+    def test_channel_only_and_taken_over_people_hold_no_badges(self):
         s = self.session()
         number, code = Phones.issued(None, s)
-        s.slots["A"].front = "email"
+        s.slots["A"].front = "channel"
         self.assertFalse(s.phone_state("A")["badges"]["can_hold"])
         with self.assertRaisesRegex(DemoError, "app"):
             s.badge_preview("A", code)
@@ -1113,9 +1113,9 @@ class Dashboard(Served):
 
     def confirm(self, slot, address):
         with self.session.lock:
-            self.session.set_email(slot, address)
-            said = [m["body"] for m in self.session.mail.mailbox(address) if m["direction"] == "in"]
-            self.session.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+            self.session.set_channel_address(slot, address)
+            said = [m["body"] for m in self.session.channel.inbox(address) if m["direction"] == "in"]
+            self.session.confirm_channel(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
             self.session.persist_accounts()
 
     def test_an_unverified_account_is_told_to_get_verified_first(self):
@@ -1126,7 +1126,7 @@ class Dashboard(Served):
         self.assertEqual(b.post("/api/get_verified", {"slot": "A", "via": "payment"})[0], 200)
         status, out = b.get("/api/badges?phone=A")
         self.assertEqual(status, 403)
-        self.assertIn("passkey or confirm your email", out["error"])
+        self.assertIn("Add a passkey or a password first", out["error"])
         self.confirm(slot, "odile@example.test")
         self.assertEqual(b.get("/api/badges?phone=A"), (200, {"badges": []}))
         self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 401)  # another browser, no session
@@ -1186,7 +1186,7 @@ class Dashboard(Served):
                                              "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
         number = out["number"]
         for address in ("", "someone.else@example.test"):
-            status, out = b.post("/api/email_address", {"slot": "A", "address": address})
+            status, out = b.post("/api/channel_address", {"slot": "A", "address": address})
             self.assertEqual((status, out.get("error")), (400, server_demo.ISSUER_REACH), address)
         status, out = b.post("/api/account/logout", {"slot": "A"})
         self.assertEqual((status, out["account_deleted"]), (200, False))
@@ -1197,7 +1197,7 @@ class Dashboard(Served):
             seated = self.session.seat(account)
             self.session.badges.end(account, number, self.session._real_now())
             self.session.badges.daily(self.session._real_now())
-            self.session.set_email(seated, "")
+            self.session.set_channel_address(seated, "")
 
     def test_the_presenter_runs_the_badge_batch_and_a_phone_page_cant(self):
         b, slot = self.issuer()

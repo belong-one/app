@@ -5,7 +5,7 @@ the files 0600):
 
   accounts   a random id that never leaves this module and the session that seats it (never a URL, an event, a
              receipt or a reply); the first name, age band, gender, door, verified or not, plan, settings and the
-             confirmed email address; the phone number or AI client user that opened it, and the identity document
+             message channel's confirmed address; the phone number or AI client user that opened it, and the identity document
              that verified it, only as keyed hashes (HMAC with the account key, which is kept apart from the database).
              Dates to the day only. No IP address and no browser details, ever.
   sessions   a signed-in browser: only the SHA-256 of a random 256-bit token (the token itself is only in the
@@ -44,7 +44,7 @@ the files 0600):
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
-back into (no password, no Google, no live session, no passkey, no confirmed email, no live connection of an AI)
+back into (no password, no Google, no live session, no passkey, no confirmed address, no live connection of an AI)
 is deleted (orphans); one
 left so by a token event (a connection revoked, reused or run out) only after GRACE_DAYS, never at once, so nobody
 holding an old token can delete an account.
@@ -73,13 +73,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 KEY_CHECK = b"belong account key check"
-# Labels a browser gives its phones: A, B, and e1, e2, ... for accounts made by email. Local to one browser; a label
+# Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
 LABEL = re.compile(r"[A-Za-z0-9]{1,8}")
 APP_LABELS = ("A", "B")
-EMAIL_LABEL = re.compile(r"e[1-9][0-9]{0,6}")
+CHANNEL_LABEL = re.compile(r"c[1-9][0-9]{0,6}")
 TAKE_OVER_ID = re.compile(r"[A-Za-z0-9]{1,16}")
 COOKIE_HEADER_MAX = 8 * 1024
 COOKIE_PAIRS_MAX = 64
@@ -92,7 +92,7 @@ SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_sug
                  "said_handover_app", "said_web_start")
 DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
 PLAN_NAMES = ("free", "monthly")
-FRONTS = ("app", "email", "ai")  # where an account was opened: the app, Belong by email, an AI's sign-in page
+FRONTS = ("app", "channel", "ai")  # where an account was opened: the app, the message channel, an AI's sign-in page
 # A connection of an AI (oauth_grants) stops after this many days without use, and this many after it was made.
 GRANT_IDLE_DAYS = 90
 GRANT_MAX_DAYS = 365
@@ -114,9 +114,9 @@ CREATE TABLE IF NOT EXISTS accounts (
   id_key        TEXT UNIQUE,
   plan          TEXT NOT NULL,
   settings      TEXT NOT NULL,
-  email         TEXT UNIQUE,
-  email_on      INTEGER NOT NULL DEFAULT 0,
-  email_updates INTEGER NOT NULL DEFAULT 0,
+  channel_address TEXT UNIQUE,
+  channel_on      INTEGER NOT NULL DEFAULT 0,
+  channel_updates INTEGER NOT NULL DEFAULT 0,
   front         TEXT NOT NULL,
   created_on    TEXT NOT NULL,
   updated_on    TEXT NOT NULL,
@@ -279,8 +279,8 @@ CREATE TABLE IF NOT EXISTS id_holds (id_key TEXT PRIMARY KEY, until TEXT NOT NUL
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
-FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id_key", "plan", "settings", "email",
-         "email_on", "email_updates", "front", "verified_by")
+FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id_key", "plan", "settings",
+         "channel_address", "channel_on", "channel_updates", "front", "verified_by")
 # How a verified account was verified: the ID check (paid, included with Monthly, or the ID check door), or by hand by
 # Belong staff (their person tools). On the account alone; matches see the same "Verified" either way.
 VERIFIED_BY = ("id_check", "staff")
@@ -332,6 +332,9 @@ _STEPS = (
     (5, (("password_hash", "TEXT"), ("password_on", "TEXT"), ("login_email", "TEXT"), ("login_key", "TEXT"),
          ("google_key", "TEXT"), ("staff", "INTEGER NOT NULL DEFAULT 0"))),
 )
+# Version 6 gave the message channel's columns (channel.py) and its way in their own names, keeping what they hold:
+# old name -> new name, and the front of an account opened through it -> "channel".
+RENAMED = (("email", "channel_address"), ("email_on", "channel_on"), ("email_updates", "channel_updates"))
 # The sign-in columns (version 5; signin.py has the rules): never in FACTS, so a save from a phone or the account page
 # never writes them, and never in what get() returns. Only the methods under "signing in" read or write them.
 SIGNIN_COLUMNS = ("password_hash", "password_on", "login_email", "login_key", "google_key", "staff")
@@ -430,12 +433,18 @@ class AccountStore:
     def _migrate(self) -> None:
         """An older database brought up to SCHEMA_VERSION in one transaction, every step of _STEPS in order whatever
         number it says (the AI build stayed at 2 with its column, the Stripe build said 3 with another; tables come
-        from _SCHEMA's IF NOT EXISTS): the columns each step added that it lacks, every verified account so far marked as
-        verified by the ID check (the only way there was), and the username index. (A database newer than this code
+        from _SCHEMA's IF NOT EXISTS): the columns each step added that it lacks, the message channel's columns renamed
+        (RENAMED), every verified account so far marked as verified by the ID check (the only way there was), and the username index. (A database newer than this code
         never gets here: _check_version.)"""
         have = {r["name"] for r in self._db.execute("PRAGMA table_info(accounts)")}
         self._db.execute("BEGIN IMMEDIATE")
         try:
+            for old, new in RENAMED:  # version 6: the message channel's columns under their own names
+                if old in have and new not in have:
+                    self._db.execute(f"ALTER TABLE accounts RENAME COLUMN {old} TO {new}")
+                    have.discard(old)
+                    have.add(new)
+            self._db.execute("UPDATE accounts SET front='channel' WHERE front='email'")
             for _, columns in _STEPS:  # every step, whatever the number says: each adds only what is missing
                 for name, kind in columns:
                     if name not in have:
@@ -523,8 +532,8 @@ class AccountStore:
         by = facts.get("verified_by") if facts.get("verified_by") in VERIFIED_BY else "id_check"
         return (str(facts["first_name"]), str(facts["age_band"]), str(facts["gender"]), facts["door"],
                 facts.get("door_key"), int(verified), facts.get("id_key"), facts["plan"],
-                json.dumps(settings, sort_keys=True), facts.get("email") or None, int(bool(facts.get("email_on"))),
-                int(bool(facts.get("email_updates"))), facts["front"], by if verified else None)
+                json.dumps(settings, sort_keys=True), facts.get("channel_address") or None, int(bool(facts.get("channel_on"))),
+                int(bool(facts.get("channel_updates"))), facts["front"], by if verified else None)
 
     def create(self, facts: dict, now, username: str = None) -> str:
         """A new account with these facts (and this username, already checked by usernames.problems): its id.
@@ -543,7 +552,7 @@ class AccountStore:
                 try:
                     self._db.execute(
                         "INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
-                        "id_key, plan, settings, email, email_on, email_updates, front, verified_by, created_on, "
+                        "id_key, plan, settings, channel_address, channel_on, channel_updates, front, verified_by, created_on, "
                         "updated_on, username, username_key) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now), username,
@@ -729,12 +738,12 @@ class AccountStore:
         out["settings"] = json.loads(out["settings"])
         return out
 
-    def find_by_email(self, address) -> str | None:
-        """The account whose confirmed address this is (in mail.address form), or None."""
+    def find_by_channel(self, address) -> str | None:
+        """The account whose confirmed address this is (in channel.address form), or None."""
         if not isinstance(address, str) or not address:
             return None
         with self._lock:
-            row = self._db.execute("SELECT id FROM accounts WHERE email=?", (address,)).fetchone()
+            row = self._db.execute("SELECT id FROM accounts WHERE channel_address=?", (address,)).fetchone()
         return row["id"] if row else None
 
     def save(self, account_id: str, facts: dict, now) -> bool:
@@ -742,7 +751,7 @@ class AccountStore:
         a deleted account back. Whether the row was there. StoreError on a held door key, document or address."""
         try:
             cur = self._write("UPDATE accounts SET first_name=?, age_band=?, gender=?, door=?, door_key=?, verified=?, "
-                              "id_key=?, plan=?, settings=?, email=?, email_on=?, email_updates=?, front=?, "
+                              "id_key=?, plan=?, settings=?, channel_address=?, channel_on=?, channel_updates=?, front=?, "
                               "verified_by=?, updated_on=? WHERE id=?", (*self._row_args(facts), _day(now), account_id))
         except sqlite3.IntegrityError:
             raise StoreError("That change can't be kept.")
@@ -1191,13 +1200,13 @@ class AccountStore:
         row = self.get(account_id)
         if row is None:
             return False
-        return bool(row["email"]) or self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
+        return bool(row["channel_address"]) or self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
             self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
     def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
         seen_after, made_after = self._cutoffs(now, days, max_days)
         sql, args = self._grant_live_sql(hosts)
-        return ("email IS NULL AND password_hash IS NULL AND google_key IS NULL "
+        return ("channel_address IS NULL AND password_hash IS NULL AND google_key IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.last_seen_at>? AND "
                 "s.created_at>?) "
                 "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id) "
@@ -1720,10 +1729,10 @@ def parse_cookies(header) -> dict:
 
 def cookie_name(kind: str, secure: bool, label: str = "") -> str:
     """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in),
-    mail (one per browser: whose mail it wrote, server.Browser.mail_binding), signup (one per browser: the new account
+    channel (one per browser: whose messages it wrote, server.Browser.channel_binding), signup (one per browser: the new account
     its ID check through Stripe is for, payments.PendingSignups). Over https with the __Host- prefix:
     Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
-    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "mail": "belong_m",
+    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "channel": "belong_c",
             "signup": "belong_signup"}[kind] + label
     return ("__Host-" if secure else "") + base
 

@@ -58,13 +58,16 @@ const UNDERSTOOD = ["kind", "wants_gender", "wants_age"];
 const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); return m ? { about: m[1], name: m[2] } : null; };
 const isDetail = v => !!v && typeof v === "object" && !Array.isArray(v);
 const detailValues = (about, values) => about === "me" ? [].concat(values).map(String).join(", ") : orList(values);
-const GENDER_WORDS = { woman: "a woman", man: "a man", nonbinary: "a non-binary person" };
-const GENDER_LABELS = { woman: "Woman", man: "Man", nonbinary: "Non-binary" };
+// Genders as they are shown, everywhere (schema.GENDER_LABELS): the stored values stay internal. All three: Anyone.
+const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
+const genderText = v => [].concat(v ?? []).map(x => GENDER_LABELS[x] || x).join(", ");
+const shownText = (k, v) => k === "gender" || k === "wants_gender" ? genderText(v) : val(v);
+const optionText = (k, o) => k === "kind" ? KIND_LABELS[o] || o : k === "gender" || k === "wants_gender" ? GENDER_LABELS[o] || o : o;
 const spanOf = v => { const m = /^(\d+)-(\d+)$/.exec(v || ""); return m ? [+m[1], +m[2]] : null; };
 const agesText = a => a ? (a[1] >= 99 ? `${a[0]} or older` : `${a[0]}–${a[1]}`) : "";
 function wantsText(genders, ages) {
   const g = Array.isArray(genders) ? genders : genders ? [genders] : [];
-  const who = g.length >= 3 ? "anyone" : orList(g.map(x => GENDER_WORDS[x] || x));
+  const who = g.length >= 3 ? "Anyone" : orList(g.map(x => GENDER_LABELS[x] || x));
   return [who, agesText(ages)].filter(Boolean).join(", ");
 }
 function matchFacts(fields, dating) {
@@ -73,7 +76,7 @@ function matchFacts(fields, dating) {
   for (const [k, v] of Object.entries(fields || {})) {
     const d = detailParts(k);
     if (skip.includes(k)) continue;
-    if (!d || !isDetail(v)) { facts.push({ key: k, text: val(v) }); continue; }
+    if (!d || !isDetail(v)) { facts.push({ key: k, text: shownText(k, v) }); continue; }
     const values = v.values || [];
     if (d.about === "them") wishes.push({ key: k, text: `${cap(d.name)}: ${detailValues(d.about, values)}${v.required === false ? " (ideally)" : ""}` });
     else facts.push({ key: k, text: `${cap(d.name)}: ${detailValues(d.about, values)}` });
@@ -136,7 +139,7 @@ function checklist(c, l) {
   const hiddenItem = { done: hidden.length > 0, label: "A hidden detail", optional: true, ask: "Something private that could improve my matches: " };
   const lf = lookingFor(c, l);
   const essentials = d && d.kind === "dating"
-    ? [{ done: lf.genders.length > 0, label: "Who you'd like to meet", ask: "I'd like to meet ", need: true }, where,
+    ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
        { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true }]
     : [looking, where];
   if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
@@ -153,7 +156,7 @@ function checklist(c, l) {
   }
 }
 const IN_WORDS = [
-  { key: "gender", say: () => "I'm", text: v => GENDER_WORDS[v] || v },
+  { key: "gender", say: () => "Gender:", text: v => GENDER_LABELS[v] || v },
   { key: "format", say: (o, v) => v === "In person or online" ? "I'm happy to meet" : "I'd prefer to meet", lower: true },
   { key: "pay", say: o => o.offering ? "My rate is" : o.seeking ? "My budget is" : null },
 ];
@@ -182,9 +185,9 @@ function profileWords(c, l) {
   const sentences = [];
   if (layout === "dating") {
     const lf = lookingFor(c, l), who = wantsText(lf.genders, null), ages = agesText(lf.ages);
-    const whom = who ? word("wants_gender", who) : blank("Who you'd like to meet", "add who");
+    const whom = who ? word("wants_gender", who) : blank("Interested in", "add who");
     const aged = ages ? word("wants_age", ages) : blank("Their age", "add ages");
-    sentences.push(["I'd like to meet ", whom || "someone", ...(aged ? [" aged ", aged] : []), ...at]);
+    sentences.push(["Interested in: ", whom || "someone", ...(aged ? [", aged ", aged] : []), ...at]);
   } else if (shown.headline) {
     const alts = [place, shown.city, shown.country].filter(Boolean).map(s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     let h = String(shown.headline).trim();
@@ -213,7 +216,7 @@ function profileWords(c, l) {
   for (const f of open) { used.add(f.key); sentences.push(detailSentence(f, word)); }
   const facts = [];
   if (shown.kind && shown.kind !== "other") facts.push(word("kind", KIND_LABELS[shown.kind] || shown.kind));
-  for (const [k, v] of Object.entries(shown)) if (!used.has(k) && hasValue(v)) facts.push(word(k, val(v)));
+  for (const [k, v] of Object.entries(shown)) if (!used.has(k) && hasValue(v)) facts.push(word(k, shownText(k, v)));
   return { sentences, facts };
 }
 const started = c => !!(c.draft && (c.draft.intent_text || Object.keys(draftValues(c).shown).some(k => !["first_name", "age_band"].includes(k))));
@@ -475,7 +478,7 @@ function introCard(l, i, ctx) {
   }
   return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>
-    ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
+    ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${m.wants ? "Interested in: " : "Looking for "}${esc(wants)}</p>` : ""}
     <div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>
     ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${wishes.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>` : ""}
     ${i.view && i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${action}</div>`;
@@ -528,9 +531,9 @@ function fieldControl(f, e) {
       const on = [].concat(e.value || []).includes(o);
       return `<button class="${on ? "on" : ""}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
   if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) =>
-      `<button class="tag${[].concat(e.value || []).includes(o) ? " on" : ""}" data-act="edit-chip" data-n="${n}">${esc(o)}</button>`).join("")}</div>`;
+      `<button class="tag${[].concat(e.value || []).includes(o) ? " on" : ""}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`).join("")}</div>`;
   if (f.options && f.options.length) return `<select class="select" id="edit-input" aria-label="${label}" data-on-change="edit-value"><option value="">Choose…</option>${f.options.map(o =>
-      `<option value="${esc(o)}" ${o === e.value ? "selected" : ""}>${esc(f.key === "kind" ? KIND_LABELS[o] || o : o)}</option>`).join("")}</select>`;
+      `<option value="${esc(o)}" ${o === e.value ? "selected" : ""}>${esc(optionText(f.key, o))}</option>`).join("")}</select>`;
   return `<input class="input" id="edit-input" aria-label="${label}" value="${esc(e.value)}"${f.multi ? ` placeholder="Separate with commas"` : ""} data-on-input="edit-value" data-on-key="edit-key">`;
 }
 function editorHtml(label, control, opts) {
@@ -590,7 +593,7 @@ function listingProfileHtml(l, top) {
     return `<div class="fact-row"><span class="label tertiary">${esc(w.label)}</span><span>${locked ? `<span class="fact">${esc(w.text)}</span>`
       : `<button class="fact${on(w.key)}" id="fact-${esc(l.id)}-${esc(w.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(w.key)}" aria-label="Change ${esc(low(w.label))}: ${esc(w.text)}">${esc(w.text)}</button>`}</span></div>`; };
   const hiddenRow = f => e && e.key === f.key ? editorFor(f)
-    : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(val(f.value))}">${esc(val(f.value))}</button></div>`;
+    : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
   const entry = l.entry;
   const ready = canSave(c, l), busy = l.agent_busy || pending > 0;
   const draft = statusOf(l) === "draft";
@@ -698,7 +701,7 @@ function personHtml(i) {
   const f = (i.view && i.view.fields) || {}, mine = (i.listing.draft && i.listing.draft.fields) || [];
   const labelOf = k => { const d = detailParts(k); if (d) return cap(d.name); const m = mine.find(x => x.key === k); return m ? m.label : cap(String(k).replace(/_/g, " ")); };
   const rows = Object.entries(f).filter(([k]) => !["first_name", "headline", ...UNDERSTOOD].includes(k)).map(([k, v]) => {
-    const text = isDetail(v) ? detailValues((detailParts(k) || {}).about, v.values || []) : val(v);
+    const text = isDetail(v) ? detailValues((detailParts(k) || {}).about, v.values || []) : shownText(k, v);
     return `<div class="fact-row"><span class="label tertiary">${esc(labelOf(k))}</span><span class="body-s">${esc(text)}</span></div>`; }).join("");
   return `<div class="hello-head"><span class="monogram lg" aria-hidden="true">${esc(nameOf(i).charAt(0).toUpperCase())}</span><div class="grow"><p class="person-name">${esc(nameOf(i))}</p><span class="caption secondary">Matched for ${esc(low(titleOf(i.listing)))}</span></div></div>
     <div class="facts" style="margin-top: var(--space-5)">${rows}</div>

@@ -184,7 +184,8 @@ UPDATE_LISTING_TOOL = {
                                                   "Fields with allowed values (e.g. format: In person, Online, In "
                                                   "person or online; travel: Same city, Up to 30 km, Up to 100 km) "
                                                   "take one of them. Dating only: wants_gender takes woman, man "
-                                                  "and/or nonbinary (all three for anyone); wants_age takes one "
+                                                  "and/or nonbinary, which the person sees as Female, Male and "
+                                                  "Other (all three for Anyone); wants_age takes one "
                                                   "age range in years written lo-hi, e.g. 30-39 (18 to 99). "
                                                   "gender is an account fact: Belong fills it in, so list "
                                                   "it only to choose shown or hidden."},
@@ -381,15 +382,16 @@ the kind of match, and where (country, and city if relevant) only if they'll mee
 who can meet online is matched with others online wherever they live (a place still helps them meet \
 people nearby). Never wait for these to save: save what you know, then ask for whichever is missing. \
 For dating, always \
-record two things: who they'd like to meet ("wants_gender": woman, man and/or nonbinary; all three for \
-anyone) and those people's ages in years ("wants_age", written lo-hi, e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
+record two things: who they're interested in ("wants_gender": woman, man and/or nonbinary; all three for \
+anyone. They see these as Female, Male and Other, and all three as Anyone: when you ask or tell them, use those \
+words, never woman, man or nonbinary) and those people's ages in years ("wants_age", written lo-hi, e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
 age" is about one age band either side of theirs (age band 35-39: "30-49"), "early 30s" is "30-33", \
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Ask only for what they gave nothing about; until they give ages they're open to \
 people one age band either side of their own.
 - Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
-that's how people looking for a woman or a man find them. They can keep it hidden if they ask (list "gender" as \
+that's how people interested in their gender find them. They can keep it hidden if they ask (list "gender" as \
 hidden in fields), but a hidden gender can't help others find them (a hidden detail never decides a match), so then \
 only people open to anyone can match them and they may get fewer matches. Never pick hidden for them.
 - Save early and often (unless the kind is unclear: then ask first, as above). As soon as a message says \
@@ -1392,8 +1394,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             missing.append("the kind is hidden, so matching reads the description, and it doesn't clearly say "
                            "this is dating: keep 'kind' shown, or say so in intent_text")
         if "wants_gender" not in merged:
-            missing.append("who they want to meet: set wants_gender (woman, man and/or nonbinary; all three for "
-                           "anyone)")
+            missing.append("who they're interested in: set wants_gender (woman, man and/or nonbinary, shown to them "
+                           "as Female, Male and Other; all three for Anyone)")
         if "wants_age" not in merged:
             missing.append(f"the ages they'd like, in years: set wants_age (e.g. 30-39); work out wording like "
                            f"'around my age' or 'early 30s' from their age band {age_band}, and ask only if they "
@@ -1407,8 +1409,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         if "gender" in merged and not shown("gender"):
             # Their choice stands: nobody is made to show their gender. A hidden detail never decides a
             # match, so the person should know what it costs.
-            notes.append("gender is hidden: a hidden detail never decides a match, so people looking for a woman "
-                         "or a man won't be matched with them, only people open to anyone. Make sure they know "
+            notes.append("gender is hidden: a hidden detail never decides a match, so people interested in "
+                         "Female, Male or Other alone won't be matched with them, only people open to Anyone. Make sure they know "
                          "they may get fewer matches and can switch it to shown.")
     else:
         for k in ("seeking", "offering"):
@@ -1427,7 +1429,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     what = merged["seeking"] if kind == "other" and isinstance(merged.get("seeking"), str) else _KIND_NAMES[kind]
     understood = f"Looking for {what}" + (f" in {where}" if where else "")
     if kind == "dating" and (merged.get("wants_gender") or merged.get("wants_age")):
-        understood += ", with " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
+        understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
     about = _about_me(args.get("about_me"))

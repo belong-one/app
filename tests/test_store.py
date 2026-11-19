@@ -22,8 +22,8 @@ from belong.demo import DemoError, DemoSession, RealClock
 ROOT = Path(__file__).resolve().parent.parent
 NOW = "2026-11-15T10:00:00Z"
 FACTS = {"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms", "door_key": "ab" * 32,
-         "verified": False, "id_key": None, "plan": "free", "settings": {"always_close": True}, "email": None,
-         "email_on": False, "email_updates": False, "front": "app"}
+         "verified": False, "id_key": None, "plan": "free", "settings": {"always_close": True}, "channel_address": None,
+         "channel_on": False, "channel_updates": False, "front": "app"}
 
 
 def session_over(store, key, wall=None, case=None):
@@ -132,7 +132,7 @@ class Store(unittest.TestCase):
         lone = self.store.create(FACTS, NOW)
         signed = self.store.create({**FACTS, "door_key": "cd" * 32}, NOW)
         self.store.new_session(signed, NOW)
-        mailed = self.store.create({**FACTS, "door_key": "ef" * 32, "email": "o@example.com"}, NOW)
+        mailed = self.store.create({**FACTS, "door_key": "ef" * 32, "channel_address": "o@example.com"}, NOW)
         keyed = self.store.create({**FACTS, "door_key": "01" * 32}, NOW)
         self.store.add_passkey(keyed, "cred", b"k", 1, -8, 0, "Phone", NOW)
         self.assertEqual(self.store.purge(NOW, 30, 180), [lone])
@@ -149,7 +149,7 @@ class Store(unittest.TestCase):
         self.assertEqual(str(door.exception), str(document.exception))
 
     def test_counts_only(self):
-        self.store.create({**FACTS, "first_name": "Zelda", "email": "zelda@example.com"}, NOW)
+        self.store.create({**FACTS, "first_name": "Zelda", "channel_address": "zelda@example.com"}, NOW)
         counts = self.store.counts()
         self.assertEqual(counts["accounts"], 1)
         self.assertEqual(counts["by_door"]["sms"], 1)
@@ -330,13 +330,13 @@ class Accounts(unittest.TestCase):
 
     def test_delete_clears_memory(self):
         slot, aid = sign_up_sms(self.s)
-        self.s.set_email(slot, "odile@example.com")
+        self.s.set_channel_address(slot, "odile@example.com")
         self.assertTrue(any(slot in e["slots"] for e in self.s.events))
         self.s.delete_account(slot)
         self.assertFalse(any(slot in e["slots"] and e["title"] != "An account was deleted" for e in self.s.events))
-        self.assertNotIn(slot, self.s.mail.of)
-        self.assertNotIn("odile@example.com", self.s.mail.boxes)
-        self.assertNotIn(slot, self.s.mail.claims)
+        self.assertNotIn(slot, self.s.channel.of)
+        self.assertNotIn("odile@example.com", self.s.channel.boxes)
+        self.assertNotIn(slot, self.s.channel.claims)
 
     def test_delete_clears_its_matchmaker_pairs(self):
         """A Matchmaker run's line names each pair (its first names, the hidden fields that raised it) and is tagged

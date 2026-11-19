@@ -13,8 +13,8 @@ from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_RE
                      NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
-                     display_form, is_detail_key, mentions_sensitive, only_said, plain_place, said, says_nothing,
-                     split_key)
+                     display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
+                     says_nothing, split_key)
 from .schema import _CONTRACTED
 from . import places
 
@@ -94,7 +94,7 @@ LABELS = {
     "children": "Children", "neighborhood": "Neighborhood", "employer": "Employer",
     "income_band": "Income", "religion": "Religion", "politics": "Politics", "health": "Health",
     "kinks": "Intimacy preferences",
-    "kind": "Kind of match", "wants_gender": "Looking for", "wants_age": "Their age",
+    "kind": "Kind of match", "wants_gender": "Interested in", "wants_age": "Their age",
 }
 assert set(LABELS) == set(FIELD_REGISTRY)
 
@@ -453,10 +453,9 @@ def asked_kind(low: str):
 
 
 def wants_text(genders, ages) -> str:
-    """Who a dating listing would like to meet, in plain words: "a woman, 33 to 42", "anyone, 40 or older"."""
-    genders = [g for g in GENDERS if g in (genders or ())]
-    who = ("anyone" if set(genders) == set(GENDERS) else
-           " or ".join("a non-binary person" if g == "nonbinary" else f"a {g}" for g in genders))
+    """Who a dating listing is interested in, as it is shown (schema.genders_text): "Female, 33 to 42", "Anyone, 40 or
+    older", "Male or Other"."""
+    who = genders_text(genders)
     span = age_span(ages)
     when = (f"{span[0]} or older" if span[1] >= AGE_MAX else f"{span[0]} to {span[1]}") if span else ""
     return ", ".join(p for p in (who, when) if p)
@@ -1197,7 +1196,7 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     if not city and not remote_ok:
         notes.append(WHICH_CITY)
     if kind == "dating" and "wants_gender" not in v:
-        notes.append("Who would you like to meet: a woman, a man, or anyone?")
+        notes.append("Who are you interested in: Female, Male, Other, or Anyone?")
     if kind == "dating" and "wants_age" not in v and not note:
         notes.append(f"You didn't say what ages you'd like, so for now you're open to "
                      f"{ages_text(default_age_range(age_band))} (one age band either side of yours). Tell me "
@@ -1229,7 +1228,7 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     if city:
         understood.append(f"in {city}")
     if kind == "dating" and (v.get("wants_gender") or v.get("wants_age")):
-        understood.append("with " + wants_text(v.get("wants_gender"), v.get("wants_age")))
+        understood.append("interested in " + wants_text(v.get("wants_gender"), v.get("wants_age")))
     if v.get("format") == "Online":
         understood.append("(online only)")
     elif remote_ok:

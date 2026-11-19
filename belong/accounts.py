@@ -13,7 +13,11 @@ the files 0600):
              last visit plus session_days, and never more than session_max_days after signing in.
              Its username (usernames.py) as typed, and its case fold as the unique key; read only for the account's own
              phone. How it was verified (the ID check, or by Belong staff) and Belong staff's own daily allowance for
-             it, if any, are columns of their own that a save from a phone never writes.
+             it, if any, are columns of their own that a save from a phone never writes. So are how it signs in
+             (signin.py): its password only as a keyed scrypt hash and the day it was set, its sign-in email address
+             as typed (shown only on its own account page) and as a keyed hash to look it up by, the Google account
+             that signs it in only as a keyed hash of Google's id, and whether it is Belong staff (set only on the
+             server, by python3 -m belong staff).
   username_holds
              names held back after a change or a deleted account, only as keyed hashes (never the name in clear), and
              who may take each back (a keyed hash of the account), until a day.
@@ -40,7 +44,8 @@ the files 0600):
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
-back into (no live session, no passkey, no confirmed email, no live connection of an AI) is deleted (orphans); one
+back into (no password, no Google, no live session, no passkey, no confirmed email, no live connection of an AI)
+is deleted (orphans); one
 left so by a token event (a connection revoked, reused or run out) only after GRACE_DAYS, never at once, so nobody
 holding an old token can delete an account.
 
@@ -68,7 +73,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and e1, e2, ... for accounts made by email. Local to one browser; a label
 # never names an account.
@@ -120,7 +125,13 @@ CREATE TABLE IF NOT EXISTS accounts (
   verified_by         TEXT,
   daily_tokens        INTEGER,
   gender_stated       INTEGER NOT NULL DEFAULT 0,
-  unreachable_since   TEXT
+  unreachable_since   TEXT,
+  password_hash       TEXT,
+  password_on         TEXT,
+  login_email         TEXT,
+  login_key           TEXT,
+  google_key          TEXT,
+  staff               INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS username_holds (
   name_hash  TEXT PRIMARY KEY,
@@ -317,7 +328,12 @@ _STEPS = (
          ("daily_tokens", "INTEGER"))),
     (3, (("gender_stated", "INTEGER NOT NULL DEFAULT 0"),)),
     (4, (("unreachable_since", "TEXT"),)),
+    (5, (("password_hash", "TEXT"), ("password_on", "TEXT"), ("login_email", "TEXT"), ("login_key", "TEXT"),
+         ("google_key", "TEXT"), ("staff", "INTEGER NOT NULL DEFAULT 0"))),
 )
+# The sign-in columns (version 5; signin.py has the rules): never in FACTS, so a save from a phone or the account page
+# never writes them, and never in what get() returns. Only the methods under "signing in" read or write them.
+SIGNIN_COLUMNS = ("password_hash", "password_on", "login_email", "login_key", "google_key", "staff")
 VERIFIED_BY = ("id_check", "staff")
 
 
@@ -427,6 +443,10 @@ class AccountStore:
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_login ON accounts(login_key) "
+                             "WHERE login_key IS NOT NULL")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_google ON accounts(google_key) "
+                             "WHERE google_key IS NOT NULL")
             self._db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (SCHEMA_VERSION,))
             self._db.execute("COMMIT")
         except BaseException:
@@ -704,7 +724,7 @@ class AccountStore:
             row = self._db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
         if row is None:
             return None
-        out = dict(row)
+        out = {k: row[k] for k in row.keys() if k not in SIGNIN_COLUMNS}
         out["settings"] = json.loads(out["settings"])
         return out
 
@@ -1170,13 +1190,13 @@ class AccountStore:
         row = self.get(account_id)
         if row is None:
             return False
-        return bool(row["email"]) or bool(self.passkeys_of(account_id)) or \
+        return bool(row["email"]) or self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
             self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
     def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
         seen_after, made_after = self._cutoffs(now, days, max_days)
         sql, args = self._grant_live_sql(hosts)
-        return ("email IS NULL "
+        return ("email IS NULL AND password_hash IS NULL AND google_key IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.last_seen_at>? AND "
                 "s.created_at>?) "
                 "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id) "
@@ -1220,6 +1240,112 @@ class AccountStore:
                                     "(a.unreachable_since IS NULL OR a.unreachable_since<=?)", (*args, grace)).fetchall()
             self._checkpoint()
         return [r["id"] for r in rows]
+
+    # -- signing in with a password or Google (signin.py has the rules; version 5's columns) --------------------------
+
+    def _signs_in(self, account_id: str) -> bool:
+        with self._lock:
+            row = self._db.execute("SELECT password_hash, google_key FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row is not None and (row["password_hash"] is not None or row["google_key"] is not None)
+
+    def find_by_login_key(self, key_hash) -> str | None:
+        """The account that signs in with the address this keyed hash is of (signin.login_key), or None."""
+        if not isinstance(key_hash, str) or not key_hash:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id FROM accounts WHERE login_key=?", (key_hash,)).fetchone()
+        return row["id"] if row else None
+
+    def find_by_google(self, key_hash) -> str | None:
+        """The account a Google account's keyed hash (signin.google_key) signs in, or None."""
+        if not isinstance(key_hash, str) or not key_hash:
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id FROM accounts WHERE google_key=?", (key_hash,)).fetchone()
+        return row["id"] if row else None
+
+    def set_login(self, account_id: str, address, key_hash) -> bool:
+        """The account's sign-in address (as typed, for its own page) and its keyed hash; None for both clears it.
+        StoreError if another account has it (the unique index is the authority)."""
+        try:
+            cur = self._write("UPDATE accounts SET login_email=?, login_key=? WHERE id=?", (address, key_hash, account_id))
+        except sqlite3.IntegrityError:
+            raise StoreError("That email can't be used for a new account.")
+        return cur.rowcount == 1
+
+    def set_password(self, account_id: str, stored: str, now) -> bool:
+        """The account's password hash (signin.hash_password) and the day it was set."""
+        return self._write("UPDATE accounts SET password_hash=?, password_on=? WHERE id=?",
+                           (stored, _day(now), account_id)).rowcount == 1
+
+    def password_hash_of(self, account_id) -> str | None:
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT password_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row["password_hash"] if row else None
+
+    def set_google(self, account_id: str, key_hash) -> bool:
+        """The keyed hash of the Google account that signs in to this account (None: none). StoreError if another
+        account has it."""
+        try:
+            cur = self._write("UPDATE accounts SET google_key=? WHERE id=?", (key_hash, account_id))
+        except sqlite3.IntegrityError:
+            raise StoreError("This Google account is used by another Belong account.")
+        return cur.rowcount == 1
+
+    def login_facts(self, account_id) -> dict | None:
+        """What the account's own page shows of how it signs in: its sign-in address, whether it has a password (and
+        the day it was set) and whether Google signs it in. Never the hashes."""
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT login_email, password_hash, password_on, google_key FROM accounts WHERE id=?",
+                                   (account_id,)).fetchone()
+        if row is None:
+            return None
+        return {"login_email": row["login_email"], "password_set": row["password_hash"] is not None,
+                "password_on": row["password_on"], "google": row["google_key"] is not None}
+
+    def no_way_in(self) -> int:
+        """How many accounts have no password and no Google (count only): they come back through an old session, a
+        passkey or an AI's connection, and are then asked to add a password."""
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM accounts WHERE password_hash IS NULL AND google_key IS NULL"
+                                    ).fetchone()[0]
+
+    # -- Belong staff: set only on the server (python3 -m belong staff), read on every staff request ---------------
+
+    def is_staff(self, account_id) -> bool:
+        if not isinstance(account_id, str):
+            return False
+        with self._lock:
+            row = self._db.execute("SELECT staff FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return bool(row and row["staff"] == 1)
+
+    def set_staff(self, username, on: bool) -> bool:
+        """The account with exactly this username (case ignored) marked as staff or not. Whether there is one."""
+        if not isinstance(username, str) or not username:
+            return False
+        return self._write("UPDATE accounts SET staff=? WHERE username_key=?",
+                           (1 if on else 0, username.casefold())).rowcount == 1
+
+    def staff_usernames(self) -> list:
+        with self._lock:
+            return sorted(r["username"] or "" for r in self._db.execute("SELECT username FROM accounts WHERE staff=1"))
+
+    def session_made(self, token) -> str | None:
+        """When this session token's session began (its stamp), or None."""
+        if not isinstance(token, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT created_at FROM sessions WHERE token_hash=?", (token_hash(token),)).fetchone()
+        return row["created_at"] if row else None
+
+    def end_others(self, account_id: str, keep_token) -> int:
+        """Every session of the account but this one ended (a password change)."""
+        return self._write("DELETE FROM sessions WHERE account_id=? AND token_hash<>?",
+                           (account_id, token_hash(keep_token or ""))).rowcount
 
     # -- passkeys (checked by passkeys.py; kept here) -------------------------------------------------------------
 

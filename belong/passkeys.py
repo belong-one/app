@@ -297,10 +297,12 @@ def challenge_of(client_data_raw) -> bytes:
     return raw
 
 
-def check_client_data(raw: bytes, kind: str, challenge: bytes, origin: str) -> None:
+def check_client_data(raw: bytes, kind: str, challenge: bytes, origin) -> None:
     """clientDataJSON: at most CLIENT_DATA_MAX bytes of UTF-8 JSON (no key twice) whose type is this ceremony's
     ("webauthn.create" or "webauthn.get"), whose challenge is the one Belong gave (compared in constant time), whose
-    origin is this site's own, and that wasn't made inside another site's frame (crossOrigin true, or a topOrigin)."""
+    origin is this site's own (origin: one, or a tuple of the exact origins allowed: the account site's own and the
+    website's, whose pages share the relying party belong.one), and that wasn't made inside another site's frame
+    (crossOrigin true, or a topOrigin)."""
     data = _client_data(raw)
     if data.get("type") != kind:
         raise PasskeyError("That passkey answer is for something else.")
@@ -310,7 +312,8 @@ def check_client_data(raw: bytes, kind: str, challenge: bytes, origin: str) -> N
         given = b""
     if not hmac.compare_digest(given, challenge):
         raise PasskeyError("That passkey answer isn't for this request.")
-    if data.get("origin") != origin:
+    allowed = (origin,) if isinstance(origin, str) else tuple(o for o in origin if isinstance(o, str))
+    if data.get("origin") not in allowed:
         raise PasskeyError("That passkey answer came from another site.")
     if data.get("crossOrigin", False) is not False or "topOrigin" in data:
         raise PasskeyError("That passkey answer came from inside another site.")

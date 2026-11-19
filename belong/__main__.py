@@ -25,8 +25,14 @@
                                                   of shape (probe.hostile_judge; no model, no network, every pair
                                                   unless --ai-pairs): the leak reports, which then audit every request
                                                   it was sent, still pass. Writes nothing.
-  python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   run (if needed) and serve the demo; its Matchmaker is
-                                                  the AI or the rules by BELONG_MATCHMAKER (demo.DemoSession)
+  python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   run (if needed) and serve the account site and the
+                                                  demo; the demo's Matchmaker is the AI or the rules by
+                                                  BELONG_MATCHMAKER (demo.DemoSession), real accounts' always the rules
+  python3 -m belong staff  add|remove|list [username]   Belong staff (TRUST.md #126): marks the account with that
+                                                  username as staff or not, in BELONG_DB with BELONG_ACCOUNT_KEY (both
+                                                  must be set; it never makes a database), or lists staff usernames.
+                                                  The only way anyone becomes staff. Prints only "added", "removed",
+                                                  "no such account" or the usernames.
 """
 from __future__ import annotations
 
@@ -148,7 +154,13 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     # Loopback only unless told otherwise (the hosted container sets BELONG_HOST=0.0.0.0).
     s.add_argument("--host", default=os.environ.get("BELONG_HOST", "127.0.0.1"))
+    st = sub.add_parser("staff")
+    st.add_argument("action", choices=("add", "remove", "list"))
+    st.add_argument("username", nargs="?")
     args = ap.parse_args(argv)
+
+    if args.cmd == "staff":
+        return staff(args.action, args.username)
 
     if args.cmd == "run":
         options = {}
@@ -235,6 +247,46 @@ def main(argv=None) -> int:
         threading.Thread(target=lambda: _summary(_run(PEOPLE, 7)), daemon=True).start()
     serve(args.port, args.host)
     return 0
+
+
+def staff(action: str, username, environ=None) -> int:
+    """python3 -m belong staff: the server's own database (BELONG_DB) with its key (BELONG_ACCOUNT_KEY), never a new
+    one; refused when either is missing, the key doesn't match, or it runs as root on a database owned by someone else
+    (its write-ahead files would then belong to root and the service couldn't write)."""
+    from .accounts import AccountStore, StoreError, load_account_key
+    env = os.environ if environ is None else environ
+    path = env.get("BELONG_DB")
+    if not path or not env.get("BELONG_ACCOUNT_KEY"):
+        print("Set BELONG_DB and BELONG_ACCOUNT_KEY (the server's own).", file=sys.stderr)
+        return 2
+    if not Path(path).exists():
+        print("There is no database at BELONG_DB.", file=sys.stderr)
+        return 2
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and Path(path).stat().st_uid != 0:
+        print("Run this as the database's own user (see README, \"Belong staff\").", file=sys.stderr)
+        return 2
+    try:
+        key = load_account_key(env)
+    except StoreError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    store = AccountStore(path)
+    try:
+        if not store.check_key(key):
+            print("The account key doesn't match this database.", file=sys.stderr)
+            return 2
+        if action == "list":
+            for name in store.staff_usernames():
+                print(name)
+            return 0
+        if not username:
+            print("Give a username.", file=sys.stderr)
+            return 2
+        done = store.set_staff(username, action == "add")
+        print(("added" if action == "add" else "removed") if done else "no such account")
+        return 0 if done else 1
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

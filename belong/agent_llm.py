@@ -1677,11 +1677,12 @@ def profile_so_far(draft) -> str:
     kept = (" The person chose to keep these hidden; keep them hidden unless they ask to show one: "
             + ", ".join(map(_named, hidden)) + ".") if hidden else ""
     told = (draft or {}).get("your_info")
-    if told:  # what they've told Belong about themselves before: theirs to confirm, never saved unasked
-        kept += ("\n\nWhat they've told Belong about themselves before (their own info, only theirs to see):\n" + told
-                 + "\nUse it as a starting point: when an item is relevant to this listing and not on it yet (where they "
-                   "are, a language, a skill), ask them to confirm it in a few words ('Is this in Hobart?') before you "
-                   "save it; never save one without their yes, and one they keep hidden stays hidden here too.")
+    if told:  # their main profile: each listing starts from it (TRUST.md #46)
+        kept += ("\n\nTheir main profile, what is true about them everywhere (their own info, only theirs to see):\n"
+                 + told + "\nStart from it: put each item that fits this listing on it as it is (where they are, a "
+                 "language, a skill), with its shown or hidden choice, so one they keep hidden stays hidden here too; "
+                 "leave out what doesn't fit this listing. The person can change it on this listing, and a change here "
+                 "never changes their main profile.")
     if not draft or not (draft.get("fields") or draft.get("intent_text")):
         return "The profile is empty so far." + kept
     kind_field = next((f for f in draft.get("fields", []) if f.get("key") == "kind" and f.get("value")), None)

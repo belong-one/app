@@ -266,14 +266,14 @@ class Phones(Served):
                 b = self.browser()
                 b.sign_up("A")
                 b.listing("A", "Odile", "a kite repairer", "a kite owner")
-                b.post("/api/settings", {"slot": "A", "settings": {"always_questions": True}})
+                b.post("/api/settings", {"slot": "A", "settings": {"always_close": True}})
             first.store.close()
             again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
             with mock.patch.object(server, "SESSION", again):
                 _, out = b.get("/api/state?phone=A")
                 phone = out["phones"]["A"]
                 self.assertEqual((phone["name"], phone["account"], phone["listings"]), ("Odile", True, []))
-                self.assertTrue(phone["settings"]["always_questions"])
+                self.assertTrue(phone["settings"]["always_close"])
                 self.assertFalse(self.browser().get("/api/state?phone=A")[1]["phones"]["A"]["account"])
             again.store.close()
 

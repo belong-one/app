@@ -1,6 +1,6 @@
 """Your info, suggestions and opportunities (SPEC §6.1; TRUST.md #46 to #49).
 
-Your info is the person's own, cumulative from their listings and what they tell their agent: only their phone sees
+Your info is the person's main profile, what they set on it and tell their agent (never written back from a listing): only their phone sees
 it, never the board, the Matchmaker or the presenter's panel (a count only). Suggestions, on by default, are one line
 built by the Warden from what K_CROWD different people near them show they look for. Opportunities, off until the
 person turns them on, are real listings by other people looking for what their info says they could offer, found by the
@@ -22,7 +22,7 @@ from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_MAX, OPPORTUNITIES_PER_DAY, SHOWN, Field, Listing, Person
 from belong.warden import Opportunity, Suggestion
-from tests.helpers import gender_on
+from tests.helpers import gender_on, profile_from_listings
 from tests.test_agent_llm import ScriptedClient, reply, text
 from tests.test_demo import _Page
 from types import SimpleNamespace as NS
@@ -79,7 +79,7 @@ def session(items=CRAFT, wanters=K_CROWD + 2) -> DemoSession:
     return s
 
 
-def live(s: DemoSession, slot="A", seeking="a chess partner", hidden=None) -> str:
+def live(s: DemoSession, slot="A", seeking="a chess partner", hidden=None, profile=True) -> str:
     lid = s.new_listing(slot)
     fields = {"first_name": "Ines", "city": CITY, "country": COUNTRY, "kind": "other", "seeking": seeking,
               "offering": seeking}
@@ -87,6 +87,8 @@ def live(s: DemoSession, slot="A", seeking="a chess partner", hidden=None) -> st
     rows += [{"key": k, "value": v, "visibility": HIDDEN} for k, v in (hidden or {}).items()]
     s.submit(slot, {"intent_text": f"Looking for {seeking} in Ghent.", "exactness": 0.5, "fields": rows}, lid)
     assert s.slots[slot].listing(lid).entry["accepted"], s.slots[slot].listing(lid).entry
+    if profile:
+        profile_from_listings(s, slot, lid)  # the person puts where they live on their main profile
     return lid
 
 
@@ -157,9 +159,10 @@ class WhatTheRequestShares(unittest.TestCase):
 
 
 class TheListingAgentStartsFromIt(unittest.TestCase):
-    def test_a_new_listings_agent_is_given_their_info_to_confirm_never_to_save_unasked(self):
-        """Their own info goes to their own listing's agent as a starting point: it confirms what is relevant before
-        saving it, and nothing of it is put on the listing by the app."""
+    def test_a_new_listings_agent_is_told_to_start_from_their_info(self):
+        """Their own info (their main profile) goes to their own listing's agent to start the listing from: each item
+        that fits, as it is, with its shown or hidden choice; nothing of it is put on the listing by the app before the
+        agent's save."""
         from belong.agent_llm import profile_so_far
         s = session()
         tell(s)
@@ -167,8 +170,8 @@ class TheListingAgentStartsFromIt(unittest.TestCase):
         s._absorb_info(st)
         said = profile_so_far({"your_info": your_info.info_so_far(st.info)})
         self.assertIn("bookbinding", said)
-        self.assertIn("ask them to confirm it", said)
-        self.assertIn("never save one without their yes", said)
+        self.assertIn("Start from it", said)
+        self.assertIn("never changes their main profile", said)
         lid = s.new_listing("A")
         self.assertIsNone(s.slots["A"].listing(lid).draft)  # nothing put on the listing by the app
 
@@ -216,7 +219,7 @@ class EditingAnItem(unittest.TestCase):
 
 
 class YourInfo(unittest.TestCase):
-    def test_it_gathers_from_listings_each_value_once_and_keeps_hidden_hidden(self):
+    def test_from_listings_only_as_the_person_puts_it_there_each_value_once_and_hidden_kept(self):
         s = session()
         live(s, hidden={"employer": "Acme Bindery", "religion": "Quaker"})
         live(s, seeking="a rowing partner")
@@ -231,6 +234,9 @@ class YourInfo(unittest.TestCase):
             {"key": k, "value": v, "visibility": SHOWN} for k, v in
             {"first_name": "Ines", "city": "Antwerp", "country": COUNTRY, "kind": "other", "seeking": "a rower",
              "offering": "a rower"}.items()]}, lid)
+        # A listing never writes to the main profile by itself (TRUST.md #46).
+        self.assertEqual({i["key"]: i for i in s.phone_state("A")["info"]}["city"]["values"], [CITY])
+        profile_from_listings(s, "A", lid)  # put there by the person: both values kept
         self.assertEqual({i["key"]: i for i in s.phone_state("A")["info"]}["city"]["values"], [CITY, "Antwerp"])
 
     def test_a_sensitive_item_always_stays_hidden(self):
@@ -248,8 +254,8 @@ class YourInfo(unittest.TestCase):
         self.assertEqual(your_info.values_at(your_info.find(s.slots["A"].info, "city"), SHOWN), [])
         s.remove_info("A", "employer")
         self.assertIsNone(your_info.find(s.phone_state("A")["info"] and s.slots["A"].info, "employer"))
-        live(s, seeking="a rowing partner", hidden={"employer": "Acme Bindery"})
-        self.assertIsNone(your_info.find(s.slots["A"].info, "employer"))  # from their listings: not again
+        live(s, seeking="a rowing partner", hidden={"employer": "Acme Bindery"}, profile=False)
+        self.assertIsNone(your_info.find(s.slots["A"].info, "employer"))  # a listing never writes it back
 
     def test_the_model_agent_saves_only_what_the_rules_allow(self):
         agent = InfoAgent([*CRAFT, {"name": "partner", "values": ["call me on 0612345678"], "hidden": False},
@@ -573,6 +579,7 @@ class ShownPerValue(unittest.TestCase):
             *({"key": k, "value": v, "visibility": SHOWN} for k, v in
               {"first_name": "Ines", "country": COUNTRY, "kind": "other", "seeking": "a rower", "offering": "a rower"}
               .items()), {"key": "city", "value": "Antwerp", "visibility": HIDDEN}]}, lid)
+        profile_from_listings(s, "A", lid)  # the person puts it on their main profile, hidden as it is there
         rows = [(r["values"], r["visibility"]) for r in s.phone_state("A")["info"] if r["key"] == "city"]
         self.assertEqual(rows, [([CITY], SHOWN), (["Antwerp"], HIDDEN)])
         # The listing made from their info for something in Antwerp keeps that city hidden.

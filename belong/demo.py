@@ -107,7 +107,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
+                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
@@ -3102,8 +3102,8 @@ class DemoSession:
             # What the instant first draft only guessed is left out: the model reads their words itself.
             current = ({**self._without_guesses(listing), "choices": dict(listing.choices)}
                        if listing.draft or listing.choices else None)
-            # What they've told Belong about themselves before (their own info), so their agent can start from it and
-            # confirm what's relevant here, never save it unasked (agent_llm.profile_so_far).
+            # Their main profile (their own info): their agent starts the listing from it, each item that fits as it is,
+            # with its shown or hidden choice (agent_llm.profile_so_far; TRUST.md #46).
             self._absorb_info(st)
             if st.info:
                 current = {**(current or {}), "your_info": your_info.info_so_far(st.info)}
@@ -3332,6 +3332,7 @@ class DemoSession:
         # saved, or came from what went live (agent.ground_wishes).
         kept = agent.keep_details(draft, earlier if before else listing.draft)
         agent.keep_visibility(draft, listing.draft, listing.choices)  # a detail they hid stays hidden
+        self._from_profile(st, draft)  # where they are, from their main profile, where the draft says nothing
         refused = self._refused_kept(draft, kept)
         if refused:
             names = " and ".join(f"'{split_key(k)[1]}'" for k in refused)
@@ -4513,20 +4514,33 @@ class DemoSession:
 
     # -- your info, suggestions and opportunities (SPEC §6.1; your_info.py) ----------------------------------------
 
+    # The rules agent can't judge which of a person's info fits a listing, so it starts a listing's places alone from
+    # their main profile: where they are is true of every listing (TRUST.md #46). A model agent is given the whole
+    # profile and puts on what fits (agent_llm.profile_so_far).
+    PROFILE_PLACES = ("country", "city", "neighborhood")
+
+    def _from_profile(self, st: _Slot, draft: dict) -> None:
+        """Fill the draft's empty place built-ins from the person's info, each with its shown or hidden choice there;
+        never over a value the draft has."""
+        for f in draft.get("fields") or []:
+            if f.get("key") not in self.PROFILE_PLACES or f.get("value") not in (None, "", []):
+                continue
+            item = your_info.find(st.info, f["key"])
+            if item is None or not item["values"]:
+                continue
+            value = item["values"][0]
+            f.update({"value": value, "visibility": your_info.visibility_of(item, value), "enabled": True})
+
     def _absorb_info(self, st: _Slot) -> None:
-        """Their info grows with their listings: what each draft (and each live listing) says about them, each value once,
-        hidden where a listing hides it (your_info.absorb). A value they removed isn't gathered again, and a place the
-        instant first draft only guessed (_Listing.provisional) isn't theirs yet, so it isn't gathered either."""
+        """Their main profile (their info) is what they set on it or tell their agents about themselves: a listing's
+        profile starts from it, but editing a listing changes only that listing (TRUST.md #46), so nothing on a draft
+        or a live listing is written back here. What they said about themselves in a listing's chat (about_me: their
+        own statement about themselves) is kept, each value once; a value they removed isn't gathered again."""
         changed = False
         for mine in st.listings:
-            rows = [r for r in your_info.rows_of(mine.draft) if r.get("key") not in mine.provisional]
-            changed |= your_info.absorb(st.info, rows, st.info_removed)
             if mine.about_me:
                 changed |= your_info.absorb(st.info, [{"key": your_info.ABOUT_ME, "value": list(mine.about_me),
                                                        "visibility": SHOWN}], st.info_removed)
-            if mine.id in self.board:
-                changed |= your_info.absorb(st.info, your_info.rows_of_listing(self.board.listing(mine.id)),
-                                            st.info_removed)
         st.info_rev += changed
 
     def set_info_visibility(self, slot: str, key, visibility) -> None:
@@ -4552,12 +4566,14 @@ class DemoSession:
         st.info_rev += 1
 
     def edit_info(self, slot: str, key, visibility, values) -> None:
-        """The person edits one row of their info themselves (its shown or its hidden values): those values become
-        these, held to the schema's rules as anything in their info is (your_info.item_problems), on the same side.
-        The old ones aren't gathered from their listings again; nothing here reaches anyone else."""
+        """The person edits one row of their info (their main profile) themselves, its shown or its hidden values, or
+        adds an item it doesn't have yet (a built-in about them, or an open detail about "me"): those values become
+        these, held to the schema's rules as anything in their info is (your_info.item_problems), on that side (a
+        sensitive item always hidden). Nothing here reaches anyone else, and no listing changes."""
         st = self._signed_up(slot)
         self._absorb_info(st)
-        if visibility not in (SHOWN, HIDDEN) or your_info.find(st.info, key) is None:
+        if visibility not in (SHOWN, HIDDEN) or not your_info.is_info_key(key) or (
+                your_info.find(st.info, key) is None and len(st.info) >= INFO_ITEMS_MAX):
             raise DemoError("No such item.")
         values = [v.strip() for v in values if isinstance(v, str) and v.strip()] if isinstance(values, list) else []
         if not values:

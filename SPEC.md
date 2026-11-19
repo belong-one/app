@@ -721,10 +721,13 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 ### 6.1 Your info, suggestions and opportunities (below your listings)
 
-- **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
+- **Your info** is the person's main profile: what they set on it themselves or tell their agents about
+  themselves (never written back from a listing: editing a listing changes only that listing; a new
+  listing's profile is filled from it, a model agent putting on each item that fits with its shown or
+  hidden choice, the rules agent taking where they are): the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
   (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
-  each value once, several values kept when listings differ, each value keeping its own shown or hidden
+  each value once, several values kept, each value keeping its own shown or hidden
   (hidden wins for that value; a sensitive one always hidden; the phone shows an item's shown and hidden
   values as separate rows), plus what they tell their agent about themselves in its own chat (a
   model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based

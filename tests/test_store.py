@@ -219,7 +219,7 @@ class OnDisk(unittest.TestCase):
         token = s.store.new_session(aid, s._real_now())
         s.new_listing(slot)
         s.subscribe(slot)  # Monthly: verified too
-        s.set_settings(slot, {"always_questions": True})
+        s.set_settings(slot, {"always_close": True})
         s.persist_accounts()
         s.store.close()
         again = session_over(AccountStore(self.path), self.key)  # the restart
@@ -227,7 +227,7 @@ class OnDisk(unittest.TestCase):
         self.assertEqual(found.kind, "account")
         st = again.slots[found.slot]
         self.assertNotEqual(found.slot, slot)  # a new seat each time
-        self.assertEqual((st.name, st.plan, st.person.verified, st.settings["always_questions"]),
+        self.assertEqual((st.name, st.plan, st.person.verified, st.settings["always_close"]),
                          ("Odile", "monthly", True, True))
         self.assertEqual(st.listings, [])  # listings start again
         self.assertEqual(again.phone_state(found.slot)["account"], True)

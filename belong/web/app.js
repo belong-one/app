@@ -286,7 +286,8 @@ function lastAt(l) {
   return t + l.n;  // newer listings first, then their latest chat
 }
 function visibleListings() {
-  let ls = listings().filter(hasProfile);
+  // A listing being drafted in the Concierge joins the column once its profile has been put together (revealDraft).
+  let ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id));
   if (ui.filter !== "all") ls = ls.filter(l => statusOf(l) === ui.filter);
   const by = {
     needs: (a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n,
@@ -883,7 +884,7 @@ function phoneHtml() {
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></div>`;
   let body = "";
   if (scr === "belong") {
-    const ls = listings().filter(hasProfile).sort((a, b) => b.n - a.n);
+    const ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id)).sort((a, b) => b.n - a.n);
     body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Your listings</h2><button class="btn secondary sm" data-primary id="p-new" data-act="new-listing">New listing</button></div>
       <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
   } else if (scr === "found") {
@@ -1398,7 +1399,7 @@ window.BelongApp = {
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling(); },
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search }); },
-  restore(s) { closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null }); ui.lastAgentLines = agentLines(); render(); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null }); ui.lastAgentLines = agentLines(); render(); },
   pingConcierge,
 };
 

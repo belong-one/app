@@ -434,7 +434,7 @@ The connector demo is off.
 http://localhost:8000/account, the demo at
 http://localhost:8000/demo), and for the sign-in page `python3 tools/build_site.py --app http://localhost:8000` then
 `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
-Locally both parts share one name; on the VM they don't.
+Locally both parts share one name; on the VM they don't. A new account's first visit offers the tour (it runs in the browser and sends nothing; the menu's Tour item replays it, and `localStorage["belong.tour"]` remembers that it was seen); wide windows get the dashboard, narrower than 1024 px the phone's layout, and the rail's last button switches light and dark.
 
 **Before merging this change**, on the VM, in this order:
 1. DNS: an `A` record for `app.belong.one` pointing at the VM's static IP. (`belong.one` itself stays on GitHub Pages.)

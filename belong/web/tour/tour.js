@@ -269,7 +269,7 @@ function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   timers.forEach(clearTimeout); timers = [];
   state = clone(c.state); seq = c.seq;
-  App().restore(c.ui); push();
+  App().restore(c.ui, view());
   const app = $("app"); if (app && app.classList) { app.classList.remove("tour-fade"); void app.offsetWidth; app.classList.add("tour-fade"); }
   return true;
 }

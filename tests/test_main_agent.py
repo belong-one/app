@@ -267,6 +267,9 @@ class WithoutAModel(unittest.TestCase):
         said = last(s)
         self.assertTrue(said["text"].startswith("I've started a draft listing from that"))
         self.assertNotIn("agent", said["text"])  # one agent to the person: never another agent named
+        # It points nowhere: a draft with no profile yet isn't among the listings on every front end (the web app
+        # drafts it in the Concierge itself), so the reply never sends them to look for it.
+        self.assertNotIn("from your listings", said["text"])
         self.assertEqual(said["listings"], [st.listings[0].id])
         self.assertFalse(s.phone_state("A")["main_busy"])
 

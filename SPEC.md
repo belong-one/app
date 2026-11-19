@@ -331,12 +331,14 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
 - **The Concierge** is the person's main agent (§6.2) in one chat: every message carries what is open (`context`:
   "me" for their profile, "new" for a new listing, one of their listing ids, or none), and its log merges the main
   chat with each listing's own by `chat_seq` (a listing agent's reply to a relayed turn is marked `via: "main"`). A new
-  listing joins the listings column once it has its profile. "Start a listing" on a suggestion makes it ask first
-  (`suggest_ask`). The first time the web app opens after the person's own AI made listings, it says once that it can
-  look after them; an empty account is asked for its first listing (`app_opened`). A connected AI is told only that
+  listing joins the listings column once it has its profile; until then the page follows any draft a Concierge reply
+  starts, whatever was open, and keeps it while they look at another tab. "Start a listing" on a suggestion makes it
+  ask first (`suggest_ask`), and only the next turn answers it. The first time the web app opens after the person's own
+  AI made listings, it says once that it can look after them; an empty account is asked for its first listing
+  (`app_opened`), which replaces the sign-up greeting as the chat's one opening. A connected AI is told only that
   the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
-- **The main profile** is Your info (§6.1): a new listing's profile is filled from it; editing a listing changes only
-  that listing.
+- **The main profile** is Your info (§6.1): a new listing's profile is filled from it (the rules agent takes where they
+  are as a whole, only when the draft has no place); editing a listing changes only that listing.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration

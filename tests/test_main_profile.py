@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import unittest
 
+from belong import agent
 from belong.agent_llm import build_draft, profile_so_far
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN
@@ -71,6 +72,29 @@ class FilledFromTheMainProfile(unittest.TestCase):
         self.assertEqual((field(mine, "neighborhood")["value"], field(mine, "neighborhood")["visibility"]),
                          ("Kalamaja", HIDDEN))
         self.assertIsNone(field(mine, "me:kiteboard"))  # it can't judge fit: places alone
+
+    def test_a_place_the_draft_has_is_never_mixed_with_the_profiles(self):
+        # Where they are is taken as a whole, and only when the draft has no place at all: a listing somewhere else
+        # never gets a neighborhood (or a country or city) of the profile's place.
+        s = DemoSession(seed=7, agent=None, people=30)
+        person(s)
+        lid = s.new_listing("A")
+        s.agent_message("A", "Looking for someone to play chess with in Lisbon, Portugal", lid)
+        mine = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
+        self.assertEqual((field(mine, "city")["value"], field(mine, "country")["value"]), ("Lisbon", "Portugal"))
+        self.assertIn(field(mine, "neighborhood")["value"], (None, "", []))
+
+    def test_after_taking_the_profiles_place_the_agent_doesnt_ask_where_they_are(self):
+        s = DemoSession(seed=7, agent=None, people=30)
+        person(s)
+        lid = s.new_listing("A")
+        s.agent_message("A", "Looking for someone to practise fencing with", lid)
+        mine = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)
+        self.assertEqual(field(mine, "city")["value"], "Tallinn")
+        said = " ".join(m["text"] for m in mine["chat"])
+        self.assertNotIn(agent.WHICH_CITY, said)
+        self.assertIn(agent.PLACE_FROM_PROFILE, said)
+        self.assertNotIn("Kalamaja", said)  # the note names no value of theirs
 
 
 class EditingAListingChangesOnlyIt(unittest.TestCase):

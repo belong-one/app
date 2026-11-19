@@ -1638,7 +1638,7 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests"),
                 "still_needed": ("=", "needs"), "made_in_app": ("=", "origin_app")}
 # Its own copy of the fixed note that the person also uses Belong's Concierge in the app (only with used_app).
-_A20_APP_NOTE = "This person also uses Belong's Concierge in the app, and some of their listings were made there."
+_A20_APP_NOTE = "This person also uses Belong's Concierge in the app."
 _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state": ("=", "status"),
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
               "verified": ("=", "view/verified"), "held": ("=", "held")}

@@ -478,6 +478,10 @@ _DATE_LABEL = "a date"
 _PARTNER_ALONE = _re.compile(r"\b(?:a|an|my)\s+partner\b")
 ASK_HINT = "Just say which, or \"both\"."
 WHICH_ACTIVITY = "What would you like a partner for?"
+# Asked when a draft has no city (and isn't remote). PLACE_FROM_PROFILE says instead that where they are was taken from
+# their main profile (DemoSession._from_profile), naming no value.
+WHICH_CITY = "Which city? I couldn't tell, so please tell me where you are."
+PLACE_FROM_PROFILE = "I've put where you are from your profile. Tell me if this listing is somewhere else."
 
 
 def activity_hint(words=None) -> str:
@@ -1187,7 +1191,7 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     elif kind == "other" and not (v.get("seeking") and v.get("offering")):  # kept from before, with nothing it's for
         notes.insert(0, f"{WHICH_ACTIVITY} {activity_hint(words)}")
     if not city and not remote_ok:
-        notes.append("Which city? I couldn't tell, so please tell me where you are.")
+        notes.append(WHICH_CITY)
     if kind == "dating" and "wants_gender" not in v:
         notes.append("Who would you like to meet: a woman, a man, or anyone?")
     if kind == "dating" and "wants_age" not in v and not note:

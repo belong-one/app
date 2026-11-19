@@ -167,6 +167,30 @@ class SuggestionAsksFirst(unittest.TestCase):
         self.assertEqual(len(s.slots["A"].listings), 2)
         self.assertIn("You asked them whether they'd like a listing", s.llm.contexts[-1])
 
+    def test_any_other_answer_lets_it_go_so_a_later_yes_starts_nothing(self):
+        # The offer holds for the one turn right after it was asked: whatever that turn is about, a later yes (meant for
+        # something else) never starts it.
+        s = self.ready()
+        s.llm = None  # the rule-based agent
+        lid = s.slots["A"].listings[0].id
+        s.suggest_ask("A")
+        s.main_message("A", "Something else first", lid)
+        self.assertIsNone(s.phone_state("A")["offered_suggestion"])
+        s.main_message("A", "Yes", lid)
+        self.assertEqual(len(s.slots["A"].listings), 1)
+        self.assertNotEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.OFFER_YES)
+
+    def test_a_model_turn_that_starts_nothing_lets_it_go(self):
+        s = self.ready()
+        s.llm = MainStub([])
+        s.suggest_ask("A")
+        s.main_message("A", "no thanks")
+        self.assertIsNone(s.phone_state("A")["offered_suggestion"])
+        s.llm = MainStub([("start_suggestion", {})])
+        s.main_message("A", "yes")
+        self.assertEqual(len(s.slots["A"].listings), 1)  # no longer asked: refused
+        self.assertNotIn("You asked them whether they'd like a listing", s.llm.contexts[-1])
+
     def test_no_suggestion_no_question(self):
         s = people()
         with self.assertRaises(DemoError):

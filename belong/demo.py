@@ -3440,7 +3440,9 @@ class DemoSession:
         # saved, or came from what went live (agent.ground_wishes).
         kept = agent.keep_details(draft, earlier if before else listing.draft)
         agent.keep_visibility(draft, listing.draft, listing.choices)  # a detail they hid stays hidden
-        self._from_profile(st, draft)  # where they are, from their main profile, where the draft says nothing
+        if self._from_profile(st, draft):  # where they are, from their main profile, where the draft says nothing
+            # It no longer asks where they are; it says where the place came from, so they can change it.
+            draft["notes"] = [n for n in draft["notes"] if n != agent.WHICH_CITY] + [agent.PLACE_FROM_PROFILE]
         refused = self._refused_kept(draft, kept)
         if refused:
             names = " and ".join(f"'{split_key(k)[1]}'" for k in refused)
@@ -4627,17 +4629,22 @@ class DemoSession:
     # profile and puts on what fits (agent_llm.profile_so_far).
     PROFILE_PLACES = ("country", "city", "neighborhood")
 
-    def _from_profile(self, st: _Slot, draft: dict) -> None:
-        """Fill the draft's empty place built-ins from the person's info, each with its shown or hidden choice there;
-        never over a value the draft has."""
-        for f in draft.get("fields") or []:
-            if f.get("key") not in self.PROFILE_PLACES or f.get("value") not in (None, "", []):
-                continue
+    def _from_profile(self, st: _Slot, draft: dict) -> bool:
+        """Fill the draft's place built-ins from the person's info, each with its shown or hidden choice there, taking
+        the place as a whole and only when the draft has none of it: a country, city or neighborhood of the profile's
+        place never joins a different place on the draft. Says whether anything was filled."""
+        rows = [f for f in draft.get("fields") or [] if f.get("key") in self.PROFILE_PLACES]
+        if any(f.get("value") not in (None, "", []) for f in rows):
+            return False
+        filled = False
+        for f in rows:
             item = your_info.find(st.info, f["key"])
             if item is None or not item["values"]:
                 continue
             value = item["values"][0]
             f.update({"value": value, "visibility": your_info.visibility_of(item, value), "enabled": True})
+            filled = True
+        return filled
 
     def _absorb_info(self, st: _Slot) -> None:
         """Their main profile (their info) is what they set on it or tell their agents about themselves: a listing's
@@ -4791,7 +4798,8 @@ class DemoSession:
         new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
         refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
         info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
-        A plain yes or no answers the suggestion it asked about (suggest_ask)."""
+        A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
+        any turn lets the question go."""
         with self.lock:
             st = self._signed_up(slot)
             if not (context is None or context in ("me", "new") or (
@@ -4862,6 +4870,10 @@ class DemoSession:
             with self.lock:
                 if generation == self.generation:
                     st.main_busy = False
+                    if offered is not None and st.offered_suggestion is offered:
+                        # The suggestion it asked about holds for this one turn, the answer to it: whatever the turn
+                        # was about, a later yes (meant for anything else) never starts it.
+                        st.offered_suggestion = None
                     if reply is None:
                         reply = main_agent.reply(None, done, refused)
                     entry = {"from": "agent", "text": reply}
@@ -4906,7 +4918,11 @@ class DemoSession:
             st.said.add("handover_app")
             changed = True
         if "web_start" not in st.said and not st.listings and not any(m.get("from") == "me" for m in st.main_chat):
-            st.main_chat.append({"from": "agent", "text": main_agent.web_start(st.name)})
+            # It is the chat's one opening: the sign-up greeting (which asks about them instead, for Your info) goes,
+            # so the Concierge never opens on two greetings asking different things.
+            st.main_chat = [m for m in st.main_chat if not (m.get("greeting") or (
+                m.get("from") == "agent" and m.get("text") == main_agent.MAIN_CHAT_START))]
+            st.main_chat.append({"from": "agent", "text": main_agent.web_start(st.name), "greeting": True})
             st.said.add("web_start")
             st.greeted = False  # its last question is now what they're looking for, not about themselves
             changed = True

@@ -229,11 +229,12 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
-  resetScroll: null, justShown: null, drafting: null, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
 };
 let pending = 0;       // this page's own requests on their way
 let turnPending = 0;   // agent turns of this page's own on their way (polls come faster meanwhile)
+let epoch = 0;         // which transport's turn it is: leaving the tour or starting it begins a new one
 let tourOn = false;
 
 // ---------- layout memory (pane sizes, collapsed panes and the concierge's place only; never ids or text) ----------
@@ -378,17 +379,22 @@ function take(data, light) {
   return true;
 }
 // One of the phone's actions; its answer is the new view. A refusal says why, in the person's words.
+// An action begun on another transport (the tour's, left meanwhile) counts for nothing here: its answer is dropped and
+// it is no longer among this page's requests on their way (startReal and useTour start those again from none).
 async function act(name, body, opts = {}) {
+  const mine = epoch;
   pending++; if (opts.turn) turnPending++;
   lastInput = now();
   try {
     const out = await transport.act(name, body || {});
+    if (mine !== epoch) return false;
     if (out && out.error) { toast(out.error); return false; }
     take(out);
     return out || true;
-  } catch (e) { toast("Belong couldn't be reached. Try again."); return false; }
-  finally { pending--; if (opts.turn) turnPending--; afterChange(); }
+  } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); return false; }
+  finally { if (mine === epoch) { pending--; if (opts.turn) turnPending--; afterChange(); } }
 }
+function newEpoch() { epoch++; pending = 0; turnPending = 0; }
 function afterChange() {
   if (!P) return;
   const before = ui.lastAgentLines;
@@ -455,7 +461,9 @@ const firstName = () => String((P && P.name) || "").trim().split(/\s+/)[0] || ""
 
 function introCard(l, i, ctx) {
   const f = (i.view && i.view.fields) || {};
-  const { facts, wishes, wants } = matchFacts(f, (f.kind || l.kind) === "dating");
+  const m = matchFacts(f, (f.kind || l.kind) === "dating"), { facts, wishes } = m;
+  // Under the name, what they're looking for: who they'd like to meet (dating), else what they show they're seeking.
+  const wants = m.wants || (hasValue(f.seeking) && !isDetail(f.seeking) ? val(f.seeking) : "");
   let action = "", status = "";
   if (i.status === "pending" && statusOf(l) !== "paused") {
     action = `<div class="row" style="margin-top: var(--space-5)"><button class="btn secondary grow" data-primary id="${ctx}yes-${esc(i.intro_id)}" data-act="decide" data-id="${esc(i.intro_id)}" data-yes="1">Say yes</button><button class="btn secondary" id="${ctx}no-${esc(i.intro_id)}" data-act="decide" data-id="${esc(i.intro_id)}" data-yes="0">Not now</button></div>`;
@@ -997,10 +1005,10 @@ function applyWidths() {
 
 // ---------- actions ----------
 function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; }
-function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
+function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
 function newListing() {
   closeAll();
-  ui.drafting = { lid: null }; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
+  ui.drafting = { lid: null }; ui.parked = null; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
   ui.concierge.open = true;
   if (isDesk()) { ui.focusPane = "concierge"; ui.focusNext = "comp-main"; } else ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } };
   render();
@@ -1013,7 +1021,7 @@ function openChat(id) {
   markSeen(i); render();
 }
 function openConcierge() {
-  closeAll();
+  closeAll(); if (!isDesk()) unpark();
   if (isDesk()) { ui.concierge.open = true; ui.focusNext = "comp-main"; }
   else ui.phone = { screen: "chat", chat: "main", back: ui.phone.screen === "chat" ? ui.phone.back : Object.assign({}, ui.phone) };
   ui.cSeen = agentLines(); render();
@@ -1023,11 +1031,19 @@ async function sendConcierge() {
   if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
   ui.drafts.main = ""; ui.cSending = text; ui.focusNext = "comp-main"; render();
+  const mine = epoch;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
+  if (mine !== epoch) return;
   ui.cSending = null;
-  if (out && ctx && ctx.isNew && ui.drafting && !ui.drafting.lid) {
-    const said = ((P && P.main_chat) || []).slice(before).reverse().find(m => Array.isArray(m.listings) && m.listings.length);
-    if (said) ui.drafting.lid = said.listings[said.listings.length - 1];
+  // A listing with no profile yet is on screen only while it is being drafted: whenever this reply started one
+  // (whatever was open, nothing included), the page follows it, unless it is already drafting another.
+  if (out && !(ui.drafting && ui.drafting.lid)) {
+    const started = ((P && P.main_chat) || []).slice(before).flatMap(m => Array.isArray(m.listings) ? m.listings : [])
+      .filter(id => { const l = L(id); return l && !hasProfile(l); });
+    if (started.length) {
+      if (!ui.drafting) { closeAll(); ui.page = null; ui.editing = null; ui.selected = null; ui.nav = "belong"; }
+      ui.drafting = { lid: started[started.length - 1] };
+    }
   }
   if (!out) ui.drafts.main = text;
   checkDrafting(); ui.focusNext = "comp-main"; render();
@@ -1036,7 +1052,9 @@ async function sendThread(id) {
   const text = (ui.drafts[id] || "").trim();
   if (!text || ui.tSending[id]) return;
   ui.drafts[id] = ""; ui.tSending[id] = text; ui.focusNext = "comp-" + id; render();
+  const mine = epoch;
   const ok = await act("message", { intro_id: id, text });
+  if (mine !== epoch) return;
   delete ui.tSending[id];
   if (!ok) ui.drafts[id] = text;
   markSeen(F(id)); ui.focusNext = "comp-" + id; render();
@@ -1140,12 +1158,15 @@ function openPage(p) {
 }
 function phoneGo(to) {
   closeAll(); ui.editing = null;
-  if (to.screen !== "chat") ui.drafting = null;
+  if (to.screen !== "chat") park();
   ui.phone = Object.assign({ back: ui.phone.screen === to.screen ? ui.phone.back : Object.assign({}, ui.phone) }, to);
   if (to.screen === "listing") ui.selected = to.lid;
   ui.focusNext = "h-phone"; ui.resetScroll = "phone-" + to.screen; render();
 }
-function phoneBack() { const b = ui.phone.back || { screen: "belong" }; ui.phone = Object.assign({}, b); if (ui.phone.screen !== "chat") ui.drafting = null; ui.focusNext = "h-phone"; render(); }
+function phoneBack() { const b = ui.phone.back || { screen: "belong" }; ui.phone = Object.assign({}, b); if (ui.phone.screen !== "chat") park(); ui.focusNext = "h-phone"; render(); }
+// A draft being described, set aside while they look elsewhere: it comes back with the Concierge (or the Belong tab).
+function park() { if (ui.drafting && ui.drafting.lid) ui.parked = { lid: ui.drafting.lid }; ui.drafting = null; }
+function unpark() { if (!ui.drafting && ui.parked && L(ui.parked.lid) && !hasProfile(L(ui.parked.lid))) ui.drafting = { lid: ui.parked.lid }; ui.parked = null; }
 function toggleCollapse(k) {
   layout.collapsed[k] = !layout.collapsed[k]; saveLayout();
   ui.focusNext = layout.collapsed[k] ? "exp-" + k : "col-" + k; render();
@@ -1153,7 +1174,9 @@ function toggleCollapse(k) {
 
 // Every click a control can make: its data-act names one of these, with its data-* as arguments.
 const ACTS = {
-  "nav": el => { ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; ui.drafting = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
+  // A draft being described goes aside while they look at Found, and comes back with the Belong tab.
+  "nav": el => { if (el.dataset.to === "belong") unpark(); else park();
+    ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
   "new-listing": () => newListing(),
   "select": el => select(el.dataset.id),
   "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() ? "user-chip" : "menu-btn"); render(); },
@@ -1217,7 +1240,8 @@ const CHANGES = {
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "set-active": el => { ui.focusNext = "gear-active"; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
   "set-close": el => { ui.focusNext = "gear-close"; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
-  "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: { always_close: el.checked, always_questions: el.checked } }); },
+  // set_settings replaces every setting from what it is sent: the others go as they are.
+  "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: Object.assign({}, (P && P.settings) || {}, { always_close: el.checked, always_questions: el.checked }) }); },
   "set-suggestions": el => { ui.focusNext = "set-suggest"; act("tab_settings", { settings: { ...((P && P.tab) || {}), suggestions: el.checked } }); },
   "set-opportunities": el => { ui.focusNext = "set-opps"; act("tab_settings", { settings: { ...((P && P.tab) || {}), opportunities: el.checked } }); },
 };
@@ -1357,8 +1381,8 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 
 // The real account: its own view, matching while the page is open, and the first-visit greeting (app_opened).
 async function startReal(opened = true, first = null) {
-  tourOn = false; transport = realTransport;
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, cSending: null, thread: null, seen: {}, cSeen: null, phone: { screen: "belong" } });
+  tourOn = false; transport = realTransport; newEpoch();
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, phone: { screen: "belong" } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -1393,13 +1417,13 @@ async function mount() {
 window.BelongApp = {
   ui, render, act, toast, startReal,
   get view() { return P; },
-  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
+  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
   setView(view) { P = view; afterChange(); },
   get transport() { return transport; },
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling(); },
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search }); },
-  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null }); ui.lastAgentLines = agentLines(); render(); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null }); ui.lastAgentLines = agentLines(); render(); },
   pingConcierge,
 };
 

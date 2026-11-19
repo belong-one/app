@@ -2000,7 +2000,7 @@ AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already 
                   "No: don't list them again, say one short line.")
 # When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
 # in these fixed words, never what was said there (TRUST.md #133).
-AI_APP_NOTE = "This person also uses Belong's Concierge in the app, and some of their listings were made there."
+AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
 AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN, AI_APP_NOTE)
 
 

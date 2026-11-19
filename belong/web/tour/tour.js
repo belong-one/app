@@ -31,6 +31,10 @@ const groupOf = i => data.legend.findIndex(g => g.steps.includes(steps()[i].id))
 
 // ---------- the tour's own transport: every action changes only its copy ----------
 const later = (ms, f) => { if (fast) { f(); return; } const t = setTimeout(f, ms); timers.push(t); };
+// A reply still on its way when its timer is cleared (a step restored, the tour left) is settled with nothing done, so
+// no request of the page's stays waiting for it.
+let waits = new Set();
+const settle = () => { const w = waits; waits = new Set(); timers.forEach(clearTimeout); timers = []; w.forEach(done => done()); };
 const say = (chat, entry) => { entry.s = ++seq; chat.push(entry); return entry; };
 const L = id => state.listings.find(l => l.id === id);
 const intro = id => { for (const l of state.listings) { const i = l.intros.find(x => x.intro_id === id); if (i) return [l, i]; } return [null, null]; };
@@ -46,7 +50,7 @@ const ACTIONS = {
   main_message(b) {
     say(state.main_chat, { from: "me", text: b.text });
     const turn = data.concierge.turns.find(t => t.text === b.text);
-    return new Promise(done => later(DELAY, () => {
+    return new Promise(resolve => { const done = () => { waits.delete(done); resolve(); }; waits.add(done); later(DELAY, () => {
       if (turn && turn.listing && !L(turn.listing)) {
         const l = clone(data.new_listings[turn.listing]); delete l.profile_fields;
         state.listings.push(l); state.current = l.id;
@@ -59,7 +63,7 @@ const ACTIONS = {
         const c = data.concierge.canned; reply(c[(seq + c.length) % c.length]);
       }
       done();
-    }));
+    }); });
   },
   message(b) {
     const [, i] = intro(b.intro_id); if (!i || i.status !== "connected") return { error: "You can message once you've both said yes." };
@@ -100,7 +104,8 @@ const ACTIONS = {
       const g = l.draft.fields.find(x => x.key === f.key);
       if (g && JSON.stringify(g.value) !== JSON.stringify(f.value)) {
         g.value = f.value; g.enabled = true;
-        say(l.chat, { from: "change", text: fill(data.concierge.changed, { label: String(g.label).toLowerCase() }) });
+        // The part named as its label reads on the profile, quoted: never lowercased into the sentence.
+        say(l.chat, { from: "change", text: fill(data.concierge.changed, { label: "\u201c" + String(g.label) + "\u201d" }) });
       }
     }
     if (l.listed) l.unsaved = true;
@@ -267,7 +272,7 @@ async function run(a) {
 function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapshot() }; }
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
-  timers.forEach(clearTimeout); timers = [];
+  settle();
   state = clone(c.state); seq = c.seq;
   App().restore(c.ui, view());
   const app = $("app"); if (app && app.classList) { app.classList.remove("tour-fade"); void app.offsetWidth; app.classList.add("tour-fade"); }
@@ -363,7 +368,7 @@ async function begin(welcome) {
   if (welcome) card("welcome");
 }
 function leave() {
-  gen++; running = false; playAll = false; stopAudio(); timers.forEach(clearTimeout); timers = [];
+  gen++; running = false; playAll = false; stopAudio(); settle();
   for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring"]) { const el = $(id); if (el) el.remove(); }
   setPref("seen", true);
   active = false;

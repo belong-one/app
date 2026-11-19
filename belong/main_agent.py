@@ -354,5 +354,5 @@ def rules_reply(title, agent_said, problem=None) -> str:
     if problem:
         return f"I couldn't start a new listing. {problem}"
     said = f" {_line(agent_said, 600)}" if agent_said else ""
-    return (f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said} Open it from your "
-            f"listings to carry on.")
+    # It points nowhere: on the web app a draft with no profile yet is described here, not among the listings.
+    return f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said}"

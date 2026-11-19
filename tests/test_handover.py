@@ -9,6 +9,7 @@ import unittest
 
 from belong import connected, leaks, main_agent
 from belong import warden as warden_module
+from belong.demo import DemoSession
 from belong.server import ACTIONS
 from tests.mcp_helpers import Client, new_session
 from tests.test_connected import kiln
@@ -31,6 +32,13 @@ class TheWebAppSaysItOnce(unittest.TestCase):
             self.assertEqual(lines(s, a.slot, main_agent.web_start("Odile")), 0)  # they have a listing
             self.assertTrue(s.store.get(s.account_of[a.slot])["settings"]["said_handover_app"])  # kept for a restart
 
+    def test_a_new_accounts_concierge_opens_on_the_first_question_alone(self):
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.verify("A", "Rae", 36, "woman")
+        self.assertEqual(lines(s, "A", main_agent.greeting("Rae")), 1)
+        s.app_opened("A")
+        self.assertEqual([m["text"] for m in s.phone_state("A")["main_chat"]], [main_agent.web_start("Rae")])
+
     def test_an_app_only_account_gets_no_handover_but_the_first_question_once(self):
         s = new_session(people=30)
         a = Client(s, "Odile", known=True)
@@ -38,6 +46,15 @@ class TheWebAppSaysItOnce(unittest.TestCase):
             ACTIONS["app_opened"](s, {"slot": a.slot})
             ACTIONS["app_opened"](s, {"slot": a.slot})
             self.assertEqual(lines(s, a.slot, main_agent.web_start("Odile")), 1)
+            # One greeting: the first question replaces the sign-up greeting (which asks about them instead) as the
+            # chat's opening, so the Concierge doesn't open on two greetings that ask different things.
+            chat = s.phone_state(a.slot)["main_chat"]
+            said = [m["text"] for m in chat]
+            self.assertEqual(said[-1], main_agent.web_start("Odile"))
+            self.assertTrue(chat[-1].get("greeting"))
+            self.assertNotIn(main_agent.MAIN_CHAT_START, said)
+            self.assertEqual([m for m in chat if m.get("greeting")], [chat[-1]])
+            self.assertFalse(s.slots[a.slot].greeted)
             ACTIONS["new_listing"](s, {"slot": a.slot})
             ACTIONS["app_opened"](s, {"slot": a.slot})
             self.assertEqual(lines(s, a.slot, main_agent.HANDOVER_APP), 0)
@@ -61,6 +78,19 @@ class TheirAiIsToldOnlyThatTheAppExists(unittest.TestCase):
         self.assertEqual(sorted(l["made_in_app"] for l in listings["listings"]), [False, True])
         self.assertNotIn("fencing partner in Porto", account["app_note"])
         self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A20"], [])
+
+    def test_the_note_claims_no_app_made_listing_when_they_only_wrote_to_the_concierge(self):
+        # The note is sent whenever used_app is true, which writing to the Concierge alone makes true, so it must stay
+        # true then: it says the person uses the Concierge, and nothing about where any listing was made.
+        s = new_session(people=30)
+        a = Client(s, "Odile", known=True)
+        a.data("save_listing", kiln())
+        s.main_message(a.slot, "I live in Porto and speak Portuguese", "me")
+        listings = a.data("listings")
+        self.assertEqual([l["made_in_app"] for l in listings["listings"]], [False])
+        self.assertEqual(listings["app_note"], warden_module.AI_APP_NOTE)
+        self.assertNotIn("listing", warden_module.AI_APP_NOTE.lower())
+        self.assertEqual(leaks._A20_APP_NOTE, warden_module.AI_APP_NOTE)
 
     def test_words_planted_in_the_note_are_refused_by_the_warden_and_the_audit(self):
         s = new_session(people=30)

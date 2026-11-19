@@ -129,6 +129,21 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertNotIn("They're never told", html)
         self.assertNotIn("introduced if you both", html)
         self.assertIn("Bea", html)
+        # Under the name, what they are looking for, from what they show (as the mockup has it).
+        self.assertEqual(intro["view"]["fields"]["seeking"], "a rowing partner")
+        self.assertIn("Looking for a rowing partner<", html)
+
+    def test_the_settings_switch_sends_every_setting_keeping_the_others(self):
+        # set_settings replaces every setting from what it is sent, so the switch sends them all, the others as they are.
+        phone = json.loads(json.dumps(self.ada))
+        phone["settings"] = {**phone.get("settings", {}), "always_verified": True}
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  env.change("set-close", true); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/settings").map(c => c.body);""", phone)
+        self.assertEqual(len(out["sent"]), 1)
+        self.assertEqual(out["sent"][0]["settings"]["always_verified"], True)
+        self.assertEqual((out["sent"][0]["settings"]["always_close"], out["sent"][0]["settings"]["always_questions"]),
+                         (True, True))
 
     def test_the_gear_has_one_close_matches_switch_that_sets_both(self):
         out = self.run_page("""env.click("gear-btn"); await env.advance(10); out.html = env.app();
@@ -199,6 +214,40 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertIn('aria-current="true"', out["after"].split(f'id="row-{lid}"')[1][:60])
         self.assertNotIn("Putting your profile together", out["after"])
 
+    def test_a_draft_the_concierge_starts_with_nothing_open_is_followed_and_kept_across_tabs(self):
+        # A listing with no profile is shown only while it is being drafted, so whenever a Concierge reply starts one
+        # (whatever was open: here nothing, on an empty dashboard answering its first question), the page follows it;
+        # and going to another tab and back carries on with it.
+        s = probe._real_world(13)
+        try:
+            slot = probe._real_account(s, "Ines")
+            s.slots[slot].greeted = False
+            s.app_opened(slot)
+            before = app_view(s, slot)
+            s.main_message(slot, "Someone to repair bikes with in Ghent")
+            started = app_view(s, slot)
+        finally:
+            s.store.close()
+        lid = started["listings"][0]["id"]
+        self.assertFalse(started["listings"][0]["has_profile"])
+        self.assertEqual(started["current"], lid)
+        out = self.run_page(f"""
+  out.ph0 = env.el("comp-main").getAttribute("placeholder");
+  env.view = () => ({{ phone: {json.dumps(started)}, version: "v2" }});
+  env.onAct = () => ({{ body: env.view() }});
+  env.type("comp-main", "Someone to repair bikes with in Ghent"); env.click("send-main"); await env.advance(2000);
+  out.chip = env.el("c-ctx") && env.el("c-ctx").textContent; out.ph1 = env.el("comp-main").getAttribute("placeholder");
+  out.drafting = env.app();
+  env.click("nav-found"); await env.advance(10); env.click("nav-belong"); await env.advance(10);
+  out.chip2 = env.el("c-ctx") && env.el("c-ctx").textContent;
+  env.type("comp-main", "Weekends"); env.click("send-main"); await env.advance(2000);
+  out.sent = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body);""", before)
+        self.assertEqual(out["ph0"], "Message")
+        self.assertEqual((out["chip"], out["ph1"]), ("New listing", "Describe your new listing"))
+        self.assertIn(">New listing<", out["drafting"])
+        self.assertEqual(out["chip2"], "New listing")
+        self.assertEqual([b["context"] for b in out["sent"]], [None, lid])
+
     def test_found_shows_the_chat_and_their_profile_without_compare(self):
         s, slots, canary, lids = world()
         try:
@@ -246,6 +295,12 @@ class TheDashboard(_Page, unittest.TestCase):
             self.assertNotIn("Notification", code)
             self.assertNotRegex(code, r"localStorage\.setItem\((?!k, v\)|PREF,)")
         self.assertNotRegex((WEB / "app.html").read_text(encoding="utf-8"), r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
+
+    def test_the_pages_style_only_with_tokens(self):
+        # One literal color by the user's choice: the notification dot's pure red (--notify). Everything else is a token.
+        for name in ("app.css", "app.js", "tour/tour.js"):
+            code = re.sub(r"TRUST\.md #\d+", "", (WEB / name).read_text(encoding="utf-8").replace("--notify: #ff0000", ""))
+            self.assertNotRegex(code, r"(?i)rgba?\(|hsla?\(|#[0-9a-f]{3,8}\b(?![\w-])", name)
 
     def test_an_unchanged_version_skips_the_redraw_and_a_page_from_memory_reads_again(self):
         out = self.run_page("""const app = env.el("app"); let draws = 0;
@@ -314,12 +369,27 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn("Dara", out["after"])
         self.assertEqual(out["tourPref"], {"seen": True, "muted": False})
 
+    def test_leaving_while_a_tour_reply_is_on_its_way_leaves_the_real_page_idle_and_its_own(self):
+        out = self.run_page("""
+  env.click("tour-start"); await env.advance(5000);
+  const A = env.ctx.window.BelongApp;
+  env.type("comp-main", "Something to say to the tour"); env.click("send-main"); await env.advance(10);
+  out.busyInTour = A.busy;
+  env.ctx.window.BelongTour.leave(); await env.advance(5000);
+  out.busyAfter = A.busy;
+  out.after = env.app();""", self.empty, seen=False)
+        self.assertTrue(out["busyInTour"])
+        self.assertFalse(out["busyAfter"])
+        self.assertNotIn("Maya", out["after"])
+        self.assertIn("Dara", out["after"])
+
     def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
         out = self.run_page("""
   env.click("tour-start"); await env.advance(5000);
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   let p = T.playGroup(3); await env.advance(60000); await p;   // a new listing, to the end of its four steps
   out.tennis = A.view.listings.some(l => l.id === "t-tennis" && l.listed);
+  out.change = A.view.listings.find(l => l.id === "t-tennis").chat.filter(m => m.from === "change").map(m => m.text);
   // meddle: delete the new listing, say no to everyone on another, wander off to Found
   env.click("row-t-tennis"); await env.advance(50); env.click("gear-btn"); await env.advance(50); env.click("gear-del"); await env.advance(50);
   env.click("del-go"); await env.advance(50);
@@ -335,6 +405,8 @@ class TheTour(_Page, unittest.TestCase):
   out.lena = sail.intros.some(i => i.intro_id === "i-lena");
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));""", self.empty, seen=False)
         self.assertTrue(out["tennis"])
+        # The part is named as its label reads on the profile, never lowercased into the sentence.
+        self.assertEqual(out["change"], ["You changed \u201cWhen\u201d on your profile."])
         self.assertTrue(out["meddled"])
         self.assertEqual(out["settings"], [True, "t-tennis", 7], out["settings"])
         self.assertEqual(out["tomas"], "connected")

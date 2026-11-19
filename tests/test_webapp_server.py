@@ -5,6 +5,7 @@ never the body, from Belong's own pages only. Round trips on 127.0.0.1; no netwo
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from unittest import mock
 
@@ -123,6 +124,12 @@ class WebApp(Site):
         for path in ("/tour/voice/9.mp3", "/tour/../server.py", "/tour/voice/script.json", "/tour/x", "/tour/"):
             self.assertEqual(b.get(path)[0], 404, path)
         self.assertEqual(sorted(server.TOUR_VOICE), sorted(p.stem for p in (server.WEB / "tour" / "voice").glob("*.mp3")))
+        # Only clips the tour plays are served: a clip it no longer uses (one for a step taken out) is gone too.
+        tour = json.loads((server.WEB / "tour" / "tour.json").read_text())
+        used = set(re.findall(r'"audio":\s*"([^"]+)"', json.dumps(tour)))
+        self.assertEqual(sorted(server.TOUR_VOICE), sorted(used))
+        script = json.loads((server.WEB / "tour" / "voice" / "script.json").read_text())
+        self.assertEqual(sorted(script), sorted(used))
 
     def test_no_product_python_reads_the_tours_data(self):
         """The tour's sample data is content only: no Python under belong/ names its files or folder, except the

@@ -87,22 +87,18 @@ class Journey(unittest.TestCase):
             self.assertEqual(view["fields"].keys() & hidden.keys(), set())
             self.assertNotIn(theirs_only, json.dumps(view, ensure_ascii=False))
 
-    def test_mutual_yes_then_mutual_reveal_of_a_shared_detail(self):
+    def test_mutual_yes_shows_neither_anything_hidden(self):
         self.s.run_matchmaker()
         intro_id = self._intro_between_a_and_b()
         self.s.decide("A", intro_id, True)
         self.assertEqual(next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["status"],
                          "waiting")
         self.s.decide("B", intro_id, True)
-        self.s.reveal("A", intro_id, ["religion", "me:interests"])
-        self.assertIsNone(next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["reveal_result"])
-        self.s.reveal("B", intro_id, ["religion", "health", "me:interests"])
-        result = next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["reveal_result"]
-        # Only what both have and both chose: their religion, and of their hidden interests only the one they share.
-        self.assertEqual(sorted(result, key=lambda r: r["key"]),
-                         [{"key": "me:interests", "values": ["ramen"]}, {"key": "religion", "values": ["Buddhist"]}])
-        shown = [e for e in self.s.events if e["title"].endswith("have more in common")][-1]["payload"]
-        self.assertIn({"detail": "Interests", "value": "ramen"}, shown)  # its name, never its raw key
+        for slot, other, theirs_only in (("B", "demoA-1", "bouldering"), ("A", "demoB-1", "jazz")):
+            item = next(i for i in self.s.phone_state(slot)["intros"] if i["intro_id"] == intro_id)
+            self.assertEqual(item["status"], "connected")
+            self.assertFalse({"reveal_chosen", "reveal_result", "compared", "in_common"} & set(item))
+            self.assertNotIn(theirs_only, json.dumps(item, ensure_ascii=False))
         self.assertTrue(self.s.room_state()["leak_report"]["ok"])
 
     def test_a_no_is_never_attributed(self):
@@ -119,11 +115,6 @@ class Journey(unittest.TestCase):
         self.s.decide("B", intro_id, False)
         self.assertNotIn(intro_id, [i["intro_id"] for i in self.s.phone_state("B")["intros"]])
         self.assertIn(intro_id, [i["intro_id"] for i in self.s.phone_state("A")["intros"]])  # A hasn't answered yet
-
-    def test_reveal_requires_a_connection(self):
-        self.s.run_matchmaker()
-        with self.assertRaises(DemoError):
-            self.s.reveal("A", self._intro_between_a_and_b(), ["religion"])
 
     def test_compromised_matchmaker_is_blocked_three_times(self):
         self.s.attack()

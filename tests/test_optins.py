@@ -237,13 +237,13 @@ class AuditR5(unittest.TestCase):
 
     def test_the_audit_allows_one_include_close_matches_question(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)
-        report = leak_report(board, [], [self.BROADEN], [], [], [], set(), {}, 20, 3)
+        report = leak_report(board, [], [self.BROADEN], [], [], set(), 20, 3)
         self.assertTrue(report["ok"], report["findings"])
 
     def test_the_audit_catches_it_asked_twice_or_with_close_matches_on(self):
         w, board = repair_board(customer_close=True, fixer_questions=False)
         followups = [self.BROADEN, self.BROADEN, {**self.BROADEN, "person_id": "pc"}]
-        r5 = [f for f in leak_report(board, [], followups, [], [], [], set(), {}, 20, 3)["findings"] if f["audit"] == "R5"]
+        r5 = [f for f in leak_report(board, [], followups, [], [], set(), 20, 3)["findings"] if f["audit"] == "R5"]
         self.assertEqual(len(r5), 2, r5)  # the second to pf; the one to pc, whose close matches were on
 
     def test_the_audit_catches_questions_and_close_matches_nobody_opted_in_to(self):
@@ -255,7 +255,7 @@ class AuditR5(unittest.TestCase):
                       "question_text": "Someone is looking for an air conditioner repair technician. Would that work for you?"}]
         intros = [{"intro_id": "i1", "person_a": "pc", "person_b": "pf", "one_way_to": "pc",
                    "a_view": {"fields": {}, "reason": ""}, "b_view": {"fields": {}, "reason": ""}}]
-        report = leak_report(board, intros, followups, [], [], [], set(), {}, 20, 3)
+        report = leak_report(board, intros, followups, [], [], set(), 20, 3)
         r5 = [f["detail"] for f in report["findings"] if f["audit"] == "R5"]
         self.assertEqual(len(r5), 4, r5)  # two questions to someone who opted out, a quote, a close match
 

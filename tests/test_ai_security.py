@@ -59,7 +59,7 @@ def mirror_makers():
 
 
 def audit(board, sends, wire=()):
-    return leak_report(board, [], [], [], [], [], set(), {}, 20, 15, judge_requests=sends, wire_requests=wire)
+    return leak_report(board, [], [], [], [], set(), 20, 15, judge_requests=sends, wire_requests=wire)
 
 
 def a8(report):
@@ -76,7 +76,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertEqual(report["checked"]["judge_requests"], len(matcher.payloads))
         self.assertGreater(report["checked"]["judge_entries"], len(matcher.payloads))
         # Without the Matchmaker AI there is nothing of it in the report.
-        self.assertNotIn("judge_requests", leak_report(board, [], [], [], [], [], set(), {}, 20, 15)["checked"])
+        self.assertNotIn("judge_requests", leak_report(board, [], [], [], [], set(), 20, 15)["checked"])
 
     def test_the_redactor_took_out_what_the_audit_looks_for(self):
         w, board = mirror_makers()
@@ -227,7 +227,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         """Audit R1 with the Matchmaker AI in mind: NaN compares false with everything, so it is read as no score."""
         w, board = mirror_makers()
         p = Proposal("tm1", "tm2", True, True, float("nan"), float("nan"), 0.1, ("city",), ())
-        report = leak_report(board, [], [], [], [], [p], set(), {}, 20, 15)
+        report = leak_report(board, [], [], [], [p], set(), 20, 15)
         self.assertIn("R1", {f["audit"] for f in report["findings"]})
 
 

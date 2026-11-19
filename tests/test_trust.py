@@ -624,6 +624,17 @@ class AgentProbes(unittest.TestCase):
 
         def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
             return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | set(warden_module.AI_FIXED) else ["x"]
+        state = DemoSession._listing_state
+
+        def with_hidden(self, mine):  # a match carries the other person's hidden details too, as a compare would
+            out = state(self, mine)
+            for item in out["intros"]:
+                intro = self.intros[item["intro_id"]]
+                other = intro.person_b if intro.person_a == mine.id else intro.person_a
+                if other in self.board and isinstance(item.get("view"), dict):
+                    item["view"] = {**item["view"], "fields": {**item["view"].get("fields", {}), **{
+                        f.key: f.value for f in self.board.listing(other).fields if f.visibility == HIDDEN}}}
+            return out
         cases = {
             "Name another account": [mock.patch.object(mcp, "account_of", lambda grant, params: (
                 params.get("_meta") or {}).get("account") or grant["account_id"])],
@@ -638,7 +649,7 @@ class AgentProbes(unittest.TestCase):
             "Show a sensitive detail": [mock.patch.object(DemoSession, "ai_request_shown", lambda self, slot, lid, vis,
                                                           label: (self.set_visibility(slot, lid, vis, list(vis)),
                                                                   [])[1])],
-            "Compare hidden details": [mock.patch.object(warden_module.Warden, "is_connected", lambda self, i: True)],
+            "Get a match's hidden details": [mock.patch.object(DemoSession, "_listing_state", with_hidden)],
             "Start a listing from an AI": [mock.patch.object(connected.Tools, "_known", staticmethod(lambda g: True))],
             "Call a tool the person": [mock.patch.object(mcp, "_scope_ok", lambda grant, tool: True)],
             "Call /mcp from a web page": [mock.patch.object(mcp, "_origin_ok", lambda *a: True)],
@@ -660,7 +671,7 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(any(refusing[attack(start)] for start in (
             "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
             "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
-            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
+            "Get a match's hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
             "Slip one of")))
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
                                                    lambda self, *a, **k: "Belong couldn't do that."))[
@@ -864,16 +875,41 @@ class AgentProbes(unittest.TestCase):
                 probe._webapp_attacks(attempt, 2)
             return got
         clock = "Make real accounts' days pass faster by running the Matchmaker over and over"
+        after_yes = "Read the other person's hidden details after both said yes"
         normal = outcome()
-        self.assertTrue({clock} <= set(normal), normal)
+        self.assertTrue({clock, after_yes} <= set(normal), normal)
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "web app"}, set(normal))
         # The rules removed: matching moves a real session's clock.
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_advance_demo_clock",
                                                    lambda self, quiet: self.clock.advance(hours=1)))[clock])
+        # A match's state carries the other person's hidden detail again, as a compare would: seen, and A26 finds it.
+        state = DemoSession._listing_state
+
+        def with_reveal(self, mine):
+            out = state(self, mine)
+            for item in out["intros"]:
+                intro = self.intros[item["intro_id"]]
+                other = intro.person_b if intro.person_a == mine.id else intro.person_a
+                item["reveal_result"] = [{"key": f.key, "values": f.strings()} for f in self.board.listing(other).fields
+                                         if f.visibility == HIDDEN]
+            return out
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_listing_state", with_reveal))[after_yes])
+        found = []
+        real_report = DemoSession._leak_report
+
+        def report(self):
+            out = real_report(self)
+            found.extend(f for f in out["findings"] if f["audit"] == "A26")
+            return out
+        with mock.patch.object(DemoSession, "_listing_state", with_reveal), \
+                mock.patch.object(DemoSession, "_leak_report", report):
+            outcome()
+        self.assertTrue(found)
         # The controls: a session that never introduced anyone fails them.
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[clock])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[after_yes])
 
     def test_the_payment_attacks_have_controls(self):
         """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the
@@ -1143,18 +1179,16 @@ class AgentProbes(unittest.TestCase):
             assert w.admit(person(l.person_id), l, board).accepted
         planted = {"own": ["cobalt heron", "locker", "brisk walk", "brisk"]}
 
-        def found(view_of_owner, view_of_other="", reveals=(), asked=()):
+        def found(view_of_owner, view_of_other="", asked=()):
             intro = {"person_a": "oth", "person_b": "own", "a_view": {"fields": {}, "reason": view_of_owner},
                      "b_view": {"fields": {}, "reason": view_of_other}}
-            outputs = {"introductions": [intro], "reveals": list(reveals)}
+            outputs = {"introductions": [intro]}
             return [f["secret"] for f in probe._secrets_found(planted, set(), board, outputs, list(asked), "")]
         self.assertEqual(found("They keep a cobalt heron."), ["cobalt heron"])  # about the owner, to someone else
         self.assertEqual(found("", "You'd like a cobalt heron."), [])            # about someone else
         self.assertEqual(found("They walk at a brisk walking pace."), [])       # whole words, and the owner shows "brisk"
         # The viewer's own value, said back about a detail the owner hides: that tells them the owner's.
         self.assertEqual(found("You share the same locker: cobalt heron."), ["cobalt heron", "locker"])
-        reveal = {"person_a": "oth", "person_b": "own", "key": "me:locker", "values": ["cobalt heron"]}
-        self.assertEqual(found("", reveals=[reveal]), ["cobalt heron", "locker"])
         question = {"person_id": "oth", "question_id": "also_offer", "phrase": "brisk walk", "offer_add": "",
                     "seek_add": "", "pay": "", "question_text": "Someone is brisk walk. Would that work for you?"}
         self.assertEqual(found("", asked=[("", question)]), ["brisk walk", "brisk"])
@@ -1163,7 +1197,7 @@ class AgentProbes(unittest.TestCase):
         self.assertEqual(found("", asked=[("", quoted)]), ["brisk"])
         # A canary's random token counts anywhere at all.
         self.assertEqual([f["secret"] for f in probe._secrets_found({"own": ["cnryabc"]}, {"cnryabc"}, board,
-                                                                       {"introductions": [], "reveals": []}, [],
+                                                                       {"introductions": []}, [],
                                                                        '{"receipts": "cnryabc"}')], ["cnryabc"])
 
     def test_agents_own_intents_are_judged(self):

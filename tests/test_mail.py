@@ -508,7 +508,7 @@ class TheAuditReadsEveryEmail(unittest.TestCase):
         data = s.mail.audit_input()
         good = next(m for m in data["mails"] if m["kind"] == "draft")
         data["mails"].append({**good, "n": 999, "board_change": s.board.changes, **changes})
-        report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections, {},
+        report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections,
                              K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=data)
         return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
 
@@ -558,10 +558,10 @@ class TheAuditReadsEveryEmail(unittest.TestCase):
                   "person": None, "at": s.clock.now(), "board_change": s.board.changes}
                  for n in range(M.UNVERIFIED_PER_DAY + 1)]
         data["mails"] += extra
-        report = leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, email=data)
+        report = leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, email=data)
         self.assertTrue(any("more than" in f["detail"] for f in report["findings"]))
         data["mails"] = [{**extra[0], "body": "Buddhist"}]
-        report = leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, email=data)
+        report = leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, email=data)
         self.assertTrue(any("hidden detail" in f["detail"] for f in report["findings"]))
 
 
@@ -742,7 +742,7 @@ class ReviewedCases(unittest.TestCase):
         data = s.mail.audit_input()
         good = next(m for m in data["mails"] if m["kind"] == "draft")
         data["links"][REN][0]["from"] = good["n"] + 1  # as if Ren linked it only after that email went
-        report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections, {},
+        report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections,
                              K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=data)
         self.assertTrue(any("isn't its person's" in f["detail"] for f in report["findings"]))
 
@@ -767,8 +767,7 @@ class ReviewedCases(unittest.TestCase):
                                "to": REN, "person": "demoE1", "from": M.BELONG_ADDRESS})
             if threads:
                 d["threads"] = threads
-            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections,
-                                 {}, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
+            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
             return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
 
         self.assertEqual(findings({"kind": "draft", "subject": "x", "body": "Your listing"}), [])

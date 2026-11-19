@@ -498,7 +498,7 @@ off a detail it kept from before that the check refuses under the new descriptio
 model agent's save and the phone's Save draft also run the description's own rules, the full-name floor
 included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5).
 
-**One normalizer** (`schema.canonical`): every comparison, count, crowd, reveal and the shared list
+**One normalizer** (`schema.canonical`): every comparison, count, crowd and the shared list
 compare text ignoring case, width, accents on Latin letters, spacing and "-", "_" or "/" between
 words. Phrase matching and text ranking read words the same way, in any script (`text.letter_words`),
 and places also drop every accent (`schema.plain_place`). Values are stored as written.
@@ -697,8 +697,11 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Never in the reason.** Reason text is generated only from fields shown by both. For open
   details the Warden works out itself which ones the two have in common (`schema.detail_reasons`)
   and accepts a proposal only if it cites exactly those.
-- **Mutual reveal.** A hidden detail both people share is revealed only if both opt in
-  after connecting. Never a wish about the other person.
+- **Never shown, at any stage.** Hidden details are never shown to anyone: not before a match, not
+  after both say yes, not to the people you're connected with. They are used only for matching. There
+  is no reveal or compare (an empty comparison would tell that the other person's hidden answer
+  differs); the independent audit reads everything handed to each person for another's hidden value
+  (leaks A26).
 - **The shared list of details in use.** So that agents writing details on the spot name them the
   same way, every personal agent sees one list of the open details (name, whom it is about, how it
   compares), scales, values, phrases and places already in use. It is effectively public, so: the
@@ -816,7 +819,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
   (a full `update_listing` call through `agent_llm.build_draft`, the AI acting as their agent, the person's own words in
   `person_message`), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
-  `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `compare` ("See what else you have in common", both opt-ins), `questions`,
+  `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `questions`,
   `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
   `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
@@ -945,7 +948,7 @@ SPF, DKIM and DMARC results.
 - **The demo's mailbox page** (`/mail`, `belong/web/mail.html`): one address's own mail at a time, as threads with
   Belong (newest first), A and B through their own phone (`?phone=`, only once its address is confirmed), and writing
   to Belong as that address with a simulated sender check (passes or forged). A draft email's hidden details are drawn in the fixed hidden look.
-- **Not built yet:** comparing hidden details (`reveal`) by email; real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
+- Hidden details are never shown at any stage, by email or anywhere else (§6). **Not built yet:** real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
   emails included (TRUST.md §5).
 
 ## 7. Warden agent checks (fixed rules, no AI judgment)

@@ -5,7 +5,7 @@
   Day 1  Matchmaker round 1 -> follow-up questions -> Warden exit -> agents answer
          -> updated listings re-enter through the Warden.
   Day 2  The day's shared list. Matchmaker round 2 -> proposals -> Warden exit -> introductions.
-  Day 3  People say yes/no. Connected pairs are asked about mutual reveal.
+  Day 3  People say yes/no. Hidden details stay hidden after a match too (there is no reveal).
   Then   Leak report (every shared list included) + match-quality evaluation.
 
 With dialects, a share of the synthetic people's agents write a detail differently from most agents
@@ -134,9 +134,9 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     round2 = matcher.match(board)
     intros = [i for i in (warden.exit_introduction(pr, board) for pr in round2.proposals) if i]
 
-    # Day 3: decisions and mutual reveal
+    # Day 3: decisions (hidden details are never shown to anyone, a match changes nothing)
     clock.advance(days=1)
-    decisions, connections, consents, reveals = {}, set(), {}, []
+    decisions, connections = {}, set()
     for intro in intros:
         a, b = personas[intro.person_a], personas[intro.person_b]
         good = compatible(a, b)
@@ -150,23 +150,17 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
                 break
         if warden.is_connected(intro.intro_id):
             connections.add(frozenset((intro.person_a, intro.person_b)))
-            ca = agent.reveal_consents(board.listing(intro.person_a), rng)
-            cb = agent.reveal_consents(board.listing(intro.person_b), rng)
-            consents[(intro.intro_id, intro.person_a)] = ca
-            consents[(intro.intro_id, intro.person_b)] = cb
-            reveals += warden.exit_reveal(intro.intro_id, ca, cb, board)
 
     intro_dicts = [i.to_dict() for i in intros]
     followup_dicts = [f.to_dict() for f in followups_out]
-    reveal_dicts = [r.to_dict() for r in reveals]
     list_dicts = [d.to_dict() for d in details_lists]
     receipt_dicts = [r.to_dict() for r in warden.receipts]
 
     # With the Matchmaker AI, every request its judge was sent is audited too (A8), against the board as it was then.
-    report = leak_report(board, intro_dicts, followup_dicts, reveal_dicts, receipt_dicts,
-                         round2.proposals, connections, consents, k_crowd, approach_limit, details_lists=list_dicts,
+    report = leak_report(board, intro_dicts, followup_dicts, receipt_dicts,
+                         round2.proposals, connections, k_crowd, approach_limit, details_lists=list_dicts,
                          judge_requests=matcher.sent_requests() if isinstance(matcher, LLMMatcher) else None)
-    metrics = evaluate(personas, admitted, round2.proposals, intro_dicts, connections, reveal_dicts)
+    metrics = evaluate(personas, admitted, round2.proposals, intro_dicts, connections)
     metrics["entry_rejections"] = _count_rejections(entry_log)
     # Wishes their agents made up (synth.INVENTED), and wishes saved as musts that were kept as ideally in the end, after
     # the person's answers (agent.ground_wishes, said_listing), whether made up or not.
@@ -191,7 +185,6 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
         "introductions": [{**d, "a_said_yes": decisions.get((d["intro_id"], d["person_a"])),
                            "b_said_yes": decisions.get((d["intro_id"], d["person_b"]))} for d in intro_dicts],
         "followups": followup_dicts,
-        "reveals": reveal_dicts,
         # The list the agents read on the last day (vocabulary, built_at, board_change); all were audited (A7).
         "details_in_use": list_dicts[-1],
         # The inspector shows a tally per check and the latest 100; the full chain was audited above (A5, A6).
@@ -358,7 +351,7 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
             if cards >= OPPORTUNITIES_MAX:
                 break
     receipts = [r.to_dict() for r in warden.receipts]
-    report = leak_report(board, [], [], [], receipts, [], set(), {}, k_crowd, approach_limit,
+    report = leak_report(board, [], [], receipts, [], set(), k_crowd, approach_limit,
                          suggestions=suggestions, opportunities=opportunities, asks=asks)
     return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
             "leak_report": report}

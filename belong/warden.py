@@ -6,7 +6,6 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
   ENTRY  admit()                 person + listing  -> onto the Marketboard, or rejected
   EXIT   exit_introduction()     Proposal          -> Introduction, or dropped
          exit_followup()         FollowUp          -> FollowUpOut, or dropped
-         exit_reveal()           consents          -> Reveal(s) of shared hidden details
          details_in_use()        the Marketboard   -> DetailsInUse (the shared list every agent sees)
          demand()                the Marketboard   -> Demand (what many people near each place are looking for;
                                                       never sent as it is)
@@ -26,7 +25,7 @@ Every check writes a Receipt {check, result, timestamp, hash}. The hash commits 
 what was checked (keyed HMAC) without containing it, so receipts can be published
 and audited without revealing content.
 
-Output objects (Introduction, FollowUpOut, Reveal, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
+Output objects (Introduction, FollowUpOut, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
 this module: their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
 Matchmaker AI goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes only if
 exit_judge_request passes it, against the board as it is at that moment (checked_judge, or the demo's off-lock caller).
@@ -130,17 +129,6 @@ class FollowUpOut(_Sealed):
         return {"person_id": self.person_id, "question_id": self.question_id, "question_text": self.question_text,
                 "phrase": self.phrase, "offer_add": self.offer_add, "seek_add": self.seek_add, "pay": self.pay,
                 "board_change": self.board_change}
-
-
-class Reveal(_Sealed):
-    """A hidden detail two connected people share, revealed because both opted in."""
-
-    def __init__(self, seal, person_a: str, person_b: str, key: str, values: list):
-        super().__init__(seal)
-        self.person_a, self.person_b, self.key, self.values = person_a, person_b, key, list(values)
-
-    def to_dict(self) -> dict:
-        return {"person_a": self.person_a, "person_b": self.person_b, "key": self.key, "values": self.values}
 
 
 class DetailsInUse(_Sealed):
@@ -286,7 +274,7 @@ ENTRY_CHECKS = ("account", "listing_schema", "listing_id_owner", "sensitive_defa
 EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
-               "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
+               "reissue_reduced", "followup_menu", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
                "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
                "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
@@ -2036,7 +2024,7 @@ _AI_LISTING = {"listing_id": _V("id"), "title": _V("title"), "kind": _V("kind"),
                "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs")}
 _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("status"), "close": _V("close"),
              "other_shown": _V("view.fields"), "reason": _V("view.reason"), "verified": _V("view.verified"),
-             "held": _V("held"), "compared": _V("reveal_chosen"), "in_common": _V("reveal_result")}
+             "held": _V("held")}
 _AI_THREAD = {"match_id": _V("intro_id"),
               "thread": _Each("thread", {"index": _Pos(), "from_me": _V("mine"), "text": _V("text"), "at": _V("at"),
                                          "reactions": _V("reactions")})}
@@ -2066,8 +2054,6 @@ AI_REPLY_SHAPES = {
     "match": {"match": _One("listings.*.intros", _AI_MATCH)},
     "match_card_refresh": {"matches": _Each("listings.*.intros", _AI_MATCH), "listings": _AI_CARD_LISTINGS},
     "answer": _AI_ANSWERED,
-    "compare": {"match": _One("listings.*.intros", {"match_id": _V("intro_id"), "compared": _V("reveal_chosen"),
-                                                    "in_common": _V("reveal_result")})},
     "questions": {"questions": _Each("listings.*.followups", {
         "listing_id": _V("^.id"), "question_id": _V("question_id"), "question": _V("question_text"),
         "answer_type": _V("answer.type")})},
@@ -3215,7 +3201,9 @@ class Warden:
         self._broadened.add(pid)
         return FollowUpOut(_SEAL, pid, "broaden", board_change=board.changes)
 
-    # -- Decisions and mutual reveal -------------------------------------------
+    # -- Decisions -------------------------------------------------------------
+    # Hidden details are never shown to anyone at any stage, not even to two connected people (there is no reveal or
+    # compare: an empty comparison would tell that the other person's hidden answer differs). TRUST.md #16.
 
     def record_decision(self, intro_id: str, person_id: str, yes: bool, board: Marketboard = None) -> bool:
         """One person's yes or no to an introduction. A close match reaches its other person only once its recipient
@@ -3287,24 +3275,6 @@ class Warden:
         if intro is None:
             return False
         return d.get(intro.person_a) is True and d.get(intro.person_b) is True
-
-    def exit_reveal(self, intro_id: str, consent_a: set, consent_b: set, board: Marketboard) -> list:
-        """Reveal hidden details the two share, only where BOTH opted in (SPEC §6): a built-in or an
-        open detail about the person or the request (never a wish about the other person), hidden by
-        at least one of them, with a value both have (compared canonically, shown as A wrote it)."""
-        intro = self._intros.get(intro_id)
-        subject = {"intro": intro_id}
-        if not self._receipt("reveal_connected", self.is_connected(intro_id), subject):
-            return []
-        a, b = board.listing(intro.person_a), board.listing(intro.person_b)
-        out = []
-        for key in sorted(set(consent_a) & set(consent_b)):
-            fa, fb = a.get(key), b.get(key)
-            shared = _shared(fa, fb) if fa and fb and split_key(key)[0] != "them" else []
-            hidden = bool(fa and fb) and HIDDEN in (fa.visibility, fb.visibility)
-            if self._receipt("reveal_consent_and_shared", bool(shared) and hidden, {**subject, "key": key}):
-                out.append(Reveal(_SEAL, intro.person_a, intro.person_b, key, shared))
-        return out
 
     # -- EXIT: the shared list of details in use ---------------------------------
 
@@ -3653,16 +3623,6 @@ def _hidden_in_crowd(key: str, a: Listing, b: Listing, counts, k_crowd: int) -> 
         return False
     shared = {canonical(v) for v in fa.strings()} & {canonical(v) for v in fb.strings()}
     return any(counts[(key, v)] >= k_crowd + 2 for v in shared)
-
-
-def _shared(fa: Field, fb: Field) -> list:
-    """The values two fields share, compared canonically, as A wrote them."""
-    theirs = {canonical(v) for v in fb.strings()}
-    mine = {}
-    for v in fa.strings():
-        if canonical(v) in theirs:
-            mine.setdefault(canonical(v), v)
-    return sorted(mine.values())
 
 
 # --------------------------------------------------------------------------------------

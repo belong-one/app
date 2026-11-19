@@ -12,7 +12,7 @@ from unittest import mock
 
 from belong.matching.matcher import OfflineMatcher
 from belong.sim import run
-from belong.warden import _SEAL, DetailsInUse, FollowUpOut, Introduction, Reveal
+from belong.warden import _SEAL, DetailsInUse, FollowUpOut, Introduction
 
 PKG = Path(__file__).resolve().parent.parent / "belong"
 ROOM = PKG / "matching"
@@ -88,8 +88,6 @@ class OnlyTheWardenCreatesOutputs(unittest.TestCase):
             Introduction(object(), "i1", "a", "b", {}, {})
         with self.assertRaises(PermissionError):
             FollowUpOut(None, "a", "age_range")
-        with self.assertRaises(PermissionError):
-            Reveal(None, "a", "b", "religion", ["x"])
         with self.assertRaises(PermissionError):
             DetailsInUse(None, "2026-10-12T09:00:00Z", 0, [], [], [], [], [])
 

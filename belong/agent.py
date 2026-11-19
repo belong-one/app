@@ -1,8 +1,7 @@
 """Personal agent (SPEC §3): works for one person, outside the room.
 
-It drafts the listing from the person's details and choices, relays answers to
-follow-up questions, and asks the person which hidden details they would reveal to
-a connection. It only ever sees its own person's data.
+It drafts the listing from the person's details and choices and relays answers to
+follow-up questions. It only ever sees its own person's data.
 """
 from __future__ import annotations
 
@@ -71,13 +70,6 @@ def also_offer(listing: Listing, phrase: str, now: str, mirror: str = "", pay: s
     if pay and not has_pay:
         fields.append(Field("pay", pay, SHOWN, False))
     return replace(listing, fields=tuple(fields), updated_at=now, version=listing.version + 1)
-
-
-def reveal_consents(listing: Listing, rng: random.Random) -> set:
-    """After connecting, the person is asked about *each* of their hidden details
-    ("reveal this if they share it?"). Asking about all of them, shared or not,
-    means the question itself gives nothing away (SPEC §6, mutual reveal)."""
-    return {f.key for f in listing.fields if f.visibility == HIDDEN and rng.random() < 0.5}
 
 
 # --------------------------------------------------------------------------------------

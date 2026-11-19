@@ -265,7 +265,6 @@ ACTIONS = {
     "answer": lambda s, b: s.answer_followup(b.get("slot"), b.get("question_id"), b.get("answer") or {},
                                              b.get("listing_id")),
     "decide": lambda s, b: s.decide(b.get("slot"), b.get("intro_id"), b.get("yes")),
-    "reveal": lambda s, b: s.reveal(b.get("slot"), b.get("intro_id"), b.get("keys") or []),
     "attack": lambda s, b: s.attack(),
     # The presenter's panel: the badge batch now (accepted badges count, left ones go), so holders only can be shown
     # without waiting up to badges.TICK_MINUTES. Never from a single-phone page.
@@ -967,7 +966,9 @@ def account_page(session: DemoSession, who: AccountBrowser, phone: accounts.Phon
         page["verified"] = bool(view.get("id_verified"))
     own = {"login_email": login.get("login_email"), "username": view.get("username")}
     out = session.warden.exit_account_page(page, own, session.verify_on)
-    session.account_pages.append({"reply": out, "own": own})
+    seat = session.slots.get(phone.slot)
+    session.account_pages.append({"reply": out, "own": own,
+                                  "person": seat.person.id if seat is not None and seat.person else None})
     del session.account_pages[:-1000]
     return out
 

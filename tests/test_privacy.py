@@ -179,9 +179,9 @@ class WardenExitBlocksLeaks(unittest.TestCase):
 class LeakReportCatchesPlantedLeaks(unittest.TestCase):
     """Test the tester: the independent audit must notice a leak if one gets out."""
 
-    def _report(self, board, intros=(), reveals=(), receipts=(), connections=(), consents=None, proposals=()):
-        return leak_report(board, list(intros), [], list(reveals), list(receipts), list(proposals),
-                           set(connections), consents or {}, k_crowd=20, approach_limit=3)
+    def _report(self, board, intros=(), receipts=(), connections=(), proposals=()):
+        return leak_report(board, list(intros), [], list(receipts), list(proposals),
+                           set(connections), k_crowd=20, approach_limit=3)
 
     def _intro(self, board, w):
         return w.exit_introduction(proposal(), board).to_dict()
@@ -241,26 +241,6 @@ class LeakReportCatchesPlantedLeaks(unittest.TestCase):
         bad = {**w.receipts[0].to_dict(), "note": "Buddhist"}
         self.assertFalse(self._report(board, receipts=[bad])["ok"])
 
-    def test_reveal_without_consent_is_caught(self):
-        w, board = roommates_board()
-        d = self._intro(board, w)
-        rv = {"person_a": "pa", "person_b": "pb", "key": "religion", "values": ["Buddhist"]}
-        pair = frozenset(("pa", "pb"))
-        consents = {(d["intro_id"], "pa"): {"religion"}, (d["intro_id"], "pb"): set()}
-        report = self._report(board, [d], reveals=[rv], connections=[pair], consents=consents)
-        self.assertFalse(report["ok"])
-
-    def test_a_reveal_of_a_wish_or_of_something_neither_hides_is_caught(self):
-        w, board = roommates_board(extra_a=[detail("pets", "cats", about="them")],
-                                   extra_b=[detail("pets", "cats", about="them")])
-        d = self._intro(board, w)
-        pair = frozenset(("pa", "pb"))
-        for key, values in (("them:pets", ["cats"]), ("me:interests", ["jazz"])):
-            consents = {(d["intro_id"], p): {key} for p in pair}
-            rv = {"person_a": "pa", "person_b": "pb", "key": key, "values": values}
-            report = self._report(board, [d], reveals=[rv], connections=[pair], consents=consents)
-            self.assertEqual({f["audit"] for f in report["findings"]}, {"A4"}, key)
-
     def test_hidden_field_below_crowd_threshold_is_caught(self):
         """Only counts in a crowd: two people sharing 'Buddhist' is far below k = 20."""
         w, board = roommates_board()
@@ -309,39 +289,6 @@ class CrowdCounts(unittest.TestCase):
         self.assertEqual(board.value_counts()[("religion", "buddhist")], 2)
 
 
-class MutualReveal(unittest.TestCase):
-    def _connected(self):
-        w, board = roommates_board()
-        intro = w.exit_introduction(proposal(), board)
-        return w, board, intro
-
-    def test_shared_detail_revealed_only_when_both_opt_in(self):
-        w, board, intro = self._connected()
-        w.record_decision(intro.intro_id, "pa", True)
-        w.record_decision(intro.intro_id, "pb", True)
-        self.assertEqual(w.exit_reveal(intro.intro_id, {"religion"}, set(), board), [])
-        out = w.exit_reveal(intro.intro_id, {"religion", "employer"}, {"religion", "income_band"}, board)
-        self.assertEqual([(r.key, r.values) for r in out], [("religion", ["Buddhist"])])
-
-    def test_open_details_are_compared_canonically_and_wishes_never_revealed(self):
-        w, board = roommates_board(extra_a=[detail("diet", "Pescatarian", visibility=HIDDEN),
-                                            detail("pets", "cats", about="them")],
-                                   extra_b=[detail("diet", "pescatarian", visibility=HIDDEN),
-                                            detail("pets", "cats", about="them")])
-        intro = w.exit_introduction(proposal(), board)
-        w.record_decision(intro.intro_id, "pa", True)
-        w.record_decision(intro.intro_id, "pb", True)
-        keys = {"me:diet", "them:pets", "me:interests"}  # a wish, and a detail both show, are never revealed
-        out = w.exit_reveal(intro.intro_id, keys, keys, board)
-        self.assertEqual([(r.key, r.values) for r in out], [("me:diet", ["Pescatarian"])])  # as A wrote it
-
-    def test_nothing_revealed_before_both_say_yes(self):
-        w, board, intro = self._connected()
-        w.record_decision(intro.intro_id, "pa", True)
-        w.record_decision(intro.intro_id, "pb", False)
-        self.assertEqual(w.exit_reveal(intro.intro_id, {"religion"}, {"religion"}, board), [])
-
-
 class Receipts(unittest.TestCase):
     def test_receipts_have_fixed_fields_and_no_content(self):
         w, board = roommates_board()
@@ -367,7 +314,7 @@ class Receipts(unittest.TestCase):
         self.assertEqual(verify_chain(edited), (False, 3))
         self.assertEqual(verify_chain(log[:4] + log[5:]), (False, 4))
         # The independent audit notices too.
-        report = leak_report(board, [], [], [], log[:4] + log[5:], [], set(), {}, 20, 3)
+        report = leak_report(board, [], [], log[:4] + log[5:], [], set(), 20, 3)
         self.assertIn("A6", {f["audit"] for f in report["findings"]})
 
 
@@ -383,3 +330,100 @@ class ReasonWording(unittest.TestCase):
                             ("seeking", "an AC repair technician", "an AC repair customer"),
                             ("offering", "an AC repair customer", "an AC repair technician")], ("Japan", "Japan"))
         self.assertEqual(text, "You're both in Tokyo. They're an AC repair technician, looking for an AC repair customer.")
+
+
+class NoRevealAnywhere(unittest.TestCase):
+    """Hidden details are never shown to anyone, at any stage (TRUST.md #16): there is no reveal or compare, no action,
+    route, tool or output can show one, and a mutual yes changes nothing. The independent audit (leaks A26) reads
+    everything handed to each person and finds another person's hidden value planted in it."""
+
+    def test_no_action_tool_or_route_reveals_or_compares(self):
+        import ast
+        from pathlib import Path
+        from belong import connected, server, warden
+        names = set(server.ACTIONS) | set(connected.TOOL_ACTIONS) | set(connected.BY_NAME) | \
+            set(getattr(server, "APP_PHONE_ACTIONS", ())) | set(warden.AI_REPLY_SHAPES)
+        try:
+            from belong import main_agent
+            names |= {t["name"] for t in getattr(main_agent, "TOOLS", ()) if isinstance(t, dict) and "name" in t}
+        except ImportError:
+            pass
+        self.assertEqual(sorted(n for n in names if "reveal" in n.lower() or "compare" in n.lower()), [])
+        self.assertFalse(hasattr(warden, "Reveal"))
+        self.assertFalse(hasattr(warden.Warden, "exit_reveal"))
+        from belong.demo import DemoSession, _Listing
+        self.assertFalse(hasattr(DemoSession, "reveal"))
+        self.assertFalse({"my_consents", "reveal_results"} & set(vars(_Listing("x", 1))))
+        # No product page offers it.
+        web = Path(server.__file__).resolve().parent / "web"
+        for page in [*web.glob("*.html"), *web.glob("*.js")]:
+            text = page.read_text(encoding="utf-8")
+            for phrase in ("See what else you have in common", "reveal_result", "reveal_chosen", "api(\"reveal\""):
+                self.assertNotIn(phrase, text, page.name)
+
+    def _pair(self):
+        """Two real accounts, each listing with a canary hidden value, matched; both say yes."""
+        from belong import probe
+        s = probe._real_world(11)
+        canary = {}
+        with s.lock:
+            slots = [probe._real_account(s, n) for n in ("Odile", "Bea")]
+            for slot, name in zip(slots, ("Odile", "Bea")):
+                token = probe._token()
+                canary[slot] = token
+                lid = s.new_listing(slot)
+                rows = [{"key": k, "value": v, "visibility": "shown"} for k, v in
+                        {"first_name": name, "country": "France", "city": "Lyon", "seeking": "a chess partner",
+                         "offering": "a chess partner"}.items()]
+                rows.append({"key": "neighborhood", "value": token, "visibility": "hidden"})
+                s.submit(slot, {"intent_text": "Looking for a chess partner in Lyon.", "exactness": 0.6,
+                                "fields": rows}, lid)
+            s.run_matchmaker()
+            intro_id = next(iter(s.intros))
+            for slot in slots:
+                s.decide(slot, intro_id, True)
+        return s, slots, canary, intro_id
+
+    def test_hidden_details_never_reach_either_after_a_mutual_yes(self):
+        s, (a, b), canary, intro_id = self._pair()
+        try:
+            with s.lock:
+                for me, other in ((a, b), (b, a)):
+                    view = s.phone_state(me)
+                    item = next(i for l in view["listings"] for i in l["intros"] if i["intro_id"] == intro_id)
+                    self.assertEqual(item["status"], "connected")
+                    self.assertIn("Lyon", json.dumps(item))  # what they show does reach each other
+                    self.assertIn(canary[me], json.dumps(view))  # their own hidden value, on their own listing
+                    self.assertNotIn(canary[other], json.dumps(view))
+                    self.assertNotIn(canary[other], json.dumps(s.phone_state(me, effects=False)))
+                report = s._leak_report()
+            self.assertEqual([f for f in report["findings"] if f["audit"] == "A26"], [])
+            self.assertGreater(report["checked"]["received"], 0)
+        finally:
+            s.store.close()
+
+    def test_reveal_routes_and_the_compare_tool_answer_as_unknown(self):
+        from belong import connected, server
+        self.assertNotIn("reveal", server.ACTIONS)
+        self.assertNotIn("compare", connected.BY_NAME)
+        from tests.mcp_helpers import Client, new_session
+        s = new_session(people=30)
+        c = Client(s, "Odile", known=True)
+        status, _, out = c.raw("tools/call", {"name": "compare", "arguments": {"match_id": "i1", "keys": ["religion"]}})
+        self.assertEqual(out["error"]["message"], "Unknown tool")
+        status, _, listed = c.raw("tools/list", {})
+        self.assertNotIn("compare", [t["name"] for t in listed["result"]["tools"]])
+
+    def test_a26_finds_another_persons_hidden_value_planted_in_a_view(self):
+        s, (a, b), canary, intro_id = self._pair()
+        try:
+            with s.lock:
+                view = s.phone_state(a)
+                item = next(i for l in view["listings"] for i in l["intros"] if i["intro_id"] == intro_id)
+                item["in_common"] = [{"key": "neighborhood", "values": [canary[b]]}]  # as a compare would
+                s.keep_received(s.slots[a], view, "planted")
+                found = [f for f in s._leak_report()["findings"] if f["audit"] == "A26"]
+            self.assertEqual(len(found), 1, found)
+            self.assertNotIn(canary[b], found[0]["detail"])  # a finding never quotes what leaked
+        finally:
+            s.store.close()

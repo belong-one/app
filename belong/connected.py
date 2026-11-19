@@ -162,11 +162,6 @@ TABLE = [
           meta=_CARD_AND_APP),
     _tool("match_card_refresh", "matches:read", "For the match card only: all the person's matches and live listings "
           "again, as their phone shows them now.", meta=_APP_ONLY),
-    _tool("compare", "matches:answer", "See what else you have in common with someone you're connected with: the "
-          "person's own hidden details (keys) to compare, once; only what both chose and both have is shown to "
-          "both." + ASK + NEVER_BY_OTHERS,
-          {"match_id": _ID, "keys": {"type": "array", "items": {"type": "string"}, "maxItems": 40}},
-          ("match_id", "keys"), _OTHERS),
     _tool("questions", "matches:read", "The questions Belong is asking the person about their listings.",
           {"listing_id": _ID}),
     _tool("answer_question", "matches:answer", "Answer one of Belong's questions for the person: yes or no, or an age "
@@ -346,8 +341,7 @@ def listing_item(l: dict) -> dict:
 
 def match_item(listing: dict, i: dict) -> dict:
     out = {"match_id": i["intro_id"], "listing_id": listing["id"]}
-    out.update(_pick(i, {"state": "status", "close": "close", "held": "held", "compared": "reveal_chosen",
-                         "in_common": "reveal_result"}))
+    out.update(_pick(i, {"state": "status", "close": "close", "held": "held"}))
     out.update(_pick(i.get("view") or {}, {"other_shown": "fields", "reason": "reason", "verified": "verified"}))
     return out
 
@@ -419,10 +413,6 @@ def project(tool: str, view: dict, args: dict) -> dict:
         listing, i = _intro(view, args["match_id"])
         out = {"answered": True} if tool == "answer" else {}
         return {**out, "match": match_item(listing, i)} if i is not None else out
-    if tool == "compare":
-        _, i = _intro(view, args["match_id"])
-        return {"match": {"match_id": i["intro_id"], **_pick(i, {"compared": "reveal_chosen",
-                                                                 "in_common": "reveal_result"})}}
     if tool == "questions":
         return {"questions": [{"listing_id": l["id"], "question_id": q["question_id"], "question": q["question_text"],
                                "answer_type": q["answer"]["type"]}
@@ -454,7 +444,7 @@ RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong match",
 # The phone's own actions the tools call, and no others: whatever table of actions it is handed, a Tools keeps only
 # these, so no tool can reach one that isn't here (paying, a plan, the ID check, sign-up, log-out or delete among them;
 # TRUST.md #108).
-TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "reveal", "set_active",
+TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "set_active",
                           "set_prefs", "settings", "submit"})
 
 
@@ -630,8 +620,6 @@ class Tools:
             act["delete_listing"](s, {**body, "listing_id": args["listing_id"]})
         elif tool == "answer":
             act["decide"](s, {**body, "intro_id": args["match_id"], "yes": args["answer"] == "yes"})
-        elif tool == "compare":
-            act["reveal"](s, {**body, "intro_id": args["match_id"], "keys": args["keys"]})
         elif tool == "answer_question":
             act["answer"](s, {**body, "question_id": args["question_id"], "answer": args["answer"],
                               "listing_id": args["listing_id"]})

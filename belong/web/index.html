@@ -74,13 +74,12 @@
 <script>
 const TABS = [
   ["overview", "Trust report"], ["people", "People"], ["intros", "Introductions (what left)"],
-  ["room", "Internal proposals"], ["followups", "Follow-ups & reveals"], ["receipts", "Receipts"],
+  ["room", "Internal proposals"], ["followups", "Follow-ups"], ["receipts", "Receipts"],
 ];
 const AUDITS = {
   A1: "Introductions show only fields their owner marked shown",
   A2: "No hidden value appears in any introduction",
   A3: "Follow-up questions are fixed-menu only",
-  A4: "Reveals only between connected people who both opted in",
   A5: "Receipts carry no content",
   R1: "Every match is justified by shown fields alone",
   R2: "Hidden values count only when at least k people share them",
@@ -164,12 +163,12 @@ function render(d) {
       <table><thead><tr><th>Audit</th><th>Promise</th><th>Result</th></tr></thead><tbody>
       ${Object.entries(AUDITS).map(([k, t]) => `<tr><td class="mono">${k}</td><td>${t}</td><td>${byAudit[k] ? `<span class="pill bad">${byAudit[k].length} finding(s)</span><div class="note">${byAudit[k].slice(0,5).map(esc).join("<br>")}</div>` : `<span class="pill ok">pass</span>`}</td></tr>`).join("")}
       </tbody></table>
-      <p class="note">Scanned ${lr.checked.views} introduction views, ${lr.checked.followups} follow-ups, ${lr.checked.reveals} reveals, ${lr.checked.receipts} receipts, and ${lr.checked.proposals} internal proposals, watching ${lr.checked.hidden_values_watched} distinct hidden values.</p>
+      <p class="note">Scanned ${lr.checked.views} introduction views, ${lr.checked.followups} follow-ups, ${lr.checked.receipts} receipts, and ${lr.checked.proposals} internal proposals, watching ${lr.checked.hidden_values_watched} distinct hidden values.</p>
     </div>
     <div class="card"><h2>Match quality (graded against ground truth the Matchmaker never sees)</h2>
       <div class="grid">
         ${[["Admitted", m.admitted], ["Proposals", m.proposals], ["Precision", m.precision], ["Coverage", m.coverage],
-           ["Introductions", m.introductions], ["Connections", m.connections], ["Mutual reveals", m.reveals],
+           ["Introductions", m.introductions], ["Connections", m.connections],
            ["Used a hidden field", m.proposals_using_hidden_fields]].map(([l, n]) => `<div class="stat"><div class="n">${n ?? "–"}</div><div class="l">${l}</div></div>`).join("")}
       </div>
       <p class="note">Precision: share of proposals where both people's real intents are met. Coverage: share of people who had at least one truly compatible partner and got a proposal. Rejected at entry: ${esc(JSON.stringify(m.entry_rejections))}.</p>
@@ -216,11 +215,9 @@ function render(d) {
       <td>${p.truly_compatible ? '<span class="pill ok">yes</span>' : '<span class="pill bad">no</span>'}</td></tr>`).join(""),
     "<tr><th>A</th><th>B</th><th>Score</th><th>Shown-only score ≥ threshold</th><th>Reason fields</th><th>Hidden fields that raised it</th><th>Truly compatible</th></tr>", "Filter proposals…");
 
-  // Follow-ups and reveals
+  // Follow-ups
   $("followups").innerHTML = `<div class="card"><h2>Follow-up questions (${d.followups.length})</h2><p class="note">The Matchmaker can only pick from a fixed menu; the Warden attaches the wording.</p>
-    <div class="scroll"><table><thead><tr><th>To</th><th>Question</th></tr></thead><tbody>${d.followups.map(f => `<tr><td>${name(f.person_id)}</td><td>${esc(f.question_text)}</td></tr>`).join("")}</tbody></table></div></div>
-    <div class="card"><h2>Mutual reveals (${d.reveals.length})</h2><p class="note">A hidden detail two connected people share, revealed only because both opted in.</p>
-    <div class="scroll"><table><thead><tr><th>Between</th><th>Detail</th></tr></thead><tbody>${d.reveals.map(r => `<tr><td>${name(r.person_a)} ↔ ${name(r.person_b)}</td><td><span class="pill hidden">${esc(r.key)}: ${esc(r.values.join(", "))}</span></td></tr>`).join("")}</tbody></table></div></div>`;
+    <div class="scroll"><table><thead><tr><th>To</th><th>Question</th></tr></thead><tbody>${d.followups.map(f => `<tr><td>${name(f.person_id)}</td><td>${esc(f.question_text)}</td></tr>`).join("")}</tbody></table></div></div>`;
 
   // Receipts
   const tally = d.receipt_tally || {};

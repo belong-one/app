@@ -359,9 +359,9 @@ class Suggestions(unittest.TestCase):
         s.phone_state("A")
         good = s.outputs["suggestions"][0]
         forged = [{**good, "seeking": "a lute maker"}, {**good, "count": 30}]
-        report = leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, suggestions=forged)
+        report = leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, suggestions=forged)
         self.assertEqual([x["audit"] for x in report["findings"]], ["A9", "A9"])
-        self.assertTrue(leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, suggestions=[good])["ok"])
+        self.assertTrue(leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, suggestions=[good])["ok"])
 
 
 class Opportunities(unittest.TestCase):
@@ -477,9 +477,9 @@ class Opportunities(unittest.TestCase):
         good = s.outputs["opportunities"][0]
         forged = json.loads(json.dumps(good))
         forged["view"]["fields"]["employer"] = SECRET
-        report = leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, opportunities=[forged])
+        report = leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, opportunities=[forged])
         self.assertIn("A10", [x["audit"] for x in report["findings"]])
-        self.assertTrue(leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, opportunities=[good])["ok"])
+        self.assertTrue(leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, opportunities=[good])["ok"])
 
     def test_only_the_warden_makes_them(self):
         with self.assertRaises(PermissionError):
@@ -597,7 +597,7 @@ class TheAuditOfWouldBeListings(unittest.TestCase):
         s.set_tab("A", {"opportunities": True})
         s.phone_state("A")
         good = s.outputs["opportunities"][0]
-        audit = lambda ops: leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, opportunities=ops)
+        audit = lambda ops: leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, opportunities=ops)
         self.assertTrue(audit([good])["ok"], audit([good])["findings"])
         forged = json.loads(json.dumps(good))
         for item in forged["info"]:

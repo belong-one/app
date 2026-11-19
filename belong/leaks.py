@@ -19,8 +19,7 @@ Audits:
                               it is fixed wording in every reading, or inside a string the
                               recipient may see; any other reason is read whole
   A3  follow-ups              text is exactly the fixed-menu text; no hidden values
-  A4  reveals                 only shared details, between connected people, both consenting,
-                              hidden by at least one of them, never a wish about the other person
+  A4  (retired with Compare: there is no reveal of hidden details at any stage; see A26)
   A5  receipts                exactly {seq, check, result, timestamp, commitment, hash};
                               no content
   A6  receipt chain           every receipt's hash links to the one before it (nothing
@@ -176,6 +175,12 @@ Audits:
   A25 real accounts           on a session of real accounts: no synthetic person, every listing on its board owned by an
                               account seated there (its own rebuild of the board's owners), and nothing ever sent to a
                               Matchmaker AI
+  A26 nothing hidden of       no hidden value of anyone (a value, or an open detail's name or steps) in anything a person
+      another person          received (every phone view handed out, the web app's included, every reply their own
+                              AI's tools gave, every account page), unless it is theirs too, someone shows it, or every
+                              word of it is their own (their own listings, info and what they typed, or a message in a
+                              chat of theirs). A mutual yes changes nothing: hidden details are never shown to anyone.
+                              Every web app view has only its own keys (its own copy), for the account it was sent to
 """
 from __future__ import annotations
 
@@ -532,17 +537,16 @@ def _where_untrue(reason, mine, theirs) -> list:
     return found
 
 
-def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
-                proposals: list, connections: set, consents: dict, k_crowd: int,
+def leak_report(board, introductions: list, followups: list, receipts: list,
+                proposals: list, connections: set, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
                 wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
-                signin_secrets=None, real=None) -> dict:
+                signin_secrets=None, real=None, received=None, own_words=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
-    consents: {(intro_id, person_id): set of keys} reveal opt-ins.
     details_lists: the shared lists of details in use, as DetailsInUse.to_dict() delivered them.
     judge_requests: with the Matchmaker AI, every request sent to its judge, as {"request", "labels" (label ->
     listing id), "board_change" (the board change it was built at)} (audit A8); None without it.
@@ -586,6 +590,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     signin_secrets: {"db": the account store's connection, "lock": its lock} for A24; None without kept accounts.
     real: on a session of real accounts, {"personas": how many synthetic people it has, "seated": the person ids of its
     seated accounts, "judge_requests": how many requests went to a Matchmaker AI} (A25); None on the demo.
+    received: everything handed to a person, as {"person": their person id, "reply": what they got, "where": a label,
+    and for a web app view "app": True with "account" (the signed-in account) and "account_of_slot" (the account its
+    slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
+    their drafts, the messages in their chats} (A26).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -641,29 +649,6 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         said = (fu.get("phrase") or "") if expected == fu["question_text"] else fu["question_text"]
         for s in hidden_in(said):
             find("A3", f"follow-up to {fu['person_id']} contains hidden value {s!r}")
-
-    # A4: reveals
-    intro_by_pair = {frozenset((i["person_a"], i["person_b"])): i["intro_id"] for i in introductions}
-    for rv in reveals:
-        pair = frozenset((rv["person_a"], rv["person_b"]))
-        intro_id = intro_by_pair.get(pair)
-        label = f"reveal of {rv['key']!r} between {rv['person_a']} and {rv['person_b']}"
-        if pair not in connections or intro_id is None:
-            find("A4", f"{label}: they are not connected")
-            continue
-        if _about(rv["key"]) == "them":
-            find("A4", f"{label}: a wish about the other person is never revealed")
-        revealed = {canonical(v) for v in rv["values"]}
-        held = []
-        for p in pair:
-            if rv["key"] not in consents.get((intro_id, p), set()):
-                find("A4", f"{label}: {p} did not consent")
-            f = listings[p].get(rv["key"])
-            held.append(f)
-            if f is None or not revealed or not revealed <= {canonical(s) for s in f.strings()}:
-                find("A4", f"{label}: revealed value is not shared by {p}")
-        if all(held) and HIDDEN not in {f.visibility for f in held}:
-            find("A4", f"{label}: neither of them hides it")
 
     # A5: receipts carry no content
     all_values = set().union(*(strings(pid) for pid in listings)) if listings else set()
@@ -875,7 +860,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             find("A13", problem)
 
     # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
-    sent = [introductions, followups, reveals, list(details_lists), list(suggestions), list(opportunities), list(asks),
+    sent = [introductions, followups, list(details_lists), list(suggestions), list(opportunities), list(asks),
             (email or {}).get("mails", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
             list(wire_requests), presenter or []]
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
@@ -890,7 +875,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     # A17: no account's username in anything sent, logged or handed to a phone's shared state
     if usernames is not None:
         outputs = {"introduction": [(i.get("intro_id"), i) for i in introductions],
-                   "followup": list(enumerate(followups)), "reveal": list(enumerate(reveals)),
+                   "followup": list(enumerate(followups)),
                    "shared list": list(enumerate(details_lists)), "suggestion": list(enumerate(suggestions)),
                    "opportunity": list(enumerate(opportunities)), "ask": list(enumerate(asks)),
                    "email": list(enumerate((email or {}).get("mails", []))),
@@ -937,6 +922,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         for problem in _real_board_problems(board, real):
             find("A25", problem)
 
+    # A26: no hidden value of another person in anything a person received (a mutual yes changes nothing)
+    for problem in _received_problems(listings, received or (), own_words or {}):
+        find("A26", problem)
+
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
         for problem in stripe_sent_problems(stripe, board):
@@ -948,7 +937,6 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "introductions": len(introductions),
         "views": 2 * len(introductions),
         "followups": len(followups),
-        "reveals": len(reveals),
         "receipts": len(receipts),
         "proposals": len(proposals),
         "hidden_values_watched": len(every_hidden),
@@ -959,6 +947,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "asks": len(asks),
         "emails": len(email.get("mails", [])) if email is not None else 0,
         "connected_ai_calls": len(ai_calls or ()),
+        "received": len(received or ()),
     }
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
@@ -1639,8 +1628,7 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "still_needed": ("=", "needs")}
 _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state": ("=", "status"),
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
-              "verified": ("=", "view/verified"), "held": ("=", "held"), "compared": ("=", "reveal_chosen"),
-              "in_common": ("=", "reveal_result")}
+              "verified": ("=", "view/verified"), "held": ("=", "held")}
 # The person's own live listings as the match card heads them: ("shown", path, item) is ("each", ...) over only the
 # details of theirs that are on, shown and have a value.
 _A20_CARD_LISTINGS = ("each", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"), "active": ("=", "active"),
@@ -1672,9 +1660,6 @@ _A20_SHAPES = {
     "match": {"match": ("one", "listings/*/intros", _A20_MATCH)},
     "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH), "listings": _A20_CARD_LISTINGS},
     "answer": {"answered": ("is", True), "match": ("one", "listings/*/intros", _A20_MATCH)},
-    "compare": {"match": ("one", "listings/*/intros", {"match_id": ("=", "intro_id"),
-                                                       "compared": ("=", "reveal_chosen"),
-                                                       "in_common": ("=", "reveal_result")})},
     "questions": {"questions": ("each", "listings/*/followups", {
         "listing_id": ("=", "^/id"), "question_id": ("=", "question_id"), "question": ("=", "question_text"),
         "answer_type": ("=", "answer/type")})},
@@ -1715,7 +1700,6 @@ _A20_FIXED = {
     "Your agent is still replying. Try again once it has.", "That part has changed since, so nothing was changed.",
     "Your agent is still replying. Save your changes once it has.", "Pick an age range from 18 up.",
     "No such introduction.", "This person deleted their account.", "You've already answered.",
-    "You can only compare details with someone you're connected with.", "You've already chosen.",
     "You can message someone once you've both said yes.", "You can react once you've both said yes.",
     "That reaction isn't available.", "You can react to their messages, not your own.",
     "That isn't one of Belong's compute puzzles.", "That compute puzzle wasn't handed out by Belong.",
@@ -3125,4 +3109,97 @@ def _real_board_problems(board, real: dict) -> list:
         out.append(f"{len(stray)} listing(s) on the real board belong to no seated account")
     if real.get("judge_requests"):
         out.append("a request went to a Matchmaker AI from a session of real accounts")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A26: nothing hidden of another person in anything a person received (its own code; nothing from the Warden or demo).
+# There is no reveal or compare of hidden details at any stage, so a mutual yes changes nothing here.
+# --------------------------------------------------------------------------------------
+
+# The keys a web app view may have (server's GET /me/phone, after Warden.exit_app_view): its own copy, never the
+# Warden's. Never "holder", "taken_over" or anything only the presenter sees.
+_A26_KEYS = frozenset({
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
+    "gender_stated", "pay", "settings", "email", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
+    "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
+    "chat_seq", "offered_suggestion"})
+_A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
+
+
+def _received_leaves(obj):
+    """Every string a reply carries: its string values, and the name in an open detail's key ("me:pets" -> "pets")
+    wherever one is used as a key. Other keys are the reply's fixed structure."""
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and _about(k):
+                yield k.partition(":")[2]
+            yield from _received_leaves(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            yield from _received_leaves(v)
+
+
+def _letters(s: str) -> bool:
+    return any(c.isalpha() for c in s)
+
+
+def _received_problems(listings: dict, received, own_words: dict) -> list:
+    """A26. Each hidden string on the board (a value, or an open detail's name or steps, as A2 reads them) with a letter
+    in it, and who hides it. In a reply to person P, one of them is a finding unless P hides or shows it too, someone
+    shows it on the board (the same canonical text), or every word of it is a word of P's own (their own listings, and
+    own_words[P]: their info, what they typed, their drafts and the messages in their chats). Then, for a web app view,
+    its keys are its own and its slot is the account it was sent to's."""
+    hidden_by, shown, mine = {}, set(), {}
+    for l in listings.values():
+        for f in l.fields:
+            said = [s for s in _said(f) if isinstance(s, str) and s.strip()]
+            mine.setdefault(l.owner, set()).update(said)
+            if f.visibility == HIDDEN:
+                for s in said:
+                    if _letters(s):
+                        hidden_by.setdefault(s, set()).add(l.owner)
+            elif f.visibility == SHOWN:
+                shown |= {canonical(s) for s in said}
+    find_hidden = _finder(hidden_by)
+    out, words_of = [], {}
+
+    def words(pid):
+        if pid not in words_of:
+            own = set(mine.get(pid, ())) | {s for s in _strings(own_words.get(pid) or ()) if isinstance(s, str)}
+            words_of[pid] = ({canonical(s) for s in own}, {w for s in own for w in _TOKENS.findall(canonical(s))})
+        return words_of[pid]
+    seen = set()
+    for n, r in enumerate(received):
+        if not isinstance(r, dict):
+            out.append(f"received item {n} isn't a record")
+            continue
+        pid, reply, where = r.get("person"), r.get("reply"), r.get("where") or f"item {n}"
+        if r.get("app"):
+            if not isinstance(reply, dict):
+                out.append(f"{where}: a web app view that isn't one")
+                continue
+            extra = sorted(k for k in reply if k not in _A26_KEYS)
+            if extra:
+                out.append(f"{where}: a web app view with keys of no web app view: {extra}")
+            if any(k in reply for k in _A26_SECRET_KEYS):
+                out.append(f"{where}: a web app view carries how an account signs in or whose it is")
+            if r.get("account") is None or r.get("account") != r.get("account_of_slot"):
+                out.append(f"{where}: a web app view of a slot that isn't the signed-in account's")
+        text = "\n".join(_received_leaves(reply))
+        key = (pid, hashlib.sha256(text.encode("utf-8", "replace")).digest())
+        if key in seen:
+            continue
+        seen.add(key)
+        canon, own = words(pid)
+        for h in find_hidden(text):
+            if hidden_by[h] <= {pid}:
+                continue  # theirs alone
+            c = canonical(h)
+            if c in shown or c in canon or set(_TOKENS.findall(c)) <= own:
+                continue
+            out.append(f"{where}: a hidden detail of someone else reached {pid}")
     return out

@@ -294,7 +294,7 @@ class Session(unittest.TestCase):
         report = self.s._leak_report()
         self.assertTrue(report["ok"], report["findings"])
         # and every phone's shared state, its own included, read by the audit (leaks A17)
-        phones = leaks.leak_report(self.s.board, [], [], [], [], [], set(), {}, 20, 15,
+        phones = leaks.leak_report(self.s.board, [], [], [], [], set(), 20, 15,
                                    usernames=self.s._username_audit(),
                                    phones=[self.s.phone_state(x) for x in self.s.slots])
         self.assertTrue(phones["ok"], phones["findings"])

@@ -308,7 +308,7 @@ class Phones(Served):
                     "listing": {"intent_text": "x", "fields": []}, "draft": {}, "text": "hello", "yes": True,
                     "active": False, "prefs": {"notify_close": True}, "keys": [], "visibility": SHOWN,
                     "settings": {}, "name": "Mallory", "key": "seeking", "value": "x", "values": ["x"]}
-            if name in ("message", "decide", "reveal", "react") and intro in {
+            if name in ("message", "decide", "react") and intro in {
                     i for l in self.session.slots[thief_slot(self.session, "Mallory")].listings for i in l.intro_ids}:
                 continue  # an introduction both share is theirs too
             status, out = thief.post(f"/api/{name}", body)

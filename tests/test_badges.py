@@ -363,7 +363,7 @@ class Matching(unittest.TestCase):
         # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
         w, board = world()
         honest = w.exit_introduction(P("a", "b"), board)
-        self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+        self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], set(), K_CROWD, 15,
                                     held_pairs={honest.intro_id: [T]})["ok"])
         def unpairable():
             w2, board2 = Warden(Clock(), key=b"test-key"), Marketboard()
@@ -379,7 +379,7 @@ class Matching(unittest.TestCase):
         with mock.patch("belong.warden.could_pair", lambda x, xp, y, yp: True):
             forced = w2.exit_introduction(P("a", "b"), board2)
         self.assertIsNotNone(forced)
-        report = leak_report(board2, [forced.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+        report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
                              held_pairs={forced.intro_id: [T]})
         self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
 
@@ -475,7 +475,7 @@ class Matching(unittest.TestCase):
 
 class Audit(unittest.TestCase):
     def report(self, board, intros=(), connections=frozenset(), **kw):
-        return leak_report(board, list(intros), [], [], [], [], set(connections), {}, K_CROWD, 15, **kw)
+        return leak_report(board, list(intros), [], [], [], set(connections), K_CROWD, 15, **kw)
 
     def test_the_audit_finds_a_non_holder_paired_and_passes_an_honest_match(self):
         w, board = world()
@@ -835,11 +835,11 @@ class ExitsAndAudit(unittest.TestCase):
             self.assertIsNone(w.exit_badge_offer(bad))
 
     def test_audit_a16_rebuilds_the_shapes_itself(self):
-        ok = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+        ok = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
                          badge_replies=[{"kind": "counts", "reply": {"badges": [self.ROW]}},
                                         {"kind": "offer", "reply": self.OFFER}])
         self.assertTrue(ok["ok"], ok["findings"])
-        bad = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+        bad = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
                           badge_replies=[{"kind": "counts", "reply": {"badges": [{**self.ROW, "holders": "6"}]}},
                                          {"kind": "offer", "reply": {**self.OFFER, "holder": "x"}}])
         self.assertEqual([f["audit"] for f in bad["findings"]].count("A16"), 2, bad["findings"])

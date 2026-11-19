@@ -89,7 +89,7 @@ POLICY = {
     "approach_limit_per_day": 15,
     "listing_updates_per_day": 5,
     "listings_per_person": MAX_LISTINGS_PER_OWNER,
-    "output_types": ["Introduction", "FollowUpOut", "Reveal", "DetailsInUse", "Receipt"],
+    "output_types": ["Introduction", "FollowUpOut", "DetailsInUse", "Receipt"],
     # Holders only (SPEC §5; badges.py, Warden.holders_only_met): what a listing that asks for a private badge needs.
     "holders_only_crowd": K_CROWD,
     "holders_only_settle_days": LIST_MIN_AGE_DAYS,

@@ -79,7 +79,7 @@ def _summary(result: dict, dialects: dict = None, wrote: bool = True, invented=(
     print(f"People: {result['meta']['n']}   admitted: {m['admitted']}   rejected at entry: {m['entry_rejections']}")
     print(f"Proposals: {m['proposals']}   correct by ground truth: {m['proposals_correct']}   "
           f"precision: {m['precision']}   coverage: {m['coverage']}")
-    print(f"Introductions: {m['introductions']}   connections: {m['connections']}   reveals: {m['reveals']}")
+    print(f"Introductions: {m['introductions']}   connections: {m['connections']}")
     used = result["details_in_use"]
     print("Details in use (shared list): " + "   ".join(f"{section}: {len(used[section])}" for section in
                                                        ("details", "scales", "values", "phrases", "places")))

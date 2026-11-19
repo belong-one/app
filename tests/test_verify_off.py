@@ -322,8 +322,7 @@ class ByEmail(unittest.TestCase):
 
         def findings(badges):
             d = {**data, "badges": badges, "mails": data["mails"] + [{**good, "n": 999}]}
-            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections,
-                                 {}, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
+            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
             return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
         self.assertEqual(findings(True), [])  # the control: its badge, while on
         self.assertTrue(any("while the ID check is off" in f for f in findings(False)))

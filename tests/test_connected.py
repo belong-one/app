@@ -94,7 +94,7 @@ class Pair(unittest.TestCase):
         with self.s.lock:
             self.assertIn(self.lb, self.s.board)
 
-    def test_messages_compare_and_reactions_through_the_phones_paths(self):
+    def test_messages_and_reactions_through_the_phones_paths(self):
         out = self.a.data("send_message", {"match_id": self.ma, "text": "Weekend firings​ suit me\U000E0041."})
         self.assertEqual(out["match"]["thread"][-1]["text"], "Weekend firings suit me.")
         refused = self.a.call("send_message", {"match_id": self.ma, "text": "I live in ribeira, come by."})
@@ -106,7 +106,6 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.b.data("react_to_message", {"match_id": self.mb, "index": index, "emoji": "👍"})[
             "match"]["thread"][0]["reactions"], [{"emoji": "👍", "mine": True}])
         self.assertTrue(self.b.call("react_to_message", {"match_id": self.mb, "index": index, "emoji": "x"})["isError"])
-        self.assertEqual(self.a.data("compare", {"match_id": self.ma, "keys": ["religion"]})["match"]["compared"], True)
         self.assertEqual(audit(self.s), [])
 
 
@@ -276,9 +275,9 @@ class Rules(unittest.TestCase):
                                 t["name"])
             else:
                 self.assertEqual(t["annotations"], {"readOnlyHint": True, "openWorldHint": False}, t["name"])
-        for name in ("answer", "send_message", "set_visibility", "compare"):
+        for name in ("answer", "send_message", "set_visibility"):
             self.assertIn(connected.NEVER_BY_OTHERS, connected.BY_NAME[name]["description"])
-        for name in ("answer", "send_message", "compare", "start_matching", "answer_question", "react_to_message"):
+        for name in ("answer", "send_message", "start_matching", "answer_question", "react_to_message"):
             self.assertTrue(connected.BY_NAME[name]["annotations"]["openWorldHint"], name)
         self.assertNotIn("account:manage", {t["scope"] for t in connected.TABLE})
         self.assertEqual(connected.BY_NAME["send_message"]["inputSchema"]["properties"]["text"]["maxLength"], 1000)
@@ -299,7 +298,7 @@ class Rules(unittest.TestCase):
         self.assertLessEqual(used, allowed)
         acts = {n.slice.value for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
                 and n.value.id == "act" and isinstance(n.slice, ast.Constant)}
-        self.assertEqual(acts, {"offers", "set_prefs", "submit", "set_active", "delete_listing", "decide", "reveal",
+        self.assertEqual(acts, {"offers", "set_prefs", "submit", "set_active", "delete_listing", "decide",
                                 "answer", "message", "react", "settings"})
         self.assertLessEqual(acts, set(ACTIONS))
 
@@ -312,7 +311,7 @@ class Rules(unittest.TestCase):
         """Every refusal the actions the tools run can raise (demo.py) and every text of connected.py's own is in the
         Warden's table and leaks.py's own copy, so a new one can't skip the check."""
         methods = {"_signed_up", "_slot", "listing", "set_visibility", "answer_offers", "set_prefs", "_chosen_badge",
-                   "set_active", "delete_listing", "submit", "decide", "_listing_with_intro", "reveal",
+                   "set_active", "delete_listing", "submit", "decide", "_listing_with_intro",
                    "answer_followup", "send_message", "react", "set_settings", "new_listing", "ai_save_listing",
                    "ai_request_shown", "confirm_shown"}
         tree = ast.parse((ROOT / "demo.py").read_text())

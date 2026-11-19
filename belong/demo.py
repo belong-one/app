@@ -12,7 +12,7 @@ like a phone's, and nothing is decided for them any more until they're handed ba
 
 Everything Belong receives or sends is recorded in a data log for the presenter:
 
-  in       Belong received something (account facts, a listing, a decision, consents)
+  in       Belong received something (account facts, a listing, a decision)
   out      Belong sent something to a person, through the Warden (exact payload logged)
   blocked  the Warden refused to let something in or out
   inside   private matching activity (presenter view only; never sent to anyone)
@@ -358,8 +358,6 @@ class _Listing:
         self.entry = None  # {"accepted": bool, "problems": [...]}
         self.followups = []  # pending [{"question_id", "question_text"}]
         self.intro_ids = []
-        self.my_consents = {}  # intro_id -> set(keys)
-        self.reveal_results = {}  # intro_id -> [{"key", "values"}]
         # All off unless the person turns them on: with the gear, a yes to "Want to include close matches?" (close
         # matches only), or their account settings (DemoSession.new_listing, _close_by_setting).
         self.prefs = {k: False for k in PREFS}
@@ -497,8 +495,6 @@ class _Slot:
     entry = _current("entry")
     followups = _current("followups")
     intro_ids = _current("intro_ids")
-    my_consents = _current("my_consents")
-    reveal_results = _current("reveal_results")
     agent_conversation = _current("agent_conversation")
     agent_busy = _current("agent_busy")
 
@@ -616,6 +612,9 @@ class DemoSession:
         # Every account page reply the Warden let out (server.account_page; leaks A23), with whose it was: the latest
         # 1,000, in memory only.
         self.account_pages = []
+        # Everything a person was handed (every phone view with its effects, the web app's included; leaks A26), with
+        # whose it was: the latest 1,000, in memory only.
+        self.phone_replies = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -793,7 +792,7 @@ class DemoSession:
                 seeded = replace(seeded, verified_only=False)
             self.warden.admit(p.person, seeded, self.board, history=True)
         self.events = []
-        self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": [],
+        self.outputs = {"followups": [], "details_in_use": [], "suggestions": [], "opportunities": [],
                         "asks": []}
         self._event("inside", "Matching service started",
                     "Real accounts only: no synthetic listings." if self.real else
@@ -835,7 +834,6 @@ class DemoSession:
         self.decisions = {}  # (intro_id, listing_id) -> bool
         self.yes_at = {}  # intro_id -> {listing_id: the board change their yes was recorded at} (leaks A15)
         self.close_passed = {}  # intro_id -> board change a close match reached its other person at (after the yes)
-        self.consents = {}  # (intro_id, listing_id) -> set
         self.connections = set()
         self.last_proposals = []
         self.last_proposals_at = 0  # the board change the last proposals were made on
@@ -4414,54 +4412,6 @@ class DemoSession:
                     "A Warden check at the yes didn't pass (verified people only, or holders only), so it is never "
                     "told.", receipts=receipts, slots=slots)
 
-    # -- 6. mutual reveal ----------------------------------------------------------
-
-    def reveal(self, slot: str, intro_id: str, keys: list) -> None:
-        st = self._signed_up(slot)
-        mine = self._listing_with_intro(st, intro_id)
-        if not self.warden.is_connected(intro_id):
-            raise DemoError("You can only compare details with someone you're connected with.")
-        if intro_id in mine.my_consents:
-            raise DemoError("You've already chosen.")
-        own_hidden = {f.key for f in self.board.listing(mine.id).fields if f.visibility == HIDDEN}
-        consent = {k for k in keys if k in own_hidden}
-        mine.my_consents[intro_id] = consent
-        self.consents[(intro_id, mine.id)] = consent
-        self._event("in", f"{st.name} chose details to compare",
-                    f"Picked {len(consent)} of {len(own_hidden)} private details (which ones stays private).",
-                    slots=[slot])
-        intro = self.intros[intro_id]
-        other = intro.person_b if intro.person_a == mine.id else intro.person_a
-        if self._slot_of(other) is None and (intro_id, other) not in self.consents:
-            listing = self.board.listing(other)
-            self.consents[(intro_id, other)] = {f.key for f in listing.fields
-                                                if f.visibility == HIDDEN and self.rng.random() < 0.7}
-        if (intro_id, intro.person_a) in self.consents and (intro_id, intro.person_b) in self.consents:
-            self._settle_reveal(intro)
-
-    def _settle_reveal(self, intro) -> None:
-        start = len(self.warden.receipts)
-        reveals = self.warden.exit_reveal(intro.intro_id, self.consents[(intro.intro_id, intro.person_a)],
-                                          self.consents[(intro.intro_id, intro.person_b)], self.board)
-        owners = [o for o in (self._owner_of(intro.person_a), self._owner_of(intro.person_b)) if o[0]]
-        receipts = self._receipts_since(start)
-        for s, _ in owners:
-            self.slots[s].receipts += self._for_phone(receipts)
-        results = [r.to_dict() for r in reveals]
-        self.outputs["reveals"] += results
-        for _, listing in owners:
-            listing.reveal_results[intro.intro_id] = [{"key": r["key"], "values": r["values"]} for r in results]
-        names = f"{self._name(intro.person_a)} and {self._name(intro.person_b)}"
-        slots = [s for s, _ in owners]
-        if results:
-            self._event("out", f"{names} have more in common", "Both have it, and both chose to compare it:",
-                        payload=[{"detail": agent.label_for(r["key"]), "value": ", ".join(r["values"])} for r in results],
-                        receipts=receipts, slots=slots)
-        else:
-            self._event("out", f"Compared details for {names}: nothing to show",
-                        "Nothing they both have and both chose. Neither learns which.", receipts=receipts,
-                        slots=slots)
-
     # -- 7. talking to a match -------------------------------------------------------
 
     def send_message(self, slot: str, intro_id: str, text: str) -> None:
@@ -5400,7 +5350,7 @@ class DemoSession:
         draft built from it, so their profile shows them their own shown and hidden details, and any
         introductions that already involve it. From then on the listing is matched like a phone's,
         what the Warden sends it reaches this phone, and nothing is decided for them any more
-        (`_slot_of` finds them, so the simulated answers in run_matchmaker, decide and reveal stop).
+        (`_slot_of` finds them, so the simulated answers in run_matchmaker and decide stop).
         Only someone on the board who passed the Warden's entry check; never A or B; never in a session of real
         accounts. Taking over
         someone already on a phone returns that phone.
@@ -5498,31 +5448,15 @@ class DemoSession:
                     self._record(intro_id, mine.id, self.rng.random() < 0.8)
                     if self.warden.is_connected(intro_id):
                         self.connections.add(frozenset((intro.person_a, intro.person_b)))
-                if self.warden.is_connected(intro_id) and (intro_id, other) in self.consents \
-                        and (intro_id, mine.id) not in self.consents:
-                    listing = self.board.listing(mine.id)
-                    self.consents[(intro_id, mine.id)] = {f.key for f in listing.fields
-                                                          if f.visibility == HIDDEN and self.rng.random() < 0.7}
-                    self._settle_reveal(intro)
 
     def _attach_intros(self, st: _Slot) -> None:
-        """Introductions sent to this phone's listings while they were simulated, with the details
-        they chose to compare meanwhile and what the Warden's reveal (it goes to both people) showed."""
+        """Introductions sent to this phone's listings while they were simulated."""
         for mine in st.listings:
             for intro_id, intro in self.intros.items():
                 if mine.id not in (intro.person_a, intro.person_b):
                     continue
                 if intro_id not in mine.intro_ids:
                     mine.intro_ids.append(intro_id)
-                other = intro.person_b if intro.person_a == mine.id else intro.person_a
-                if (intro_id, mine.id) in self.consents and intro_id not in mine.my_consents:
-                    mine.my_consents[intro_id] = set(self.consents[(intro_id, mine.id)])
-                if (intro_id, mine.id) in self.consents and (intro_id, other) in self.consents \
-                        and intro_id not in mine.reveal_results:  # both chose, so the Warden settled it
-                    pair = {intro.person_a, intro.person_b}
-                    mine.reveal_results[intro_id] = [{"key": r["key"], "values": r["values"]}
-                                                     for r in self.outputs["reveals"]
-                                                     if {r["person_a"], r["person_b"]} == pair]
 
     # -- views ---------------------------------------------------------------------
 
@@ -5544,8 +5478,6 @@ class DemoSession:
             if deleted:
                 status = "closed"  # they deleted their account: their name goes, and the thread with it
             item = {"intro_id": intro_id, "view": intro.a_view if me_a else intro.b_view, "status": status,
-                    "reveal_chosen": intro_id in mine.my_consents,
-                    "reveal_result": mine.reveal_results.get(intro_id),
                     "close": intro.one_way_to == mine.id,
                     "held": self._held_line(mine, intro)}
             if deleted:
@@ -5634,7 +5566,62 @@ class DemoSession:
         question worked out, so none is spent or counted), and which names the account it is of ("holder", never
         sent on: Warden.exit_ai_reply checks it is the account the AI's token stands for)."""
         st = self._slot(slot)
-        return self._phone_view(st, slot) if effects else self._phone_view(st, slot, False)
+        if not effects:
+            return self._phone_view(st, slot, False)
+        out = self._phone_view(st, slot)
+        self.keep_received(st, out, f"phone {slot}")
+        return out
+
+    def keep_received(self, st: _Slot, view, where: str, **more) -> None:
+        """Keep what a person was handed for the leak audit (leaks A26: nothing hidden of anyone else in it): a copy as
+        plain data, with whose it was; the same view twice in a row is kept once. The latest 1,000, in memory only."""
+        try:
+            text = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            text = repr(view)
+        pid = st.person.id if st.person is not None else st.person_id
+        last = next((r for r in reversed(self.phone_replies) if r["person"] == pid and r["where"] == where), None)
+        if last is not None and last["text"] == text and not more:
+            return
+        self.phone_replies.append({"person": pid, "where": where, "text": text, **more})
+        del self.phone_replies[:-1000]
+
+    def _received(self) -> list:
+        """What people were handed, as the leak audit reads it (A26): every phone view kept (keep_received), every
+        reply a connected AI's tools gave (with ai_audit on), and every account page, each with whose it was."""
+        out = []
+        for r in self.phone_replies:
+            try:
+                reply = json.loads(r["text"])
+            except ValueError:
+                reply = r["text"]
+            out.append({**{k: v for k, v in r.items() if k != "text"}, "reply": reply})
+        person_of = {self.account_of[s]: self.slots[s].person.id for s in self.account_of
+                     if s in self.slots and self.slots[s].person is not None}
+        for n, c in enumerate(self.ai_calls):
+            out.append({"person": person_of.get(c.get("account")), "reply": c.get("result"),
+                        "where": f"connected AI's {c.get('tool')} reply {n}"})
+        for n, p in enumerate(self.account_pages[-1000:]):
+            if p.get("person") is not None:
+                out.append({"person": p["person"], "reply": p.get("reply"), "where": f"account page {n}"})
+        return out
+
+    def _own_words(self) -> dict:
+        """For the leak audit (A26): each person's own words, from what Belong holds of them (never from what they
+        were sent): their info, what they typed to their agents, their drafts, and the messages in their chats."""
+        out = {}
+        for st in list(self.slots.values()) + list(getattr(self, "handed_back", {}).values()):
+            pid = st.person.id if st.person is not None else st.person_id
+            words = out.setdefault(pid, [])
+            words.append(copy.deepcopy(st.info))
+            typed = lambda chat: [e.get("text") for e in chat or () if isinstance(e, dict) and e.get("from") == "me"]
+            words += typed(st.main_chat) + typed(st.info_chat)
+            for mine in st.listings:
+                words += typed(mine.chat)
+                words.append(copy.deepcopy(mine.draft))
+                for intro_id in mine.intro_ids:
+                    words += [m.get("text") for m in self.threads.get(intro_id, [])]
+        return out
 
     def _phone_view(self, st: _Slot, slot: str, effects: bool = True) -> dict:
         out = self._phone_view_all(st, slot, effects)
@@ -5780,9 +5767,9 @@ class DemoSession:
                                if self.verify_on else {"door": person.door, "plan": st.plan}})
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
-               len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
+               len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
-               len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count(),
+               len(self.connections), len(self.phone_replies), id(self.last_proposals), self._judge_sent_count(),
                len(self.mail.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
                len(self.payments.stripe.sent) if self.payments is not None else 0, self.changes)
         if getattr(self, "_audit", (None, None))[0] != key:
@@ -5847,8 +5834,8 @@ class DemoSession:
         receipts = [r.to_dict() for r in self.warden.receipts[self._seed_receipts:]]
         current = self.board.changes == self.last_proposals_at
         judge_requests, wire, checked = self._judge_sent()
-        report = leak_report(self.board, intros, self.outputs["followups"], self.outputs["reveals"], receipts,
-                             self.last_proposals if current else [], self.connections, self.consents, K_CROWD,
+        report = leak_report(self.board, intros, self.outputs["followups"], receipts,
+                             self.last_proposals if current else [], self.connections, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
@@ -5861,6 +5848,7 @@ class DemoSession:
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
                              ai_calls=self.ai_calls, stripe=self.stripe_audit(),
                              account_pages=self.account_pages[-1000:],
+                             received=self._received(), own_words=self._own_words(),
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,
                              real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
@@ -5871,7 +5859,7 @@ class DemoSession:
         then = Marketboard()
         for listing in self.board.as_of(self.last_proposals_at):
             then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
-        run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
+        run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 

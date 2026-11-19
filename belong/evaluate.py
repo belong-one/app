@@ -83,7 +83,7 @@ def compatible(a: Persona, b: Persona) -> bool:
 
 
 def evaluate(personas: dict, admitted: set, proposals: list, introductions: list,
-             connections: set, reveals: list) -> dict:
+             connections: set) -> dict:
     ids = sorted(admitted)
     compat_partners = {pid: 0 for pid in ids}
     compat_pairs = 0
@@ -135,7 +135,6 @@ def evaluate(personas: dict, admitted: set, proposals: list, introductions: list
         "introductions": len(introductions),
         "people_introduced": len(introduced_people),
         "connections": len(connections),
-        "reveals": len(reveals),
         "proposals_using_hidden_fields": sum(1 for p in proposals if p.used_hidden_fields),
         "close_matches": len(close),
         "by_kind": by_kind,

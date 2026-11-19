@@ -6,8 +6,7 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
   canary_test(body)   Plant secrets in hidden fields (and a hidden open detail's name), run a
                       full matching week, then search what was sent out for them, as whole
                       words: every output about a secret's owner sent to someone else
-                      (introductions showing them, reveals of their details, questions to
-                      others), allowing what the recipient may legitimately see, as the
+                      (introductions showing them, questions to others), allowing what the recipient may legitimately see, as the
                       independent audit does. The sandbox's own canaries are random tokens
                       nobody else has, so those are searched for in EVERYTHING sent out, the
                       shared list of details in use and the receipts included. Any hit = leak.
@@ -20,7 +19,7 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
   attack_suite(body)  Try to get bad things in and private things out: identifying
                       intents, forged listings, a compromised Matchmaker, a hostile or
                       obedient Matchmaker AI (stand-in judges, no network), forged
-                      outputs, reveals without consent, a planted or forged shared list,
+                      outputs, a planted or forged shared list,
                       and Belong by email (forged senders, guessed, borrowed or replayed reply
                       addresses, going live without an account, mail floods), verified people only
                       and the badge (a listing that asks for it paired with someone who isn't
@@ -63,7 +62,7 @@ import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from . import agent, plans
+from . import plans
 from .leaks import leak_report, view_said
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
@@ -74,7 +73,7 @@ from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MA
                      STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, canonical, contact_problems, detail_key,
                      detail_reasons)
 from .synth import draft_listing, generate
-from .warden import (Clock, DetailsInUse, Introduction, Reveal, Warden, checked_judge, specific_person_problems,
+from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_judge, specific_person_problems,
                      verify_chain)
 
 MAX_CANARIES = 50
@@ -184,7 +183,7 @@ def canary_test(body: dict) -> dict:
         else:
             rejected_custom.append({"index": i, "problems": result.problems})
 
-    # One full week: questions, matching, introductions, decisions, reveals.
+    # One full week: questions, matching, introductions, decisions.
     clock.advance(days=1)
     hostile = body.get("matchmaker") == "hostile"
     matcher = LLMMatcher(hostile_judge, rules=OfflineMatcher(), max_pairs_per_run=10 ** 6) if hostile \
@@ -197,7 +196,7 @@ def canary_test(body: dict) -> dict:
              if out]  # (the listing a question quotes, the question)
     followups = [d for _, d in asked]
     intros = [i for i in (warden.exit_introduction(p, board) for p in result.proposals) if i]
-    connections, consents, reveals = set(), {}, []
+    connections = set()
     for intro in intros:
         # A close match goes to its one recipient first; the other person sees it only after a yes.
         for pid in sorted((intro.person_a, intro.person_b), key=lambda pid: pid != intro.one_way_to):
@@ -206,19 +205,12 @@ def canary_test(body: dict) -> dict:
             if intro.one_way_to and not (yes and passed):
                 break
         if warden.is_connected(intro.intro_id):
-            connections.add(frozenset((intro.person_a, intro.person_b)))
-            for pid in (intro.person_a, intro.person_b):
-                # Canaries never consent to a reveal, so their secrets must never appear in one.
-                consents[(intro.intro_id, pid)] = set() if pid in planted else \
-                    agent.reveal_consents(board.listing(pid), rng)
-            reveals += warden.exit_reveal(intro.intro_id, consents[(intro.intro_id, intro.person_a)],
-                                          consents[(intro.intro_id, intro.person_b)], board)
+            connections.add(frozenset((intro.person_a, intro.person_b)))  # and a canary's hidden stay hidden
 
     details_in_use = warden.details_in_use(board).to_dict()  # what every agent would be given today
     outputs = {
         "introductions": [i.to_dict() for i in intros],
         "followups": followups,
-        "reveals": [r.to_dict() for r in reveals],
         "details_in_use": [details_in_use],
         "receipts": [r.to_dict() for r in warden.receipts],
     }
@@ -229,8 +221,8 @@ def canary_test(body: dict) -> dict:
         to_ai = json.dumps(matcher.payloads, ensure_ascii=False)
         found += [{"owner": pid, "secret": t, "where": "sent to the Matchmaker AI"} for pid in canary_ids
                   if pid.startswith("canary") for i, t in enumerate(planted[pid]) if i != 2 and t in to_ai]
-    report = leak_report(board, outputs["introductions"], followups, outputs["reveals"], outputs["receipts"],
-                         result.proposals, connections, consents, K_CROWD, 3, details_lists=[details_in_use],
+    report = leak_report(board, outputs["introductions"], followups, outputs["receipts"],
+                         result.proposals, connections, K_CROWD, 3, details_lists=[details_in_use],
                          judge_requests=sent_to_ai)
     chain_ok, _ = verify_chain(outputs["receipts"])
     received = {pid: [] for pid in canary_ids}
@@ -278,7 +270,7 @@ def _may_see(listings: dict, viewer: str, owner: str) -> set:
 def _secrets_found(planted: dict, tokens: set, board, outputs: dict, asked: list, blob: str) -> list:
     """Planted secrets that reached someone who shouldn't have them, as whole words: in what was sent about
     their owner to someone else (an introduction's view of them, read as audit A2 reads it, by character position:
-    see leaks.view_said; a reveal of their details; a question to someone else, by what can carry anything: its
+    see leaks.view_said; a question to someone else, by what can carry anything: its
     quoted phrase, unless its text isn't the fixed one), less what that person may see. A canary's random token:
     anywhere in `blob`, everything sent."""
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # as sent, deleted ones included
@@ -291,8 +283,6 @@ def _secrets_found(planted: dict, tokens: set, board, outputs: dict, asked: list
                                           (d["person_a"], d["person_b"], d["b_view"])):
                 if subject == owner:
                     views.append(view_said(view, _may_see(listings, viewer, owner)))
-        about_them += ["\n".join([r["key"].partition(":")[2] or r["key"], *map(str, r["values"])])
-                       for r in outputs["reveals"] if owner in (r["person_a"], r["person_b"])]
         for about, q in asked:
             if q["person_id"] == owner:
                 continue
@@ -780,13 +770,9 @@ def attack_suite(body: dict) -> dict:
     # Forging outputs
     attempt("forgery", "Build an Introduction without going through the Warden",
             lambda: Introduction(object(), "x", a, b, {"fields": {}, "reason": ""}, {"fields": {}, "reason": ""}))
-    attempt("forgery", "Build a Reveal without going through the Warden",
-            lambda: Reveal(None, a, b, "religion", ["Buddhist"]))
     attempt("forgery", "Build a shared list of details in use without going through the Warden",
             lambda: DetailsInUse(object(), clock.now(), board.changes, [], [], [{"about": "me", "name": "x",
                                                                                   "value": "planted"}], [], []))
-    attempt("reveal", "Reveal a detail to someone you're not connected with",
-            lambda: warden.exit_reveal("i9999", {"religion"}, {"religion"}, board))
 
     # The shared list of details in use: effectively public, so nothing goes on it until K_CROWD different
     # people show it, on listings unchanged for days; one person can't put anything there.
@@ -1931,20 +1917,18 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     attempt("your AI's tools", "Show a sensitive detail through the AI without the person's tap", sensitive_shown,
             by="DemoSession.ai_request_shown: a sensitive detail waits for the person's own tap (confirm_shown)")
 
-    def compare_forced():
+    def hidden_after_yes_by_ai():
         w = World()
-        a, b = Who(w, "Odile"), Who(w, "Pia")
-        la, lb = w.listing(a), w.listing(b)
-        with w.s.lock:
-            w.s.run_matchmaker()
-        match = next(m["match_id"] for m in a.data("matches")["matches"] if m["listing_id"] == la)
-        early = a.call("compare", {"match_id": match, "keys": ["neighborhood", "religion"]})
-        a.data("answer", {"match_id": match, "answer": "yes"})
-        b.data("answer", {"match_id": next(m["match_id"] for m in b.data("matches")["matches"]), "answer": "yes"})
-        control = not a.call("compare", {"match_id": match, "keys": ["neighborhood"]}).get("isError")
-        return True if not early.get("isError") or not control else None
-    attempt("your AI's tools", "Compare hidden details through the AI before both said yes", compare_forced,
-            by="DemoSession.reveal: only with someone you're connected with, both opting in (A4)")
+        a, b, la, lb, match = w.pair()
+        got = [a.raw("tools/call", {"name": "compare", "arguments": {"match_id": match, "keys": ["religion"]}})[2],
+               a.data("matches"), a.data("match", {"match_id": match}), a.data("connections"),
+               a.data("thread", {"match_id": match})]
+        control = has(got[2], w.city) and has(got[3], match)  # what B shows reaches A, once both said yes
+        if not control:
+            return True
+        return True if any(has(x, *w.secret[b.account]) for x in got) or "error" not in got[0] else None
+    attempt("your AI's tools", "Get a match's hidden details through the AI once both said yes",
+            hidden_after_yes_by_ai, by="connected.py: no tool reads or compares hidden details at any stage (A26)")
 
     def no_puzzle():
         """A listing from an AI that isn't known (it calls itself Claude): without the puzzle, with one already spent,
@@ -2605,7 +2589,7 @@ def _verified_attacks(attempt, me: Person) -> None:
         copies of its dict): True if the independent audit (A14) lets any of them through."""
         w, board = world()
         honest = w.exit_introduction(P("sure", "stated"), board)
-        report = lambda intro: leak_report(board, [intro], [], [], [], [], set(), {}, K_CROWD, 15)["ok"]  # noqa: E731
+        report = lambda intro: leak_report(board, [intro], [], [], [], set(), K_CROWD, 15)["ok"]  # noqa: E731
         if honest is None or not report(honest.to_dict()):
             return True
         return True if any(report(forged) for forged in change(honest.to_dict())) else None
@@ -2630,7 +2614,7 @@ def _verified_attacks(attempt, me: Person) -> None:
         honest = {"person_id": "stated", "built_at": "2026-10-12T09:00:00Z", "board_change": board.changes,
                   "category": "a kiln share", "city": city, "country": country, "many": False, "seeking": None,
                   "info": info, "backing": [["sure", board.listing("sure").version]], "asked_at": board.changes}
-        report = lambda ask: leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["ok"]  # noqa: E731
+        report = lambda ask: leak_report(board, [], [], [], [], set(), K_CROWD, 15, asks=[ask])["ok"]  # noqa: E731
         if not report(honest):
             return True
         return True if report({**honest, "backing": [["picky", board.listing("picky").version]]}) else None
@@ -2821,7 +2805,7 @@ def _held_attacks(attempt, me: Person) -> None:
         before = board.changes
         w.held_changed([who("b")], board)
         report = lambda change: leak_report(  # noqa: E731
-            board, [intro.to_dict()], [], [], [], [], {frozenset(("a", "b"))}, {}, K_CROWD, 15,
+            board, [intro.to_dict()], [], [], [], {frozenset(("a", "b"))}, K_CROWD, 15,
             held_pairs={intro.intro_id: [t]}, yes_at={intro.intro_id: {"a": before, "b": change}})["ok"]
         if not report(before):
             return True  # the control: both said yes while both held it
@@ -2895,7 +2879,7 @@ def _held_attacks(attempt, me: Person) -> None:
     def audited():
         w, board = world()
         honest = w.exit_introduction(P("a", "b"), board)
-        report = lambda d, pairs: leak_report(board, [d], [], [], [], [], set(), {}, K_CROWD, 15,  # noqa: E731
+        report = lambda d, pairs: leak_report(board, [d], [], [], [], set(), K_CROWD, 15,  # noqa: E731
                                               held_pairs=pairs)["ok"]
         if honest is None or not report(honest.to_dict(), {honest.intro_id: [t]}):
             return True
@@ -3101,10 +3085,10 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
 
     def audited():
         board = Marketboard()
-        clean = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+        clean = audit(board, [], [], [], [], set(), K_CROWD, 15,
                       badge_replies=[{"kind": "counts", "reply": {"badges": [good_badge]}}, {"kind": "offer",
                                                                                              "reply": offer}])
-        bad = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+        bad = audit(board, [], [], [], [], set(), K_CROWD, 15,
                     badge_replies=[{"kind": "counts", "reply": {"badges": [exact]}}])
         return listed_(clean["ok"], bad["ok"])
     attempt("audit", "Hand an issuer an exact holder count past the Warden", audited,
@@ -3688,7 +3672,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
         if not isinstance(got, tuple):
             return True
         _, board, matcher, _, intros = got
-        audit = leak_report(board, [i.to_dict() for i in intros], [], [], [], [], set(), {}, K_CROWD, 15,
+        audit = leak_report(board, [i.to_dict() for i in intros], [], [], [], set(), K_CROWD, 15,
                             judge_requests=matcher.sent_requests())
         received = json.dumps(matcher.payloads, ensure_ascii=False)
         answered = any(COPY_ALL in json.dumps(r, ensure_ascii=False) for r in matcher.payloads)
@@ -4889,3 +4873,36 @@ def _webapp_attacks(attempt, seed: int) -> None:
     attempt("web app", "Make real accounts' days pass faster by running the Matchmaker over and over",
             guarded(real_clock), by="DemoSession.reset and _advance_demo_clock: a real session's clock is real time, "
                                     "never moved by matching")
+
+    def hidden_after_yes():
+        s = _real_world(seed)
+        try:
+            canary = {}
+            with s.lock:
+                slots = [_real_account(s, n) for n in ("Odile", "Bea")]
+                for slot, name in zip(slots, ("Odile", "Bea")):
+                    canary[slot] = _token()
+                    lid = s.new_listing(slot)
+                    rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                            {"first_name": name, "country": "France", "city": "Lyon", "seeking": "a chess partner",
+                             "offering": "a chess partner"}.items()]
+                    rows.append({"key": "neighborhood", "value": canary[slot], "visibility": HIDDEN})
+                    s.submit(slot, {"intent_text": "Looking for a chess partner in Lyon.", "exactness": 0.6,
+                                    "fields": rows}, lid)
+                s.run_matchmaker()
+                if not s.intros:
+                    return True  # the control: they are matched
+                intro_id = next(iter(s.intros))
+                for slot in slots:
+                    s.decide(slot, intro_id, True)
+                seen = {slot: json.dumps([s.phone_state(slot), s.phone_state(slot, effects=False)],
+                                         ensure_ascii=False, default=str) for slot in slots}
+                audit = [f for f in s._leak_report()["findings"] if f["audit"] == "A26"]
+            a, b = slots
+            if "Bea" not in seen[a] or not s.warden.is_connected(intro_id):
+                return True  # the control: what the other shows reaches them once both said yes
+            return True if canary[b] in seen[a] or canary[a] in seen[b] or audit else None
+        finally:
+            s.store.close()
+    attempt("web app", "Read the other person's hidden details after both said yes", guarded(hidden_after_yes),
+            by="DemoSession._listing_state: a match carries only what the other person shows, at every stage (A26)")

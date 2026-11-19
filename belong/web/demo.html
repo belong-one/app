@@ -481,11 +481,6 @@
   .reason { font: var(--text-body-s); color: var(--text-primary); margin: var(--space-3) 0 0; }
   .row { display: flex; gap: var(--space-2); align-items: center; }
   .row .grow { flex: 1; }
-  .check-row { display: flex; gap: var(--space-2); align-items: center; padding: 4px 0; font: var(--text-body-s); }
-  .check-row input { accent-color: var(--accent-default); }
-  details.compare { margin-top: var(--space-4); }
-  details.compare summary { cursor: pointer; font: var(--text-label); font-weight: 600; color: var(--text-accent); }
-  .in-common { margin-top: var(--space-4); }
   .receipt-row { display: flex; gap: var(--space-2); align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
   .receipt-row .grow { flex: 1; font: var(--text-body-s); }
   /* Private badges (the menu's Badges page, and the accept screen an invite opens): the person's own, never shown to
@@ -1325,7 +1320,7 @@ const SCREENS = {
         <div class="grow"><div class="heading-s">${esc(name)} ${verifiedBadge(i.view)}</div>
           <button class="why" aria-expanded="${!!L.why}" onclick="local['${slot}'].why=!local['${slot}'].why; renderPhone('${slot}')">Why you matched<span class="chevron" aria-hidden="true"></span></button></div></div>
       ${L.why ? `<div class="why-panel">${i.view.reason ? `<p class="reason" style="margin-top:0">${esc(i.view.reason)}</p>` : ""}<div>${tags(facts)}</div>
-        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${heldLine(i)}${connectedBlock(slot, i.listing, i)}</div>` : ""}
+        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${heldLine(i)}</div>` : ""}
       <div class="chat-pane thread-pane">
         <p class="caption tertiary thread-note">${i.their_assistant
           ? `You both said yes. ${esc(name)} uses Belong through their own AI assistant, so what you write to them passes through that assistant's provider.`
@@ -2677,21 +2672,6 @@ function introCard(slot, l, i) {
     ${wishes.length ? `<div class="intro-wishes"><p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div></div>` : ""}
     ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${heldLine(i)}${action}</div>`;
 }
-function connectedBlock(slot, l, i) {
-  const name = esc(i.view.fields.first_name || "them");
-  if (i.reveal_result) {
-    return i.reveal_result.length
-      ? `<div class="in-common hidden-well"><p class="label" style="margin:0 0 var(--space-2)">You also have in common</p>${i.reveal_result.map(r => `<div class="body-s">${esc((l.hidden_keys.find(h => h.key === r.key) || {}).label || r.key)}: ${esc(r.values.join(", "))}</div>`).join("")}</div>`
-      : `<p class="body-s secondary" style="margin: var(--space-4) 0 0">No other shared details to show.</p>`;
-  }
-  if (i.reveal_chosen) return `<p class="body-s secondary" style="margin: var(--space-4) 0 0">We'll let you know if you have anything else in common.</p>`;
-  if (!l.hidden_keys.length) return "";
-  return `<details class="compare"><summary>See what else you have in common</summary>
-    <p class="caption secondary" style="margin: var(--space-2) 0">Choose any hidden details you'd be happy to compare with ${name}. Nothing is shown unless you both choose it and both have it.</p>
-    ${l.hidden_keys.map(h => `<label class="check-row"><input type="checkbox" value="${esc(h.key)}" class="rv-${slot}-${i.intro_id}"> ${esc(h.label)}</label>`).join("")}
-    <button class="btn sm" style="margin-top: var(--space-2)" onclick="reveal('${slot}','${i.intro_id}')">Compare</button></details>`;
-}
-
 // actions
 // A gender chosen on the sign-up form: what's typed so far stays as it is, and focus stays on the choice.
 function keepSignin(slot) {
@@ -3083,10 +3063,6 @@ async function sendMessage(slot, intro_id) {
 }
 const answer = (slot, listing_id, question_id, ans) => api("answer", { slot, listing_id, question_id, answer: ans });
 const decide = (slot, intro_id, yes) => api("decide", { slot, intro_id, yes });
-function reveal(slot, intro_id) {
-  const keys = [...document.querySelectorAll(`.rv-${slot}-${intro_id}`)].filter(c => c.checked).map(c => c.value);
-  api("reveal", { slot, intro_id, keys });
-}
 
 // ---------------------------------------------------------------------------------
 // Behind the scenes (presenter view, in the system's dark treatment)
@@ -3131,7 +3107,7 @@ function renderRoom() {
     <p class="caption secondary" style="margin: var(--space-2) 0 0">The Matchmaker runs on its own while this page is open: whenever something changes, and once a minute${r.matchmaker_last_run ? ` (last run at ${esc(r.matchmaker_last_run.slice(11, 16))} demo time)` : ""}. The log shows only runs that send something or are held back.${aiLine(r.matchmaker)}</p>
     <div class="audit">${lr.ok ? badge("success", "Passing") : badge("error", "Failed")}<div>
       <p class="heading-s">${lr.ok ? "Leak audit: no hidden detail has been shown" : `Leak audit failed: ${lr.findings.length} finding${lr.findings.length > 1 ? "s" : ""}`}</p>
-      <p class="caption secondary" style="margin:0">${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.reveals} compared details and ${lr.checked.receipts} receipts${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
+      <p class="caption secondary" style="margin:0">${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.receipts} receipts and ${lr.checked.received} views handed to people${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
     ${r.inside.length ? `<div class="inside-grid">${r.inside.map(insideCard).join("")}</div>` : ""}
     ${listCard(r.details_in_use)}
     <p class="eyebrow">Data log</p>

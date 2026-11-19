@@ -116,7 +116,7 @@ class WardenExit(unittest.TestCase):
         again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
         self.assertEqual(again.a_view["verified"], BADGE[True])
         self.assertEqual(again.board_change, intro.board_change)  # still audited as it was first sent
-        report = leak_report(board, [again.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15)
+        report = leak_report(board, [again.to_dict()], [], [], [], set(), K_CROWD, 15)
         self.assertTrue(report["ok"], report["findings"])
 
     def test_a_reduced_view_keeps_the_badge_and_an_emptied_one_has_none(self):
@@ -197,9 +197,9 @@ class Reasons(unittest.TestCase):
 
     def test_the_audit_finds_a_wordless_reason_on_its_own(self):
         w, board = board_of(("a", True, False), ("b", True, False))
-        report = leak_report(board, [], [], [], [], [P("a", "b", reason_fields=("age_band",))], set(), {}, K_CROWD, 15)
+        report = leak_report(board, [], [], [], [P("a", "b", reason_fields=("age_band",))], set(), K_CROWD, 15)
         self.assertIn("R1", {f["audit"] for f in report["findings"]})
-        self.assertTrue(leak_report(board, [], [], [], [], [P("a", "b")], set(), {}, K_CROWD, 15)["ok"])
+        self.assertTrue(leak_report(board, [], [], [], [P("a", "b")], set(), K_CROWD, 15)["ok"])
 
 
 class Vouching(unittest.TestCase):
@@ -243,7 +243,7 @@ class Audit(unittest.TestCase):
     """leaks.py A14, its own code: the board as it was at the change each output went out."""
 
     def report(self, board, intros=(), followups=(), opportunities=()):
-        return leak_report(board, list(intros), list(followups), [], [], [], set(), {}, K_CROWD, 15,
+        return leak_report(board, list(intros), list(followups), [], [], set(), K_CROWD, 15,
                            opportunities=list(opportunities))
 
     def test_it_passes_the_warden_s_own_and_finds_a_forged_badge_or_pair(self):

@@ -383,7 +383,7 @@ class Audit(unittest.TestCase):
             self.assertTrue(leaks._admin_reply_problems([{"kind": "card", "reply": bad}]), bad)
         self.assertTrue(leaks._admin_reply_problems([{"kind": "search", "reply": {"usernames": ["x"] * 21,
                                                                                   "more": True}}]))
-        report = leaks.leak_report(session().board, [], [], [], [], [], set(), {}, 20, 15,
+        report = leaks.leak_report(session().board, [], [], [], [], set(), 20, 15,
                                    admin_replies=[{"kind": "card", "reply": {**card, "phone": "+15550100222"}}])
         self.assertFalse(report["ok"])
         self.assertTrue(any("A18" in json.dumps(f) for f in report["findings"]))

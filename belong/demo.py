@@ -761,7 +761,10 @@ class DemoSession:
         self.llm, self.agent_status = self._make_agent()
         self.rng = random.Random(seed)
         self.personas = {} if self.real else {p.person.id: p for p in generate(self.people, seed)}
-        self.clock = Clock()
+        # Real accounts run on real time (TRUST.md #131): their Warden's clock is the session's own RealClock, so "unchanged
+        # for a week", the daily limits and message times are real days. The demo's clock is simulated and moves on with
+        # every Matchmaker run (_advance_demo_clock).
+        self.clock = self.wall if self.real else Clock()
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
         self.board = Marketboard()
@@ -4018,6 +4021,13 @@ class DemoSession:
             return False
         return True
 
+    def _advance_demo_clock(self, quiet: bool) -> None:
+        """The demo's simulated clock moves on with each run (ten minutes, or an hour on demand), so a short visit shows
+        days of matching. Never in a session of real accounts: their clock is real time (TRUST.md #131)."""
+        if self.real:
+            return
+        self.clock.advance(minutes=10) if quiet else self.clock.advance(hours=1)
+
     def _run_matchmaker(self, quiet: bool) -> bool:
         if not self._board_is_real():
             return False
@@ -4025,7 +4035,7 @@ class DemoSession:
         if not demo_ids:
             raise DemoError("Neither phone has a listing yet.")
         events_before, sent_before = len(self.events), (len(self.intros), len(self.outputs["followups"]))
-        self.clock.advance(minutes=10) if quiet else self.clock.advance(hours=1)
+        self._advance_demo_clock(quiet)
         self.last_run = self.clock.now()
         # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower.
         result = self.matcher.match(self.board, focus=demo_ids, load=self._introductions_today())

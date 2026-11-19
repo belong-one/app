@@ -848,6 +848,33 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
 
+    def test_the_web_app_attacks_have_controls(self):
+        """Each web app attack (probe._webapp_attacks; TRUST.md #131 on) is stopped by the rule it names: without it, the
+        attack gets through. Each has a control that must go through, so a server that matched nobody, showed nothing or
+        refused every action wouldn't count as blocking them."""
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._webapp_attacks(attempt, 2)
+            return got
+        clock = "Make real accounts' days pass faster by running the Matchmaker over and over"
+        normal = outcome()
+        self.assertTrue({clock} <= set(normal), normal)
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "web app"}, set(normal))
+        # The rules removed: matching moves a real session's clock.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_advance_demo_clock",
+                                                   lambda self, quiet: self.clock.advance(hours=1)))[clock])
+        # The controls: a session that never introduced anyone fails them.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[clock])
+
     def test_the_payment_attacks_have_controls(self):
         """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the
         attack gets through. Each has a control that must go through, so payments that refused everything wouldn't

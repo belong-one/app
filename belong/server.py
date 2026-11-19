@@ -3596,6 +3596,29 @@ def _match_if_due(session: DemoSession) -> None:
             sweep_soon(session)  # Stripe work owed (redactions, cancellations), off the lock
 
 
+TICK_EVERY = 6  # seconds: the real accounts' ticker (tick_app), so matches arrive while no page is open
+
+
+def tick_app(app: DemoSession = None) -> None:
+    """One beat of the real accounts' ticker: _match_if_due on APP under its lock, which runs the Matchmaker only after a
+    change or once a minute anyway. serve() calls this every TICK_EVERY seconds on a thread of its own; tests call it
+    directly. Never the demo: the demo matches only while one of its pages checks in."""
+    app = APP if app is None else app
+    if not app.real:
+        return
+    with app.lock:
+        _match_if_due(app)
+
+
+def _ticker() -> None:
+    while True:
+        time.sleep(TICK_EVERY)
+        try:
+            tick_app()
+        except Exception as e:  # one bad beat never stops the next; never a body or a key in the words
+            print(f"The real accounts' ticker will try again: {type(e).__name__}", file=sys.stderr, flush=True)
+
+
 AUDIT_EVERY = 60  # seconds: the real accounts' independent audit, at most this often, and only after a change
 _last_audit: dict = {}  # id(session) -> {"at": when it last ran, "seen": what it had seen}
 
@@ -3721,6 +3744,7 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
               (isinstance(app.matcher, OfflineMatcher), "real accounts aren't matched by the rules alone"),
               (app.llm is None, "real accounts have a model agent"),
               (app._judge is None, "real accounts have a Matchmaker AI's judge"),
+              (app.clock is app.wall, "real accounts don't run on real time"),
               (app is not demo, "the account site and the demo are one session"),
               (app.store is None or app.store is not demo.store, "the account site and the demo share a store"),
               (not demo.real, "the demo is a session of real accounts")]
@@ -3749,6 +3773,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         print("The server didn't start: " + "; ".join(problems) + ".", file=sys.stderr, flush=True)
         raise SystemExit(78)
     attest.measurements()  # and hash the published files once
+    threading.Thread(target=_ticker, daemon=True).start()  # real accounts match while no page is open (tick_app)
     httpd = ThreadingHTTPServer((host, port), _Handler)
     if host == "127.0.0.1":
         try:

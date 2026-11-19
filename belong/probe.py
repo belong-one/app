@@ -897,6 +897,7 @@ def attack_suite(body: dict) -> dict:
     _admin_people_attacks(attempt, seed)
     _pay_attacks(attempt, seed)
     _account_site_attacks(attempt, seed)
+    _webapp_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -4847,3 +4848,44 @@ def _account_site_attacks(attempt, seed: int) -> None:
         return True if any(got) or seen else None
     attempt("account site", "Get a real account's listing to the Matchmaker AI or a model agent", real_to_judge,
             by="DemoSession(real=True): the rules only, no judge, no model agent; _judge_screen and _off_lock refuse")
+
+
+# -- The web app and real accounts' time (server.py's /me/phone and /me/do, DemoSession(real=True); TRUST.md #131 on) --
+
+def _webapp_attacks(attempt, seed: int) -> None:
+    """Real accounts in the web app: each attack returns True if it got through, None if it was stopped, and each has a
+    control showing the honest way works (True from a step of it failing)."""
+    from datetime import datetime
+
+    from .demo import DemoError
+    from .doors import DoorError
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, DoorError):
+                return True  # a step of the honest path failed: the control didn't go through
+        return run
+
+    def apart(a: str, b: str) -> float:
+        return abs((datetime.fromisoformat(a.rstrip("Z")) - datetime.fromisoformat(b.rstrip("Z"))).total_seconds())
+
+    def real_clock():
+        s = _real_world(seed)
+        try:
+            with s.lock:
+                a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+                _real_listing(s, a, "Odile", "a chess partner")
+                _real_listing(s, b, "Bea", "a chess partner")
+                for _ in range(30):
+                    s.run_matchmaker()
+                if not s.intros:
+                    return True  # the control: real accounts that fit are matched
+            from .demo import RealClock
+            return True if s.clock is not s.wall or apart(s.clock.now(), RealClock().now()) > 60 else None
+        finally:
+            s.store.close()
+    attempt("web app", "Make real accounts' days pass faster by running the Matchmaker over and over",
+            guarded(real_clock), by="DemoSession.reset and _advance_demo_clock: a real session's clock is real time, "
+                                    "never moved by matching")

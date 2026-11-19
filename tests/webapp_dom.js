@@ -190,7 +190,7 @@ function makeEnv(cfg) {
       return { matches: ok, addEventListener() {} }; },
     addEventListener(t, f) { (winListeners[t] ||= []).push(f); },
     requestAnimationFrame: f => setTimeout(f, 16), cancelAnimationFrame: clearTimeout,
-    location: { replace: u => replaced.push(u), assign: u => replaced.push(u), pathname: "/", search: "", hash: cfg.hash || "" },
+    location: { replace: u => replaced.push(u), assign: u => replaced.push(u), pathname: cfg.pathname || "/", search: "", hash: cfg.hash || "" },
     confirm: () => true,
   };
   Object.defineProperty(win, "localStorage", { get() { if (cfg.storage === "throws") throw new Error("blocked"); return storage; } });

@@ -1403,6 +1403,12 @@ realTransport.account = async () => {
 };
 async function mount() {
   render();
+  // /tour-preview (on this computer only, server.tour_preview_on): the tour alone, with no account behind it.
+  if (location.pathname === "/tour-preview") {
+    await new Promise(r => setTimeout(r, 0));  // tour.js loads after this file
+    if (window.BelongTour) window.BelongTour.start();
+    return;
+  }
   let data = null;
   try { data = await realTransport.get(false); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   if (!data) return;

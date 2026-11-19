@@ -874,7 +874,14 @@ def product_here(host) -> bool:
     return host not in demo_hosts()
 
 
-PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges"}
+PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges", "/tour-preview"}
+
+
+def tour_preview_on() -> bool:
+    """/tour-preview: the web app's tour without signing in, for checking the tour on this computer only. Off unless
+    BELONG_TOUR_PREVIEW=on, and never on the hosted server (BELONG_HOSTS set). It shows only the tour's own sample data
+    (web/tour/tour.json), which sends nothing (TRUST #135); every account path still needs a sign-in."""
+    return os.environ.get("BELONG_TOUR_PREVIEW", "").strip().lower() == "on" and not _env_list("BELONG_HOSTS")
 
 
 def route_kind(path: str):
@@ -2490,6 +2497,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, route[0].read_bytes(), route[1])
         if self._no_store():
             return
+        if path == "/tour-preview":
+            if not tour_preview_on():
+                return self.send_error(404)
+            return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
+                                                                  f'href="{site_origin()}/"'.encode()), _HTML)
         if path in ("/", "/account", "/pay/return", "/badges"):
             with APP.lock:
                 who = self._browser(APP)

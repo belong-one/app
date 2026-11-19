@@ -6,6 +6,7 @@ No network: node and the stand-in only."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -55,11 +56,11 @@ def world():
 
 class _Page:
     def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
-                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "") -> dict:
+                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/") -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
-        cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash,
+        cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash, "pathname": pathname,
                "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
         code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
 const env = makeEnv({json.dumps(cfg)});
@@ -645,6 +646,21 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn('class="t-said" role="status"', out["html"])
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertIn("backdrop-filter: blur(", css)
+
+    def test_the_local_tour_preview_plays_the_tour_with_no_account_read(self):
+        out = self.run_page("""await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.maya = env.page().includes("Maya");
+  out.reads = env.calls.filter(c => c.url.startsWith("/me/")).map(c => c.url);""", self.empty, seen=True, pathname="/tour-preview")
+        self.assertEqual((out["legend"], out["maya"], out["reads"]), (True, True, []))
+
+    def test_the_tour_preview_route_is_off_unless_switched_on_and_never_on_the_hosted_server(self):
+        from unittest import mock
+        from belong import server
+        for env, on in (({}, False), ({"BELONG_TOUR_PREVIEW": "on"}, True),
+                        ({"BELONG_TOUR_PREVIEW": "on", "BELONG_HOSTS": "app.belong.one"}, False),
+                        ({"BELONG_TOUR_PREVIEW": "yes"}, False)):
+            with mock.patch.dict(os.environ, {"BELONG_TOUR_PREVIEW": "", "BELONG_HOSTS": "", **env}):
+                self.assertEqual(server.tour_preview_on(), on, env)
 
     def test_not_offered_once_seen_or_with_listings(self):
         out = self.run_page("""out.card = !!env.el("tour-card"); out.opened = env.calls.some(c => c.url === "/me/do/app_opened");""",

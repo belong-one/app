@@ -1439,6 +1439,15 @@ window.BelongApp = {
   get busy() { return pending > 0 || !!ui.cSending || assembling(); },
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search }); },
   restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null }); ui.lastAgentLines = agentLines(); render(); },
+  // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
+  // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
+  rests(s) {
+    if (JSON.stringify(this.snapshot()) !== JSON.stringify(s)) return false;
+    if (ui.menu || ui.gear || ui.gearConfirm || ui.reactOpen != null || ui.editing != null || ui.dialog != null) return false;
+    if (ui.cSending || ui.held != null || ui.parked != null || Object.keys(ui.tSending).length) return false;
+    if (Object.values(ui.drafts).some(Boolean)) return false;
+    return !(ui.drafting && Object.keys(ui.drafting).some(k => k !== "lid"));
+  },
   pingConcierge,
 };
 

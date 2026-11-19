@@ -340,9 +340,9 @@ class TheTour(_Page, unittest.TestCase):
         out = self.run_page("""
   out.offered = !!env.el("tour-card") && env.page().includes("Start the tour");
   out.appOpenedBefore = env.calls.some(c => c.url === "/me/do/app_opened");
-  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-start"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   out.bars = [];
-  for (let g = 1; g < 11; g++) {
+  for (let g = 0; g < 4; g++) {   // each entry of the legend, the first one taking over from the play Start began
     // clicking around between steps: pressing things the person may press
     if (env.el("nav-found")) { env.click("nav-found"); await env.advance(50); env.click("nav-belong"); await env.advance(50); }
     const p = env.ctx.window.BelongTour.playGroup(g);
@@ -358,7 +358,7 @@ class TheTour(_Page, unittest.TestCase):
   out.tourPref = JSON.parse(env.storage.getItem("belong.tour"));""", self.empty, seen=False)
         self.assertTrue(out["offered"])
         self.assertFalse(out["appOpenedBefore"])
-        self.assertEqual(out["bars"], [True] * 10)
+        self.assertEqual(out["bars"], [True] * 4)
         self.assertTrue(out["done"])
         self.assertTrue(out["maya"])
         self.assertEqual(out["sent"], [])  # nothing but the tour's own files while it ran
@@ -386,7 +386,7 @@ class TheTour(_Page, unittest.TestCase):
   await env.advance(200);
   out.during = !!env.el("tour-card"); out.current = T.current;
   if (how === "playGroup") {
-    for (let g = 1; g < 11; g++) { const p = T.playGroup(g); await env.advance(60000); await p; }
+    for (let g = 1; g < 4; g++) { const p = T.playGroup(g); await env.advance(60000); await p; }
     out.done = !!env.el("tour-use");
     T.playGroup(3); await env.advance(200);
     out.replay = !!env.el("tour-card");
@@ -414,9 +414,9 @@ class TheTour(_Page, unittest.TestCase):
 
     def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
         out = self.run_page("""
-  env.click("tour-start"); await env.advance(5000);
+  env.click("tour-start"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
-  let p = T.playGroup(3); await env.advance(60000); await p;   // a new listing, to the end of its four steps
+  let p = T.playGroup(1); await env.advance(60000); await p;   // a new listing, to the end of its steps (taking over)
   out.tennis = A.view.listings.some(l => l.id === "t-tennis" && l.listed);
   out.change = A.view.listings.find(l => l.id === "t-tennis").chat.filter(m => m.from === "change").map(m => m.text);
   // meddle: delete the new listing, say no to everyone on another, wander off to Found
@@ -426,9 +426,13 @@ class TheTour(_Page, unittest.TestCase):
   for (const id of ["dno-i-tomas", "dno-i-lena"]) { if (env.el(id)) { env.click(id); await env.advance(50); } }
   env.click("nav-found"); await env.advance(50);
   out.meddled = !A.view.listings.some(l => l.id === "t-tennis");
-  p = T.playGroup(4); await env.advance(60000); await p;   // listing settings: its checkpoint has the new listing back
-  out.settings = [A.view.listings.some(l => l.id === "t-tennis"), A.ui.selected, T.current];
-  p = T.playGroup(7); await env.advance(60000); await p;   // say yes: Tomás is there again, and says yes too
+  env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click();   // the new listing again: settings, its last
+  for (let n = 0; n < 600 && T.steps[T.current] !== "2d"; n++) await env.advance(100);   // (it was on "4" when pressed)
+  for (let n = 0; n < 600 && T.steps[T.current] !== "4"; n++) await env.advance(100);
+  await env.advance(300);
+  out.settings = [A.view.listings.some(l => l.id === "t-tennis"), A.ui.selected, T.current];   // its checkpoint has it back
+  await env.advance(60000);
+  p = T.playGroup(2); await env.advance(60000); await p;   // matches, to say yes: Tomás is there again, and says yes too
   const sail = A.view.listings.find(l => l.id === "t-sail");
   out.tomas = sail.intros.find(i => i.intro_id === "i-tomas").status;
   out.lena = sail.intros.some(i => i.intro_id === "i-lena");
@@ -442,19 +446,119 @@ class TheTour(_Page, unittest.TestCase):
         self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
         self.assertEqual(out["sent"], [])
 
+    def test_start_the_tour_plays_every_step_in_order_to_the_end_card(self):
+        # Start the tour is the only press: every step plays, in the legend's order, and the last step's card ends it.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, order = [];
+  env.click("tour-start");
+  for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
+    await env.advance(250); const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
+  }
+  out.order = order; out.missed = T.missed; out.done = !!env.el("tour-use");
+  out.legend = env.el("tour-legend").textContent; out.leave = env.el("tour-leave").textContent;""",
+                                    self.empty, width=width, seen=False)
+                self.assertEqual(out["order"], TOUR_ORDER)
+                self.assertEqual(out["missed"], [])
+                self.assertTrue(out["done"])
+                self.assertIn("4 of 4", out["legend"])
+                self.assertEqual(out["leave"], "Finish")
+
+    def test_a_step_starts_from_the_screen_as_it_is_unless_the_person_changed_it(self):
+        # A step that starts where the step before left off is not redrawn (no flash between steps); one the person
+        # changed something on since (a menu opened, words typed, another page) is put back to its checkpoint first.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  let redraws = 0; const orig = A.restore; A.restore = function (s, v) { redraws++; return orig.call(this, s, v); };
+  let p = T.playGroup(0); await env.advance(60000); await p;         // 0, 1a, 1b: each from where the last left off
+  p = T.playGroup(1); await env.advance(60000); await p;             // nothing changed since: the same
+  out.untouched = redraws;
+  // Changed between steps, though nothing in the story's view or the page's places: the menu open, words typed.
+  env.click(A.isDesk() ? "user-chip" : "menu-btn"); await env.advance(50);
+  out.menuOpen = A.ui.menu;
+  if (env.el("comp-main")) { env.type("comp-main", "Words not sent"); await env.advance(50); }
+  out.typed = Object.values(A.ui.drafts).some(Boolean);
+  p = T.playGroup(2); await env.advance(10);
+  out.changed = [redraws, A.ui.menu, Object.values(A.ui.drafts).some(Boolean)];
+  await env.advance(60000); await p;
+  // Another page: put back too.
+  env.click(A.isDesk() ? "nav-found" : env.el("home-btn") ? "home-btn" : "tab-found"); await env.advance(50);
+  const before = redraws; p = T.playGroup(3); await env.advance(10);
+  out.moved = redraws - before;
+  await env.advance(60000); await p;
+  out.missed = T.missed;""", self.empty, width=width, seen=False)
+                self.assertEqual(out["untouched"], 0, out)
+                self.assertTrue(out["menuOpen"])
+                self.assertEqual(out["changed"], [1, False, False], out)
+                self.assertEqual(out["moved"], 1, out)
+                self.assertEqual(out["missed"], [])
+
+    def test_a_play_taken_over_mid_step_never_presses_on_the_newer_ones_screen(self):
+        # The person presses a legend entry while Start the tour is playing a step (the pointer on its way, words being
+        # typed), or while that entry is still being replayed up to its first step (then another): every older play stops
+        # where it is and presses, types or replays nothing more, and the newest plays as written.
+        for at in (300, 1000, 2500, 4000):
+            for jumps in ([0], [1], [2, 3]):
+                with self.subTest(at=at, jumps=jumps):
+                    out = self.run_page("""
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp, at = %d, jumps = %s;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  const jump = n => env.ctx.document.querySelector('[data-tour="jump"][data-n="' + n + '"]').click();
+  env.click("tour-start");
+  for (let k = 0; k < 200 && T.steps[T.current] !== "1a"; k++) await env.advance(100);
+  await env.advance(at);
+  jump(jumps[0]);
+  if (jumps.length > 1) { await env.advance(500); out.replaying = T.steps[T.current]; jump(jumps[1]); }
+  const n = jumps[jumps.length - 1];
+  const first = { 0: "0", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4", 3: "7" }[n];
+  // Until the newest play's own first step is under way, nothing it hasn't done yet may happen: the menu stays shut
+  // (the profile's first press opens it), no new listing starts matching.
+  out.early = []; const t0 = env.now;
+  for (let k = 0; k < 900 && T.steps[T.current] !== first; k++) {
+    await env.advance(100);
+    const ten = A.view.listings.find(l => l.id === "t-tennis");
+    if (A.ui.menu || (n === 3 ? false : ten && ten.listed)) out.early.push([T.steps[T.current], A.ui.menu, !!(ten && ten.listed)]);
+  }
+  out.took = env.now - t0;   // the replay to its first step runs fast: no pointer, no waiting
+  if (n !== 0) for (let k = 0; k < 30; k++) { await env.advance(100); if (A.ui.menu) out.early.push([T.steps[T.current], "menu"]); }
+  for (let k = 0; k < 1500 && !(T.steps[T.current] === last && !env.el("tour-next").hasAttribute("disabled")) && !env.el("tour-use"); k++) await env.advance(100);
+  await env.advance(5000);
+  out.missed = T.missed; out.current = T.steps[T.current];
+  out.pets = A.view.info.find(i => i.key === "me:pets").values;
+  const ten = A.view.listings.find(l => l.id === "t-tennis");
+  out.tennis = ten ? [ten.listed, ten.draft.fields.find(f => f.key === "when").value] : null;
+  const tomas = A.view.listings.find(l => l.id === "t-sail").intros.find(i => i.intro_id === "i-tomas");
+  out.thread = (tomas.thread || []).length;
+  out.open = [A.ui.menu, A.ui.editing, A.ui.gear];""" % (at, json.dumps(jumps)), self.empty, seen=False)
+                    self.assertEqual((out["missed"], out["warned"]), ([], []), out)
+                    self.assertEqual(out["early"], [], out)
+                    self.assertLess(out["took"], 15000, out)
+                    self.assertEqual(out["pets"], ["Two cats"])
+                    self.assertEqual(out["current"], {0: "1b", 1: "4", 3: "7"}[jumps[-1]])
+                    if jumps[-1] == 0:
+                        self.assertIsNone(out["tennis"])
+                    else:
+                        self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
+                    if jumps[-1] == 3:
+                        self.assertEqual(out["thread"], 2)
+                    self.assertEqual(out["open"], [False, None, False], out)
+
     # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
     # what it points at, and the story ends as written.
     PLAY_ALL = """
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
-  env.click("tour-start"); await env.advance(5000);
-  env.click("tour-all");
-  const rings = new Set();
-  for (let n = 0; n < 2400 && !env.el("tour-use"); n++) {
-    await env.advance(500); if (env.el("tour-ring")) rings.add(T.current);
-    if (out.turnAt && n === out.turnAt) env.resize(375, 812);   // turned to a phone mid-tour
+  env.click("tour-start");   // plays the whole tour by itself
+  const rings = new Set(), order = [];
+  for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
+    await env.advance(250); if (env.el("tour-ring")) rings.add(T.current);
+    const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
+    if (out.turnAt && n === 20 + 2 * out.turnAt) env.resize(375, 812);   // turned to a phone mid-tour
   }
-  out.rings = [...rings].map(i => T.steps[i]);
+  out.rings = [...rings].map(i => T.steps[i]); out.order = order;
   out.missed = T.missed; out.done = !!env.el("tour-use");
   const info = A.view.info.find(i => i.key === "me:pets"), ten = A.view.listings.find(l => l.id === "t-tennis");
   const sail = A.view.listings.find(l => l.id === "t-sail"), tomas = sail.intros.find(i => i.intro_id === "i-tomas");
@@ -471,6 +575,7 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["missed"], [])
                 self.assertEqual(out["warned"], [])
                 self.assertTrue(out["done"])
+                self.assertEqual(out["order"], TOUR_ORDER)   # every step, in order, from Start the tour alone
                 self.assertEqual(out["pets"], ["Two cats"])
                 self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
                 self.assertFalse(out["lena"])
@@ -499,8 +604,7 @@ class TheTour(_Page, unittest.TestCase):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
-  env.click("tour-start"); await env.advance(5000);
-  env.click("tour-all"); await env.advance(120000);
+  env.click("tour-start"); await env.advance(120000);   // Start the tour plays on, to the step that can't
   out.missed = T.missed; out.current = T.steps[T.current];
   out.nextOn = !env.el("tour-next").hasAttribute("disabled");""", self.empty, width=width, seen=False,
                                     tour_json=json.dumps(data))
@@ -525,7 +629,7 @@ class TheTour(_Page, unittest.TestCase):
   const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const inside = r => r.left >= 0 && r.top >= 0 && r.right <= W() && r.bottom <= H();
   const T = env.ctx.window.BelongTour;
-  env.click("tour-start"); await env.advance(5000);
+  // The legend as the welcome card leaves it; each test plays the steps it needs itself (playGroup closes the card).
   const lg = env.el("tour-legend");
   Object.defineProperty(lg, "offsetWidth", { get: () => legendBox(lg).width });
   Object.defineProperty(lg, "offsetHeight", { get: () => legendBox(lg).height });
@@ -537,7 +641,7 @@ class TheTour(_Page, unittest.TestCase):
   // Matches on the right where the legend starts: the match card it points at, and the matches column it's in.
   boxes[".intro"] = { left: 920, top: 100, right: 1420, bottom: 400 };
   boxes["#pane-listing"] = { left: 900, top: 60, right: 1440, bottom: 900 };
-  let p = T.playGroup(6);                                 // Not now, while it plays
+  let p = T.playGroup(2);                                 // matches: Not now, while it plays
   for (let n = 0; n < 200 && T.steps[T.current] !== "3b"; n++) await env.advance(100);
   await env.advance(500);
   out.during = [meets(legend(), boxes[".intro"]), meets(legend(), boxes["#pane-listing"]), inside(legend())];
@@ -561,7 +665,9 @@ class TheTour(_Page, unittest.TestCase):
                 out = self.run_page(self.LAYOUT + """
   const W0 = W();
   boxes["#toast .toast-card"] = { left: W0 - 340, top: 16, right: W0 - 8, bottom: 90 };
-  const p = T.playGroup(1); await env.advance(300);
+  const p = T.playGroup(0);
+  for (let n = 0; n < 200 && T.steps[T.current] !== "1a"; n++) await env.advance(100);
+  await env.advance(300);
   env.ctx.document.getElementById("toast").innerHTML = '<div class="toast-card"><span>Notice</span></div>';
   await env.advance(1000);
   out.during = [meets(legend(), boxes["#toast .toast-card"]), inside(legend())];
@@ -574,9 +680,12 @@ class TheTour(_Page, unittest.TestCase):
   env.resize(375, 812); await env.advance(500);
   boxes['[data-pane="phone"]'] = { left: 0, top: 56, right: 375, bottom: 812 };
   boxes[".main-profile"] = { left: 8, top: 220, right: 367, bottom: 804 };
-  const p = T.playGroup(1); await env.advance(60000); await p;
-  out.r = legend(); out.cls = lg.className;
-  out.clear = !meets(legend(), boxes[".main-profile"]) && inside(legend());""", self.empty, width=375, seen=False)
+  const p = T.playGroup(0);   // the profile: its whole page is what 1a points at
+  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) {
+    await env.advance(100);
+    if (T.steps[T.current] === "1a") { out.r = legend(); out.cls = lg.className; out.clear = !meets(legend(), boxes[".main-profile"]) && inside(legend()); }
+  }
+  await env.advance(60000); await p;""", self.empty, width=375, seen=False)
         self.assertTrue(out["clear"], out)
         self.assertIn("fit1", out["cls"])
 
@@ -589,10 +698,12 @@ class TheTour(_Page, unittest.TestCase):
   boxes[".main-profile .hidden-band"] = { left: 1000, top: 800, right: 1400, bottom: 880 };
   drag(500, 300);
   out.dragged = [legend().left, legend().top];
-  let p = T.playGroup(1); await env.advance(60000); await p;    // its target is elsewhere: kept
-  out.kept = [legend().left, legend().top];
+  const p = T.playGroup(0);
+  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) {   // 0, then 1a: its target is elsewhere: kept
+    await env.advance(100); if (T.steps[T.current] === "1a") out.kept = [legend().left, legend().top];
+  }
   boxes[".main-profile .hidden-band"] = { left: 400, top: 250, right: 900, bottom: 500 };
-  p = T.playGroup(2); await env.advance(60000); await p;        // its target is under it: moved
+  await env.advance(60000); await p;        // 1b: its target is under it: moved
   out.moved = !meets(legend(), boxes[".main-profile .hidden-band"]) && inside(legend());""", self.empty, seen=False)
         self.assertEqual(out["dragged"], [500, 300])
         self.assertEqual(out["kept"], [500, 300])

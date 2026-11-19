@@ -1,17 +1,10 @@
 {
   "about": "The web app's tour: fixed sample content only (TRUST.md #135). Every person here is made up, and none of it is on any board. Only tour.js reads this file, in the browser; no product code does.",
   "legend": [
-    {"title": "Welcome", "steps": ["0"]},
-    {"title": "Your profile", "steps": ["1a"]},
-    {"title": "Shown and hidden", "steps": ["1b"]},
-    {"title": "New listing", "steps": ["2a", "2b", "2c", "2d"]},
-    {"title": "Listing settings", "steps": ["4"]},
-    {"title": "Matches", "steps": ["3a"]},
-    {"title": "Not now", "steps": ["3b"]},
-    {"title": "Say yes", "steps": ["3c"]},
-    {"title": "Found", "steps": ["5a"]},
-    {"title": "Saying hello", "steps": ["6a", "6b"]},
-    {"title": "Done", "steps": ["7"]}
+    {"title": "Your profile", "steps": ["0", "1a", "1b"]},
+    {"title": "New listing", "steps": ["2a", "2b", "2c", "2d", "4"]},
+    {"title": "Matches", "steps": ["3a", "3b", "3c"]},
+    {"title": "Found", "steps": ["5a", "6a", "6b", "7"]}
   ],
   "steps": [
     {"id": "0", "audio": "0", "line": "This is Maya's Belong. Feel free to click around; nothing here is saved.", "ring": null, "do": []},

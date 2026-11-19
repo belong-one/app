@@ -22,6 +22,7 @@ let data = null;        // tour.json
 let state = null;       // the tour's own phone view (the only thing its actions change)
 let seq = 0;            // the order things were said in, for the concierge's one log
 let fast = false;       // replaying to a checkpoint: no cursor, no waiting
+let fastBy = -1;        // the play (gen) whose replay that is
 let running = false, gen = 0, playAll = false, current = -1, played = new Set(), lastDone = false;
 let checkpoints = {};   // step index -> { state, seq, ui, desk }
 let audio = null, timers = [], legendPos = null, minimized = false;
@@ -203,7 +204,7 @@ function card(kind) {
 function closeCard() { const el = $("tour-card"); if (el) { el.remove(); if ($("tour-legend")) drawLegend(); } }
 
 // ---------- the pointer, the ring around what a step is about, and the narration ----------
-const POINTER = `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2l15 9-6.5 1.5L16 20l-3 1.5-3.5-7.5L4 18z" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+const POINTER = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 2.5v16.8l4.1-4 2.9 6.4 2.3-1-2.9-6.3h5.8z" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 function cursor() {
   let c = $("tour-cursor");
   if (!c) { c = document.createElement("div"); c.id = "tour-cursor"; c.className = "tour-cursor"; c.setAttribute("aria-hidden", "true"); c.innerHTML = POINTER;
@@ -322,7 +323,10 @@ function playAudio(id) {
 
 // ---------- running a step: from its checkpoint, the pointer pressing and typing as a person would ----------
 async function idle() { for (let n = 0; n < 200 && (App().busy || document.querySelector(".typing")); n++) await sleep(fast ? 10 : 100); }
-async function run(a) {
+// A newer play (a legend entry pressed, a resize across layouts, the tour left) took over while this one waited: it stops
+// where it is, quietly, and never presses, types or writes anything onto the newer one's screen.
+const stopIfOld = (g0, what) => { if (gen !== g0) throw new Missed(what); };
+async function run(a, g0) {
   if (a.wait) { if (!fast) await sleep(a.wait); return; }
   if (a.idle) { await sleep(fast ? 0 : 300); await idle(); return; }
   if (a.revealed) { for (let n = 0; n < 80 && !(App().ui.selected === a.revealed && !App().ui.drafting); n++) await sleep(100); await sleep(fast ? 0 : 400); return; }
@@ -332,17 +336,19 @@ async function run(a) {
     if (!i || !text || i.status !== "connected") return miss(a.reply);
     i.typing = true; push();
     await sleep(fast ? 0 : 1600);
+    stopIfOld(g0, a.reply);
     i.typing = false; (i.thread = i.thread || []).push({ mine: false, text, at: new Date().toISOString(), reactions: [] }); push();
     await sleep(fast ? 0 : 600);
     return;
   }
-  const id = a.click || a.type, g0 = gen;
+  const id = a.click || a.type;
   // What it presses may still be on its way to the screen (a pane sliding in, a reply arriving): wait for it a while.
   let el = $(id);
-  for (let n = 0; n < 40 && !el; n++) { await sleep(100); el = $(id); }
-  if (!el) { if (gen !== g0) throw new Missed(id); return miss(id); }  // a newer play took over meanwhile: not a miss
+  for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, id); el = $(id); }
+  if (!el) return miss(id);
   await pointAt(el);
   pointed = null;
+  stopIfOld(g0, id);
   if (a.click) { el.click(); await sleep(fast ? 0 : 250); return; }
   const text = a.turn !== undefined ? data.concierge.turns[a.turn].text : a.text;
   if (el.focus) el.focus();
@@ -351,7 +357,7 @@ async function run(a) {
     const box = $(a.type) || el;
     box.value = (a.replace ? "" : "") + text.slice(0, n);
     box.dispatchEvent(new Event("input", { bubbles: true }));
-    if (!fast) await sleep(35);
+    if (!fast) { await sleep(35); stopIfOld(g0, id); }
   }
   if (fast) { const box = $(a.type) || el; box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); }
 }
@@ -369,36 +375,42 @@ function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapsh
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();
+  // Already as the checkpoint has it (the step before just finished, nothing changed since: the story's view, the page's
+  // places, and nothing open or typed that a redraw would close): the screen stays as it is, with no redraw. Otherwise it
+  // is put back at once, without fading the page.
+  const same = seq === c.seq && JSON.stringify(state) === JSON.stringify(c.state) && App().rests(c.ui);
+  if (same) return true;
   state = clone(c.state); seq = c.seq;
   App().restore(c.ui, view());
-  const app = $("app"); if (app && app.classList) { app.classList.remove("tour-fade"); void app.offsetWidth; app.classList.add("tour-fade"); }
   return true;
 }
-// The checkpoint for step i: saved when the step before it finished, else made by replaying from the nearest one.
-async function reach(i) {
+// The checkpoint for step i: saved when the step before it finished, else made by replaying from the nearest one. The
+// replay belongs to its play (my): one a newer play took over from stops at once.
+async function reach(i, my) {
   const desk = App().isDesk(), usable = k => checkpoints[k] && (k === 0 || checkpoints[k].desk === desk);
   if (usable(i)) return restore(i);
   let k = i; while (k > 0 && !usable(k)) k--;
   restore(k);
-  fast = true;
-  try { for (let n = k; n < i; n++) { current = n; for (const a of doOf(steps()[n])) await run(a); save(n + 1); } }
-  finally { fast = false; }
+  // Fast belongs to this replay: one a newer play took over from never turns it off under the newer one's replay.
+  fast = true; fastBy = my;
+  try { for (let n = k; n < i; n++) { stopIfOld(my, "replay"); current = n; for (const a of doOf(steps()[n])) { stopIfOld(my, "replay"); await run(a, my); } stopIfOld(my, "replay"); save(n + 1); } }
+  finally { if (fastBy === my) fast = false; }
   return restore(i);
 }
 const alive = my => my === gen;
 async function playStep(i, my) {
-  await reach(i);
+  await reach(i, my);
   if (!alive(my)) return;
   current = i; drawLegend(); placeRing();
   const s = steps()[i];
   const voice = playAudio(s.audio);
-  for (const a of doOf(s)) { if (!alive(my)) return; await run(a); bringIn(findRing(ringOf(s)), "nearest"); placeRing(); }
+  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); bringIn(findRing(ringOf(s)), "nearest"); placeRing(); }
   await voice;
   if (!alive(my)) return;
   played.add(i); save(i + 1);
   if (i === steps().length - 1) { lastDone = true; card("done"); }
 }
-// One entry of the legend: its steps in order (a new listing's four, saying hello's two). However it starts (a button of
+// One entry of the legend: its steps in order (the profile's three, a new listing's five). However it starts (a button of
 // the welcome card or the legend, a resize, BelongTour's own calls), the welcome or last card goes first: no step plays
 // underneath it.
 async function playGroup(g) {
@@ -422,7 +434,7 @@ function onClick(e) {
   const el = e.target && e.target.closest ? e.target.closest("[data-tour]") : null;
   if (!el) return;
   const what = el.dataset.tour;
-  if (what === "start") { running = false; playGroup(0); }
+  if (what === "start") { running = false; playAll = true; playGroup(0); }  // Start the tour plays it all
   else if (what === "next") playGroup(nextGroup());
   else if (what === "all") { playAll = true; playGroup(nextGroup()); }
   else if (what === "jump") { stopAudio(); playAll = false; playGroup(+el.dataset.n); }
@@ -511,7 +523,7 @@ window.BelongTour = {
   get steps() { return data ? data.steps.map(s => s.id) : []; },
   get current() { return current; },
   get missed() { return missed.slice(); },
-  playGroup: g => playGroup(g),
+  playGroup: g => { playAll = false; return playGroup(g); },   // that entry alone, as its row in the legend plays it
   playAll: () => { playAll = true; return playGroup(nextGroup()); },
 };
 })();

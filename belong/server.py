@@ -880,7 +880,7 @@ PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges", "/tour-preview"}
 def tour_preview_on() -> bool:
     """/tour-preview: the web app's tour without signing in, for checking the tour on this computer only. Off unless
     BELONG_TOUR_PREVIEW=on, and never on the hosted server (BELONG_HOSTS set). It shows only the tour's own sample data
-    (web/tour/tour.json), which sends nothing (TRUST #135); every account path still needs a sign-in."""
+    (its own data file), which sends nothing (TRUST #135); every account path still needs a sign-in."""
     return os.environ.get("BELONG_TOUR_PREVIEW", "").strip().lower() == "on" and not _env_list("BELONG_HOSTS")
 
 

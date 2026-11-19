@@ -4908,6 +4908,7 @@ class DemoSession:
         if "web_start" not in st.said and not st.listings and not any(m.get("from") == "me" for m in st.main_chat):
             st.main_chat.append({"from": "agent", "text": main_agent.web_start(st.name)})
             st.said.add("web_start")
+            st.greeted = False  # its last question is now what they're looking for, not about themselves
             changed = True
         if changed and self.store is not None:
             self.persist_accounts()

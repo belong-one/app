@@ -15,10 +15,20 @@ class Screens(unittest.TestCase):
         defined = set(re.findall(r"^  (\w+)\(slot, p, L\) \{", PAGE, flags=re.M))
         opened = set(re.findall(r"""(?:openView|menuGo)\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
         opened |= set(re.findall(r"""go\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
-        opened |= set(re.findall(r'\[\s*"(\w+)",\s*"(?:Profile|Settings|Receipts)"\s*\]', PAGE))
+        opened |= set(re.findall(r'\[\s*"(\w+)",\s*"(?:Profile|Settings|Plan|Receipts)"\s*\]', PAGE))
         opened |= {"verify", "signedout", "belong", "found", "thread", "profile"}
         self.assertTrue(opened)
         self.assertEqual(opened - defined, set(), "screens the page opens but doesn't define")
+
+
+class SaysWhatIsSimulated(unittest.TestCase):
+    """The phone's forms keep saying to use made-up addresses and numbers with kept accounts (TRUST #82), in their
+    placeholders only (the owner's choice: no notes under the fields): the sign-up form's email and phone number, and
+    Settings' email."""
+
+    def test_sign_up_and_settings_say_to_use_made_up_ones(self):
+        self.assertEqual(PAGE.count('placeholder="A made-up address, like sam@example.com"'), 2)
+        self.assertIn("A made-up number, like +44 7700 900123", PAGE)
 
 
 class TakeOverLink(unittest.TestCase):
@@ -62,6 +72,160 @@ class Script(unittest.TestCase):
                     f.write(block)
                 result = subprocess.run([node, "--check", f.name], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, f"{page.name} script {n}: {result.stderr}")
+
+
+class MailboxPage(unittest.TestCase):
+    """The demo's mailbox for Belong by email (belong/web/mail.html; SPEC §6.3): served and linked, asks the server
+    only for one address's own mail (A and B through their own phone), styled from the design system's tokens with one
+    coral primary, and draws a draft email's hidden details in the fixed hidden look."""
+
+    MAIL = (PAGE_DIR / "mail.html").read_text()
+
+    def test_it_is_served_and_the_presenter_links_to_it(self):
+        from belong import server
+        self.assertEqual(server.FILES["/mail"][0], PAGE_DIR / "mail.html")
+        self.assertIn('<a href="/mail" target="_blank">', PAGE)
+        self.assertIn('<script src="/nav.js"></script>', self.MAIL)
+
+    def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
+        from belong import server
+        called = set(re.findall(r"[`\"]/api/([\w/]+)", self.MAIL))
+        self.assertEqual(called, {"mail", "mail/send", "mail/sms", "mail/signup", "mail/puzzle", "state",
+                                  "username/check"})
+        # No link confirms an address: only its code. The sign-up link's text message code (sms) opens an account
+        # through that door; it confirms no address either, and nor does the sign-up's compute puzzle (puzzle) while
+        # text messages are off.
+        self.assertEqual({"send", "sms", "signup", "puzzle"}, set(server.MAIL_POSTS))
+        # The phone's own address and choices go through that phone's own actions, scoped to it.
+        self.assertIn("call(`/api/${name}${scope()}`, body)", self.MAIL)
+        self.assertLessEqual({"email_address", "email_confirm", "email_settings"}, set(server.ACTIONS))
+        self.assertEqual(set(re.findall(r'phoneAction\("(\w+)"', self.MAIL)),
+                         {"email_address", "email_confirm", "email_settings"})
+        # Never the presenter's whole state: a phone is read with ?phone=, a mailbox by its address or phone.
+        self.assertIsNone(re.search(r"/api/state(?!\?phone=)", self.MAIL))
+        self.assertIn("`/api/mail?phone=${encodeURIComponent(who)}`", self.MAIL)
+        self.assertIn("`/api/mail?address=${encodeURIComponent(other)}`", self.MAIL)
+        self.assertIn('const scope = () => who === "address" ? "" : `?phone=${encodeURIComponent(who)}`;', self.MAIL)
+
+    def test_the_phone_has_its_email_address_its_code_and_its_two_choices(self):
+        """The app's own way to Belong by email (SPEC §6.3): an email field at sign-up, and in Settings the address,
+        the code that confirms it and the two choices, each through that phone's own action."""
+        from belong import server
+        self.assertIn('id="email-${slot}" type="email"', PAGE)
+        self.assertIn("email: local[slot].form.email || null", PAGE)  # sent with the ID check
+        self.assertIn("${emailSettings(slot, p, L)}", PAGE)
+        for action in ("email_address", "email_confirm", "email_settings"):
+            self.assertIn(f'api("{action}"', PAGE)
+            self.assertIn(action, server.ACTIONS)
+        for words in ("Belong by email", "Email updates", "The code Belong emailed you"):
+            self.assertIn(words, PAGE)
+        from belong import mail as M
+        self.assertIn("Settings in the Belong app", M.Mailer._unknown.__code__.co_consts.__repr__())
+
+    def test_it_is_styled_only_from_the_design_system(self):
+        ds = (PAGE_DIR / "ds" / "tokens.css").read_text() + (PAGE_DIR / "ds" / "belong.css").read_text()
+        defined = set(re.findall(r"(--[\w-]+)\s*:", ds))
+        used = set(re.findall(r"var\((--[\w-]+)\)", self.MAIL))  # a var with a fallback may be the page's own
+        self.assertTrue(used)
+        self.assertEqual(used - defined, set())
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", self.MAIL))
+        self.assertIn('<link rel="stylesheet" href="/ds/tokens.css">', self.MAIL)
+        self.assertIn('<link rel="stylesheet" href="/ds/belong.css">', self.MAIL)
+
+    def test_one_coral_primary_send(self):
+        primaries = re.findall(r'<button class="btn(?![^"]*\b(?:secondary|ghost)\b)[^"]*"[^>]*>([^<]*)<', self.MAIL)
+        self.assertEqual(primaries, ["Send"])
+
+    def test_its_fixed_words_are_belongs_own(self):
+        from belong import mail as M
+        from belong.schema import GENDERS
+        self.assertIn(f'const BELONG_ADDRESS = "{M.BELONG_ADDRESS}";', self.MAIL)
+        self.assertIn(f'const BELONG_DOMAIN = "{M.BELONG_DOMAIN}";', self.MAIL)
+        self.assertIn(f'const HIDDEN_NOTE = "{M.HIDDEN_NOTE}";', self.MAIL)
+        self.assertEqual(M.SIGNUP_LINK, "https://belong.example/signup/")
+        self.assertIn(r"const LINK = /https:\/\/belong\.example\/(signup)\/([0-9a-f]{32})/g;", self.MAIL)
+        choices = re.search(r"const GENDER_CHOICES = (\[.*?\]);\n", self.MAIL).group(1)
+        self.assertEqual({g for g, _ in __import__("json").loads(choices)}, set(GENDERS))
+
+    def _node(self, expression: str):
+        """The page's pure rendering block, run on its own in node, and the value of one expression after it."""
+        import json, shutil, subprocess, tempfile
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        block = re.findall(r"<script>(.*?)</script>", self.MAIL, flags=re.S)[0]
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+            f.write(block + f"\nprocess.stdout.write(JSON.stringify({expression}));\n")
+        result = subprocess.run([node, f.name], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def _render(self, bodies: list) -> list:
+        import json
+        return self._node(f"{json.dumps(bodies)}.map(bodyHtml)")
+
+    def test_threads_are_conversations_with_belong_newest_first(self):
+        """A real mailbox: an address's own mail goes "out" to Belong, Belong's comes "in"; each thread is one Belong
+        address (its main address, a listing's or a match's), the newest first, and the received ones are marked."""
+        import json
+        from belong import mail as M
+        from tests.test_mail import REN, signed_up
+        from tests.test_mail import session as mail_session
+        s = mail_session()
+        signed_up(s)
+        box = s.mail.mailbox(REN)
+        self.assertEqual({m["direction"] for m in box}, {"in", "out"})
+        threads = self._node(f"threadsOf({json.dumps(box)}, 'all').map(t => [t.key, t.list.map(m => m.n)])")
+        self.assertGreaterEqual(len(threads), 2)
+        for key, ns in threads:
+            self.assertTrue(key.endswith("@" + M.BELONG_DOMAIN), key)
+            self.assertEqual(ns, sorted(ns))
+        lasts = [ns[-1] for _, ns in threads]
+        self.assertEqual(lasts, sorted(lasts, reverse=True))
+        self.assertEqual(sorted(n for _, ns in threads for n in ns), [m["n"] for m in box])
+        sent = self._node(f"threadsOf({json.dumps(box)}, 'out').flatMap(t => t.list.map(m => m.from))")
+        self.assertEqual(set(sent), {REN})
+        mine = self._node(f"{json.dumps([m for m in box if m['direction'] == 'out'][0])}")
+        html = self._node(f"messageHtml({json.dumps(mine)}, {json.dumps(REN)})")
+        self.assertIn(f"{REN} (you)", html)
+
+    def test_a_draft_emails_hidden_details_are_drawn_in_the_hidden_look(self):
+        """A real draft email (tests/test_mail.py's scenario): its own hidden detail sits in the sunken well with the
+        Hidden badge and "Used for matching, never shown"; its shown details sit outside it."""
+        from belong import mail as M
+        from belong.schema import HIDDEN
+        from tests.test_mail import REN, YUKI_SAYS, code_in, inbox, reply_address, send, session, yuki_in_app
+        s = session()
+        yuki_in_app(s)
+        s.verify("B", "Tomas", 36, "man", email=REN)
+        confirm_body = inbox(s)[-1]["body"]
+        s.confirm_email("B", code_in(s, REN))
+        send(s, M.BELONG_ADDRESS, "I live in Osaka.")
+        send(s, M.BELONG_ADDRESS, YUKI_SAYS)
+        lid = s.slots["B"].listings[0].id
+        s.set_visibility("B", lid, {"me:interests": HIDDEN})
+        send(s, reply_address(s, REN, "l"), "start")
+        draft = inbox(s)[-1]["body"]
+        self.assertIn(M.HIDDEN_NOTE, draft)
+        hidden_line = draft.split(M.HIDDEN_NOTE, 1)[1].strip().split("\n")[0].strip()
+        hidden_value = hidden_line.split(": ", 1)[1]
+        shown_line = draft.split("\nShown\n", 1)[1].split("\n")[0].strip()
+        shown_value = shown_line.split(": ", 1)[1]
+        signup_body = "To use Belong by email, first sign up: " + M.SIGNUP_LINK + "ab" * 16
+        html, confirm, signup, hostile = self._render([draft, confirm_body, signup_body, "<script>x</script> & 'q'"])
+        before, well = html.split('<div class="hidden-well">', 1)
+        self.assertIn(hidden_value, well)
+        self.assertNotIn(hidden_value, before)
+        self.assertIn(shown_value, before)
+        self.assertIn('<span class="badge ai">Hidden</span>', well)
+        self.assertIn('<div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div>',
+                      well)
+        self.assertNotIn(M.HIDDEN_NOTE, html)  # the line becomes the fixed look, not text
+        self.assertIn(code_in(s, REN), confirm)  # the code is text to read, with nothing to click
+        self.assertNotIn("data-", confirm)
+        self.assertIn('data-signup="' + "ab" * 16 + '"', signup)
+        self.assertNotIn("<script>", hostile)
+        self.assertIn("&lt;script&gt;x&lt;/script&gt; &amp; &#39;q&#39;", hostile)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belong connector</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/belong.css">
+</head>
+<body>
+<main style="padding: var(--space-8) var(--space-6)"><p class="body-s secondary" id="note" role="status">Connecting</p></main>
+<script>
+// The /connector demo's sign-in returns here (its registered address): the code, state and iss go back to the page
+// that opened this window, on this same origin only, and the window closes; or, in the same tab, back to the connector
+// through this tab's own storage, which it empties at once.
+(function () {
+  const q = new URLSearchParams(location.search);
+  const out = { type: "belong-connector-callback" };
+  for (const k of ["code", "state", "iss", "error"]) if (q.has(k)) out[k] = q.get(k);
+  history.replaceState(null, "", location.pathname);
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage(out, location.origin);
+    window.close();
+    return;
+  }
+  // Opened in the same tab (no separate window): the answer waits in this tab's own storage for the connector, which
+  // takes it at once on load.
+  try { sessionStorage.setItem("belong-connector-callback", JSON.stringify(out)); } catch (e) { /* nothing kept */ }
+  location.replace("/connector");
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,11 @@
 # Belong — prototype spec (v0.1)
 
 Belong connects two people (dating or functional needs) through AI agents and a
-**locked room**. The product promise is trust: private details can improve a match
-without ever being revealed.
+**locked room**. The product promise is privacy between users: nobody can see your profile,
+find you or learn anything about you until you're a two-way match, and private details can
+improve a match without ever being shown to another person. Belong itself can access the data
+people give it, to run and improve the service (TRUST.md, "What Belong can see"); that is stated
+plainly, never a selling point. Both agents are open source so anyone can check the promise.
 
 This file is the handoff from the design canvas to the build. Put it in the repo
 root (and/or copy the key rules into `CLAUDE.md`) so every coding session starts
@@ -12,15 +15,20 @@ from the same understanding.
 
 ## 1. Priorities (from Jad, in order)
 
-1. **Perfect privacy**
-2. **No spam, no fakes**
+1. **Privacy between users** (nobody learns anything about anyone, or finds them, without a two-way match)
+2. **No spam, no fakes**: every account comes through a gated door, a match always shows whether the other
+   person is verified, nobody can claim to be, and a listing can ask for verified people only (§2)
 3. **Efficiency**
 
 When two goals conflict, the higher one wins.
 
 ## 2. The system in one paragraph
 
-Each person is KYC-verified by a third party (e.g. Stripe Identity) and has an AI
+Each person has an account, verified or not (below). Every account has three facts: whether it is verified, its
+age band and its gender (sign-up asks the first name, an age from 18 to 99 and Male, Female or Other, kept as
+`man`, `woman` or `nonbinary`). These are account facts: no agent ever asks for them, and a listing that
+carries the gender detail takes it from the account; no open detail may state a gender, and signing in again
+never changes them. Each person has an AI
 agent (their own if Belong-certified, or one Belong provides). The agent helps the
 person write an **intent** in plain text and a **listing** of details, each marked
 hidden or shown. The listing enters the locked room through the **Warden agent's**
@@ -30,16 +38,278 @@ Nothing the Matchmaker agent sees ever leaves the room. Proposals go out only
 through the Warden agent's exit check, which strips anything not marked shown.
 Both people must say yes before they are introduced.
 
+### Accounts and doors (`belong/doors.py`, `belong/clients.py`)
+
+Nobody needs an ID check to use Belong, dating included. Every new account is opened through one **door**
+(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages: a weak gate whose key
+bounds how many accounts one actor can make. The door is kept on the account (`Person.door`, on the account's record,
+which the board keeps with each listing and the Warden's entry check reads), and never shown to anyone, never on a
+listing, never in an output or a request to the Matchmaker AI. The Matchmaker can read it on the board, as it can every
+account fact; it never decides anything with it:
+
+| Door | Who uses it | What it costs, and its key |
+|---|---|---|
+| `sms` | Everyone: the app, Belong by email, and Belong's sign-in page for a person's own AI | A code by text message, checked once. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker. A number is never a way to sign in. |
+
+`schema.DOORS` also keeps `known_client` and `proof_of_work`, the ways accounts were opened before, so those accounts
+still enter; neither opens an account now. The compute puzzle (`doors.ProofOfWork`, hashcash: a challenge Belong signs,
+a counter so that sha256(challenge + ":" + counter) starts with that many zero bits, each solved challenge taken once,
+difficulty `pow_bits`) stays for the check an AI that isn't a known one will pay before each new listing.
+
+Through a door the age and gender are **stated**, not checked: account facts exactly as the ID check's would be
+(held to every listing by the Warden, never asked again), only unverified. Signing up with an age outside 18 to 99
+or without one of the three genders is refused before the door's proof is used up. The demo's sign-up form can
+also open an account straight through the ID check (`schema.ID_CHECK`), which only a verified person has passed.
+
+Simulated in the demo: no text message is sent (the phone shows the code, labeled "Demo only: no text message is
+sent"), no payment is taken and no document is read. The compute puzzle and every limit are real.
+
+### Your own AI (`belong/oauth.py`, `belong/jws.py`, `belong/cimd.py`, `belong/clients.py`)
+
+A person can add Belong to their own AI as a connector (MCP, `https://NAME/mcp`). Belong is the OAuth 2.1
+authorization server, one issuer per name the server answers to (`BELONG_HOSTS`; plain http only on this computer):
+protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
+a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
+addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
+passkey or this browser's session, or sign up (first name, age, gender, username, and a phone number confirmed once by
+a code; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
+do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
+connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
+a connection ends after 90 days unused or a year. A connection is **known** (`clients.KNOWN_AIS`, from each company's
+own documentation) when its client is a known AI's signing document (none listed yet) and every token request carries
+an assertion signed with that company's published key (`jws.verify`), or when its sign-in returns to that AI's own
+address and every token request comes from inside that company's own published egress ranges (`oauth.from_egress`,
+the caller's address as the server reads it); a renewal from outside makes it unknown for good. Settings, Connected AIs lists the
+account's own connections, each with Disconnect. A live connection keeps an account reachable; one a token event leaves
+with no way in waits 30 days. What the AI can do with a connection is §6.4. TRUST.md #1, #67, #107 to #119.
+
+### Verification (the Belong Verified Account)
+
+**Verified** means the account passed a third-party ID check: Stripe Identity (a document and a matching live selfie,
+on Stripe's own page) when the server runs with Stripe keys, in Stripe's sandbox only (`belong/payments.py`,
+`belong/stripe_api.py`); simulated without them. It costs the check's price, $3 on Free (`plans`
+"verification_fee_usd", through Stripe Checkout, card only, in US dollars), and is included with Monthly. One paid fee
+(or one Monthly) covers one Stripe Identity session, reused across tries (`id_check_tries` failed tries, 3 by default;
+at most 5 sessions an account a day). The check gives Belong only three facts: verified, age band and gender. Belong
+reads only the date of birth (to an age band, 18 or over), the sex on the document and its number, country and type
+(`payments.facts_from_report`), keeps the age band, the gender and a keyed hash of the document, and has Stripe redact
+the session. When the document gives no sex, the person chooses their gender at that moment, and it is kept as stated
+(`gender_stated`), never filled in by a webhook. A new account can sign up straight through the ID check: what it typed
+waits in memory, bound to its browser's own cookie, and only that browser opens the account once the check passes. Its age band and
+gender replace the stated ones; if they differ, every live listing is re-checked by the Warden with them
+(`Warden.recheck_account`: receipted, never held back by the daily update limit, the same once per change of facts),
+its introductions reissued, and a reissue that no longer fits is reduced; a listing the Warden refuses with the new
+facts comes off the board, its draft kept. One verified account per identity document (a keyed hash of it): a second
+account with the same document is refused verification, and a deleted account's document stays held for 30 days
+(`id_holds`). Only Stripe's own word verifies or upgrades an account, once: a signed webhook whose object Belong
+fetches back, or the return page's own same-origin check for an account its browser is signed in to (TRUST.md #120,
+#121). Verification is never taken away by a plan ending; Belong
+staff can remove it by hand (below, "Belong staff's person tools"), which the person sees in their receipts.
+
+Every view of a match shows whether the other person is verified, in the Warden's words only ("Verified" or "Not
+verified", §7), and nobody can write "verified", "KYC", "ID checked" or the badge's words into anything shown, their
+first name included (§4).
+
+### Plans and the admin panel (`belong/plans.py`, `belong/usage.py`)
+
+**Plans** are on the account, never on the person on the board, never in anything sent to anyone else; a phone
+sees only its own. **Free** gives all of a person's agents (listing agents, the main agent, Your info's chat, and the
+turns the app starts itself) one daily allowance of tokens (default 50,000; the model's own usage counts; the
+rule-based agent's turns, and an answer with no usage, count by estimate, characters / 4): a notice once at 90%, in
+fixed words with a way to subscribe, and a pause until the next day at 100%, while matching, answering matches,
+messages and settings carry on; where the app would ask a paused agent to reword, the phone's own "Change these
+too?" panel offers it instead. Verification is optional, $3. **Monthly** ($9 a month, through Stripe Checkout with
+Stripe keys, its state from Stripe's webhooks and the return check; simulated without them) includes
+the ID check (subscribing starts it with no fee) and has a high daily cap for extreme cases only (default 2,000,000
+tokens), with the same notice. Going back to Free keeps verification.
+
+The **admin panel** (`/admin`, presenter only, behind the demo password like the inspector) changes every number in
+`plans.NUMBERS` (the allowances, the notice point, the prices, the compute puzzle's difficulty and lifetime, the
+text-message limits) only within its fixed range, all checked or none changed; each change is a receipt in the
+hash-chained log with no content (`admin_setting`). It shows counts only: accounts by door, by plan, verified or
+not, never a name or a person. `python3 -m belong serve` keeps the numbers in `out/admin.json` (git-ignored); tests
+keep them in memory.
+
+**Belong staff's person tools** (`belong/admin_people.py`, the People card on `/admin`; TRUST.md #103 to #106) are on
+only with kept accounts and a password of their own, `BELONG_ADMIN_PASSWORD` (at least 16 characters, not the demo's
+password); never with the demo password alone or from a single-phone link. Staff signed in there (a session in the
+server's memory only: 30 minutes idle, 8 hours at most, at most 4 at once, all gone on a restart; failed sign-ins
+capped per address and across the server) can:
+- **search** by part of a username (2 to 20 letters, digits or _, case ignored, _ only ever itself): at most 20
+  usernames, and whether more match;
+- **open** one account by its exact username: one card with exactly its username, first name, door, plan, verified or
+  not and how (by the ID check or by Belong staff), age band and gender (stated or checked), today's token use (since
+  the server started) and its daily allowance (`Warden.exit_admin_person`). Never its listings, matches, hidden
+  details, badges, messages, connected AIs, phone number, email or account id;
+- **verify it by hand** (`DemoSession.staff_verify`): matches see the same "Verified" as after the ID check, inside
+  Belong it is kept as verified by Belong staff, and its stated age band and gender become checked unchanged; it goes
+  through the same path as the ID check (`_become_verified`: every live listing re-checked by the Warden,
+  introductions reissued). No phone or connected AI can ask for it: `get_verified` takes only the paid check or
+  Monthly's;
+- **remove verification** (`remove_verification`), by hand only, through the Warden (`Warden.verification_removed`):
+  matches see "Not verified" from then on, and a yes to a match between listings that ask for verified people only
+  counts only while that still holds. One the ID check gave needs an explicit confirmation; one opened through the ID
+  check itself can't lose it (the Warden lets such an account in only verified). The document stays bound to it;
+- **set its own daily allowance on Free** (`set_own_limit`), higher, lower or 0 (its agents paused, in their own fixed
+  words, `plans.NOTICE[("free", "held")]`), or back to Free's: kept on the account (never one of the facts a phone's
+  save writes), so it survives restarts; the 90% notice and the pause use it, and the person sees it on their Plan
+  screen. Monthly keeps its own cap, so subscribing lifts a 0.
+Verify, remove and set are each a receipt in the public log with no content, and the person's own receipts and main
+agent's chat say what Belong staff did and when (handed over at their next sign-in if no phone holds the account).
+Each search (its number of results only, never the text) and each open is a receipt too, but not on the person's
+phone. Searches are capped at 30 a minute and 300 an hour per session and 1,000 a day across all staff; opens at 120
+an hour per session and 300 a day; actions at 30 or 60 an hour. Every card and search reply is audited (leaks A18).
+
+**What the prices pay for:** $3 is what the ID check costs; Monthly pays for heavier use of Belong's agents, whose
+model calls cost money. Free's allowance keeps everyday use free.
+
+### Signing in (`belong/accounts.py`)
+
+`python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
+`out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, age band, gender, door,
+verified or not, plan, settings and confirmed email address, with the number and identity document as
+keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
+matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
+database: the online server holds the only real accounts, a local one test accounts only.
+
+A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
+and e1, e2, ... for accounts made by email; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
+30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
+session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
+into (no session, passkey, confirmed address or live connection of an AI) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+listing through the Warden. A phone link is never a key: every label goes through `accounts.resolve_phone`, the
+presenter's view is filtered to the browser's own accounts and take-overs (`DemoSession.presenter_view`), a take-over
+belongs to the browser that made it, and a kept account's mailbox opens only with its session. Only Belong's own
+pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked), and new accounts are capped an hour,
+in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests) the
+demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
+
+### Passkeys (`belong/passkeys.py`)
+
+A signed-in account adds **passkeys** (WebAuthn) in Settings, and any browser signs in to it with one on phone A or B
+(`/api/passkey/...`: `register`, `signin` and `confirm`, each `options` then `finish`, plus `rename` and `remove`).
+Belong asks for no attestation and keeps only the credential id, the public key (normalized), its key type and
+algorithm (ES256, RS256, EdDSA), the counter, the days it was added and last used, and the person's own name for it;
+the passkey's user name is "Belong account". User verification is required. The site's address (rpId) is the allowed
+name the request came to, never an IP address, over https or at localhost. Challenges (`accounts.Challenges`) are in
+memory, one-time, two minutes, bound to the browser (before sign-in) or the session, at most 1,000 at once. A sign-in
+uses the stored algorithm, needs the user handle, and its counter must move forward (a compare-and-set in the store).
+Once an account has a passkey, adding another, removing one or deleting the account needs a fresh confirmation with
+one (five minutes, that session only), and each change is written in the main chat. Answers are read by a strict CBOR
+decoder in plain Python; signatures are verified with the `cryptography` package, imported only when needed, and
+without it the passkey endpoints answer 503. TRUST.md #79.
+
+**On the phone** (`belong/web/demo.html`). With kept accounts a phone's state carries `signin` (whether passkeys work
+on this server and address, and on an account's phone its own passkeys and whether it just confirmed). A browser that
+signed up stays signed in after a reload or a restart. The sign-in screen offers "Sign in with a passkey" above
+"Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
+of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
+(no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
+Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests)
+none of this shows and Log out only leaves the phone. On the VM the database is
+`/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
+server keeps its own throwaway `out/belong.db`.
+
+### Usernames (`belong/usernames.py`)
+
+Every kept account has a **username**: letters A-Z and a-z, digits and _, 3 to 20 characters, capitals kept as typed,
+unique ignoring case (the account store's `username_key`, a unique index). It is chosen at sign-up on every door (the
+app's text message and ID check, and Belong by email's sign-up link), checked before the door's proof is used: its
+shape, then one sentence ("That username isn't available.") for a name in use or held back, a reserved name (Belong's
+names and staff roles, read through look-alikes, digits for letters, spaced and doubled letters), a shape of one of
+Belong's ids or a run of 7 or more digits, or a word that isn't allowed. While it is typed the page asks
+`/api/username/check` (bound to one of the browser's phones or a live sign-up link; Belong's sign-in page for an AI has its own step under the same limit), which
+answers only "available", "not_available" or "invalid" (the shape), rate-limited per address (IPv6 by /64) and
+browser. **Only the person sees it**: it is read from the store only for the account's own phone
+(`server.Browser.phone_view`: `username`, `username_needed`, `username_next_change`), never kept in a session's state,
+a listing, the board, a receipt, an email, the presenter's log or anything sent to an agent or the Matchmaker's AI.
+Settings shows it with "Change": at most one change every 30 days (the first pick isn't one); the old name is held
+back 30 days for that account alone to take back (a take-back isn't a change), and a deleted account's for nobody, as
+keyed hashes (`username_holds`). A change is written in the main chat. A kept account made before usernames opens on
+"Choose your username" each time until it saves one. Signing in can name the username ("Use your username"): the
+passkey options are the same as without it (no credential hint), and only a passkey of that account signs in; never a
+password. Store-less sessions (tests) check a username and keep none. Simulated people have
+none. TRUST.md #98, #99, #101, #102.
+
+### Words that aren't allowed (`belong/banned.py`)
+
+One published list (`banned_words.txt`, encoded so it doesn't sit in clear) of slurs, sexual and violent abuse words and
+hate numbers, read by one normalizer: case, accents, other scripts' look-alike letters, digits and symbols for letters,
+runs of a letter; short entries match only a whole word (with 1, ! and | tried as i and l), long ones inside a word but
+never across two, numbers only as a whole run of digits. Usernames and first names are checked for all three kinds;
+badge names, descriptions and issuer names for slurs and hate numbers only. First names are checked when new or changed
+(sign-up, a rename: also plain words, no markup), and the Warden refuses a listing whose first name is new or changed
+and holds such a word; an unchanged name is never judged again, so adding a word never takes a listing off the board.
+The refusal never repeats the text. Belong staff add words from the admin panel (`/api/admin/banned`), never one that
+would refuse a word, a name or two adjacent words of the ordinary sample (`ordinary_words.txt`, and the full English
+word list in `tests/data/`); additions are kept with the admin numbers (`out/admin.json`), shown masked, receipted
+(`admin_banned_word`, no word), and their count and digest are published in the policy (`banned_extra`). Words people
+use for themselves or their community are never entries. TRUST.md #100.
+
+### Badges (`belong/badges.py`)
+
+A **private badge** is something an organization, group or developer issues and a person holds: it says what they are,
+and a listing can ask for it (holders only, §5). Built: the store, invites, the batches, holders only, the badge
+dashboard and the phone's screens for badges (the product: site content, BADGES.md). A badge has a random 7-digit number
+(never reused: a deleted badge keeps a number-only row), a name (at most 40 characters), a description (200) and the
+organization name its issuer typed (60; never the issuer's own first name), all held to the rules for what people write
+and to none of Belong's, the Warden's or the ID check's words however spelled (`badge_text_problems`, `folded`). They
+live in the account store's database: the issuer only as a keyed hash of its account id, invite codes only as keyed
+hashes, holdings only as a keyed hash of the badge number and the account id (so one person's badges can't be joined
+to each other from a copy of the database), and only the latest floored holder count (`floor_count`: "Fewer than 5",
+then steps of 5, 10, 100). An issuer reaches only its own badges and can't hold one. Invites: 10 symbols of Crockford
+base32, optionally single use, with a use limit or an expiry day, switchable off and replaceable; every failure reads
+"That code doesn't work." and is capped (`Attempts`). Holding changes are batched (`BadgeBook.tick` every 15 minutes:
+accepts, leaves, confirmations of new wording; `daily` at 04:00 UTC: an issuer's removals by invite, ends and end days,
+edits pausing older holdings until confirmed, then the count snapshot); Belong's revoke and an issuer's account deletion
+apply at once; deleting a holder's account deletes its holdings. The board never carries a badge: each session makes an
+opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
+by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #97.
+
+**The badge dashboard** (`/badges`, `belong/web/badges.html`; `GET`/`POST /api/badges`; `DemoSession.badge_dashboard`,
+`badge_issue`): for one of the browser's own signed-in accounts, which must be Verified and reachable by a passkey or a
+confirmed email address (`badge_issuer`; else it says what to do first), and which can't take off its last one while it
+issues a live badge (`badges_keep_reach`). Create badges (name, issuer name, description,
+an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
+one, and per badge make invites (a label of the issuer's own, single use or a use limit or neither, an optional expiry
+day), switch them off and on, replace their code, and remove whoever holds the badge through one. A new code is in the
+reply once, as a code and a link (`<origin>/#badge=CODE`). Every reply passes `Warden.exit_badge_counts` and is audited
+(A16): counts only floored from the daily snapshot, never an account.
+
+**On the phone** (`demo.html`; phone actions `badge_preview`, `badge_accept`, `badge_decline`, `badge_leave`,
+`badge_confirm`; the phone's state's `badges`): an invite link or a code typed under Badges in the menu opens the accept
+screen (the badge as `Warden.exit_badge_offer` lets it out, then the fixed disclosures); opening and declining record
+nothing. The Badges page lists the person's own badges with their state and Leave (and Keep or Leave after an issuer's
+edit), and notices of badges no longer held (kept in the badge store by the holding's keyed hash when it was deleted,
+`BadgeBook.notices_of`, so they reach someone signed out at the time). A listing's gear has "Holders only": one of the person's badges that counts
+now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). A match first issued through a
+holders-only listing carries `held` on the phone (`DemoSession._held_line`, demo.html `heldLine`): "You matched through
+a holders-only listing: you both hold" the badge's number and name, from the reader's own live holding in the wording
+they agreed to, or only the first part while theirs is paused, leaving or gone; `held` is null on every other match.
+Its email says only "You matched through a holders-only listing." (`mail.HELD_LINE`; TRUST.md #97). A simulated person
+taken over keeps their listing's requirement, mapped back from its token. Only an account on Belong's app holds badges
+in this step. Belong revokes a whole badge from `/admin` (`/api/admin/badges`: counts, find by number, revoke
+after a confirmation).
+
+**The demo's seeded badge** (`BadgeBook.seed_demo`, `seeded_invite`, `DemoSession._seed_badge`, `DEMO_BADGE`): one per
+database, with no issuer account, held by about one simulated person in eight (`seeded_held`: `Person.held` only, with a
+token keyed from the seed, settled 30 days before the board starts; no simulated listing asks for it, so matching is
+unchanged; `sim.run` seeds the same). Its one invite gets a new code each time the demo starts, shown on the presenter's
+panel only. Once Belong revokes it, it is never made again in that database.
+
 ## 3. Roles
 
 | Role | Where it runs | Can read | Can write / output |
 |---|---|---|---|
 | Person | App | Their own data, their matches | Intent, listing, yes/no |
 | Personal agent (A, B…) | Outside the room | Its person's data; the shared list of details in use (§6) | Drafts intent + listing (person approves); relays follow-up answers |
-| KYC provider | Third party | ID documents | `verified: bool`, `age_band` only |
+| KYC provider | Third party (Stripe Identity in its sandbox with Stripe keys, else simulated), only for people who choose to get verified | ID documents | `verified: bool`, `age_band`, `gender` only |
+| Text-message provider | Third party (simulated: nothing is sent) | The phone number and the code it delivers | Nothing to Belong; Belong keeps a keyed hash of the number |
+| The person's own AI | The person's AI front end (Claude, ChatGPT or another), connected through Belong's sign-in page (§6.4) | What the person writes there; through its tools, what the person's own phone shows | Tool calls for that one account, each what the person's own tap could do |
+| Payment provider | Third party (Stripe Checkout in its sandbox with Stripe keys, else simulated; nothing real is charged) | Payment details | That a payment went through; nothing reaches the board |
 | Warden agent | Boundary (entry + exit) | Inputs at entry, proposals at exit, the Marketboard (to build the shared list) | Accept/reject; sanitized outputs; the shared list; tamper-proof check receipts (no content) |
 | Matchmaker agent | Inside the room | Everything on the Marketboard | Proposals (internal only); fixed-menu follow-up questions; with the Matchmaker AI, requests to its judge |
-| Matchmaker AI (judge) | Today a mock: OpenAI's API (synthetic and test profiles only); later a model enclosed with the Matchmaker (§9) | Per pair the hard rules allow: both listings' shown details and descriptions, names, ids and hidden texts taken out, under request-local labels | Verdicts to the Matchmaker only (match / close / no each way, a fit, listings that seem to hunt one person), read strictly |
+| Matchmaker AI (judge) | OpenAI's API (the demo's profiles are synthetic), treated as hostile | Per pair the hard rules allow: both listings' shown details and descriptions, names, ids and hidden texts taken out, under request-local labels | Verdicts to the Matchmaker only (match / close / no each way, a fit, listings that seem to hunt one person), read strictly |
 | Marketboard | Inside the room | — | Stores listings; nothing on it acts |
 
 **Separation rule:** the agent that sees everything (Matchmaker) has no path out;
@@ -54,10 +324,9 @@ through the crowd-gated bonus, and the Warden checks it as before. What the judg
 fields (a ShownView) and the description, with every first name, id and hidden text of anyone taken out, never
 a hidden field, under labels of that request; every request goes only once the Warden's check passes it against
 the board as it is then (`warden.exit_judge_request`), and is kept and audited again (`leaks.py`, A8). Its answer is
-read strictly. Until the model runs enclosed (§9), the judge is a mock: OpenAI's API
-(`matchmaker_openai.py`, the Chat Completions format, so a self-hosted OpenAI-compatible server can replace it by
-settings only), for synthetic and test profiles only, and every security check runs as if it were enclosed
-(TRUST.md #39 to #44).
+read strictly. The judge is a model over OpenAI's API (`matchmaker_openai.py`, the Chat Completions format, so a
+self-hosted OpenAI-compatible server can replace it by settings only), treated as hostile (TRUST.md #39 to #44).
+The demo runs it on synthetic and test profiles.
 
 **The person's own changes:** a change the person makes to their listing themselves is theirs. Their
 agent is told what changed, from what to what, and may update only the other parts that still say a
@@ -72,6 +341,13 @@ change made on an older copy (while the agent was working) is made on the draft 
 (`agent.rebase`). Without a model agent the phone offers the same change in those parts, one tap each
 (TRUST.md #34).
 
+**What a new draft keeps:** an agent's save replaces the draft, and the built-ins it leaves out are kept from
+before with their shown or hidden (`agent.carry_over`). A built-in it lists with no value is removed on purpose and
+never filled back in (`agent.CLEARED`), its shown or hidden staying the person's choice. A built-in that only makes sense
+within another (`schema.WITHIN`: a neighborhood within its city, a city within its country) is never kept once the new
+draft changes the one it sits within, and a country is never kept with a new city the world city list places in
+another country (`agent.outside_its_place`); where the list can't tell, it is kept (TRUST.md #34).
+
 **Close matches and questions** are each listing's own choices (`notify_close`, `notify_questions`), both off
 by default and enforced by the Warden. The person's account settings, both off until they turn one on, only
 set those choices: "always allow questions" is where a new listing's questions start, and "always include
@@ -80,11 +356,28 @@ Warden would let out "No matches yet. Want to include close matches?" (no match 
 after the run's introductions); the person is told in that listing's chat. They never change a listing's
 choices once it has its own. A yes to that question turns on close matches only (TRUST.md #24, #25).
 
+**Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
+by default, dating included); the account setting "always verified people only", off until they turn it on, is where
+a new listing's choice starts. A listing with it on is matched only with people whose account passed the ID check
+(§5), and it is private like the notification choices: never shown, never in a view or a request to the Matchmaker AI.
+Every view of a match carries the Warden's badge, "Verified" or "Not verified" (TRUST.md #71, #72).
+
+**Holders only** (`holders_only`) is a listing's own choice too: "" (anyone) or one of its person's own private badges
+(§2, "Badges"), as that badge's opaque board token. It is private in the same way, and asking for a badge needs holding
+it (TRUST.md #89 to #92). A match through it tells both people they both hold the badge, and nobody else (#97).
+
 ## 4. Data model (v0.1)
 
 ```text
 Person
-  id, verified: bool, age_band, created_at
+  id, verified: bool, age_band, created_at, gender   # gender: one of GENDERS; age band and gender stated at
+                                                     #   sign-up, or the ID check's once verified
+  door                       # one of DOORS ("sms"; "known_client", "proof_of_work" for accounts opened before) or ID_CHECK; read only by
+                             #   the Warden's entry check, never shown. One record per owner, every version kept
+                             #   (Marketboard.person_as_of), so audits read the person as they were
+
+Account (on the account only: never on the board, never sent to anyone else)
+  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches)
 
 Listing                      # several per person (at most 5 live), versioned
   person_id, owner_id
@@ -93,6 +386,8 @@ Listing                      # several per person (at most 5 live), versioned
   fields: [Field]            # built-in fields and open details
   confirmed_shown: [key]     # sensitive built-ins the person chose to show
   notify_close, notify_questions: bool   # close matches, questions: off by default (§3)
+  verified_only: bool        # matched only with verified people: off by default, private (§3, §5)
+  holders_only: str          # "" or one private badge's opaque token: matched only with its holders (§5)
   updated_at
 
 Field
@@ -125,13 +420,33 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
 
 **Built-in fields** (`schema.FIELD_REGISTRY`, a fixed set):
 
-- from the ID check: `first_name`, `age_band`;
+- account facts (stated at sign-up, or the ID check's once verified): `first_name`, `age_band`, and on a dating
+  listing `gender` (filled in from the account; the person chooses only shown or hidden);
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
-  `travel` (same city, up to 30 km, up to 100 km);
+  `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
+  (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
+  read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa",
+  Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a
+  guess. A city without a country is read only by its own name and only if it can be one city (all of that name in
+  one country, or the biggest ten times any elsewhere; a country's name is never another country's city): otherwise
+  no country is filled in and the agent is told to ask. A country filled in from the city is said to the agent and
+  follows the city's shown or hidden until the person chooses its own.
+  The app's own agent never picks a country for such a city itself (`agent_llm.own_country`): for a city name the
+  list has in more than one country, a country it saves is kept only if the person gave it (their own words for the
+  listing name it by a name or code the list knows, not as part of a longer name, and the list has the city there;
+  they set it on their profile, theirs whatever the city, `COUNTRY_THEIRS`; or they replied after their agent asked
+  which country, `COUNTRY_ASKED`, with no other country the list has the city in, theirs for that city only,
+  `COUNTRY_ANSWERED`), it is the one city the list reads the name as, or it is unchanged with the same city;
+  otherwise the country they gave before stays if there is one, else it is left out and the agent asks. A region or
+  country written into the city itself is read the same way. The Belong standard checks the data it receives, so a
+  country another front end sends is that person's claim; confirming it with them is the front end's job;
+  The Warden puts the shown city's center on every listing it admits (`Listing.center`, `places.placed`), the
+  plain data matching reads, so nothing in matching opens a file;
 - what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
   `topics`, `pay`;
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
-  (`wants_gender`) and those people's ages (`wants_age`); dating also needs the person's own `gender`;
+  (`wants_gender`) and those people's ages (`wants_age`); a dating listing also carries the person's own `gender`,
+  from the account;
 - hidden by default, values in the person's own words (short plain text, no list of choices):
   `children`, `neighborhood`, `employer`, and the sensitive categories `religion`, `politics`,
   `health`, `income_band` and `kinks` (intimacy, on dating listings only). A sensitive one is shown
@@ -147,8 +462,9 @@ about the other person (their own value, or the request's, is one step). It says
 have in common, so it is never a reason. One entry rule (`schema.detail_problems`) holds for every
 detail, checked by the Warden at entry and by the agents before saving: a name of 1 to 3 plain words
 in any script (letters, the marks on them, digits) that isn't a built-in's name or a word the ID check or Belong
-vouches for; short plain values and steps with no contact details and no "verified" or "KYC" (nor
-in the shown headline, phrases, topics, pay or format, `schema.shown_claim_problems`); at most 12
+vouches for; short plain values and steps with no contact details and no "verified", "KYC" or "ID checked" (nor
+in the shown headline, phrases, topics, pay or format, nor the first name, `schema.shown_claim_problems`), so only
+the Warden's badge ever says whether someone is verified (§7); at most 12
 details; a wish (`them`) and what the request needs both to share (`both`) are always shown. Open
 details are never sensitive: a name, value or step with a sensitive word is refused and sent to the
 hidden built-in category it belongs in, and intimacy is refused outright on a listing that isn't for
@@ -173,12 +489,40 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 ## 5. Matching rules
 
-- **One kind of match.** No tiers. The person's intent text + exactness define it.
+- **One kind of match.** The person's intent text + exactness define it. By default everyone matches everyone,
+  verified or not.
+- **Verified people only.** A fixed hard rule, both ways: a listing with `verified_only` is paired only with a
+  listing whose person is verified (`Person.verified`, read from the board), for introductions, close matches,
+  "also offer" questions and opportunities alike. Matching never decides, judges, asks about or proposes a pair it
+  rules out (`matcher.verified_ok`), and the Warden checks it again at every exit (§7).
+- **Holders only.** The same kind of hard rule, both ways: a listing with `holders_only` is paired only while its own
+  person holds that badge and with someone who holds it too (`Person.held`, read from the board; `matcher.held_ok`).
+  At an exit that pairs two people for the first time the Warden also needs a crowd: at least *k* = 20 other people,
+  besides the two, who have held the badge for a week and have an active listing matching could pair with it on every
+  fixed rule, both ways (`held_crowd`, `could_pair`: place, verified people only, shown wishes, dating's who and ages). An introduction is judged by the requirement it was first issued under (`Introduction.held_pair`):
+  reissues ignore badges, and a yes counts (a close match is passed on) only while both still hold every badge in it;
+  one that doesn't count reads on both phones as a yes still waiting (`demo.match_status`).
+  Holders-only listings feed neither the shared list nor the Demand.
+- **Where.** In person, two cities are in reach when the distance between their centers (`Listing.center`,
+  from the world city list, each read in the country its listing shows) is within both people's `travel`;
+  a distance needs both to show the same country, and a city with no center only meets a city of the same
+  name. The Warden's "near one another" reason and an opportunity's "near *city*" use the same list and the
+  same rule (`places.km_between`, within the longest travel distance).
 - **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
   an age in the other's range). Everything else is "other": what one is looking for must be what
-  the other is, by their "looking for" / "you are" phrases. There is no list of activities. Shared
-  role or social words alone ("partner", "teacher", "meetup") never meet a request that says what
-  it is about, and what someone looks for but isn't themselves must be in what the other is (two
+  the other is, by their "looking for" / "you are" phrases. There is no list of activities, roles,
+  synonyms or social words in the rules: every phrase is read by one rule, its last word as its main
+  noun (its role) and the rest as what it is about. The same main noun alone ("partner", "teacher")
+  never meets a request that says what it is about; two different words for one role ("a mentor",
+  "a guide"), or wording that only means "any company", are never read as the same by the rules, in
+  any domain: that is meaning, left to the Matchmaker AI's judge (§8.3), which with a judge on sees
+  every phrase listing in reach, those sharing a word ranked first, so whether a pair is judged never
+  depends on two agents having picked words with a stem in common. A word on a large share of the
+  board's phrase listings (and on at least 20 of them) says nothing about what two listings share,
+  read from the board itself, never from a list. Without a judge a missed synonym costs a match,
+  never makes a wrong one. For a pair the judge read, an "also offer" question follows its verdict
+  (only a listing whose wants it says the other nearly gives is asked), through every gate the rules'
+  questions have. Also, what it is about, and what someone looks for but isn't themselves must be in what the other is (two
   first violinists both looking for a second violinist are not each other's answer). Two phrases
   with the same main noun are compared on what they are about besides it, in any script: the same
   noun alone is never enough, and more than half of those words must be in common (at least half
@@ -356,15 +700,252 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   rule can tell every instruction from a phrase. The independent audit rebuilds it from the same
   board and requires the same list.
 
+### 6.1 Your info, suggestions and opportunities (below your listings)
+
+- **Your info** is the person's own profile, cumulative from all their listings: the built-ins that
+  say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
+  (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
+  each value once, several values kept when listings differ, each value keeping its own shown or hidden
+  (hidden wins for that value; a sensitive one always hidden; the phone shows an item's shown and hidden
+  values as separate rows), plus what they tell their agent about themselves in its own chat (a
+  model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based
+  agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
+  them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
+  Matchmaker AI; the presenter's panel shows a count.
+- **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word
+  of what someone looks for, in some form (`agent.same_word`), grammar aside, in a value of an item
+  they show that isn't sensitive and isn't where or who they are. No word list.
+- **Suggestions** (on by default; Settings turns them off): one line under the listings, "*what* is
+  wanted in *city*. Start a listing". What is wanted comes from the Warden's Demand, built like the
+  shared list: from the board alone, at most once a day, the shown "looking for" of active listings that
+  aren't dating in a shown city and country, once *k* = 20 different people show it on listings
+  unchanged for 7 days; nothing hidden or sensitive, short plain text, no counts. It is suggested only
+  when it fits the person's info and none of their listings offers it, one at a time, dismissable; the
+  Warden checks each is exactly an entry of the day's Demand in one of the person's places
+  (`Warden.exit_suggestion`). Starting a listing from it opens the usual agent chat with what they'd
+  offer filled in; nothing goes live until they start matching. Audit A9 recounts each one.
+- **Opportunities** (off until the person turns them on): a grey section, up to 3 cards, each a real,
+  active listing by someone else (never dating, never their own) looking for what their info says they
+  could offer. The listing they'd make from their info is built for it (offering what it looks for,
+  looking for what it offers, their place and the details it wishes for, with their own shown or hidden),
+  the pair is decided by the Matchmaker's own rules, and the card is let out only through the checks an
+  introduction passes (`Warden.exit_opportunity`): only what that listing shows to anyone it is matched
+  with, a reason from fields both show, no hidden value used. A card is a look at someone's profile, so
+  the Warden caps it like an introduction: only for a person with a live, active listing of their own;
+  at most `OPPORTUNITIES_PER_DAY` (6) different listings shown to one person in 24 hours, dismissed ones
+  included; each listing shown counts once per person a day against that listing's daily introduction
+  limit. "Interested" is a direct match: that listing becomes theirs, goes live through the entry check,
+  and is proposed to that one listing through the Warden's introduction check (`DemoSession._deliver`, the
+  same path as every match), their tap counting as their yes; they are connected only once the other person
+  says yes too. A wish their info lacks is asked by their agent first, and nothing goes out until then. Dismissed
+  cards stay dismissed. Audit A10 checks each card, and the would-be listing against the person's info
+  as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
+  always audit real outputs.
+
+### 6.2 Your main agent (the chat icon in the top bar)
+
+- **One chat that can do what the person can do**, opened from the chat icon beside the profile icon on every
+  screen (not on its own screen). It looks like a listing's agent chat, full screen, headed "Your agent", and its
+  conversation is kept per person, on their phone only.
+- **Connected to the listing agents, not replacing them.** A new listing is started (`new_listing`) and the request
+  goes to that listing's own agent (`agent_message`), which writes it and is held to `build_draft`; a change to a
+  listing is passed to its agent the same way. The main agent never writes a listing itself. What it passes on shows
+  in the listing's chat as passed on by the person's agent, and only what the person typed to the main agent counts as
+  their own words there (`DemoSession._typed`), so its model's words never make a wish a must.
+- **Through the same methods as the person's taps**, so every Warden check applies unchanged: pause, resume
+  (`set_active`) and delete (`delete_listing`) a listing; add to and take out of their info by Your info's own rules
+  (`your_info.items_from_model`, `removals_from_model`); their settings and Opportunities on or off (`set_settings`,
+  `set_tab`); answer a match (`decide`) and take an opportunity (`take_opportunity`), these two only by an explicit
+  tool call when the person clearly asked in that message, since they reach another person.
+- **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
+  refused with a short reason. The model is told only their own phone's view (`main_agent.context`), as data after its
+  instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
+  refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
+  (`main_agent.reply`).
+- **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so. A model
+  that can't be reached part-way starts nothing, and the listing agents stay as they are.
+- **A single-phone page** gets only its own phone's state, from its GET and from every POST (`?phone=`).
+- **The first sign-in** opens the main agent on a fixed greeting (`main_agent.greeting`) that asks where they live,
+  what they do, hobbies, skills and languages, as much or as little as they want; what they answer goes to Your info by
+  its own rules (`update_info`, or `your_info.items_from_rules` without a model). Its icon shows the phone's red dot
+  while it has a message they haven't seen.
+- **Opportunities hidden until asked.** The Opportunities section isn't on the Belong tab until the person says yes.
+  When a card would pass for them now, the agent asks once per word of their own shown info (`main_agent.ask_text`:
+  fixed words, their word, their place, "many people" only when the Warden's Demand backs what one listing behind it
+  looks for in that place, otherwise "some"). The place is one of theirs that every listing behind it shows it is near
+  (`your_info.near_place`, the Warden's `ask_near`). Working it out shows no card and counts nothing
+  (`Warden.check_opportunity`); the question goes out only through `Warden.exit_opportunity_ask` (at most one a day)
+  and is audited (A11). A yes turns opportunities on; a no keeps that word from being asked again. Turning them on in
+  Settings is a yes too; turning them off there after having them on ends the questions for good.
+- **Their own scope.** What they tell the agent about which opportunities they want becomes fixed kinds of filter on
+  their account (`preferences.scope_from_model`): words of what the other listing looks for (only, not), its shown age
+  band, its shown gender, how it shows it meets, the distance to its shown place, and the values of a detail it shows.
+  Applied strictly in code before a card is made (`preferences.keeps`, handed only `Listing.shown()`): "only" keeps a
+  listing when what it shows says so, "not" drops one when what it shows says so. The agent repeats it back; Your info
+  shows it under "Opportunities". Anything else: the agent says it can't filter by that.
+- **Display preferences** (`set_view`, `preferences.VIEW_CHOICES`): listings or opportunities first; matches sorted
+  (newest, waiting on you, youngest or oldest, nearest, most in common); opportunities by category, newest or age;
+  hide opportunities or close matches; a compact match list; reset. The usual layout is the default; it changes only
+  that person's phone, and sorting reads only what a match shows.
+
+### 6.4 Your own AI's tools (`belong/mcp.py`, `belong/connected.py`)
+
+- **The endpoint.** `POST https://NAME/mcp`, Streamable HTTP with plain JSON replies (no stream, no sessions), JSON-RPC
+  2.0, one message per request, in both of the protocol's eras: the modern one (`2026-07-28`, stateless:
+  `server/discover`, the version in `params._meta` and in `MCP-Protocol-Version`, the method in `Mcp-Method`, the tool
+  in `Mcp-Name`, all agreeing, else `-32020`; another version `-32022`) and the 2025 one (`initialize` negotiates
+  `2025-11-25`, `2025-06-18` or `2025-03-26`; no session id: the token is the identity). Every request but discovery
+  needs a bearer access token for this address, else `401` with the challenge that starts sign-in; an `Origin`, when
+  sent, must be the server's own. `GET` and `DELETE` answer `405`.
+- **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
+  (a full `update_listing` call through `agent_llm.build_draft`, the AI acting as their agent, the person's own words in
+  `person_message`), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
+  `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `compare` ("See what else you have in common", both opt-ins), `questions`,
+  `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
+  action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
+  `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
+  `insufficient_scope`. Not offered: Your info, the main agent, suggestions and opportunities, badges, username, email,
+  passkeys, log out, delete, Connected AIs, plans and the ID check: no tool reaches payments.py or Stripe, so paying
+  and getting verified stay on the person's own phone (TRUST.md #108, #120). `start_matching` follows the phone's button
+  (`agent.ready`, defined by `agent.still_needs`): a draft that isn't ready is refused naming what it still needs
+  (`schema.START_NEEDS`'s fixed phrases), which every listing the AI reads carries as `still_needed` while it can't
+  start; an entry the Warden refuses comes back with its own reasons, as the phone shows them.
+- **Only the phone's own view goes out.** The account comes only from the checked token (`mcp.account_of`). Ids are
+  read against that account's own view, so another account's read as missing. Each reply is a projection of
+  `phone_state(slot, effects=False)` (reading for a tool changes nothing on the phone) checked by
+  `Warden.exit_ai_reply`: the view must be the token's account's, and every value must be the view's own at the place
+  `AI_REPLY_SHAPES` maps it to (position and value), other people's words only under `other_shown`, `reason`,
+  `question` and `thread`, nothing shaped like a token. The person's own hidden details are included (their AI helped
+  write them); nobody else's ever. Refusals go through `exit_ai_error`: the tools' own words, never a text of the
+  shared list of details in use (a name in use another way gets the phone's wording, "Use another name"). leaks.py
+  audits every reply again (A20).
+- **Shown and hidden.** Hiding, and showing a detail that isn't sensitive, apply at once; each detail the AI makes shown
+  leaves a receipt and a line in the listing's chat. A sensitive detail is never shown by the AI: it waits on the
+  person's phone (a cream panel, "Show it" or "Not now", 30 minutes) and only their tap shows it (`confirm_shown`).
+- **Messages.** Allowed once connected. `Warden.exit_ai_text` refuses a message holding, word for word, one of the
+  person's own hidden values (4 characters or more, with a letter) or a value the AI made shown in the last day.
+  Characters a phone never shows (tag, zero-width, bidirectional) are taken out of messages and shown text, from the
+  AI and the phone alike.
+- **The compute puzzle, per new listing.** A connection that isn't known (§2, "Your own AI") solves a puzzle for each
+  listing it starts (`doors.pow`, its exit `Warden.exit_ai_puzzle`): the AI sends `challenge:counter`, or the person
+  opens `solve_url` (`/puzzle`, their own browser solves it) and the AI sends the challenge. Changing a listing needs
+  none; known AIs skip it.
+- **Limits.** Plans' allowances never apply to the person's own AI (it isn't Belong's model). Per account: 120 calls a
+  minute, 30 writes a minute, 60 saves and 60 answers an hour, 30 messages a minute, 6 withdrawals an hour; per listing:
+  6 starts and 6 pauses an hour, 12 saves of a live listing; per connection: 10 new listings a day.
+- **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
+  connector's own instructions and `account`'s note say so.
+- **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri`, the address of one fixed
+  card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in): `ui://belong/match-card-`
+  and the first 16 hex digits of its text's SHA-256 (`Warden.ai_card_uri`, made at load), so hosts that keep a card by
+  its address get a new one whenever it changes. It is listed by `resources/list` and read by `resources/read` with a
+  valid token. A `matches` reply carries the person's live listings (`listings`: id, live, active, and their shown
+  details only, never a title, which could be a hidden headline) and a fixed `note` saying the matches are already on screen where the app shows Belong's cards, so the AI
+  says one short line instead of repeating them. A host that supports the extension draws the card with the tool's
+  result: one block per live listing (named by its shown headline, else seeking; "Matching" or "Paused"), each with its matches as rows (first name,
+  "Verified", up to three shown details and the reason on one line, "Close match", a small Yes and No), or "No matches
+  yet."; a result with nothing in it draws that line alone, a refused call never. If the host hands it no result within
+  2 seconds of loading, the card asks for its matches itself. Yes and No call `answer` through the host, waiting up to 8
+  seconds; if the host refuses to run it (an error), the card sends the person's own message instead (`ui/message`,
+  "Yes to match <id>.", fixed words and Belong's id alone, never anything the other person wrote) for their AI to act
+  on, and the row says "Sent to your AI"; a host that is only slow gets no message, its late result still lands, and
+  the row's buttons stay off while the answer is out; a refusal from Belong sends nothing.
+  While on screen it calls `match_card_refresh` (marked `visibility: ["app"]`, so hosts keep it from the model; no
+  arguments; all the person's own matches and live listings; 20 calls a minute), at once when it becomes visible, then
+  after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown, when it is
+  closed or hidden, or on teardown; one call at a time, 15 seconds each before it counts as refused. A card opened
+  from one match keeps to it (its own first look stands in only until the tool's result comes), and one opened by a
+  `matches` call for one listing or state keeps to those (`ui/notifications/tool-input`). The address names the
+  text, so after a change a host still holding the old address gets nothing until it lists the tools again. It sets its own policy that loads and
+  connects nothing, writes only text, and asks the host for no network (`_meta.ui` holds only `prefersBorder`). Every
+  read passes `Warden.exit_ai_card` (an address that names its text, the same text for everyone, nothing of the
+  reader's view, no way to reach out); leaks.py audits it again (A20f). Hosts without the extension read the tools' own
+  text, complete on its own.
+- **Matching while only an AI is connected.** Every tool call runs the demo's matching as an open page's check-in does
+  (`server._match_if_due`, handed to `connected.Tools` as its `tick`, with the session's lock held).
+- **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that
+  plays an AI and does everything else for real (registration, Belong's sign-in page, tokens, `/mcp`, the match card in
+  a sandboxed frame with the page as its host); only its replies are played, by Belong's own agent turning a message
+  into one tool call (`/api/connector/think`, `connector_demo.py`), and it solves the compute puzzle for each new listing
+  itself (README).
+
+### 6.3 Belong by email (simulated in the demo)
+
+Belong is a standard with the app as one front end; email is another. A person can use Belong entirely by email
+(`belong/mail.py`, called by `DemoSession`). In the demo it is simulated: mailboxes in memory, nothing sent, no mail
+provider; inbound mail is a plain dict `{from, to, subject, body, auth}`, where `auth` stands for the receiving server's
+SPF, DKIM and DMARC results.
+
+- **The same methods as the app.** Email acts only through the methods a phone's taps call (`main_message`,
+  `agent_message`, `submit`, `answer_followup`, `decide`, `send_message`, `sign_up`, `verify`), so every Warden check and hard
+  rule applies unchanged. Every email about the person's account is written from their own `phone_state`.
+- **Only mail its sender's domain vouches for** is read (`mail.authenticated`: DMARC passed, aligned to the From
+  address's domain, SPF or DKIM passing). Forged mail gets no action and no reply, so nobody can make Belong write to
+  someone else.
+- **Sign-up by email.** Mail from an address with no account gets one reply with a link to sign up (first name, age,
+  gender): through a code by text message (the `sms` door, `mail.sms_start`, `signup`: an unverified account), or
+  straight through the ID check (a verified account). Until one passes there is no account: nothing goes live and
+  nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main agent once they
+  have one. An address with no account behind it (or with Belong by email off) gets at most `UNVERIFIED_PER_DAY` (3)
+  emails in any 24 hours, in fixed words; Belong reads at most `INBOUND_PER_DAY` emails from one address a day.
+- **App accounts.** The app's sign-up (and later Settings, "Email") can take an email address; it counts once the
+  code Belong emails to it is typed on the phone that added it (`confirm`, at most `CONFIRM_TRIES` wrong codes), so
+  linking needs both the phone and the mailbox, and nothing done in the mailbox alone links it. A claim nobody
+  confirmed changes nothing for anyone else: mail from that address is read as from any address without an account,
+  the phone can't read its mail or write as it, and the claim lapses with its code (`TOKEN_DAYS`). Of an address's
+  few fixed emails a day, at most `CONFIRM_PER_DAY` are codes someone asked for. An address belongs to at most one
+  account, and adding one that another account has sends nothing and says the same as any other, so nobody learns
+  whose it is. An account can ask to link an address at most `ADDRESS_CHANGES_PER_DAY` times a day. Settings also
+  has Belong by email and email updates, on or off.
+- **Talking.** Mail to `hello@` goes to the person's main agent; Belong's reply carries its answer, and each listing
+  it starts gets its own email from that listing's reply address (`l-<token>@`). Mail to a listing's address goes to
+  that listing's own agent; "start" (alone) starts matching or saves changes through `submit` and the entry check; a
+  plain yes or no answers the one question waiting on it. The listing email shows the profile as the phone does,
+  shown details, then hidden ones under "Hidden, used for matching, never shown": hidden details are shown to their
+  owner in Belong's emails to that owner, never to anyone else.
+- **Matches.** A new introduction is emailed as the phone shows it (the other person's shown details and the
+  Warden's reason) from that introduction's own reply address (`i-<token>@`). A match is answered only by "yes" or
+  "no" alone (or through the main agent's `answer_match` tool, which needs their clear words). After both said yes,
+  replies to that address are messages (`send_message`), and the other person's messages come back from the same
+  address; each sees only Belong's relay address, never the other's real one, and the messages show in the app's
+  Found chat too.
+- **Reply addresses** carry 128-bit random tokens. A token works only for mail from the address of the person it was
+  made for; anything else is ignored without a reply. Once what it is about isn't theirs any more (a deleted listing,
+  a match that closed) it takes no action, and its own person gets only a fixed note back.
+- **What they wrote** is their reply alone (`own_text`): quoted mail in its usual forms (">" lines, an "On ... wrote:"
+  header over up to three lines, an "Original Message" line, a From:/Sent:/To: block) and a signature ("-- ", a last
+  "Sent from ...") are cut off, so "yes" with a signature under it is still just "yes". A message to relay that still
+  holds the writer's own address or one of Belong's isn't relayed (they're told why). Automatic mail (Auto-Submitted,
+  RFC 3834) is never read or answered.
+- **Always the confirmed address, as it is then.** Every email about an account goes to its confirmed address read
+  when the email goes (`_to`); if it changed while an agent worked, nothing is sent.
+- **Updates.** Belong emails matches, questions, being connected and messages without being written to first only
+  to an account with email updates on (on for someone who signed up by email, off for an app account until they turn
+  it on); since it sends only what the phone already shows, close matches and questions follow the listing's own
+  choices. The account's address and its two choices (Belong by email on or off; updates on or off) are on their own
+  phone only (`phone_state["email"]`).
+- **Audited.** Every email sent is kept and read by the independent audit (`leaks.py`, A13), against who held the
+  address when that email went (the links' own record, from and until which email).
+- **The demo's mailbox page** (`/mail`, `belong/web/mail.html`): one address's own mail at a time, as threads with
+  Belong (newest first), A and B through their own phone (`?phone=`, only once its address is confirmed), and writing
+  to Belong as that address with a simulated sender check (passes or forged). A draft email's hidden details are drawn in the fixed hidden look.
+- **Not built yet:** comparing hidden details (`reveal`) by email; real sending. Mail providers keep the emails they carry, hidden details in a person's own listing
+  emails included (TRUST.md §5).
+
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 
 Entry:
-- Person is KYC-verified.
+- The person has an account: through one of Belong's doors (verified or not), or through the ID check, which only
+  a verified person has passed (`account`).
+- The account's facts are what the listing says, stated or checked: its age band is the person's, and a gender it
+  carries is the account's (none for an account with no gender). Bringing a live listing in line with new verified
+  facts goes through `recheck_account`, never held back by the daily update limit.
 - Listing matches the schema: built-ins take their fixed forms (kind, format, travel, who and what
   ages for dating) or short plain text; open details pass the one entry rule (§4); intimacy only on
   dating listings; sensitive fields default to hidden.
-- Intent, shown free text and open details pass the specific-person check; nothing shown claims
-  what the ID check or Belong vouches for ("verified", "KYC").
+- Intent, shown free text and open details pass the specific-person check; nothing shown, a first name
+  included, claims what the ID check or Belong vouches for ("verified", "KYC", "ID checked"), so nothing
+  passes for the badge.
 - At most 5 live listings per person.
 - Rate limits on listing updates (per listing, and per person across their listings). An update to a live
   listing that only turns something off (questions, close matches, or matching itself, by pausing it) and
@@ -373,8 +954,17 @@ Entry:
 Exit:
 - Output matches the Introduction schema exactly.
 - Every field in each view is marked shown by its owner.
-- Reason fields are shown by both; open-detail reasons are exactly the ones both people's shown
-  details give.
+- Reason fields are shown by both, each built-in one of those a reason has a sentence for; open-detail
+  reasons are exactly the ones both people's shown details give.
+- Verified people only holds both ways (each person read from the board), at every exit that pairs two
+  people: introductions, close matches, "also offer" questions, opportunity cards.
+- Each view carries the badge for the person it shows, "Verified" or "Not verified", as the board says.
+- Holders only holds both ways, each person's badges read from the board, at every exit that pairs two people, with
+  its crowd at first issue (`holders_only_met`); asking for a badge needs holding it (part of `listing_schema`); a
+  batch of badge changes changes only people's badges (`held_changed`).
+- The badge dashboard's reply to an issuer has exactly its keys, counts only floored, no account, token or code
+  (`exit_badge_counts`); an accept screen's badge exactly its number, name, issuer name and description
+  (`exit_badge_offer`). Neither writes a receipt: an issuer's visits and opening an invite are recorded nowhere.
 - A hidden field the Matchmaker says it used is hidden by one of the two, shared, and had by *k*
   other people (§6).
 - Reason text references only reason_fields; no hidden values appear (string check), nor a hidden
@@ -398,7 +988,7 @@ Exit:
 ## 8. Prototype scope (Step 2)
 
 Goal: prove that free-text intent matching produces good matches, and that nothing
-hidden leaks. No secure hardware yet, but built the way the room will run.
+hidden leaks, built the way the service will run.
 
 1. Generate 300 synthetic people (mix of dating + functional intents, realistic
    hidden fields), written as phrases and open details. A second run gives a quarter of them
@@ -417,13 +1007,19 @@ hidden leaks. No secure hardware yet, but built the way the room will run.
 3. Matchmaker (pluggable interface):
    - `OfflineMatcher`: embeddings + rules, no API key.
    - `LLMMatcher` (`matching/hybrid.py`): the hybrid. The rules narrow and decide everything hard;
-     an injected judge decides the fuzzy part (§3). Today the judge is a mock of the enclosed model:
-     OpenAI's API (`matchmaker_openai.py`, synthetic and test profiles only; `BELONG_MATCHMAKER`,
-     `belong run --matcher ai`), with a self-hosted OpenAI-compatible server as the path to the real one.
+     an injected judge decides the fuzzy part (§3). The judge is a model over OpenAI's API
+     (`matchmaker_openai.py`; the demo's profiles are synthetic; `BELONG_MATCHMAKER`,
+     `belong run --matcher ai`), or a self-hosted OpenAI-compatible server by settings only.
      It is also where a model may decline to match a listing it judges is hunting one person (§5): it
      can only drop pairs, never add one, and can't explain itself to the person. Cost: one request per
      focus listing, verdicts kept per pair of listing versions, at most 80 pairs a run (the rest by the
      rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
+     Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
+     shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the
+     stronger reasoner (gpt-6-luna only if the key lacks it; a flag stands and nothing asks to clear it, since the
+     check may only ever be stricter); the personal agents on gpt-6-luna (tool calls at
+     reasoning effort "none"), stepping up only by fixed rules and only to a model that can call tools over
+     Chat Completions.
 4. Warden exit check as plain code.
 5. Mutual yes simulation.
 6. Web view to inspect: people, proposals, introductions, and a **leak report**
@@ -438,11 +1034,12 @@ Build constraints that mirror the room:
 
 ## 9. Later steps
 
-- **Step 3 — Locked room:** move Matchmaker into confidential computing (AWS Nitro
-  Enclaves / Google Confidential Space / Azure confidential VMs; confidential GPUs
-  for a self-hosted model, which replaces the Matchmaker AI's OpenAI mock); add attestation; audit Warden rules.
-- **Step 4 — Trust and safety + app:** KYC integration, approach limits, consent
-  screens, closed pilot.
+- **Step 3 — Verifiable code:** a signed attestation that the running code is the published
+  code, reproducible builds, an outside audit of the Warden's rules.
+- **Step 4 — Trust and safety + app:** a real ID provider, text-message provider, payment provider and registered
+  clients' sign-in in place of the simulated ones; approach limits, consent
+  screens, a privacy policy reviewed by a lawyer (what Belong can see, what goes to AI
+  providers), closed pilot.
 
 ## 10. Open questions
 
@@ -451,4 +1048,7 @@ Build constraints that mirror the room:
 - Value of *k* for the crowd threshold and the shared list (20 is a placeholder), the list's caps
   and its 7-day wait.
 - Certification process for outside agents.
-- Model choice for the real Matchmaker agent (must run inside the room).
+- Whether the crowd of *k* should count verified people only, or weigh accounts by their door: today it counts
+  every account (TRUST.md §5, limit 31).
+- Model choice for the Matchmaker AI (OpenAI's API today; the tiers in `models.py` are November 2026 defaults,
+  to be checked with `tools/compare_judges.py` on new examples before relying on them).

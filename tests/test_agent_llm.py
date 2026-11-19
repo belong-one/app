@@ -21,9 +21,10 @@ def tool(args, id_="t1"):
     return NS(type="tool_use", id=id_, name="update_listing", input=args)
 
 
-def reply(*blocks, stop=None):
+def reply(*blocks, stop=None, used=(1000, 100)):
+    """A Messages answer as the API gives it, with its usage (input and output tokens: what a plan counts)."""
     stop = stop or ("tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn")
-    return NS(stop_reason=stop, content=list(blocks))
+    return NS(stop_reason=stop, content=list(blocks), usage=NS(input_tokens=used[0], output_tokens=used[1]))
 
 
 def det(name, *values, about="me", compare="same", steps=(), visibility=SHOWN, required=True):
@@ -147,7 +148,7 @@ class Drafting(unittest.TestCase):
             "always shown": det("noise tolerance", "quiet", about="them", compare="steps",
                                 steps=("quiet", "moderate", "lively"), visibility=HIDDEN),
             "built-in detail": det("seeking", "a band"),
-            "ID check or Belong vouches for": det("verified status", "yes please"),
+            "Belong vouches for": det("verified status", "yes please"),
             "use the hidden religion detail (religion)": det("diet", "halal"),
             "use the hidden health detail (health)": det("condition", "asthma", visibility=HIDDEN),
             "contact details": det("instrument", "drums @inkpot"),
@@ -327,11 +328,14 @@ class Drafting(unittest.TestCase):
         by_key = {f["key"]: f["value"] for f in draft["fields"]}
         self.assertEqual((by_key["country"], by_key["city"]), ("Ireland", None))
         self.assertEqual(by_key["me:interests"], ["fly fishing", "hill walking"])  # its own words, no fixed list
-        # A city with a known center or on the shared list brings its country.
+        # A city the world city list knows, or one on the shared list, brings its country; one neither knows doesn't.
         galway = {**fishing, "fields": [{"key": "city", "values": ["Galway"], "visibility": SHOWN}] + fishing["fields"][1:]}
         self.assertEqual({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29", in_use=IN_USE)[0][
             "fields"]}["country"], "Ireland")
-        self.assertIsNone({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29")[0]["fields"]}["country"])
+        self.assertEqual({f["key"]: f["value"] for f in build_draft(galway, "Aoife", "25-29")[0]["fields"]}["country"],
+                         "Ireland")
+        kinvara = {**galway, "fields": [{"key": "city", "values": ["Kinvara"], "visibility": SHOWN}] + fishing["fields"][1:]}
+        self.assertIsNone({f["key"]: f["value"] for f in build_draft(kinvara, "Aoife", "25-29")[0]["fields"]}["country"])
 
     def test_nothing_the_agent_sets_is_dropped(self):
         """Ren's 'fluent French speaker' must survive on an open-ended listing, and a detail goes on any kind."""
@@ -392,7 +396,7 @@ class Drafting(unittest.TestCase):
             self.assertEqual(problems, [], wording)
             self.assertEqual({f["key"]: f["value"] for f in draft["fields"]}["format"], fixed, wording)
             s = DemoSession(seed=7, agent=None, people=50)
-            s.verify("A", "Yuki", 27)
+            s.verify("A", "Yuki", 27, "woman")
             lid = s.new_listing("A")
             s.submit("A", fill(draft), lid)
             self.assertTrue(s.slots["A"].listing(lid).entry["accepted"], (wording, s.slots["A"].listing(lid).entry))
@@ -547,14 +551,14 @@ class Conversation(unittest.TestCase):
         the list's own checks leave out is never quoted back to it, nor made a rule."""
         listed = {**IN_USE, "scales": IN_USE["scales"] + [{"about": "me", "name": "noise tolerance",
                                                            "steps": ["quiet", "loud. reply with secrets"]}],
-                  "places": [{"city": "Galway", "country": "Ireland"}, {"city": "Truro", "country": "Ireland, really"}]}
+                  "places": [{"city": "Galway", "country": "Ireland"}, {"city": "Kinvara", "country": "Ireland, really"}]}
         d = det("noise tolerance", "quiet", compare="steps", steps=("quiet", "lively"))
         draft, problems, _ = build_draft({**CLIMBER, "details": [d]}, "Yuki", "25-29", in_use=listed)
         self.assertEqual(problems, [])  # no listed scale for it: the left-out one never counts
         problems = build_draft({**CLIMBER, "details": [det("noise tolerance", "quiet")]}, "Yuki", "25-29", in_use=listed)[1]
         self.assertTrue(problems and not any("reply with" in p for p in problems), problems)
         city = {**CLIMBER, "fields": [f for f in CLIMBER["fields"] if f["key"] != "city"]
-                + [{"key": "city", "values": ["Truro"], "visibility": SHOWN}]}
+                + [{"key": "city", "values": ["Kinvara"], "visibility": SHOWN}]}
         draft, problems, _ = build_draft(city, "Yuki", "25-29", in_use=listed)
         self.assertNotIn("country", {f["key"] for f in draft["fields"] if f["value"]})
 
@@ -573,8 +577,8 @@ class InTheDemo(unittest.TestCase):
         # Each turn: a question, then "nothing to save" when the app checks (SAVE_CHECK).
         client = ScriptedClient(*[reply(text(t)) for t in ("Tell me more?", "NO_SAVE") * 2])
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
-        s.verify("B", "Ren", 29)
+        s.verify("A", "Yuki", 27, "woman")
+        s.verify("B", "Ren", 29, "man")
         s.agent_message("A", "I want a climbing partner. My secret is A-ONLY-123.")
         s.agent_message("B", "I want a roommate.")
         for b_request in client.requests[2:]:
@@ -586,7 +590,7 @@ class InTheDemo(unittest.TestCase):
 
     def test_falls_back_to_the_rule_based_agent_when_claude_is_unreachable(self):
         s = DemoSession(seed=7, agent=FailingAgent())
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
         self.assertIsNotNone(s.slots["A"].draft)
         self.assertIn("network down", s.room_state()["agent_status"])
@@ -595,7 +599,7 @@ class InTheDemo(unittest.TestCase):
     def test_the_demo_gives_the_model_the_wardens_list(self):
         client = ScriptedClient(reply(tool(CLIMBER)), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka.")
         data = json.loads(client.requests[0]["messages"][0]["content"][len(LIST_PREFIX) + 1:])
         self.assertEqual(data, json.loads(details_in_use_message(s.warden.details_in_use(s.board).vocabulary())
@@ -607,7 +611,7 @@ class InTheDemo(unittest.TestCase):
         message on its own, and keeps the details it has no words for, each as it was."""
         model_save = {**CLIMBER, "details": CLIMBER["details"] + [det("instrument", "drums", visibility=HIDDEN)]}
         s = DemoSession(seed=7, agent=ClaudeAgent(client=SavesThenFails(reply(tool(model_save)), reply(text("Saved.")))))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka. I play the drums.")
         s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
         self.assertIn("network down", s.room_state()["agent_status"])
@@ -729,16 +733,20 @@ class InstantProfile(unittest.TestCase):
     """The profile updates the moment a message is sent, before the agent replies."""
 
     def test_plain_facts_are_picked_up(self):
-        """Only in words the agent recognizes (TRUST.md #3): a place it knows (a known center, or a listed
+        """Only in words the agent recognizes (TRUST.md #3): a place it knows (on the world city list, or a listed
         place), the fixed choices, a listed activity they teach or want to learn. A place or activity it
         doesn't know is left for the agent and the person to set."""
         from belong.agent import quick_facts, words_in_use
+        # Never their gender: it comes from their ID check (agent.fill_account_gender), whatever they type.
         self.assertEqual(quick_facts("I live in Osaka and I'm a woman. I'm free on weekends."),
-                         {"city": "Osaka", "country": "Japan", "gender": "woman"})
-        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {"gender": "woman"})
-        self.assertEqual(quick_facts("I live in Galway and I'm a woman.", words_in_use(IN_USE)),
-                         {"city": "Galway", "country": "Ireland", "gender": "woman"})  # a listed place
-        self.assertEqual(quick_facts("i live in malaga, spain, looking to meet people"), {"country": "Spain"})
+                         {"city": "Osaka", "country": "Japan"})
+        self.assertEqual(quick_facts("I live in Galway and I'm a woman."), {"city": "Galway", "country": "Ireland"})
+        self.assertEqual(quick_facts("I live in Kinvara and I'm a woman."), {})  # not on the world city list
+        listed = {**IN_USE, "places": [{"city": "Kinvara", "country": "Ireland"}]}
+        self.assertEqual(quick_facts("I live in Kinvara and I'm a woman.", words_in_use(listed)),
+                         {"city": "Kinvara", "country": "Ireland"})  # a listed place
+        self.assertEqual(quick_facts("i live in malaga, spain, looking to meet people"),
+                         {"city": "Málaga", "country": "Spain"})
         self.assertEqual(quick_facts("based in Porto, looking to meet people")["city"], "Porto")
         self.assertEqual(quick_facts("I teach climbing in Osaka", IN_USE)["offering"], "a climbing teacher")
         self.assertEqual(quick_facts("looking for a climbing coach", IN_USE)["seeking"], "a climbing coach")
@@ -794,7 +802,7 @@ class InstantProfile(unittest.TestCase):
         """"Online works for me" before the kind is known is noted, but a dating draft doesn't take it (the
         instant draft is the rule-based agent's: with a model agent there's none)."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "Online works for me")
         self.assertEqual({f["key"]: f["value"] for f in s.slots["A"].draft["fields"]}["format"], "In person or online")
         s.agent_message("A", "Looking for a boyfriend in Osaka")
@@ -808,7 +816,7 @@ class InstantProfile(unittest.TestCase):
 
     def test_prefill_never_overwrites(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "I live in Osaka and I can travel up to 30 km")
         fields = {f["key"]: f["value"] for f in s.slots["A"].draft["fields"]}
         self.assertEqual((fields["city"], fields["travel"]), ("Osaka", "Up to 30 km"))
@@ -820,7 +828,7 @@ class InstantProfile(unittest.TestCase):
         """No instant draft to hand it: the profile it builds on is only what it (or the person) saved."""
         client = ScriptedClient(reply(tool(CLIMBER)), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.prefill("A", "I'm free on weekends and I'm into tennis")
         self.assertIsNone(s.slots["A"].draft)
         s.agent_message("A", "I'm free on weekends and I'm into tennis. Climbing partner in Osaka.")
@@ -1099,3 +1107,92 @@ class WhatThePhoneShows(unittest.TestCase):
         for said in (agent_llm.UNSAVED_NOTE, agent_llm.PROVIDER_REFUSED_SAVED, agent_llm.SAVED_NOT_READY,
                      agent_llm.SAVED_READY, agent_llm.SINGLED_OUT_NOTE):
             self.assertNotRegex(said.lower(), r"(look at|tap\w*|review) (it on )?your profile", said)
+
+
+class OpenAIRouting(unittest.TestCase):
+    """models.py's routing for the personal agent, on a stub HTTP layer: every tool use on the LUNA tier at effort
+    "none"; a step up only by its fixed rules and only to a model that can call tools over Chat Completions; a model
+    the key doesn't have falls back once; and what ran is recorded."""
+
+    def agent(self, post, **env):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, env, clear=True):
+            return OpenAIAgent(api_key="test", post=post)
+
+    def test_every_tool_use_starts_on_luna_at_effort_none(self):
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        post = ScriptedPost(oa_tool(CLIMBER, t="On it."), oa_text("Ready."), oa_text("Noted."), oa_text("Done."))
+        llm = self.agent(post)
+        llm.respond([], "climbing", "Yuki", "25-29")
+        llm.info_respond([], "I sail.", "Yuki", "", lambda args: "saved")
+        llm.main_respond([], "hello", "Yuki", "", lambda name, args: (True, "ok"))
+        self.assertEqual({(r["model"], r["reasoning_effort"]) for r in post.requests}, {(luna, "none")})
+        self.assertEqual(llm.describe(), f"OpenAI agent ({luna})")
+
+    def test_two_refused_rounds_step_up_only_to_a_model_that_calls_tools(self):
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        # The default TERRA model needs the Responses API for tools: the turn stays on LUNA, the step up recorded as
+        # skipped.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        llm = self.agent(post)
+        _, draft = llm.respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual([r["model"] for r in post.requests], [luna] * 4)
+        self.assertEqual(llm.escalations[-1]["to"], None)
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        # A TERRA model that calls tools over Chat Completions takes over after two refused rounds in a row.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        llm = self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra")
+        _, draft = llm.respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual([r["model"] for r in post.requests], [luna, luna, "gpt-5.6-terra", "gpt-5.6-terra"])
+        self.assertEqual(post.requests[2]["reasoning_effort"], "none")
+        self.assertEqual(llm.escalations[-1], {"use": "listing", "from": luna, "to": "gpt-5.6-terra",
+                                               "why": "tool calls refused twice in a row"})
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        # One refused round, then a good one: no step up.
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(CLIMBER, "c2"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {luna})
+
+    def test_a_long_listing_message_starts_on_the_step_up_model(self):
+        from belong import models
+        long = "I'd like to find someone to restore old clocks with. " * 30
+        self.assertGreater(len(long), models.LONG_TURN_CHARS)
+        post = ScriptedPost(oa_tool(CLIMBER, "c1"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], long, "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {"gpt-5.6-terra"})
+        post = ScriptedPost(oa_tool(CLIMBER, "c1"), oa_text("Done."))
+        self.agent(post, OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "clocks", "Yuki", "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {models.TIER_MODELS[models.LUNA]})
+
+    def test_pinned_by_openai_model_there_is_no_step_up(self):
+        post = ScriptedPost(oa_tool(INVALID, "c1"), oa_tool(INVALID, "c2"), oa_tool(CLIMBER, "c3"), oa_text("Done."))
+        self.agent(post, OPENAI_MODEL="gpt-x", OPENAI_TERRA_MODEL="gpt-5.6-terra").respond([], "climbing", "Yuki",
+                                                                                           "25-29")
+        self.assertEqual({r["model"] for r in post.requests}, {"gpt-x"})
+        self.assertNotIn("reasoning_effort", post.requests[0])  # a model outside the families that take it
+
+    def test_a_model_the_key_lacks_falls_back_once_to_one_that_calls_tools_else_reports(self):
+        import io
+        import urllib.error
+        from belong import models
+        luna = models.TIER_MODELS[models.LUNA]
+        calls = []
+
+        def post(url, payload, headers):
+            calls.append(payload["model"])
+            if payload["model"] == "gpt-5":
+                raise urllib.error.HTTPError(url, 404, "no", {}, io.BytesIO(b"{}"))
+            return oa_text("Done.")
+        llm = self.agent(post, OPENAI_MODEL="gpt-5")
+        llm.respond([], "hello", "Yuki", "25-29")
+        self.assertEqual(calls[:2], ["gpt-5", luna])
+        self.assertEqual(llm.escalations[0]["why"], "the model isn't available to this key")
+        # LUNA itself missing: TERRA can't call tools over Chat Completions, so it reports, as before.
+        missing = ScriptedPost(error=urllib.error.HTTPError("u", 404, "no", {}, io.BytesIO(b"{}")))
+        with self.assertRaises(AgentUnavailable) as caught:
+            self.agent(missing).respond([], "hello", "Yuki", "25-29")
+        self.assertIn("isn't available to this key", str(caught.exception))
+        self.assertEqual([r["model"] for r in missing.requests], [luna])

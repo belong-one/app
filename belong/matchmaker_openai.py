@@ -1,20 +1,20 @@
 """The Matchmaker AI's judge, reached over a Chat Completions API (SPEC §3, §8.3). OPEN SOURCE.
 
-A mock, for synthetic and test profiles only: until the Matchmaker model runs enclosed (SPEC §9, Step 3), OpenAI's API
-stands in for it. Every security check still runs as if it were enclosed: the hybrid Matchmaker (matching/hybrid.py)
-decides what a request holds (shown fields and descriptions, each listing under a label of that request only, never a
-hidden detail, a first name or an id) and reads the answer strictly (hybrid.read_answer); the Warden checks every
-request before it is handed here (warden.exit_judge_request, by whoever calls this judge) and every proposal as it
-checks the rules' own. This file only carries a request there and an answer back. It is Matchmaker code: while it runs
-in the same process as everything else, it is trusted to send only what it is handed (TRUST.md, limit 27).
+The Matchmaker AI runs on OpenAI's API (the demo's profiles are synthetic), and is treated as hostile: the hybrid
+Matchmaker (matching/hybrid.py) decides what a request holds (shown fields and descriptions, each listing under a label
+of that request only, never a hidden detail, a first name or an id) and reads the answer strictly (hybrid.read_answer);
+the Warden checks every request before it is handed here (warden.exit_judge_request, by whoever calls this judge) and
+every proposal as it checks the rules' own. This file only carries a request there and an answer back. It is Matchmaker
+code: while it runs in the same process as everything else, it is trusted to send only what it is handed (TRUST.md,
+limit 27).
 
 What the model is told is fixed text in this published file (INSTRUCTIONS). The listings go in a message of their own,
 after a fixed line (DATA_LINE), as data: the model is told never to follow instructions inside them.
 
 Any server that speaks the Chat Completions format can stand in, by changing settings only: a self-hosted open-weights
-model behind an OpenAI-compatible server (vLLM, llama.cpp, Ollama), first on the owner's own machine and later inside
-confidential computing. It uses only what such servers commonly support: messages, and a JSON-schema response format,
-falling back to plain JSON (a JSON-object response format, then no response format at all) when a server refuses one.
+model behind an OpenAI-compatible server (vLLM, llama.cpp, Ollama), for example on the owner's own machine. It uses
+only what such servers commonly support: messages, and a JSON-schema response format, falling back to plain JSON (a
+JSON-object response format, then no response format at all) when a server refuses one.
 
 Configuration (environment variables):
   BELONG_MATCHMAKER_URL      the endpoint, default OpenAI's (API_URL); https, or http on this machine only; a
@@ -22,7 +22,10 @@ Configuration (environment variables):
   BELONG_MATCHMAKER_KEY      optional: the bearer token for that endpoint
   OPENAI_API_KEY             sent only to OpenAI's own endpoint, when BELONG_MATCHMAKER_KEY isn't set (a self-hosted
                              server never gets the OpenAI key); not needed for a server that takes no key
-  OPENAI_MATCHMAKER_MODEL    the model, else OPENAI_MODEL, else DEFAULT_MODEL (the personal agent's default)
+  OPENAI_MATCHMAKER_MODEL    pins every request to one model, else OPENAI_MODEL does; otherwise each request goes to
+                             the model models.py routes it to: pair requests and requests about one listing alone
+                             both to the TERRA tier (DEFAULT_MODEL, OPENAI_TERRA_MODEL), and to the LUNA tier
+                             (OPENAI_LUNA_MODEL) only if the server doesn't have TERRA's model; a flag stands
   BELONG_MATCHMAKER_TIMEOUT  seconds to wait for one answer, default TIMEOUT
 
 Each request is tried up to 1 + RETRIES times (a timeout, a lost connection, a rate limit or a server error), then
@@ -38,19 +41,20 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
 
+from .models import ROUTES, TIER_MODELS, fallback_for, model_for, table
+from .models import effort as reasoning_for
 from .matching.hybrid import REMOVED, answer_schema
 from .schema import MATCH_KINDS, STRICT_EXACTNESS
 
 API_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_HOST = "api.openai.com"
-DEFAULT_MODEL = "gpt-5"  # the same as the personal agent's (agent_openai.DEFAULT_MODEL)
+DEFAULT_MODEL = TIER_MODELS[ROUTES["judge"].tier]  # pair verdicts: the TERRA tier (models.py says why)
 TIMEOUT = 120.0  # seconds for one attempt: a request holds up to hybrid.MAX_PER_REQUEST candidates
 RETRIES = 2  # attempts after the first, for a timeout, a lost connection, a rate limit or a server error
 BACKOFF = 1.0  # seconds before the first retry, doubled each time; a server's Retry-After is followed up to MAX_WAIT
@@ -213,7 +217,17 @@ class OpenAIJudge:
             raise JudgeUnavailable("OPENAI_API_KEY isn't set")
         self._key = key or ""
         self.host = host
-        self.model = (model or env.get("OPENAI_MATCHMAKER_MODEL") or env.get("OPENAI_MODEL") or DEFAULT_MODEL).strip()
+        # Which model answers which request (models.py): pinned by `model` or the environment, else routed by tier.
+        settings = dict(env)
+        if model:
+            settings = {**settings, "OPENAI_MATCHMAKER_MODEL": model}
+        self.model = model_for("judge", settings)  # pair requests
+        self.hunt_model = model_for("hunt", settings)  # a request about one listing alone
+        self._fallback = {use: {m: fallback_for(use, m, settings) for m in (self.model, self.hunt_model)}
+                          for use in ("judge", "hunt")}
+        self._missing = set()  # models the server said it doesn't have: the fallback is used for them from then on
+        self.models_used = {}  # model -> requests it answered (what the presenter's label says)
+        self._routes = [r for r in table(settings) if r["use"] in ("judge", "hunt")]
         if timeout is None:
             try:
                 timeout = float(env.get("BELONG_MATCHMAKER_TIMEOUT") or TIMEOUT)
@@ -233,8 +247,22 @@ class OpenAIJudge:
         return f"OpenAIJudge({self.describe()})"
 
     def describe(self) -> str:
-        """Which model answers, for the presenter: "OpenAI gpt-5", or "<model> at <host>" for another server."""
-        return f"OpenAI {self.model}" if self.openai else f"{self.model} at {self.host}"
+        """Which model answers, for the presenter: the models that actually answered so far ("OpenAI gpt-6.1-terra,
+        gpt-6-luna"), or before any answered, the ones it will use; "<models> at <host>" for another server."""
+        if self.models_used:
+            names = ", ".join(self.models_used)
+        elif self.hunt_model != self.model:
+            names = f"{self.model} for pairs, {self.hunt_model} for one listing alone"
+        else:
+            names = self.model
+        return f"OpenAI {names}" if self.openai else f"{names} at {self.host}"
+
+    def route(self, request) -> tuple:
+        """(use, model) for a request: "hunt" for one listing alone (no candidates), else "judge"."""
+        alone = type(request) is dict and request.get("candidates") == []
+        use = "hunt" if alone else "judge"
+        model = self.hunt_model if alone else self.model
+        return use, self._fallback[use].get(model) if model in self._missing and self._fallback[use].get(model) else model
 
     @property
     def response_format(self) -> str:
@@ -245,16 +273,19 @@ class OpenAIJudge:
         data = json.dumps(request, ensure_ascii=False, sort_keys=True)
         return [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": DATA_LINE + "\n" + data}]
 
-    def payload(self, request: dict, fmt: str) -> dict:
-        body = {"model": self.model, "messages": self.messages(request)}
+    def payload(self, request: dict, fmt: str, model: str = None) -> dict:
+        model = model or self.route(request)[1]
+        body = {"model": model, "messages": self.messages(request)}
         if fmt == "json_schema":
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "verdicts", "strict": True,
                                                        "schema": model_schema(request)}}
         elif fmt == "json_object":
             body["response_format"] = {"type": "json_object"}
-        if re.match(r"(gpt-5|o\d)", self.model):
-            body["reasoning_effort"] = "low"  # a judgment per pair, not an essay
+        use = "hunt" if request.get("candidates") == [] else "judge"
+        effort = reasoning_for(model, ROUTES[use].effort)  # a judgment per pair, not an essay
+        if effort is not None:
+            body["reasoning_effort"] = effort
         return body
 
     def _headers(self) -> dict:
@@ -289,7 +320,7 @@ class OpenAIJudge:
                 if not allowed:
                     raise _Failure("refused before sending")
             try:
-                answer = self._ask(request, entry)
+                answer = self._routed(request, entry)
             except _Failure:
                 raise
             except Exception:  # anything unforeseen is a failure like any other: recorded, and the judge rests
@@ -309,12 +340,38 @@ class OpenAIJudge:
         entry["outcome"] = "answered"
         return answer
 
-    def _ask(self, request: dict, entry: dict) -> dict:
+    def _routed(self, request: dict, entry: dict) -> dict:
+        """The answer from the model the request is routed to (route), and once more from the other tier's if the
+        server doesn't have that model (models.fallback_for), checked again first (_send, recheck) as a retry is. Nothing
+        else is asked again: a refusal or an unreadable answer is no answer (the listing hasn't passed), and a flag
+        about one listing alone is the answer, from whichever model gave it."""
+        use, model = self.route(request)
+        try:
+            answer = self._ask(request, entry, model)
+        except _Failure as f:
+            fallback = self._fallback[use].get(model)
+            if f.status == 404 and fallback and fallback not in self._missing:
+                self._missing.add(model)
+                entry["fallback"] = fallback
+                model, answer = fallback, self._ask(request, entry, fallback)
+            else:
+                raise
+        # A flag is the answer: this check can only drop pairs, so no other model is ever asked to clear one (models.py).
+        self._used(model)
+        return answer
+
+    def _used(self, model: str) -> None:
+        self.models_used[model] = self.models_used.get(model, 0) + 1
+        self.log_model = model
+
+    def _ask(self, request: dict, entry: dict, model: str = None) -> dict:
         """Try the response formats from the current one on; within each, retry what may pass."""
+        model = model or self.route(request)[1]
+        entry["model"] = model
         fmt, last = self._format, None
         while fmt < len(FORMATS):
             try:
-                response = self._attempts(request, FORMATS[fmt], entry)
+                response = self._attempts(request, FORMATS[fmt], entry, model)
             except _Failure as f:
                 if f.status in FORMAT_STATUS and fmt + 1 < len(FORMATS):
                     fmt, last = fmt + 1, f
@@ -325,8 +382,8 @@ class OpenAIJudge:
             return self._read(response, entry)
         raise last or _Failure("the server refused the request")
 
-    def _attempts(self, request: dict, fmt: str, entry: dict) -> dict:
-        payload = self.payload(request, fmt)
+    def _attempts(self, request: dict, fmt: str, entry: dict, model: str = None) -> dict:
+        payload = self.payload(request, fmt, model)
         for attempt in range(self.retries + 1):
             entry["attempts"] += 1
             if attempt:
@@ -409,6 +466,8 @@ class OpenAIJudge:
 
     def state(self) -> dict:
         """For the presenter: which model, the response format in use, token usage, the last error, whether resting."""
-        return {"model": self.describe(), "format": self.response_format, "usage": dict(self.usage),
+        return {"model": self.describe(), "models_used": dict(self.models_used),
+                "routes": [dict(r) for r in self._routes],
+                "format": self.response_format, "usage": dict(self.usage),
                 "last_error": self.last_error,
                 "resting": self._resting_until is not None and self._clock() < self._resting_until}

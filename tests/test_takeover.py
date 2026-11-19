@@ -23,7 +23,7 @@ from tests.test_demo import fill
 
 def climber_a(s: DemoSession) -> None:
     """Person A looks for a climbing partner in Osaka; the Matchmaker introduces synthetic climbers."""
-    s.verify("A", "Yuki", 27)
+    s.verify("A", "Yuki", 27, "woman")
     s.agent_message("A", "Looking for a climbing partner in Osaka on weekends. I'm an intermediate climber, "
                          "into bouldering and ramen.")
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}))
@@ -87,7 +87,7 @@ class TakeOver(unittest.TestCase):
         [mine] = phone["listings"]
         self.assertEqual((mine["id"], mine["listed"], mine["unsaved"], phone["current"]), (pid, True, False, pid))
         self.assertEqual(mine["title"], self.s._live_title(live))
-        self.assertEqual(mine["prefs"], {"notify_close": live.notify_close, "notify_questions": live.notify_questions})
+        self.assertEqual(mine["prefs"], {"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only})
         self.assertEqual({h["key"] for h in mine["hidden_keys"]}, set(live.hidden()))
         # Their own profile shows them every detail they have, hidden ones marked hidden.
         draft = {f["key"]: f for f in mine["draft"]["fields"] if f["enabled"] and f["value"] not in (None, "", [])}
@@ -122,7 +122,7 @@ class TakeOver(unittest.TestCase):
         pid = next(p for p in self.s.personas if p in self.s.board)
         slot = self.s.take_over(pid)
         with self.assertRaises(DemoError):
-            self.s.verify(slot, "Someone", 60)  # their age band is on their live listing
+            self.s.verify(slot, "Someone", 60, "nonbinary")  # their age band is on their live listing
 
     def test_introductions_already_sent_to_them_come_with_the_phone(self):
         climber_a(self.s)
@@ -215,7 +215,7 @@ class CloseMatchToSomeoneTakenOver(unittest.TestCase):
                                    {"first_name": name, "country": "Japan", "city": "Tokyo",
                                     "seeking": "an air conditioner repair technician",
                                     "offering": "an air conditioner repair customer"}.items()]}, pid)
-        s.verify("B", "Ken", 42)
+        s.verify("B", "Ken", 42, "man")
         ken = s.new_listing("B")
         s.submit("B", {"intent_text": "I'm a repairman in Tokyo looking for repair jobs.", "exactness": 0.6,
                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
@@ -327,13 +327,6 @@ class Server(unittest.TestCase):
         self.assertNotIn("slot", out)
         self.assertEqual(self.post("/api/hand_back", {"slot": pid})[0], 200)
         self.assertNotIn(pid, self.session.slots)
-
-    def test_the_connector_session_stays_two_people(self):
-        pid = next(p for p in self.session.personas if p in self.session.board)
-        with mock.patch.object(server, "_CHAT", DemoSession(seed=7, agent=None)):
-            self.assertEqual(self.post("/api/chat/take_over", {"persona_id": pid})[0], 404)
-            self.assertEqual(self.post("/api/chat/hand_back", {"slot": pid})[0], 404)
-            self.assertEqual(set(server._CHAT.slots), {"A", "B"})
 
 
 if __name__ == "__main__":

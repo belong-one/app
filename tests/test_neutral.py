@@ -38,6 +38,16 @@ ACTIVITY_WORDS = _STORIES | {w.lower() for w in synth.INTERESTS + synth.GENRES +
 MAY_IMPORT_SYNTH = {"synth.py": None, "sim.py": None, "evaluate.py": None,
                     "__main__.py": {"DIALECT_SHARE", "INVENTED_SHARE", "OTHER_WORDS_SHARE"},  # the shares it prints
                     "demo.py": {"draft_listing", "generate"}, "probe.py": {"draft_listing", "generate"}}
+# The modules that hold what a model reads (its instructions, tool descriptions and fixed turns).
+PROMPT_MODULES = {"agent_llm.py", "agent_openai.py", "main_agent.py", "your_info.py", "matchmaker_openai.py",
+                  "persona_chat.py", "models.py"}
+# Cases the owner reported, which prompt examples must stay different from (CLAUDE.md, "How we fix things").
+REPORTED_CASES = {"climbing", "piano", "running", "runner", "tennis", "cooking", "baking", "biking", "photography",
+                  "tutoring", "lisbon", "ice hockey", "figure skating", "figure skater", "badminton"}
+PROMPT_EXAMPLE_WORDS = (ACTIVITY_WORDS | REPORTED_CASES | {k for k, _ in synth.KINDS if k not in ("dating", "other")}
+                        | {w.lower() for w in synth.INSTRUMENTS + synth.LANGUAGES} - {"english"}
+                        | {"guitar", "drums", "bass guitar"} | {w.lower() for w in synth.SERVICES}
+                        | {c.lower() for c in synth.CITIES}) - {"language", "service", "item"}
 # Words with an everyday use in a product rule, each where it's allowed and why (none today).
 EVERYDAY: dict = {}
 # The synthetic people's fixed vocabularies whose words each have an everyday sense ("easy", "advanced", "English",
@@ -45,10 +55,7 @@ EVERYDAY: dict = {}
 SEQUENCES = {"languages": synth.LANGUAGES, "levels": synth.LEVELS, "paces": synth.PACES,
              "band roles": synth.INSTRUMENTS}
 # Lists that hold two of them for a reason of their own: where, which words exactly, and why. The owner reviews both.
-SEQUENCE_REASONS = {
-    ("matcher.py", "_UMBRELLA"): ({"beginner", "advanced"}, "umbrella words that say nothing about an activity (with "
-                                  "matching's other word lists, reported to the owner)"),
-}
+SEQUENCE_REASONS: dict = {}  # (none today: matching's umbrella list is gone, its words read from the board)
 
 
 def save(kind, *fields, details=(), current=None):
@@ -251,6 +258,7 @@ class StartMatchingByOneRule(unittest.TestCase):
         for f in hidden["fields"]:
             if f["key"] == "city":
                 f["visibility"] = HIDDEN  # a hidden place never decides
+        agent.country_follows_city(hidden)  # nor the country the save filled in from that city
         drafts.append(hidden)
         drafts.append(save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("city", "Graz"))[0])
         cases = [[{"draft": d}, {"wants": agent.dating_wants(d), "listed": False}] for d in drafts]
@@ -379,6 +387,21 @@ class NoDemoExamplesInTheProduct(unittest.TestCase):
                         found.append((page.name, vocabulary, hits))
         self.assertEqual(found, [])
 
+    def test_no_prompt_example_is_a_demo_or_reported_example(self):
+        """What a model reads (every string of the modules that hold a model's instructions) names none of the demo's
+        examples, not even one word alone: its stories, hobbies, subjects, music, band roles (and their instruments),
+        services, cities and languages, nor a case the owner reported. A prompt example drawn from them would steer the
+        model toward the demo's domains and flatter the simulation; examples are picked from elsewhere, or left out
+        where a plain rule says it. English is the one language named, as the language to reply in by default."""
+        found = []
+        for path in sorted(ROOT.glob("*.py")):
+            if path.name not in PROMPT_MODULES:
+                continue
+            for line, text in code_words(path):
+                found += [(path.name, line, w) for w in PROMPT_EXAMPLE_WORDS if said(w, text)]
+        self.assertEqual(found, [])
+        self.assertTrue(PROMPT_MODULES <= {p.name for p in ROOT.glob("*.py")})
+
     def test_the_guards_read_every_string(self):
         """Both guards read an f-string's text and a plain string's alike (on every Python version), never a
         docstring, and catch a vocabulary written out in a list or in one string."""
@@ -412,3 +435,16 @@ class NoDemoExamplesInTheProduct(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TitlesByOneRule(unittest.TestCase):
+    def test_a_listing_is_named_by_its_headline_else_what_it_looks_for_whatever_the_words(self):
+        """No list of words for the person being served decides a title: two listings of the same shape get titles by
+        the same rule, whichever words their agents used."""
+        def title(**fields):
+            return DemoSession._title({"fields": [{"key": k, "value": v} for k, v in fields.items()]})
+        for seeking, offering in (("a mentee", "a woodcarving mentor"), ("woodcarving students", "a woodcarving tutor"),
+                                  ("a quiet housemate", "a spare room")):
+            self.assertEqual(title(seeking=seeking, offering=offering), seeking)
+            self.assertEqual(title(headline="Carving on Sundays", seeking=seeking, offering=offering),
+                             "Carving on Sundays")

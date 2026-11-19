@@ -376,9 +376,10 @@ if __name__ == "__main__":
 
 
 class ReasonWording(unittest.TestCase):
-    def test_a_match_is_told_who_they_are_not_what_they_want(self):
+    def test_a_match_is_told_who_they_are_and_what_they_want(self):
+        """Who they are and what they're looking for, both as their listing shows them (the owner's choice)."""
         from belong.warden import reason_text
         text = reason_text([("city", "Tokyo", "Tokyo"),
                             ("seeking", "an AC repair technician", "an AC repair customer"),
                             ("offering", "an AC repair customer", "an AC repair technician")], ("Japan", "Japan"))
-        self.assertEqual(text, "You're both in Tokyo. They're an AC repair technician.")
+        self.assertEqual(text, "You're both in Tokyo. They're an AC repair technician, looking for an AC repair customer.")

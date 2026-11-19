@@ -24,7 +24,13 @@ class Counts(Counter):
 
 class Marketboard:
     def __init__(self):
+        # Each person's account facts, one per person (whoever owns several listings has the same on each), as of the
+        # last listing of theirs put on the board: what matching and the audit read through person().
         self._persons: dict[str, Person] = {}
+        self._owners: dict[str, str] = {}  # listing id -> the id of the person who owns it
+        # Every version each person has had, by change number: (change, Person), so the audit reads a person as they
+        # were when an output was made (person_as_of), never facts they only had later (verified since, say).
+        self._person_events: dict[str, list] = {}
         self._listings: dict[str, Listing] = {}
         # Deleted listings: off the board and never matched, kept aside only so the independent
         # audit can still check what was already sent (see TRUST.md, honest limits).
@@ -41,10 +47,32 @@ class Marketboard:
     def put(self, person: Person, listing: Listing) -> None:
         """Store a listing under its own id (a person may own several)."""
         self.changes += 1
-        self._persons[listing.person_id] = person
+        self._owners[listing.person_id] = person.id
+        if self._persons.get(person.id) != person:
+            self._persons[person.id] = person
+            self._person_events.setdefault(person.id, []).append((self.changes, person))
         self._listings[listing.person_id] = listing
         self._versions.setdefault(listing.person_id, []).append(listing)
         self._events.setdefault(listing.person_id, []).append((self.changes, listing))
+
+    def set_person(self, person: Person) -> bool:
+        """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
+        batches of badge changes: Warden.held_changed). Kept like put() keeps them, a new change number, so the audit
+        reads each person as they were at every change (person_as_of). Whether they are on the board at all."""
+        if person.id not in self._persons:
+            return False
+        self.changes += 1
+        if self._persons[person.id] != person:
+            self._persons[person.id] = person
+            self._person_events.setdefault(person.id, []).append((self.changes, person))
+        return True
+
+    def has_person(self, person_id: str) -> bool:
+        return person_id in self._persons
+
+    def person_of(self, person_id: str) -> Person:
+        """A person's account facts as they are on the board now, by their own id."""
+        return self._persons[person_id]
 
     def listing(self, listing_id: str) -> Listing:
         return self._listings[listing_id] if listing_id in self._listings else self._withdrawn[listing_id]
@@ -82,8 +110,14 @@ class Marketboard:
         self._events.setdefault(listing_id, []).append((self.changes, None))
 
     def person(self, listing_id: str) -> Person:
-        """The verified person who owns the listing."""
-        return self._persons[listing_id]
+        """The person who owns the listing, with their account facts as they are now (the same for every listing of
+        theirs)."""
+        return self._persons[self._owners[listing_id]]
+
+    def person_as_of(self, listing_id: str, change: int) -> Person:
+        """The person who owns the listing as they were right after change number `change` (for the audit)."""
+        then = [p for at, p in self._person_events[self._owners[listing_id]] if at <= change]
+        return then[-1] if then else self.person(listing_id)
 
     def listings(self, include_withdrawn: bool = False) -> list[Listing]:
         everything = {**self._withdrawn, **self._listings} if include_withdrawn else self._listings

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import unittest
 
+from tests.helpers import gender_on, gender_of
+
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
 
@@ -29,11 +31,11 @@ def fill(draft, values=None, hidden=None):
 def climbers(s: DemoSession):
     """Two people looking for the same thing, in the words other people already use (the offline agent's only
     vocabulary). Each hides a built-in detail and an open detail its agent wrote (their interests)."""
-    s.verify("A", "Yuki", 27)
+    s.verify("A", "Yuki", 27, "woman")
     s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
                          "climber and I'm into bouldering and ramen.")
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}))
-    s.verify("B", "Ren", 29)
+    s.verify("B", "Ren", 29, "man")
     s.agent_message("B", "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber "
                          "and I also like jazz and ramen.")
     s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist", "health": "ADHD", "me:interests": ["jazz", "ramen"]}))
@@ -66,9 +68,10 @@ class Journey(unittest.TestCase):
 
         def from_others(slot):
             # Everything on the phone except the person's own draft (whose drop-downs
-            # list every possible value, e.g. all health options).
+            # list every possible value, e.g. all health options) and their own info.
             state = dict(self.s.phone_state(slot))
             state.pop("draft")
+            state.pop("info")  # their own info: their own details, gathered from their own listings
             state["listings"] = [{k: v for k, v in l.items() if k != "draft"} for l in state["listings"]]
             return json.dumps(state, ensure_ascii=False)
 
@@ -132,7 +135,7 @@ class Journey(unittest.TestCase):
 class Entry(unittest.TestCase):
     def test_identifying_intent_is_refused_at_the_door(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Sam", 30)
+        s.verify("A", "Sam", 30, "man")
         s.agent_message("A", "The barista at the Blue Bottle in Tokyo with a nose ring, please find her.")
         s.submit("A", fill(s.slots["A"].draft, values={"city": "Tokyo"}))
         self.assertFalse(s.slots["A"].entry["accepted"])
@@ -140,7 +143,7 @@ class Entry(unittest.TestCase):
 
     def test_sensitive_detail_typed_into_text_becomes_hidden(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Inês", 31)
+        s.verify("A", "Inês", 31, "woman")
         s.agent_message("A", "Looking for a serious relationship with a man in Lisbon, aged 30 to 39. "
                              "I'm a woman, Christian, love hiking.")
         religion = next(f for f in s.slots["A"].draft["fields"] if f["key"] == "religion")
@@ -148,7 +151,7 @@ class Entry(unittest.TestCase):
 
     def test_showing_a_sensitive_detail_needs_confirmation(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Inês", 31)
+        s.verify("A", "Inês", 31, "woman")
         s.agent_message("A", "Looking for a language exchange partner in Lisbon.")
         body = fill(s.slots["A"].draft)
         s.submit("A", body)
@@ -165,7 +168,7 @@ class Entry(unittest.TestCase):
 class InstantProfile(unittest.TestCase):
     def test_an_instant_profile_can_start_matching_before_the_agent_replies(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mia", 30)
+        s.verify("A", "Mia", 30, "woman")
         lid = s.new_listing("A")
         s.prefill("A", "I teach guitar in Osaka, Japan", lid)
         s.submit("A", fill(s.slots["A"].listing(lid).draft), lid)
@@ -182,7 +185,7 @@ class HowTheyMeet(unittest.TestCase):
                                   "want to practice Japanese. Online works for me."),
                 ("B", "Ren", 29, "Looking for a language exchange partner in Osaka, in person: I speak Japanese "
                                  "natively and want to practice English.")):
-            s.verify(slot, name, age)
+            s.verify(slot, name, age, gender_of(name))
             s.prefill(slot, said)
             s.agent_message(slot, said)
             s.submit(slot, fill(s.slots[slot].draft))
@@ -309,7 +312,7 @@ class Reactions(unittest.TestCase):
 def repair_people(s: DemoSession, close=True, questions=True):
     """A wants an AC technician; B is a repairman who wants repair customers."""
     def person(slot, name, age, prefs, intent, fields):
-        s.verify(slot, name, age)
+        s.verify(slot, name, age, gender_of(name))
         lid = s.new_listing(slot)
         s.set_prefs(slot, lid, prefs)
         s.submit(slot, {"intent_text": intent, "exactness": 0.6,
@@ -328,7 +331,7 @@ def repair_people(s: DemoSession, close=True, questions=True):
 
 def lonely(s: DemoSession) -> str:
     """Someone nobody on the board is looking for: no match, so they're asked about close matches."""
-    s.verify("A", "Mia", 30)
+    s.verify("A", "Mia", 30, "woman")
     lid = s.new_listing("A")
     s.submit("A", {"intent_text": "Looking for a theremin teacher in Reykjavik.", "exactness": 0.6,
                    "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
@@ -340,7 +343,7 @@ def lonely(s: DemoSession) -> str:
 def box_people(s: DemoSession):
     """A seller of boxes and someone looking for free boxes, both opted in to everything."""
     def person(slot, name, age, fields, intent):
-        s.verify(slot, name, age)
+        s.verify(slot, name, age, gender_of(name))
         lid = s.new_listing(slot)
         s.set_prefs(slot, lid, {"notify_close": True, "notify_questions": True})
         s.submit(slot, {"intent_text": intent, "exactness": 0.6,
@@ -482,7 +485,7 @@ class Notifications(unittest.TestCase):
         self.assertEqual([x["question_text"] for x in q], ["No matches yet. Want to include close matches?"])
         s.answer_followup("A", "broaden", {"yes": True}, lid)
         # A yes is the opt-in to close matches only: questions keep their own switch (off, as the listing started).
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": False, "verified_only": False})
         self.assertTrue(s.board.listing(lid).notify_close)
         self.assertFalse(s.board.listing(lid).notify_questions)
         s.set_prefs("A", lid, {"notify_close": False, "notify_questions": False})  # turned off again later
@@ -495,7 +498,7 @@ class Notifications(unittest.TestCase):
         lid = lonely(s)
         s.run_matchmaker()
         s.answer_followup("A", "broaden", {"yes": False}, lid)
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         s.run_matchmaker()
         self.assertEqual(s.phone_state("A")["listings"][0]["followups"], [])
         self.assertTrue(s.room_state()["leak_report"]["ok"])
@@ -564,7 +567,7 @@ class Notifications(unittest.TestCase):
             s.set_prefs("A", lid, {"notify_close": True, "notify_questions": True})  # back on: refused
         live = s.board.listing(lid)
         self.assertEqual(s.phone_state("A")["listings"][0]["prefs"],
-                         {"notify_close": live.notify_close, "notify_questions": live.notify_questions})
+                         {"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only})
         self.assertEqual((live.notify_close, live.notify_questions), (False, True))
         s.set_active("A", lid, False)
         with self.assertRaises(DemoError):
@@ -579,11 +582,12 @@ class Notifications(unittest.TestCase):
         the listing, each checked by the Warden with its receipts, on the phone and on the live listing at once.
         Turning one back on waits for the limit, and the phone keeps showing it off."""
         s, lid = self._past_the_days_updates()
-        for prefs in ({"notify_close": True, "notify_questions": False}, {"notify_close": False, "notify_questions": False}):
+        for prefs in ({"notify_close": True, "notify_questions": False, "verified_only": False},
+                      {"notify_close": False, "notify_questions": False, "verified_only": False}):
             before = len(s.warden.receipts)
             s.set_prefs("A", lid, prefs)
             live = s.board.listing(lid)
-            self.assertEqual({"notify_close": live.notify_close, "notify_questions": live.notify_questions}, prefs)
+            self.assertEqual({"notify_close": live.notify_close, "notify_questions": live.notify_questions, "verified_only": live.verified_only}, prefs)
             self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], prefs)
             self.assertIn("update_rate_limit", [r.check for r in s.warden.receipts[before:]])
             self.assertTrue(all(r.result == "pass" for r in s.warden.receipts[before:]))
@@ -593,7 +597,7 @@ class Notifications(unittest.TestCase):
                         lambda: s.set_active("A", lid, True)):
             with self.assertRaisesRegex(DemoError, "too many listing updates today"):
                 turn_on()
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         self.assertFalse(s.phone_state("A")["listings"][0]["active"])
 
     def test_a_shared_list_that_drops_a_place_never_locks_a_live_listing(self):
@@ -604,7 +608,7 @@ class Notifications(unittest.TestCase):
         s.run_inline = True
         listed = {p["city"] for p in s.warden.listed_places()}
         self.assertIn("Osaka", listed)
-        s.verify("A", "Ines", 36)
+        s.verify("A", "Ines", 36, "woman")
         s.agent_message("A", "Looking for a language exchange partner, online is fine. I speak Portuguese natively and "
                              "want to practise Japanese. I live in Porto.")
         d = s.slots["A"].draft
@@ -624,7 +628,7 @@ class Notifications(unittest.TestCase):
         self.assertEqual((s.board.listing(lid).notify_close, s.board.listing(lid).active,
                           s.board.listing(lid).get("first_name").value), (True, False, "Inês"))
         s.save_draft("A", fill(s.slots["A"].listing().draft), lid)
-        s.verify("B", "Rafa", 31)
+        s.verify("B", "Rafa", 31, "man")
         s.agent_message("B", "Looking for a language exchange partner, online is fine. I speak Spanish natively and "
                              "want to practise Japanese. I live in Vigo.")
         s.submit("B", fill({**s.slots["B"].draft, "intent_text": intent}))
@@ -632,9 +636,9 @@ class Notifications(unittest.TestCase):
 
     def test_choices_are_on_the_listing_and_off_by_default(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mia", 30)
+        s.verify("A", "Mia", 30, "woman")
         lid = s.new_listing("A")
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False})
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": False, "notify_questions": False, "verified_only": False})
         s.set_prefs("A", lid, {"notify_close": True})
         self.assertTrue(s.phone_state("A")["listings"][0]["prefs"]["notify_close"])
 
@@ -734,13 +738,13 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
 
     def test_the_other_phone_is_introduced_even_if_it_joins_later(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
                              "climber and I'm into bouldering and ramen.")
         s.submit("A", fill(s.slots["A"].draft))
         for _ in range(3):
             s.run_matchmaker(quiet=True)  # A meets synthetic climbers first
-        s.verify("B", "Ren", 29)
+        s.verify("B", "Ren", 29, "man")
         s.agent_message("B", "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber "
                              "and I also like jazz and ramen.")
         s.submit("B", fill(s.slots["B"].draft))
@@ -836,7 +840,7 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
         s = DemoSession(seed=7, agent=None)
 
         def person(slot, name, age, prefs, intent, fields):
-            s.verify(slot, name, age)
+            s.verify(slot, name, age, gender_of(name))
             lid = s.new_listing(slot)
             s.set_prefs(slot, lid, prefs)
             s.submit(slot, {"intent_text": intent, "exactness": 0.6,
@@ -898,7 +902,7 @@ class SaveDraft(unittest.TestCase):
 
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None)
-        self.s.verify("A", "Tomas", 41)
+        self.s.verify("A", "Tomas", 41, "man")
         self.s.agent_message("A", "Looking for a climbing partner in Lisbon. I'm free weekday mornings and I'm an intermediate "
                                   "climber.")
 
@@ -1139,7 +1143,7 @@ class SaveDraft(unittest.TestCase):
                 self.assertIn("Belong never helps find one particular person", str(e))
             self.assertEqual((len(s.events), len(s.warden.receipts)), (events, receipts))
             listing = Listing(f"x{i}", intent, 0.6, (Field("city", city, vis, False),), "2026-10-12T09:00:00Z")
-            warden = s.warden.admit(Person(f"x{i}", True, "40-49", "2026-10-01T00:00:00Z"), listing, Marketboard())
+            warden = s.warden.admit(Person(f"x{i}", True, "40-49", "2026-10-01T00:00:00Z", gender_on(listing)), listing, Marketboard())
             args = {"kind": "other", "intent_text": intent, "exactness": 0.6, "details": [], "suggestions": [],
                     "fields": [{"key": "city", "values": [city], "visibility": vis}]}
             model = not any("specific person" in p for p in build_draft(args, "Tomas", "40-49")[1])
@@ -1214,7 +1218,6 @@ class SaveDraft(unittest.TestCase):
         from belong import server
         from tests.test_dating import PAGE
         self.assertIn("save_draft", server.ACTIONS)
-        self.assertIn("save_draft", server.CHAT_ACTIONS)
         self.assertIn('api("save_draft"', PAGE)
         self.assertNotIn("Edit details", PAGE)
         # Shown or hidden still on its way goes to the server first, as before a message to the agent.
@@ -1244,7 +1247,7 @@ def duet_player(s: DemoSession, slot="A", level=("middle",)):
     """A listing with open details of every kind: about the person (a step on a scale), a wish about the other
     person (a run of steps) that must be met, as the person says, and something both must share."""
     scale = ["low", "middle", "high"]
-    s.verify(slot, "Noor", 33)
+    s.verify(slot, "Noor", 33, "woman")
     s.llm = Scripted({"city": "Lyon", "country": "France", "seeking": "a duet partner", "offering": "a duet partner",
                       "headline": "Looking for someone to play duets with"},
                      [{"name": "skill", "about": "me", "compare": "steps", "steps": scale, "values": list(level),
@@ -1266,7 +1269,7 @@ class OpenDetailsOnThePhone(unittest.TestCase):
         one pre-save check: a kept wish that, read with the new description, would single someone out is taken off,
         and the person is told why. The draft it stores is one Save draft and the Warden accept."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Noor", 33)
+        s.verify("A", "Noor", 33, "woman")
         s.llm = Scripted({"city": "Lyon", "country": "France", "seeking": "a sketching partner",
                           "offering": "a sketching partner", "headline": "Looking for someone to sketch with"},
                          [{"name": "look", "about": "them", "compare": "same", "steps": [], "values": ["silver hair"],
@@ -1288,7 +1291,7 @@ class OpenDetailsOnThePhone(unittest.TestCase):
         place in the new description), the rule-based agent takes out as many as it takes, tells the person, and
         stores a draft the one check and Save draft accept."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Noor", 33)
+        s.verify("A", "Noor", 33, "woman")
         wish = lambda name, value: {"name": name, "about": "them", "compare": "same", "steps": [], "values": [value],
                                     "visibility": "shown", "required": False}
         s.llm = Scripted({"city": "Ghent", "country": "Belgium", "seeking": "a kite flying partner",
@@ -1335,7 +1338,7 @@ class OpenDetailsOnThePhone(unittest.TestCase):
         """Chosen hidden in the editor (or by key, as the phone sends it), an open detail the agent writes later
         starts hidden. A malformed key is never remembered."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Yuki", 27)
+        s.verify("A", "Yuki", 27, "woman")
         lid = s.new_listing("A")
         s.set_visibility("A", lid, {"me:interests": HIDDEN, "me:<b>": HIDDEN, "nobody:x": HIDDEN, "me:age": HIDDEN})
         self.assertEqual(s.slots["A"].listing(lid).choices, {"me:interests": HIDDEN})
@@ -1592,7 +1595,7 @@ class ThePagesPresets(unittest.TestCase):
         s.run_inline = True
         for slot in "AB":
             p = preset[slot]
-            s.verify(slot, p["name"], p["age"])
+            s.verify(slot, p["name"], p["age"], p["gender"])
             s.new_listing(slot)
             s.agent_message(slot, p["message"])
             for _ in range(2):
@@ -1671,40 +1674,10 @@ class ListsOnThePages(_Node, unittest.TestCase):
         import re
         from pathlib import Path
         web = Path(__file__).resolve().parent.parent / "belong" / "web"
-        for name in ("orList", "detailValues"):
-            helper = lambda page: re.search(rf"^const {name} = .*$", (web / page).read_text(), flags=re.M).group(0)
-            self.assertEqual(helper("chat.html"), helper("demo.html"), name)
-        for page in ("demo.html", "chat.html"):
+        helper = lambda page: re.search(r"^const detailParts = .*$", (web / page).read_text(), flags=re.M).group(0)
+        self.assertEqual(helper("match-card.html"), helper("demo.html"))  # one rule for about:name, the card's too
+        for page in ("demo.html", "match-card.html"):
             self.assertNotIn('join(" or ")', (web / page).read_text(), page)
-
-    def test_the_connector_reads_a_detail_by_whom_it_is_about(self):
-        """The connector's own listing card and its match card read a detail both must share, or a wish, as
-        "a, b or c", and the person's own values as "a, b": one helper (detailValues), as on the phone."""
-        fields = [{"key": "city", "label": "City", "value": "Ghent", "visibility": "shown", "enabled": True},
-                  {"key": "both:venue", "label": "Venue", "value": ["hall", "yard", "roof"], "visibility": "shown",
-                   "enabled": True, "compare": "same", "steps": [], "required": True},
-                  {"key": "them:tempo", "label": "Tempo", "value": ["slow", "medium"], "visibility": "shown",
-                   "enabled": True, "compare": "steps", "steps": ["slow", "medium", "quick"], "required": False},
-                  {"key": "me:tools", "label": "Tools", "value": ["saw", "drill"], "visibility": "shown", "enabled": True,
-                   "compare": "same", "steps": [], "required": True}]
-        view = {"first_name": "Mira", "city": "Ghent",
-                "both:venue": {"values": ["hall", "yard", "roof"], "compare": "same", "steps": [], "required": True},
-                "me:tools": {"values": ["saw", "drill"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const esc", "const cap", "const val", "const orList", "const detailParts", "const isDetail",
-                           "const detailValues", "const shownOf", "function listingCard", "function introCard"), f"""
-const matchingStatus = () => "";
-const ME = {{ listings: [{{ title: "a workshop", intros: [{{ intro_id: "i1", status: "pending",
-  view: {{ fields: {json.dumps(view)}, reason: "" }} }}] }}] }};
-const card = listingCard({{ id: "x", listed: false, title: "t", ready: false,
-  draft: {{ intent_text: "x", fields: {json.dumps(fields)} }} }});
-console.log(JSON.stringify([card, introCard("i1")]));""", page="chat.html")
-        card, match = out
-        self.assertIn("<dt>Venue</dt><dd>hall, yard or roof</dd>", card)
-        self.assertIn("<dt>Tools</dt><dd>saw, drill</dd>", card)
-        self.assertIn("<dt>Tempo</dt><dd>slow or medium (ideally)</dd>", card)
-        self.assertIn("Venue: hall, yard or roof", match)
-        self.assertIn("Tools: saw, drill", match)
-
 
 class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
     """A reissue the Warden had to reduce has no reason (warden._reduced_views): the card shows no empty line."""
@@ -1712,13 +1685,15 @@ class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
     def test_an_introduction_without_a_reason_shows_none(self):
         names = ("const esc", "const badge", "const tags", "const val", "const andList", "const orList", "const cap",
                  "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
-                 "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "function introCard")
+                 "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "const BADGE_WORDS",
+                 "const verifiedBadge", "function heldLine", "function introCard")
         out = self.run_js(names, """
 const card = reason => introCard("A", { kind: "other" }, { intro_id: "i1", status: "pending", close: false,
   view: { fields: { first_name: "Ana", city: "Porto" }, reason } });
 console.log(JSON.stringify([card(""), card("You're both in Porto.")]));""")
         self.assertNotIn('class="reason"', out[0])
         self.assertIn('<p class="reason">You&#39;re both in Porto.</p>', out[1])
+        self.assertNotIn("holders-only", out[1])  # not first issued through holders only: no such line (TRUST.md #97)
 
 
 class WishesHaveNoHiddenChoice(_Node, unittest.TestCase):
@@ -1801,6 +1776,38 @@ vm.runInContext(BODY, ctx);
         return json.loads(out.stdout)
 
 
+class APhoneTheDemoDoesntHave(_Page, unittest.TestCase):
+    """/demo?phone=C (a mistyped link, or one from before a restart): the server answers 404 for a phone it doesn't
+    have, and the page says so in plain words instead of a blank page and a script error."""
+
+    STUB = _Page.STUB.replace('location: { search: "" }', 'location: { search: SEARCH }').replace(
+        "fetch: () => new Promise(() => {}),", "fetch: () => Promise.resolve(ANSWER),")
+
+    def opened(self, search, answer):
+        body = """(async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  console.log(JSON.stringify({ html: phone(%s) }));
+})();""" % json.dumps(search.split("=")[1])
+        self.STUB = f"const SEARCH = {json.dumps(search)};\n" + type(self).STUB.replace("ANSWER", answer)
+        return self.run_page(body)["html"]
+
+    def test_an_unknown_phone_shows_a_plain_message(self):
+        html = self.opened("?phone=C", "{ ok: false, status: 404, json: () => Promise.resolve({ error: 'No such phone.' }) }")
+        self.assertIn("No such phone", html)
+        self.assertIn("no phone called C", html)
+        self.assertIn('href="/demo"', html)
+
+    def test_an_answer_that_isnt_json_shows_the_same(self):
+        html = self.opened("?phone=Q7", "{ ok: false, status: 502, json: () => Promise.reject(new Error('not json')) }")
+        self.assertIn("No such phone", html)
+
+    def test_a_phone_the_server_has_still_draws(self):
+        st = json.loads(json.dumps(DemoSession(seed=7, agent=None).phone_state("A")))
+        html = self.opened("?phone=A", f"{{ ok: true, json: () => Promise.resolve({{ phones: {{ A: {json.dumps(st)} }} }}) }}")
+        self.assertNotIn("No such phone", html)
+        self.assertTrue(html)
+
+
 class AListingHasItsProfileForGood(unittest.TestCase):
     """The server keeps whether the phone shows a listing's profile (has_profile): from the first time the listing is
     live or its draft is ready, for good, so every page and a reload agree; a reset starts again. The offline agent
@@ -1813,7 +1820,7 @@ class AListingHasItsProfileForGood(unittest.TestCase):
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None)
         self.s.run_inline = True
-        self.s.verify("A", "Yuki", 27)
+        self.s.verify("A", "Yuki", 27, "woman")
         self.s.new_listing("A")
 
     def say(self, text):
@@ -1831,7 +1838,7 @@ class AListingHasItsProfileForGood(unittest.TestCase):
         l, _ = self.say(self.ANOTHER)  # it replaces the request, and this one isn't ready yet
         self.assertEqual((l["ready"], l["has_profile"]), (False, True))
         self.s.reset()
-        self.s.verify("A", "Yuki", 27)
+        self.s.verify("A", "Yuki", 27, "woman")
         self.s.new_listing("A")
         l = self.s.phone_state("A")["listings"][0]
         self.assertEqual((l["id"], l["has_profile"]), ("demoA-1", False))  # the same id, a new listing
@@ -1868,7 +1875,7 @@ def in_pieces(name):
     (who, age), messages = IN_PIECES[name]
     s = DemoSession(seed=7, agent=None)
     s.run_inline = True
-    s.verify("A", who, age)
+    s.verify("A", who, age, gender_of(who))
     s.new_listing("A")
     states = [json.loads(json.dumps({"phones": {"A": s.phone_state("A")}}))]
     for text in messages:
@@ -1973,7 +1980,7 @@ class ARequestInPieces(unittest.TestCase):
         starting the next never look like a full name: Save draft and Start matching both take it."""
         s = DemoSession(seed=7, agent=None)
         s.run_inline = True
-        s.verify("A", "Tomas", 33)
+        s.verify("A", "Tomas", 33, "man")
         s.new_listing("A")
         l = self.say(s, "I'd like a bouldering partner, ideally Canadian", "Weekday mornings suit me",
                      "I'm based in Nagoya")
@@ -1990,7 +1997,7 @@ class ARequestInPieces(unittest.TestCase):
         are said in the chat once the profile is on their screen, never before, as Save draft words them."""
         s = DemoSession(seed=7, agent=None)
         s.run_inline = True
-        s.verify("A", "Tomas", 33)
+        s.verify("A", "Tomas", 33, "man")
         s.new_listing("A")
         first = json.loads(json.dumps(self.say(s, "I'd like a bouldering partner, I train at Granite Works")))
         self.assertFalse(first["has_profile"])
@@ -2032,7 +2039,7 @@ class ARequestInPieces(unittest.TestCase):
         """Only what they say of themselves, never a denial, and the agent asks again for what's still needed."""
         s2 = DemoSession(seed=7, agent=None)
         s2.run_inline = True
-        s2.verify("A", "Tomas", 33)
+        s2.verify("A", "Tomas", 33, "man")
         s2.new_listing("A")
         for text in ("I'd like a bouldering partner.", "My sister lives in Kyoto.", "I'm not in Osaka any more.",
                      "I'd like someone who is into chess."):
@@ -2059,7 +2066,7 @@ class ANewListingStartsAsTheChat(_Page, unittest.TestCase):
         def session():
             s = DemoSession(seed=7, agent=None)
             s.run_inline = True
-            s.verify("A", "Yuki", 27)
+            s.verify("A", "Yuki", 27, "woman")
             s.new_listing("A")
             return s
 

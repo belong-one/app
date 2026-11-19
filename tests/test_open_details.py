@@ -8,10 +8,11 @@ import unittest.mock
 from dataclasses import replace
 
 from belong import schema
-from belong.schema import (HIDDEN, MAX_DETAILS, SHOWN, Field, agrees, canonical, city_center, comparable, detail_key,
-                           detail_problems, detail_reasons, display_form, is_detail_key, km_between, meets,
+from belong.schema import (HIDDEN, MAX_DETAILS, SHOWN, Field, agrees, canonical, comparable, detail_key,
+                           detail_problems, detail_reasons, display_form, is_detail_key, meets,
                            mentions_sensitive, name_problems, own, plain_place, satisfies, says_nothing,
                            sensitive_categories, shown_claim_problems, split_key, vouching_problems)
+from belong.places import center as city_center, km_between
 from tests.helpers import detail
 
 SKILL = ("low", "middle", "high", "top")

@@ -11,7 +11,7 @@ from belong.matching.matcher import (OfflineMatcher, ShownView, details_ok, deta
 from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, Listing, Person, canonical, detail_reasons
 from belong.sim import run
 from belong.synth import draft_listing, generate
-from tests.helpers import detail, warden
+from tests.helpers import gender_on, detail, warden
 
 
 class Quality(unittest.TestCase):
@@ -203,7 +203,7 @@ class OpenEnded(unittest.TestCase):
                                                  Field("seeking", seeking, SHOWN, False),
                                                  Field("offering", offering, SHOWN, False),
                                                  detail("free time", "weekends")), "t")
-            self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), listing, board).accepted, pid)
+            self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted, pid)
         return board
 
     def pairs(self, board):
@@ -233,17 +233,21 @@ class OpenEnded(unittest.TestCase):
                 listing = Listing(pid, "Looking for a second violinist for our quartet in Tokyo.", exactness, (
                     Field("city", "Tokyo", SHOWN, False), Field("seeking", "a second violinist", SHOWN, False),
                     Field("offering", "a first violinist", SHOWN, False)), "t")
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), listing, board).accepted)
+                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted)
             self.assertEqual(self.pairs(board), set(), exactness)
 
     def test_shared_role_words_alone_never_meet_a_request(self):
         """"A partner" in common isn't enough: a request that says what it is about needs that, even
-        with a wide net."""
+        with a wide net. And no word stands in for another: two words for one role are the judge's to
+        read (hybrid.py), in every domain alike, never a list of synonyms in the rules."""
         from belong.matching.matcher import phrase_satisfies
         for exactness in (0.3, 0.6):
             self.assertFalse(phrase_satisfies("a kayaking partner", "a crossword partner", exactness))
             self.assertFalse(phrase_satisfies("a pottery teacher", "a fencing coach", exactness))
-            self.assertTrue(phrase_satisfies("a kayaking partner", "a kayaking buddy", exactness))
+            self.assertTrue(phrase_satisfies("a kayaking partner", "a kayaking partner", exactness))
+            for wanted, offered in (("a kayaking partner", "a kayaking buddy"), ("a falconry mentor", "a falconry guide"),
+                                    ("a quilting teacher", "a quilting instructor")):
+                self.assertFalse(phrase_satisfies(wanted, offered, exactness), (wanted, offered))
         # What they show about themselves counts for a wide net: a kayaker who is a crossword partner.
         self.assertTrue(phrase_satisfies("a kayaking partner", "a crossword partner", 0.3, ["kayaking"]))
 
@@ -251,8 +255,8 @@ class OpenEnded(unittest.TestCase):
         w, board = warden(), Marketboard()
         people = [
             ("aoife", "Looking for someone to teach me to fish in Ireland.", None, "a fishing teacher", "a beginner fishing student"),
-            ("sean", "Happy to teach fishing to a beginner around Galway.", "Galway", "a fishing student", "a fishing mentor"),
-            ("hans", "Happy to teach fishing to a beginner around Munich.", "Munich", "a fishing student", "a fishing mentor"),
+            ("sean", "Happy to teach fishing to a beginner around Galway.", "Galway", "a fishing student", "a fishing teacher"),
+            ("hans", "Happy to teach fishing to a beginner around Munich.", "Munich", "a fishing student", "a fishing teacher"),
         ]
         for pid, intent, city, seeking, offering in people:
             fields = [Field("country", "Germany" if pid == "hans" else "Ireland", SHOWN, False),
@@ -282,17 +286,30 @@ class OpenEnded(unittest.TestCase):
                 self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), Listing(pid, intent, exactness, fields, "t"), b).accepted)
             return b
         self.assertEqual(self.pairs(board(0.6)), set())  # neither asked for exactly what the other is
-        self.assertEqual(self.pairs(board(0.3)), {frozenset(("yuki", "ren"))})  # a wider net brings them together
+        # Whether a partner can stand in for a teacher is meaning, read the same way in every domain: by the judge,
+        # not by a list of roles that may replace each other. The rules alone leave it, even with a wide net...
+        self.assertEqual(self.pairs(board(0.3)), set())
+        # ...and the hybrid Matchmaker hands the pair to its judge, whose yes brings them together.
+        from belong.matching.hybrid import LLMMatcher
 
-    def test_someone_who_just_wants_company_is_open_to_anyone_with_a_wide_net(self):
-        """The exact phrases two live agents wrote for Yuki and Ren in Malaga."""
+        def says_yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                              for c in request["candidates"]]}
+        result = LLMMatcher(judge=says_yes).match(board(0.3))
+        self.assertEqual({frozenset((p.person_a, p.person_b)) for p in result.proposals}, {frozenset(("yuki", "ren"))})
+
+    def test_someone_who_just_wants_company_is_left_to_the_judge(self):
+        """The exact phrases two live agents wrote for Yuki and Ren in Malaga. Whether "a social hangout partner"
+        is open to anyone is meaning: the rules hold no list of social words that would read one wording as open
+        and another not, so they leave it (the judge reads it, hybrid.py), and never pair it with a band."""
         from belong.matching.matcher import phrase_satisfies
         yuki_seeks, yuki_is = "a French teacher who can teach chess in person", "a French learner and chess student"
         ren = "a social hangout partner"
-        self.assertFalse(phrase_satisfies(yuki_seeks, ren, 0.6, ["chess", "languages"]))
-        self.assertTrue(phrase_satisfies(yuki_seeks, ren, 0.3, ["chess", "languages"]))
-        self.assertTrue(phrase_satisfies(ren, yuki_is, 0.3, ["chess", "French"]))
+        for exactness in (0.3, 0.6):
+            self.assertFalse(phrase_satisfies(yuki_seeks, ren, exactness, ["chess", "languages"]))
+            self.assertFalse(phrase_satisfies(ren, yuki_is, exactness, ["chess", "French"]))
         self.assertFalse(phrase_satisfies(ren, "a ska band", 0.3))  # a band isn't a hangout partner
+        self.assertTrue(phrase_satisfies(ren, "a social hangout partner", 0.6))
 
     def test_open_to_more_than_one_option(self):
         """'A tutor or an exchange partner, either one' must match either kind of person. Which language
@@ -307,7 +324,8 @@ class OpenEnded(unittest.TestCase):
         # Not a Spanish tutor.
         self.assertFalse(phrase_satisfies(yuki_seeks, "a Spanish tutor", 0.6))
         # Short options borrow what they leave out.
-        self.assertEqual(alternatives("a German or Spanish tutor"), [["german", "teach"], ["spanish", "teach"]])
+        self.assertEqual(alternatives("a German or Spanish tutor"), [["german", "tutor"], ["spanish", "tutor"]])
+        self.assertEqual(alternatives("a pottery teacher or partner"), [["pottery", "teach"], ["pottery", "partn"]])
 
         # Not someone who wants Korean practice Yuki can't give: their wish is about her language.
         def exchange_listing(pid, speaks, wants):
@@ -361,8 +379,8 @@ class PhrasesInAnyScript(unittest.TestCase):
         # Narrowing indexes the same words, so the two always share a key.
         view = lambda phrase: ShownView(Listing("p", "x", 0.6, (Field("seeking", phrase, SHOWN, False),
                                                                 Field("offering", phrase, SHOWN, False)), "t"))
-        want, _, _ = index_words(view("напарник для сплава"))
-        _, have, _ = index_words(view("напарник для сплава"))
+        want, _ = index_words(view("напарник для сплава"))
+        _, have = index_words(view("напарник для сплава"))
         self.assertTrue(want & have)
 
     def test_two_people_writing_in_another_script_are_introduced(self):
@@ -374,7 +392,7 @@ class PhrasesInAnyScript(unittest.TestCase):
                     Field("country", country, SHOWN, False), Field("city", city, SHOWN, False),
                     Field("kind", "other", SHOWN, False), Field("seeking", phrase, SHOWN, False),
                     Field("offering", phrase, SHOWN, False)), "t")
-                result = w.admit(Person(pid, True, "25-29", "t"), l, board)
+                result = w.admit(Person(pid, True, "25-29", "t", gender_on(l)), l, board)
                 self.assertTrue(result.accepted, result.problems)
             props = OfflineMatcher().match(board).proposals
             self.assertEqual([(p.person_a, p.person_b) for p in props], [("pa", "pb")], phrase)
@@ -453,7 +471,7 @@ class SameHead(unittest.TestCase):
                     Field("country", "Ukraine", SHOWN, False), Field("city", "Lviv", SHOWN, False),
                     Field("kind", "other", SHOWN, False), Field("seeking", phrase, SHOWN, False),
                     Field("offering", phrase, SHOWN, False)), "t")
-                result = w.admit(Person(pid, True, "25-29", "t"), listing, board)
+                result = w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board)
                 self.assertTrue(result.accepted, result.problems)
             props = [p for p in OfflineMatcher().match(board).proposals if not p.close]
             return any(w.exit_introduction(p, board) for p in props)
@@ -495,7 +513,7 @@ class UnstatedPreferences(unittest.TestCase):
     def pairs(self, *listings):
         w, board = warden(), Marketboard()
         for l in listings:
-            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t"), l, board).accepted, l.person_id)
+            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board).accepted, l.person_id)
         return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
 
     def test_a_wish_nobody_made_is_no_preference(self):
@@ -618,7 +636,7 @@ class OpenDetails(unittest.TestCase):
         for exactness, proposed in ((0.6, True), (0.9, False)):
             w, board = warden(), Marketboard()
             for pid, l in (("pa", mooring("pa", "harbour", "them", True, exactness)), ("pb", mooring("pb", "any"))):
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t"), l, board).accepted, pid)
+                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(l)), l, board).accepted, pid)
             props = OfflineMatcher().match(board).proposals
             self.assertEqual(bool(props), proposed, exactness)
             for p in props:
@@ -642,7 +660,7 @@ class NearlyKeepsEveryWish(unittest.TestCase):
     def run_matcher(self, *listings):
         w, board = warden(), Marketboard()
         for l in listings:
-            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t"), l, board).accepted, l.person_id)
+            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board).accepted, l.person_id)
         return OfflineMatcher().match(board)
 
     def customer(self, visits="evenings", **kw):

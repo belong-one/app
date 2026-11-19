@@ -13,9 +13,12 @@
                                                   them, and the rest (counted in musts: sim.unsaid_musts) only their
                                                   yes to their agent's question keeps; with that yes and by values
                                                   alone, to show what reading values alone would cost on those musts
-                                                  (neither with --matcher ai)
+                                                  (neither with --matcher ai); then people using
+                                                  Belong through their own AI (sim.connected_ai_pass), audited with
+                                                  A19 and A20; then the ID check and payments through Stripe, played
+                                                  in memory (sim.payments_pass: no network), audited with A21 and A22
                            [--matcher ai] [--ai-pairs 80]   opt-in: the Matchmaker AI judges the fuzzy part of up to
-                                                  that many pairs a round (a mock of the enclosed model: it calls the
+                                                  that many pairs a round (it calls the
                                                   API BELONG_MATCHMAKER_URL names, OpenAI's by default, and costs
                                                   money); without it, the rules alone and no network, as in CI
                            [--matcher hostile]    a stand-in Matchmaker AI that says yes to every pair and answers out
@@ -35,7 +38,7 @@ from pathlib import Path
 
 from .matching.hybrid import MAX_PAIRS_PER_RUN
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .sim import RUN_FORMAT, run
+from .sim import RUN_FORMAT, belong_tab, connected_ai_pass, payments_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -113,7 +116,7 @@ def _leaks(lr: dict, indent: str = "") -> None:
 def _ai_summary(judge) -> None:
     """What the Matchmaker AI did over both runs: requests, how many failed (their pairs decided by the rules), tokens."""
     u = judge.usage
-    print(f"Matchmaker AI: {judge.describe()} (a mock of the enclosed model; synthetic profiles only)   requests: "
+    print(f"Matchmaker AI: {judge.describe()} (synthetic profiles only)   requests: "
           f"{u['calls']}   answered: {u['answered']}   failed, decided by the rules: {u['failed']}   tokens: "
           f"{u['prompt_tokens']} in, {u['completion_tokens']} out ({u['reasoning_tokens']} reasoning)")
 
@@ -181,7 +184,34 @@ def main(argv=None) -> int:
              *(run(n=args.n, seed=args.seed, dialects=DIALECT_SHARE, other_words=OTHER_WORDS_SHARE, answers=answers,
                    **options) for answers in (True, False)))]
         _summary(result, dialects, wrote=not hostile, invented=invented, other=other)
-        reports = [result, dialects, *(r for _, *runs in [*invented, *other] for r in runs)]
+        # The Belong tab's suggestions and opportunity cards, on a board big enough for a crowd (sim.belong_tab): the
+        # pass fails unless it let some of each out, so audits A9 and A10 always read real outputs.
+        tab = belong_tab(seed=args.seed)
+        print(f"Belong tab ({tab['people']} people): suggestions: {tab['suggestions']}   "
+              f"opportunity cards: {tab['opportunities']}   questions about opportunities: {tab['asks']}")
+        _leaks(tab["leak_report"], "  ")
+        if not (tab["suggestions"] and tab["opportunities"] and tab["asks"]):
+            print("  FAIL - the Belong tab's pass let out no suggestion, no opportunity card or no question about "
+                  "opportunities, so A9, A10 or A11 read nothing")
+        # The person's own AI through the tools (sim.connected_ai_pass): replies, refusals and messages audited (A20).
+        mine = connected_ai_pass(seed=args.seed, judge=options.get("judge") if hostile else None)
+        d = mine["done"]
+        print(f"Your own AI ({mine['people']} people, {mine['calls']} tool calls): listings saved: {d['saved']}   "
+              f"puzzles solved: {d['puzzles']}   answers: {d['answered']}   messages: {d['messages']}   messages "
+              f"with a hidden value refused: {d['refused_hidden']}   names in use another way refused: {d['renamed']}"
+              f"   sensitive details waiting for a tap: {d['waiting']}   match cards read: {d['cards']}")
+        if not d["cards"]:
+            print("  FAIL - no match card was read, so A20f read nothing")
+        _leaks(mine["leak_report"], "  ")
+        # The ID check and payments through Stripe (sim.payments_pass): Stripe played in memory, no network; the pass
+        # fails unless requests went to Stripe, so A21 and A22 always read real ones.
+        paid = payments_pass(seed=args.seed)
+        print(f"Payments (Stripe's sandbox, played in memory): accounts: {paid['accounts']}   verified: "
+              f"{paid['verified']}   requests to Stripe: {paid['stripe_requests']}")
+        _leaks(paid["leak_report"], "  ")
+        if not paid["stripe_requests"]:
+            print("  FAIL - the payments pass sent nothing to Stripe, so A21 and A22 read nothing")
+        reports = [result, dialects, mine, *(r for _, *runs in [*invented, *other] for r in runs), paid]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
             print("Matchmaker AI: a hostile stand-in (no model, no network) that says yes to every pair and answers out "
@@ -189,7 +219,8 @@ def main(argv=None) -> int:
                   f"audited every request it was sent ({', '.join(sent[:-1])} and {sent[-1]}).")
         elif options:
             _ai_summary(options["judge"])
-        return 0 if all(r["leak_report"]["ok"] for r in reports) else 1
+        return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
+            and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

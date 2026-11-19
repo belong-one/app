@@ -2,12 +2,31 @@
 from __future__ import annotations
 
 from belong.matching.marketboard import Marketboard
-from belong.schema import FIELD_REGISTRY, HIDDEN, SHOWN, Field, Listing, Person, detail_key
+from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, Field, Listing, Person, detail_key
 from belong.warden import Clock, Warden
 
 
-def person(pid="p1", verified=True, age_band="25-29"):
-    return Person(id=pid, verified=verified, age_band=age_band, created_at="2026-10-01T00:00:00Z")
+def person(pid="p1", verified=True, age_band="25-29", gender="", door=ID_CHECK):
+    return Person(id=pid, verified=verified, age_band=age_band, created_at="2026-10-01T00:00:00Z", gender=gender,
+                  door=door)
+
+
+# The gender each test person's ID check gives (DemoSession.verify takes it, as sign-up does), as their story has it.
+GENDER_OF = {**dict.fromkeys(("Ines", "Inês", "Mia", "Noor", "Ada", "Mika", "Ilse", "Lucia", "Aiko", "Priya", "Greta",
+                              "Ana", "Lena", "Yuki", "Grace", "Lotte"), "woman"),
+             **dict.fromkeys(("Ken", "Ren", "Tomas", "Tariq", "Rafa", "Mateo", "Ravi", "Kai", "Kenji", "Sam", "Bo", "Callum", "Mads", "Tiago"),
+                             "man"),
+             "Someone": "nonbinary"}
+
+
+def gender_of(name: str) -> str:
+    return GENDER_OF[name]
+
+
+def gender_on(listing) -> str:
+    """The gender a listing says, as its person's ID check gave it (the Warden holds the two together), or ""."""
+    f = listing.get("gender")
+    return f.value if f is not None else ""
 
 
 def fld(key, value, visibility=None):

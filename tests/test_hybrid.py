@@ -17,7 +17,7 @@ from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import OfflineMatcher, ShownView, detail_refs, intent_met, reason_fields, understood
 from belong.schema import HIDDEN, canonical
 from belong.synth import draft_listing, generate
-from tests.helpers import detail, fld, listing, person, warden
+from tests.helpers import detail, fld, gender_on, listing, person, warden
 
 
 def other(pid, intent, seeking, offering, *extra, city="Porto", name="Ines", **kw):
@@ -28,7 +28,7 @@ def other(pid, intent, seeking, offering, *extra, city="Porto", name="Ines", **k
 
 def admit(w, board, *listings):
     for l in listings:
-        result = w.admit(person(l.owner), l, board)
+        result = w.admit(person(l.owner, gender=gender_on(l)), l, board)
         assert result.accepted, (l.person_id, result.problems)
 
 
@@ -669,3 +669,65 @@ class AnAnswerOnItsWay(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def verdicts(focus_wants, candidate_wants):
+    """A stub judge that gives every candidate the same verdicts (and asks nobody to be flagged)."""
+    def judge(request):
+        return {"pairs": [{"candidate": c, "focus_wants": focus_wants, "candidate_wants": candidate_wants, "fit": 0.9}
+                          for c in request["candidates"]]}
+    return judge
+
+
+class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
+    """Whether the judge ever reads a pair never depends on two agents having picked words with a stem in common
+    (OfflineMatcher.read with widen); and for a pair it reads, whether "also offer" is asked follows its verdict, not
+    the words (LLMMatcher._offers), through every gate the rules' questions have."""
+
+    def sailors(self, **kw):
+        w, board = warden(), Marketboard()
+        admit(w, board,
+              other("sa1", "Looking for a sailing companion in Porto.", "a sailing companion", "a sailing companion",
+                    **kw),
+              other("sa2", "I crew small dinghies around Porto and would like someone to go out with.",
+                    "someone to crew a dinghy with", "a dinghy crew", name="Rui", **kw))
+        return w, board
+
+    def test_a_pair_with_no_word_in_common_reaches_the_judge(self):
+        w, board = self.sailors()
+        self.assertEqual(OfflineMatcher().match(board).proposals, [])
+        self.assertEqual(LLMMatcher().match(board).proposals, [])  # no judge: exactly the rules
+        matcher = LLMMatcher(judge=everyone_matches)
+        result = matcher.match(board)
+        self.assertEqual(pairs_of(result), {frozenset(("sa1", "sa2"))})
+        self.assertEqual(matcher.decisions[("sa1", "sa2")]["how"], "judge")
+        intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
+        self.assertEqual(len(intros), 1)  # and the Warden checks it like any other
+        report = leak_report(board, [i.to_dict() for i in intros], [], [], [r.to_dict() for r in w.receipts],
+                             result.proposals, set(), {}, 0, 15, judge_requests=matcher.sent_requests())
+        self.assertTrue(report["ok"], report["findings"])
+
+    def test_a_close_verdict_asks_the_listing_whose_wants_it_nearly_meets(self):
+        w, board = self.sailors(notify_close=True, notify_questions=True)
+        for focus_wants, candidate_wants, asked in (("close", "no", "sa1"), ("no", "close", "sa2"), ("no", "no", None)):
+            matcher = LLMMatcher(judge=verdicts(focus_wants, candidate_wants))
+            result = matcher.match(board, focus={"sa1"})
+            q = [(f.person_id, f.about) for f in result.followups if f.question_id == "also_offer"]
+            self.assertEqual(q, [] if asked is None else [(asked, "sa2" if asked == "sa1" else "sa1")],
+                             (focus_wants, candidate_wants))
+
+    def test_a_no_verdict_asks_nothing_even_where_the_words_overlap(self):
+        w, board = warden(), Marketboard()
+        admit(w, board,
+              other("bb1", "Learning bookbinding in Porto.", "a bookbinding teacher", "a bookbinding student",
+                    notify_close=True, notify_questions=True),
+              other("bb2", "I host a book club in Porto.", "a book club member", "a book club host", name="Rui",
+                    notify_close=True, notify_questions=True))
+        rules = [f for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"]
+        self.assertTrue(rules)  # the rules read "book" and "bookbinding" as related, and would ask
+        for judge in (verdicts("no", "no"), verdicts("match", "no")):
+            result = LLMMatcher(judge=judge).match(board)
+            self.assertEqual([f for f in result.followups if f.question_id == "also_offer"], [])
+        # A judge that fails leaves the pair to the rules, questions and all.
+        self.assertEqual([f for f in LLMMatcher(judge=failing).match(board).followups if f.question_id == "also_offer"],
+                         rules)

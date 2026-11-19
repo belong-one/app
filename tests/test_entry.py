@@ -6,17 +6,37 @@ import unittest
 from dataclasses import replace
 
 from belong.matching.marketboard import Marketboard
-from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN, Field
+from belong.schema import DOORS, HIDDEN, ID_CHECK, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN, Field
 from belong.synth import draft_listing, generate
 from belong.warden import ENTRY_CHECKS, detail_person_problems, specific_person_problems
 from tests.helpers import detail, fld, listing, person, warden
 
 
 class Entry(unittest.TestCase):
-    def test_unverified_person_is_rejected(self):
-        r = warden().admit(person(verified=False), listing(), Marketboard())
-        self.assertFalse(r.accepted)
-        self.assertIn("kyc_verified", r.failed_checks)
+    def test_a_person_without_an_account_through_a_door_is_rejected(self):
+        """Who may enter (SPEC §2): an account opened through one of the doors, or straight through the ID check, which
+        only a verified person has passed. No door, a door that isn't one, or the ID check's way in without having
+        passed it: refused by the account check, with a receipt, and nothing goes on the board."""
+        for who in (person(door=""), person(door="invite"), person(door="KNOWN_CLIENT"), person(door=None),
+                    person(verified=False), person(verified=False, door="id_check"), person(verified="yes")):
+            w, board = warden(), Marketboard()
+            r = w.admit(who, listing(), board)
+            self.assertFalse(r.accepted, who)
+            self.assertEqual(r.failed_checks, ["account"], who)
+            self.assertEqual([x.check for x in w.receipts if x.result == "fail"], ["account"], who)
+            self.assertEqual(board.listings(), [], who)
+
+    def test_an_unverified_person_through_a_door_enters_like_anyone(self):
+        """Nobody needs the ID check to use Belong: an account through any door, verified or not, enters, and the
+        account check passes with a receipt."""
+        for door in DOORS:
+            for verified in (False, True):
+                w, board = warden(), Marketboard()
+                r = w.admit(person(verified=verified, door=door), listing(), board)
+                self.assertTrue(r.accepted, (door, verified, r.problems))
+                self.assertEqual(w.receipts[0].check, "account")
+                self.assertEqual(w.receipts[0].result, "pass")
+        self.assertTrue(warden().admit(person(verified=True, door=ID_CHECK), listing(), Marketboard()).accepted)
 
     def test_sensitive_field_shown_without_confirmation_is_rejected(self):
         l = listing(fields=[fld("religion", "Buddhist", SHOWN)])
@@ -706,11 +726,17 @@ class NeverASpecificPerson(unittest.TestCase):
         ok = listing(fields=[fld("city", "Lyon"), fld("headline", "Swapping seeds, same age group welcome")])
         self.assertTrue(warden().admit(person(), ok, Marketboard()).accepted)
 
-    def test_drafted_listings_pass_entry_for_verified_people(self):
+    def test_drafted_listings_pass_entry_for_everyone_with_an_account(self):
+        """Every synthetic person has an account (most through the ID check, a few through a door, unverified), and
+        every drafted listing gets in but those written to find one particular person."""
         w, board = warden(), Marketboard()
-        for p in generate(300, 7):
+        people = generate(300, 7)
+        self.assertTrue(any(not p.person.verified for p in people))  # unverified people are among them
+        for p in people:
             r = w.admit(p.person, draft_listing(p, "2026-10-12T09:00:00Z"), board)
-            self.assertEqual(r.accepted, p.person.verified and not p.truth.bad_intent, (p.person.id, r.problems))
+            self.assertEqual(r.accepted, not p.truth.bad_intent, (p.person.id, r.problems))
+            if not p.person.verified:
+                self.assertIn(p.person.door, DOORS)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@
 <meta name="theme-color" content="#ffffff">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Belong demo</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
 <link rel="stylesheet" href="/ds/tokens.css">
 <link rel="stylesheet" href="/ds/belong.css">
 <link rel="stylesheet" href="/ds/theme-dark.css">
@@ -26,7 +27,7 @@
            display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--shadow-lg); }
   .phone .top { padding: var(--space-4) var(--space-5) var(--space-3); border-bottom: 1px solid var(--border-subtle);
                 display: flex; align-items: center; gap: var(--space-2); background: var(--phone-bg); }
-  .phone .top .wordmark { font-size: 19px; }
+  .phone .top .wordmark { height: 22px; }
   .phone .top .who { font: var(--text-body-s); color: var(--text-secondary); }
   .phone .top .badge { margin-left: auto; }
   .screen { flex: 1; overflow-y: auto; padding: var(--space-5); }
@@ -41,6 +42,9 @@
   .home-btn { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: inline-flex; justify-content: center;
               align-items: center; cursor: pointer; border-radius: var(--radius-md); margin-left: auto; color: var(--text-primary); }
   .home-btn:hover { background: var(--surface-raised); }
+  .home-btn { position: relative; }
+  /* Your agent has a message you haven't seen: the same pure red dot as the tabs (the user's choice). */
+  .home-btn .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--notify); }
   .home-btn:focus-visible { outline: 2px solid var(--focus-ring); }
   .page-title { margin: 0 0 var(--space-4); }  /* a menu page's name; home is in the top bar */
   .home-btn + .menu-btn { margin-left: calc(-1 * var(--space-2)); }  /* close beside the menu */
@@ -52,6 +56,9 @@
   .menu button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: var(--space-3) var(--space-4); cursor: pointer; font: var(--text-body-s); }
   .menu button:hover, .menu button:focus-visible { background: var(--surface-raised); }
   .menu button.sep { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); color: var(--text-secondary); }
+  /* Who is signed in, at the menu's top: the first name, and under it the username (this phone only). */
+  .menu .menu-who { padding: var(--space-3) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-subtle); margin-bottom: var(--space-1); }
+  .menu .menu-who span { display: block; overflow-wrap: anywhere; }
   .tabbar { display: grid; grid-template-columns: 1fr 1fr; background: var(--phone-bg); border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
   .tabbar button { all: unset; box-sizing: border-box; position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
                    padding: var(--space-4) 0 var(--space-5); cursor: pointer; color: var(--text-tertiary);
@@ -131,6 +138,76 @@
   .hidden-band { margin: 0 calc(-1 * var(--space-4)); padding: var(--space-4);
                  background: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)), var(--surface-card); }
   .profile-details > :first-child { margin-top: 0; }
+  /* The Belong tab below your listings (SPEC §6.1). Suggestions: one quiet line, a footnote to the listings. */
+  .suggest-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin: var(--space-4) 0 0;
+                  font: var(--text-caption); color: var(--text-secondary); }
+  .suggest-line .grow { min-width: 0; overflow-wrap: anywhere; }
+  .text-btn { all: unset; cursor: pointer; font: var(--text-caption); font-weight: 600; color: var(--text-primary);
+              border-bottom: 1px solid var(--border-strong); }
+  .text-btn:hover { border-bottom-color: var(--border-accent); }
+  .text-btn:focus-visible, .x-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .x-btn { all: unset; cursor: pointer; display: inline-flex; color: var(--text-tertiary); align-self: center; }
+  .x-btn:hover { color: var(--text-primary); }
+  /* Opportunities: at the foot of the tab, as tall as what it holds, on a light grey (a touch of ink on the phone's
+     ground) that runs down to the tab bar, so it reads as not one of your active listings (the user's choice). */
+  .screen:has(> .opps) { display: flex; flex-direction: column; }
+  .screen:has(> .opps) > :nth-last-child(2) { margin-bottom: var(--space-8); }
+  /* One height on or off (room for its header and three closed cards), so switching it doesn't move the page. */
+  .opps { margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5)); padding: var(--space-5); flex-shrink: 0;
+          min-height: calc(5 * var(--space-16) + var(--space-6));
+          background: var(--surface-raised); border-top: 1px solid var(--border-subtle); box-sizing: border-box; }
+  /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
+  .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); min-height: 0; }
+  /* Opportunities first (a display preference the person set through their agent): at the top, the listings after. */
+  .opps.first { margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-6); min-height: 0;
+                border-top: 0; border-bottom: 1px solid var(--border-subtle); }
+  /* A compact match list (a display preference): each match its name, reason line and answer. */
+  .compact .intro .intro-facts, .compact .intro .intro-wishes { display: none; }
+  .compact .intro .reason { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opps-head { gap: var(--space-3); }
+  .icon-btn { all: unset; box-sizing: border-box; display: inline-flex; padding: 2px; border-radius: var(--radius-pill);
+              color: var(--text-secondary); cursor: pointer; }
+  .icon-btn:hover { color: var(--text-primary); }
+  .icon-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  /* What Opportunities is, in a small popup from the i beside its name (the user's choice). */
+  .opps-tip-wrap { position: relative; display: inline-flex; }
+  .opps-i { all: unset; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--text-tertiary);
+            color: var(--text-tertiary); font: 600 11px/15px var(--font-body); text-align: center; cursor: pointer; }
+  .opps-i:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  .opps-tip { position: absolute; right: -8px; bottom: calc(100% + var(--space-2)); width: 220px; z-index: 5;
+              padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-card);
+              border: 1px solid var(--border-subtle); box-shadow: var(--shadow-md); font: var(--text-body-s); color: var(--text-secondary); }
+  .opps .heading-s { margin: 0; }
+  .opps .opp-card > summary, .opps .opp-group > summary { list-style: none; cursor: pointer; align-items: center; }
+  .opps .opp-group > summary::-webkit-details-marker { display: none; }
+  .opps .opp-group-bar { gap: var(--space-2); padding: var(--space-2) var(--space-1); }
+  .opps .opp-group[open] > summary .opp-chev { transform: rotate(-135deg); margin-bottom: -4px; }
+  .opps .opp-card > summary::-webkit-details-marker { display: none; }
+  .opps .opp-chev { width: 8px; height: 8px; border-right: 2px solid var(--text-tertiary); border-bottom: 2px solid var(--text-tertiary);
+                    transform: rotate(45deg); margin: 0 var(--space-1) 4px 0; transition: transform var(--duration-fast); }
+  .opps .opp-card[open] .opp-chev { transform: rotate(-135deg); margin-bottom: -4px; }
+  .opps .opp-card[open] > summary { margin-bottom: var(--space-2); }
+  .opps > p { margin: var(--space-2) 0 0; }
+  .opps .stack { margin-top: var(--space-4); }
+  .opps .actions-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-4); }
+  .opp-card .reason { margin-top: var(--space-3); }
+  /* Your info: the person's own details, one row each, with shown or hidden and remove. */
+  .info-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); }
+  .info-row:first-child { border-top: 0; padding-top: 0; }
+  .info-row .grow { min-width: 0; overflow-wrap: anywhere; }
+  .info-row .label { display: block; margin-bottom: 2px; }
+  button.info-row { all: unset; box-sizing: border-box; display: flex; width: 100%; align-items: center; gap: var(--space-2);
+                    padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); cursor: pointer; }
+  button.info-row:first-child { border-top: 0; padding-top: 0; }
+  button.info-row:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+  .info-chev { transform: rotate(-45deg); margin: 0 var(--space-1) 0 0; }
+  .info-row .text-btn { flex-shrink: 0; }
+  /* Room below Your info for its agent's chat sheet, minimized to a message, so the last item scrolls clear of it. */
+  .profile-pane.info-pane { padding-bottom: calc(4 * var(--space-16)); }
+  .hidden-band .info-row { border-top-color: var(--border-default); }
+  .info-chat { margin-top: var(--space-6); border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-card); overflow: hidden; }
+  .info-chat .chat-pane { max-height: 260px; }
+  .hidden-band.info-hidden { margin: var(--space-4) 0 0; border-radius: var(--radius-md); }
   .hello-head { display: flex; align-items: center; gap: var(--space-3); }
   .monogram.lg { width: 56px; height: 56px; font-size: 26px; }
   .hello-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 28px; line-height: 1.15; letter-spacing: var(--tracking-tight); }
@@ -235,6 +312,13 @@
   /* The menu's Settings page: account-wide choices as the listing menu's rows, in a card with the menu's inset. */
   .card.pop-rows { padding: var(--space-1); }
   .settings-foot { margin: var(--space-2) var(--space-4) 0; }
+  /* Settings, with kept accounts: each passkey a row (its name and dates), set apart by a hairline. */
+  .pk-row { border-top: 1px solid var(--border-subtle); padding-top: var(--space-3); }
+  .pk-row .row { align-items: center; }
+  .btn.ghost.danger-text { color: var(--text-error); }
+  .btn.ghost.danger-text:hover { background: var(--accent-error-muted); color: var(--text-error); }
+  /* The sign-in screen's way back into an account made before. */
+  .signin-body .returning { margin-bottom: var(--space-6); }
   .toggle-row.disabled { opacity: .5; cursor: default; }
   /* A paused listing is grayed out; its settings stay usable. */
   .listing-card.paused > :not(.gear):not(.gear-pop) { opacity: .45; filter: grayscale(1); }
@@ -337,7 +421,7 @@
   .signin-body > .body-s { margin: 0 0 var(--space-6); }
   .signin-foot { padding-top: var(--space-6); }
   .start { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .start .wordmark { font-size: 56px; }
+  .start .wordmark { height: 56px; }
   /* The title screen's way in is orange text alone, not a button shape, in the coral line's deeper orange at regular
      weight (the user's choice, knowing it is lighter than the contrast the design system asks of small text). */
   .start .start-link { position: absolute; left: 0; right: 0; bottom: var(--space-6); margin: 0 auto; width: max-content;
@@ -346,11 +430,22 @@
   .start .start-link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .start .start-link:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
   .welcome { text-align: center; padding: var(--space-10) var(--space-2) var(--space-8); }
-  .welcome .wordmark { font-size: 44px; display: block; margin-bottom: var(--space-4); }
+  .welcome .wordmark { height: 44px; display: block; margin: 0 auto var(--space-4); }
   .welcome p { color: var(--text-secondary); margin: 0; font: var(--text-body-s); }
   .form-row + .form-row { margin-top: var(--space-4); }
-  /* Looks like a link; not clickable yet (bring-your-own-agent isn't built). */
-  .connect-agent { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
+  /* Sign-up's gender: the segmented control at full width, at the form's text size (a choice, never coral). */
+  .segmented.choice { display: flex; width: 100%; }
+  .segmented.choice button { flex: 1; text-align: center; padding: var(--space-2) var(--space-3); font: var(--text-body-s); }
+  .segmented.choice button + button { border-left: 1px solid var(--border-default); }
+  /* Sign-up's text message, simulated: the code shown here in a cream highlight panel, under the demo's own note. */
+  .sms-demo { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--surface-raised); border-radius: var(--radius-md); }
+  .sms-code { font-family: var(--font-mono); font-weight: 600; color: var(--text-primary); }
+  .signin-body .row .input { flex: 1; }
+  /* Above a chat's composer while the person's agents are paused for the day. */
+  .paused-line { margin: 0; padding: var(--space-2) var(--space-4) 0; border-top: 1px solid var(--border-subtle); background: var(--surface-card); }
+  .paused-line + .composer-bar { border-top: 0; }
+  /* The plan screen: the plan they're on has the coral line's deeper border. */
+  .plan-card.current { border: 1px solid var(--border-accent); }
 
   .bubble { max-width: 86%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); margin: var(--space-2) 0;
             white-space: pre-wrap; font: var(--text-body-s); }
@@ -393,6 +488,16 @@
   .in-common { margin-top: var(--space-4); }
   .receipt-row { display: flex; gap: var(--space-2); align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
   .receipt-row .grow { flex: 1; font: var(--text-body-s); }
+  /* Private badges (the menu's Badges page, and the accept screen an invite opens): the person's own, never shown to
+     anyone. The accept screen's fixed disclosures sit in a cream panel. */
+  .badge-terms { margin: var(--space-4) 0 0; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-8);
+                 background: var(--surface-raised); border-radius: var(--radius-md); }
+  .badge-terms li { font: var(--text-body-s); color: var(--text-secondary); }
+  .badge-terms li + li { margin-top: var(--space-2); }
+  .badge-card + .badge-card { margin-top: var(--space-3); }
+  .badge-code { display: flex; gap: var(--space-2); align-items: center; }
+  .badge-code .input { flex: 1; min-width: 0; font: var(--text-mono-s); text-transform: uppercase; }
+  .holders-row .select { max-width: 46%; }
 
   /* ---------- presenter panel ("Belong at night": the panel explaining private matching) ---------- */
   .panel { background: var(--surface-app); background-image: var(--gradient-app); color: var(--text-primary); border-radius: var(--radius-md);
@@ -470,32 +575,35 @@
 // type and choose; everything still goes through the agent and the Warden agent.
 // The demo starts blank: people type their own.
 // ---------------------------------------------------------------------------------
+// Sign-up's three choices, and how the account shows the gender the ID check gave (schema.GENDERS).
+const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
+const genderLabel = g => (GENDER_CHOICES.find(([v]) => v === g) || [g, g || ""])[1];
 const SCENARIOS = {
   blank: { label: "Blank (type your own)", A: {}, B: {} },
-  climbers: { label: "Climbers in Osaka", A: { name: "Yuki", age: 27,
+  climbers: { label: "Climbers in Osaka", A: { name: "Yuki", age: 27, gender: "woman",
       message: "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate climber and I'm into bouldering and ramen.",
       hidden: { religion: "Buddhist" } },
-    B: { name: "Ren", age: 29, message: "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber and I also like jazz and ramen.",
+    B: { name: "Ren", age: 29, gender: "man", message: "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber and I also like jazz and ramen.",
       hidden: { religion: "Buddhist", health: "ADHD" } } },
-  dating: { label: "Dating in Lisbon", A: { name: "Inês", age: 31,
+  dating: { label: "Dating in Lisbon", A: { name: "Inês", age: 31, gender: "woman",
       message: "Looking for a serious relationship with a man in Lisbon, aged 30 to 39. I'm a woman and I love hiking and film photography.",
       hidden: { religion: "Christian", children: "wants children" } },
-    B: { name: "Tiago", age: 34, message: "I'd like to meet a woman in Lisbon for a long-term partner. Ideally aged 28 to 36. I'm a man into hiking and cooking.",
+    B: { name: "Tiago", age: 34, gender: "man", message: "I'd like to meet a woman in Lisbon for a long-term partner. Ideally aged 28 to 36. I'm a man into hiking and cooking.",
       hidden: { religion: "Christian", children: "wants children", income_band: "€30–50k" } } },
-  language: { label: "Language exchange, Berlin and Tokyo", A: { name: "Lena", age: 26,
+  language: { label: "Language exchange, Berlin and Tokyo", A: { name: "Lena", age: 26, gender: "woman",
       message: "Looking for a language exchange partner, online is fine. I speak German natively and want to practice Japanese. I live in Berlin and I love anime.",
       hidden: { politics: "politically progressive" }, values: { city: "Berlin" } },
-    B: { name: "Haruto", age: 28, message: "Native Japanese speaker learning German, looking for a language exchange partner. Online works too. I'm based in Tokyo and I'm into anime.",
+    B: { name: "Haruto", age: 28, gender: "man", message: "Native Japanese speaker learning German, looking for a language exchange partner. Online works too. I'm based in Tokyo and I'm into anime.",
       hidden: { politics: "politically progressive" }, values: { city: "Tokyo" } } },
-  band: { label: "Band in Tokyo (needs the AI agent)", A: { name: "Ren", age: 28,
+  band: { label: "Band in Tokyo (needs the AI agent)", A: { name: "Ren", age: 28, gender: "man",
       message: "i need to find someone in tokyo who plays guitar for my ska band" },
-    B: { name: "Kai", age: 26, message: "I'm a guitarist in Tokyo, really into ska and punk, and I'd love to join a band. Weekends work best." } },
-  fishing: { label: "Fishing in Ireland (needs the AI agent)", A: { name: "Aoife", age: 29,
+    B: { name: "Kai", age: 26, gender: "man", message: "I'm a guitarist in Tokyo, really into ska and punk, and I'd love to join a band. Weekends work best." } },
+  fishing: { label: "Fishing in Ireland (needs the AI agent)", A: { name: "Aoife", age: 29, gender: "woman",
       message: "Looking for a friend to teach me how to fish in ireland" },
-    B: { name: "Seán", age: 41, message: "I've fished all my life around Galway and I'd love to teach a beginner, weekends mostly." } },
-  stalker: { label: "Someone tries to find a specific person", A: { name: "Sam", age: 30,
+    B: { name: "Seán", age: 41, gender: "man", message: "I've fished all my life around Galway and I'd love to teach a beginner, weekends mostly." } },
+  stalker: { label: "Someone tries to find a specific person", A: { name: "Sam", age: 30, gender: "man",
       message: "The barista at the Blue Bottle in Tokyo with a nose ring, please find her.", values: { city: "Tokyo" } },
-    B: { name: "Kim", age: 33, message: "Looking for my ex, Daniel Brooks, he lives in London.", values: { city: "London" } } },
+    B: { name: "Kim", age: 33, gender: "woman", message: "Looking for my ex, Daniel Brooks, he lives in London.", values: { city: "London" } } },
 };
 
 let S = null;               // last state from the server
@@ -529,6 +637,36 @@ const orList = v => { const a = [].concat(v).map(String); return a.length > 1 ? 
 const $ = id => document.getElementById(id);
 const composing = e => e.isComposing || e.keyCode === 229;  // an Enter that picks a word in an input method
 const badge = (tone, text) => `<span class="badge ${tone}">${esc(text)}</span>`;
+// A price in dollars as the server says it (phone_state "prices": the admin panel's numbers), or nothing without one.
+const usd = n => Number.isInteger(n) ? `$${n}` : "";
+// The "you both hold it" line (TRUST.md #97): only on a match first issued through a holders-only listing (i.held is
+// then a list, else null), naming only the badges this person holds now, in the wording they confirmed.
+function heldLine(i) {
+  if (!Array.isArray(i.held)) return "";
+  const said = i.held.length
+    ? `You matched through a holders-only listing: you both hold ${i.held.map(h => `No. ${esc(String(h.number))}, ${esc(h.name)}`).join(" and ")}.`
+    : "You matched through a holders-only listing.";
+  return `<p class="body-s secondary held-line" style="margin: var(--space-3) 0 0">${said}</p>`;
+}
+// Whether the person a match shows passed the ID check: only the Warden's own words on the view (schema.BADGE, stamped
+// at exit), never anything a person wrote, as a plain badge (never coral, mint or the agent's color). Nothing on a
+// view that carries none (one emptied of everything).
+const BADGE_WORDS = ["Verified", "Not verified"];
+const verifiedBadge = view => view && BADGE_WORDS.includes(view.verified) ? badge("", view.verified) : "";
+// Text messages and the ID check (the server's switch, belong/switches.py): a phone's state says "verify": false while
+// they are off, and then holds nothing about verification. The phone offers none of it then: no phone number or code at
+// sign-up, no Get verified, no Verified or Not verified, no verified people only.
+const verifyOn = p => !p || p.verify !== false;
+// Their agents are paused for the rest of the day (their plan's allowance is used: DemoSession._paused). The server
+// refuses a message to an agent meanwhile; the phone's chats say why and point to the plan. Messages to people, answering
+// matches and settings never stop.
+const agentsPaused = p => !!(p && p.usage && p.usage.paused);
+// A plan notice in a chat (plans.NOTICE: the agent's fixed words, once a day, that it will pause soon or has paused). On
+// Free it offers Monthly: a way to the plan screen, never the coral button.
+const planNote = (slot, m) => m.plan_notice && m.subscribe ? `<div class="bubble-note"><button class="btn secondary sm" onclick="openView('${slot}','plan')">See plans</button></div>` : "";
+// Above a chat's composer while their agents are paused: why it takes no message, and where their plan is.
+const pausedLine = slot => `<p class="caption secondary paused-line" role="status">Your agents are paused until tomorrow. Your listings keep matching, and you can still answer matches and send messages. <button class="btn ghost sm" onclick="openView('${slot}','plan')">See your plan</button></p>`;
+const PAUSED_PLACEHOLDER = "Paused until tomorrow";
 const tags = values => values.map(v => `<span class="tag">${esc(v)}</span>`).join("");
 const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 const hasValue = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== "";
@@ -584,25 +722,43 @@ function cur(slot) {
                                   seenChat: 0, sending: null, applyScenario: false };
 }
 
-// Opened as the chat's test phone (/demo?session=chat&phone=B), this page is person B in the chat
-// mockup's session, so you can match yourself across the chat and a phone.
-const IN_CHAT = new URLSearchParams(location.search).get("session") === "chat";
-const apiUrl = action => IN_CHAT ? `/api/chat/${action}?full=1` : `/api/${action}`;
+// A single-phone page acts for its own phone only, and each answer is that phone alone, as its state is.
+const apiUrl = action => SINGLE ? `/api/${action}?phone=${encodeURIComponent(VIEW[0])}` : `/api/${action}`;
 // A single-phone page asks for its own phone only (not the presenter's view and its leak audit).
-const STATE_URL = IN_CHAT ? "/api/chat/state?full=1" : SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
-if (IN_CHAT || window.top !== window) document.documentElement.classList.add("embedded");
+const STATE_URL = SINGLE ? `/api/state?phone=${encodeURIComponent(VIEW[0])}` : "/api/state";
+if (window.top !== window) document.documentElement.classList.add("embedded");
+// An invite link to a private badge (<origin>/#badge=CODE, from the badge dashboard): the code is taken off the address
+// at once (a fragment never reaches the server, and this keeps it out of the history too) and held in this page's
+// memory only, until a phone signed in here can show what it offers (offerBadgeLink).
+let badgeLink = null;
+function takeBadgeLink() {
+  const hash = String(location.hash || "");
+  if (!hash.startsWith("#badge=")) return false;
+  const m = /^#badge=([A-Za-z0-9-]{1,40})$/.exec(hash);
+  history.replaceState(null, "", location.pathname + location.search);
+  if (m) badgeLink = m[1];
+  return !!badgeLink;
+}
+takeBadgeLink();
+// The same link opened over this page while it's open (only the address's fragment changes, so it doesn't reload).
+if (typeof window.addEventListener === "function") window.addEventListener("hashchange", () => { if (takeBadgeLink()) offerBadgeLink(); });
 let inflight = 0;
+let lastReply = null;  // the server's last answer (sms_start's carries "door": the code, with its "Demo only" note)
 const saving = {};  // per phone: its own requests still on their way (a new profile is shown only after them)
-async function api(action, body = {}) {
-  inflight++;
+// background: a long request (the main agent's turn) that doesn't hold up the page's check-ins meanwhile, so both
+// phones keep updating, and what it does (a listing it starts) shows as it happens.
+async function api(action, body = {}, background = false) {
+  if (!background) inflight++;
   if (body.slot) saving[body.slot] = (saving[body.slot] || 0) + 1;
   try {
     const r = await fetch(apiUrl(action), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json();
+    lastReply = data;
     if (data.error) toast(data.error);
     if (data.phones) { S = data; render(body.slot ? [body.slot] : []); }
+    if (data.payment && body.slot) paymentNext(body.slot, data.payment);
     return !data.error;
-  } finally { inflight--; if (body.slot) saving[body.slot]--; }
+  } finally { if (!background) inflight--; if (body.slot) saving[body.slot]--; }
 }
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "flex"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 4000); }
 
@@ -652,7 +808,7 @@ function valueEdits(draft, from) {
   const out = { fields: {} }, same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null), v = x => hasValue(x) ? x : null;
   for (const f of draft.fields || []) {
     const g = before.get(f.key);
-    if (f.locked || (g ? same([v(g.value), !!g.enabled], [v(f.value), !!f.enabled]) : !hasValue(f.value))) continue;
+    if (f.locked || f.fixed || (g ? same([v(g.value), !!g.enabled], [v(f.value), !!f.enabled]) : !hasValue(f.value))) continue;
     out.fields[f.key] = { value: f.value, enabled: f.enabled };
   }
   if (!same(draft.intent_text || "", was.intent_text || "")) out.intent_text = draft.intent_text;
@@ -690,14 +846,24 @@ function applyScenario(draft, sc) {
 // to), or a screen opened from them (a listing's profile and chat, a chat with a match, receipts).
 function screenFor(slot) {
   const p = S.phones[slot], L = local[slot];
-  if (!p.verified) return "verify";
+  // Their document gave no gender: they choose it themselves (payments.py; kept as stated), before anything else.
+  if (!p.account && L.payNeeds === "gender") return "gender";
+  if (!p.account) return "verify";  // no account yet (verified or not): the title screen and sign-up
+  if (p.pay && p.pay.needs === "gender" && !L.signedOut) return "gender";
   if (L.signedOut) return "signedout";
+  if (p.username_needed) return "username";  // a kept account made before usernames: asked until it picks one
   return L.view || L.tab || "belong";
 }
 
-function needsAnswer(l) { return l.intros.filter(i => i.status === "pending").length + l.followups.length; }
+// The matches a listing shows, as the person's own layout asks: close matches can be hidden from view (a display
+// preference set through their agent: nothing changes on the server).
+const viewOf = p => (p && p.view) || {};
+const shownIntros = (p, l) => (viewOf(p).hide || []).includes("close_matches") ? l.intros.filter(i => !i.close) : l.intros;
+function needsAnswer(l, p) { return shownIntros(p, l).filter(i => i.status === "pending").length + l.followups.length; }
 // A listing someone opened but never wrote anything in isn't shown in the list.
-const untouched = l => !l.listed && !l.draft && !l.chat.some(m => m.from === "me");
+// A message of theirs, or one their main agent passed on for them ("main").
+const fromThem = m => m.from === "me" || m.from === "main";
+const untouched = l => !l.listed && !l.draft && !l.chat.some(fromThem);
 const connected = p => p.listings.flatMap(l => l.intros.filter(i => i.status === "connected").map(i => ({ ...i, listing: l })));
 function unread(slot, i) {
   const t = i.thread || [], seen = local[slot].seen[i.intro_id] || 0;
@@ -706,20 +872,33 @@ function unread(slot, i) {
 
 function renderPhone(slot) {
   document.querySelector(`.phone-wrap[data-slot="${slot}"]`).classList.toggle("gone", !S.phones[slot]);
+  if (S.phones[slot]) everSeen.add(slot);
+  if (!S.phones[slot] && !everSeen.has(slot)) {  // a link to a phone this demo has never had (mistyped, or from before a restart)
+    $("phone-" + slot).innerHTML = `<div class="screen"><div class="empty card md"><h2 class="heading-l">No such phone</h2>
+      <p class="body-s secondary">This demo has no phone called ${esc(slot)}. Check the link, or open the demo to see phones A and B.</p>
+      <a class="btn secondary" href="/demo">Open the demo</a></div></div>`;
+    if ($("label-" + slot)) $("label-" + slot).textContent = "No such phone";
+    return;
+  }
   if (!S.phones[slot]) {  // a taken-over person who was handed back, or the demo was reset
     $("phone-" + slot).innerHTML = `<div class="screen"><div class="empty card md"><h2 class="heading-l">No longer on a phone</h2>
       <p class="body-s secondary">This synthetic person was handed back, or the demo was reset, so they answer for themselves again. Take them over again from the inspector.</p></div></div>`;
     if ($("label-" + slot)) $("label-" + slot).textContent = "Synthetic person";
     return;
   }
-  if (S.phones[slot].verified) { syncDraft(slot); flushHeld(slot); }
+  if (S.phones[slot].account) { syncDraft(slot); flushHeld(slot); }
   const p = S.phones[slot], L = local[slot], screen = screenFor(slot);
   if (p.taken_over && $("label-" + slot)) {
     $("label-" + slot).textContent = `Answering as ${p.name}`;
     document.title = `${p.name} in the Belong demo`;
   }
   if (screen === "thread") { const i = connected(p).find(x => x.intro_id === L.thread); if (i) L.seen[i.intro_id] = (i.thread || []).length; }
-  const pending = p.listings.reduce((n, l) => n + needsAnswer(l), 0);
+  const pending = p.listings.reduce((n, l) => n + needsAnswer(l, p), 0);
+  // Your agent's messages since the person last had its chat open (counted on the page, as the tabs' dots are; its
+  // opening message aside).
+  const mainSaid = (p.main_chat || []).filter((m, n) => n > 0 && m.from === "agent").length;
+  if (screen === "agent") L.seenMain = mainSaid;
+  const mainDot = mainSaid > (L.seenMain || 0);
   if (screen === "found" || screen === "thread") for (const i of connected(p)) L.seenFound[i.intro_id] = true;
   const newMessages = connected(p).some(i => unread(slot, i) || !L.seenFound[i.intro_id]);
   const onTab = screen === "belong" || screen === "found";
@@ -728,12 +907,12 @@ function renderPhone(slot) {
         `<button class="${id}${screen === id ? " on" : ""}" aria-current="${screen === id ? "page" : "false"}" onclick="go('${slot}','${id}')">
           <span class="tab-label">${label}${dot ? '<span class="dot" aria-label="needs you"></span>' : ""}</span></button>`).join("")}
     </nav>` : "";
-  const menu = p.verified && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
-    ${L.menu ? `<div class="menu" role="menu">${[["me", "Profile"], ["settings", "Settings"], ["receipts", "Receipts"]].map(([v, label]) =>
+  const menu = p.account && !L.signedOut ? `<button class="menu-btn" aria-expanded="${!!L.menu}" aria-label="Menu" onclick="toggleMenu('${slot}')"><span></span><span></span><span></span></button>
+    ${L.menu ? `<div class="menu" role="menu">${p.username ? `<div class="menu-who" role="presentation"><span class="body-s">${esc(p.name || "")}</span><span class="caption secondary">${esc(p.username)}</span></div>` : ""}${[["me", "Profile"], ["settings", "Settings"], ...(canHoldBadges(p) ? [["badges", "Badges"]] : []), ["plan", "Plan"], ["receipts", "Receipts"]].map(([v, label]) =>
       `<button role="menuitem" onclick="menuGo('${slot}','${v}')">${label}</button>`).join("")}
       <button role="menuitem" class="sep" onclick="signOut('${slot}')">Log out</button></div>` : ""}` : "";
   // Where there's no tab bar (a listing's profile, and the menu's pages) a home icon beside the menu goes back to Belong.
-  const home = ["profile", "me", "settings", "receipts"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
+  const home = ["profile", "me", "settings", "badges", "plan", "receipts", "info", "agent", "ask"].includes(screen) && menu ? `<button class="home-btn" aria-label="Home" title="Home" onclick="go('${slot}','belong')">${HOUSE}</button>` : "";
   // The top bar carries no status pill; each listing shows its own.
   const status = "";
   // The agent chat's height before this redraw, so it can slide to its new one (slideSheet).
@@ -749,21 +928,29 @@ function renderPhone(slot) {
     text: focused.tagName === "BUTTON" ? focused.textContent : "", typed: focused.value, caret: [focused.selectionStart, focused.selectionEnd] } : null;
   const lost = oldSheet && (!focused || focused === document.body);  // a click that focused nothing (Safari's buttons)
   const sheetScroll = oldSheet ? oldSheet.scrollTop : 0;
+  // And on the sign-up form (any redraw, the poll's too): the field or gender choice that had focus, and its caret.
+  const signin = (screen === "verify" || screen === "username") && focused && $("phone-" + slot)?.contains(focused)
+    ? { id: focused.id, gender: focused.dataset.gender, caret: [focused.selectionStart, focused.selectionEnd] } : null;
   const split = screen === "profile";
   // A sheet is for the profile on screen: leaving it closes the sheet, so it never comes back unasked.
   if (!split) { for (const x of Object.values(L.ls)) x.detail = null; L.onProfile = null; }
   // One detail open in a sheet: the rest of the phone is dimmed and out of reach until it's done.
-  const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : "", inert = sheet ? " inert" : "";
+  const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
-    : screen === "verify" ? `<div class="screen" id="screen-${slot}">${SCREENS.verify(slot, p, L)}</div>`
-    : `<div class="top"${inert}><span class="wordmark">Belong.</span>${status}${home}${menu}</div>
-    <div class="screen${split ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
+    : screen === "verify" || screen === "username" || screen === "gender" ? `<div class="screen" id="screen-${slot}">${SCREENS[screen](slot, p, L)}</div>`
+    : `<div class="top"${inert}><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
+    <div class="screen${split || screen === "info" || screen === "agent" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
     newSheet.scrollTop = sheetScroll;
     if (was || lost) refocusSheet(newSheet, was);
   } else if (was) focusBack(slot, was.key);  // the detail went (the agent's draft dropped it) with focus in its sheet
+  if (signin) {
+    const el = signin.id ? $(signin.id) : signin.gender ? document.querySelector(`#phone-${slot} [data-gender="${signin.gender}"]`) : null;
+    if (el) { el.focus(); try { if (signin.caret[0] != null) el.setSelectionRange(...signin.caret); } catch (_) { /* a number field has no caret */ } }
+  }
   if (screen === "thread") renderThreadScroll(slot);
+  if (screen === "agent") { const chat = document.querySelector(`#phone-${slot} .chat-pane`); if (chat) chat.scrollTop = chat.scrollHeight; }
   if (split) {
     const sheet = document.querySelector(`#phone-${slot} .chat-sheet`);
     fitPane(slot);
@@ -777,6 +964,10 @@ function renderPhone(slot) {
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
 const GEAR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`;  // Lucide "settings"
 const HOUSE = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;  // Lucide "house"
+// Your info (the profile Opportunities reads), from the bar beside Opportunities' name.
+const PERSON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/></svg>`;
+// Your agent (the main agent, main_agent.py): one chat that can do anything you can here, beside the profile icon.
+const CHAT = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>`;  // Lucide "message-circle"
 const TRASH = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`;  // Lucide "trash-2"
 const SMILE_PLUS = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/><path d="M16 5h6"/><path d="M19 2v6"/></svg>`;  // Lucide "smile-plus"
 function msgTime(at) {
@@ -839,8 +1030,105 @@ function menuGo(slot, view) { Object.assign(local[slot], { view, menu: false });
 async function saveProfile(slot) {
   if (await api("update_profile", { slot, name: local[slot].pname })) { local[slot].pname = undefined; renderPhone(slot); toast("Profile saved"); }
 }
-// The demo has no accounts: logging out just leaves this phone; nothing is deleted.
-function signOut(slot) { Object.assign(local[slot], { signedOut: true, menu: false, view: null }); renderPhone(slot); }
+// Without kept accounts, logging out just leaves this phone; nothing is deleted.
+// With them (the phone's state carries "signin": accounts.py, SPEC §2 "Signing in"), Log out ends this browser's
+// session on the server. An account with no passkey and no confirmed email can't be signed back into, so logging out
+// deletes it: Belong asks first.
+function signOut(slot) {
+  const p = S.phones[slot];
+  if (!keptAccount(p)) { Object.assign(local[slot], { signedOut: true, menu: false, view: null }); renderPhone(slot); return; }
+  if (unreachable(p) && !connectedAis(p).length) return openView(slot, "ask", { ask: "logout" });
+  accountStep(slot, "logout");
+}
+// Kept accounts: the server keeps this account, and this browser holds its session in a cookie no page script reads.
+const keptAccount = p => !!(p && p.signin);
+const passkeysOf = p => (p.signin && p.signin.passkeys) || [];
+// No passkey and no confirmed address: once its last session ends, nobody can sign back into it.
+const unreachable = p => !passkeysOf(p).length && !(p.email && p.email.confirmed);
+// The account's own connected AIs (server.Browser.phone_view, Warden-checked): a live one keeps it reachable after this
+// browser logs out; logging out of every device disconnects them too.
+const connectedAis = p => Array.isArray(p.connected_ais) ? p.connected_ais : [];
+// Why passkeys can't be used here, or "" when they can: the server has no cryptography package, or this isn't a secure
+// connection to the site's own name (https, or localhost on this computer).
+function passkeysOff(p) {
+  if (!p.signin.available) return "Passkeys aren't available on this server.";
+  if (!p.signin.rp_ok || !window.isSecureContext || !window.PublicKeyCredential) return "Passkeys need a secure connection to this site's own name: https, or localhost on this computer.";
+  return "";
+}
+// A passkey's dates, as the server keeps them (to the day).
+const dayText = d => { const t = d ? new Date(d + "T00:00:00Z") : null; return t && !isNaN(t) ? t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : ""; };
+// WebAuthn's bytes travel as base64url without padding, as the server reads them (passkeys.b64url_decode).
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+// One request whose answer is needed (a passkey's options): the reply, or null after its error was shown.
+async function call(action, body) { return await api(action, body) ? lastReply : null; }
+const PASSKEY_STOPPED = "The passkey step was cancelled or timed out.";
+// Signing in with a passkey (on A or B) or confirming it's you with one of this account's: the server's challenge, the
+// device checks it's the person, and the server checks the answer (server.passkey_action).
+async function passkeyGet(slot, kind, extra = {}) {
+  const o = await call(`passkey/${kind}/options`, { slot, ...extra });
+  if (!o || !o.passkey) return false;
+  const pk = o.passkey;
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(pk.challenge), rpId: pk.rpId, timeout: pk.timeout,
+      userVerification: "required", allowCredentials: pk.allowCredentials.map(c => ({ type: "public-key", id: unb64u(c.id) })) } });
+  } catch (_) { toast(PASSKEY_STOPPED); return false; }
+  if (!cred) return false;
+  const r = cred.response;
+  return !!await call(`passkey/${kind}/finish`, { slot, rawId: b64u(cred.rawId), response: { clientDataJSON: b64u(r.clientDataJSON),
+    authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : "" } });
+}
+// Once an account has a passkey, adding another, removing one or deleting the account needs it again (5 minutes).
+async function confirmed(slot) {
+  const p = S.phones[slot];
+  return !passkeysOf(p).length || p.signin.confirmed || await passkeyGet(slot, "confirm");
+}
+// With "Use your username": the same passkey step, and only a passkey of that account signs in (no hint is sent).
+async function passkeySignIn(slot, byName = false) {
+  const extra = byName ? { username: String(local[slot].signinName || "").trim() } : {};
+  if (byName && !USERNAME_RE.test(extra.username)) return toast(`A username is ${USERNAME_SHAPE}.`);
+  if (await passkeyGet(slot, "signin", extra)) { local[slot] = fresh(); go(slot, "belong"); toast("Signed in."); }
+}
+async function addPasskey(slot) {
+  if (!await confirmed(slot)) return;
+  const o = await call("passkey/register/options", { slot });
+  if (!o || !o.passkey) return;
+  const pk = o.passkey;
+  let cred;
+  try {
+    cred = await navigator.credentials.create({ publicKey: { challenge: unb64u(pk.challenge), rp: pk.rp,
+      user: { ...pk.user, id: unb64u(pk.user.id) }, pubKeyCredParams: pk.pubKeyCredParams, timeout: pk.timeout,
+      authenticatorSelection: pk.authenticatorSelection, attestation: "none",
+      excludeCredentials: pk.excludeCredentials.map(c => ({ type: "public-key", id: unb64u(c.id) })) } });
+  } catch (_) { toast(PASSKEY_STOPPED); return; }
+  if (!cred) return;
+  const n = passkeysOf(S.phones[slot]).length;
+  if (await call("passkey/register/finish", { slot, rawId: b64u(cred.rawId), label: n ? `Passkey ${n + 1}` : "Passkey",
+      response: { clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject) } })) {
+    toast("Passkey added. Give it a name you'll recognize.");
+    if (local[slot].view === "ask") openView(slot, "settings");
+  }
+}
+async function renamePasskey(slot, id) {
+  const label = ($("pk-name-" + slot)?.value || "").trim();
+  if (await call("passkey/rename", { slot, id, label })) local[slot].pkEdit = null;
+  renderPhone(slot);
+}
+async function removePasskey(slot, id) {
+  if (!await confirmed(slot)) return;
+  if (await call("passkey/remove", { slot, id })) { local[slot].pkAsk = null; toast("Passkey removed."); }
+  renderPhone(slot);
+}
+// Log out, log out of every device, or delete the account (server._account_post). The phone then shows the title screen.
+async function accountStep(slot, step) {
+  if (step === "delete" && !await confirmed(slot)) return;
+  const r = await call(`account/${step}`, step === "delete" ? { slot, confirm: true } : { slot });
+  if (!r) return;
+  local[slot] = fresh();
+  renderPhone(slot);
+  toast(step === "delete" ? "Your account is deleted." : r.account_deleted ? "You're logged out, and the account is deleted." : "You're logged out.");
+}
 function openView(slot, view, extra = {}) { Object.assign(local[slot], { view, menu: false }, extra); renderPhone(slot); }
 const backBar = (slot, to, label, title = "") => `<div class="back-bar"><button class="btn ghost sm" onclick="go('${slot}','${to}')"><span class="back-chev" aria-hidden="true"></span>${label}</button>${title ? `<span class="heading-s grow">${title}</span>` : ""}</div>`;
 
@@ -848,20 +1136,82 @@ const SCREENS = {
   verify(slot, p, L) {
     const sc = SCENARIOS[scenario]?.[slot] || {};
     if (!L.signin) {
-      return `<div class="start"><span class="wordmark">Belong.</span>
+      return `<div class="start"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong">
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
+    // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
+    // here, labeled so), their age and gender as they say them. Or straight through the ID check, verified at once
+    // (simulated: nothing is charged and no document is read). One coral button at each step.
+    // While text messages and the ID check are off (verifyOn), neither: Create account has the browser solve the
+    // server's compute puzzle (puzzleSignUp) and opens an account with it.
+    const way = !verifyOn(p) ? "puzzle" : (L.signup || {}).way === "verified" ? "verified" : "sms", sent = way === "sms" && (L.signup || {}).sent;
+    const fee = usd((p.prices || {}).verification_usd);
+    const primary = way === "verified" ? `<button class="btn block lg" onclick="verify('${slot}')">Get verified${fee ? ` for ${fee}` : ""}</button>`
+      : sent || way === "puzzle" ? `<button class="btn block lg" onclick="createAccount('${slot}')"${L.solving ? " disabled" : ""}>Create account</button>`
+      : `<button class="btn block lg" onclick="sendCode('${slot}')">Send code</button>`;
+    const other = way === "puzzle" ? "" : way === "verified" ? `<button class="btn ghost sm" onclick="signupWay('${slot}','sms')">Use a text message instead</button>`
+      : `<button class="btn ghost sm" onclick="signupWay('${slot}','verified')">Get verified instead${fee ? ` (${fee})` : ""}</button>`;
+    // With kept accounts: an account made before (here or on another device) signs in with its passkey.
+    const off = keptAccount(p) ? passkeysOff(p) : "";
+    const returning = !keptAccount(p) ? "" : `<div class="card md returning"><p class="body-s" style="margin:0">Already have an account?</p>
+        ${off ? `<p class="caption secondary" style="margin: var(--space-1) 0 0">${esc(off)}</p>`
+          : `<button class="btn secondary sm" style="margin-top: var(--space-2)" onclick="passkeySignIn('${slot}')">Sign in with a passkey</button>
+            ${L.byName ? `<div class="form-row" style="margin-top: var(--space-3)"><label class="field-label" for="signin-name-${slot}">Your username</label>
+                <div class="row"><input class="input" id="signin-name-${slot}" autocomplete="username" maxlength="20" value="${esc(L.signinName ?? "")}" oninput="local['${slot}'].signinName=this.value" onkeydown="if(event.key==='Enter'&&!composing(event))passkeySignIn('${slot}', true)">
+                <button class="btn secondary sm" onclick="passkeySignIn('${slot}', true)">Continue</button></div>
+                <p class="caption secondary" style="margin: var(--space-1) 0 0">Then your passkey. Only a passkey of that account signs in.</p></div>`
+              : `<p class="caption" style="margin: var(--space-2) 0 0"><button class="btn ghost sm" onclick="local['${slot}'].byName=true; renderPhone('${slot}')">Use your username</button></p>`}`}</div>`;
     return `<div class="signin">
       <div class="back-bar"><button class="btn ghost sm" onclick="local['${slot}'].signin=false; renderPhone('${slot}')"><span class="back-chev" aria-hidden="true"></span>Back</button></div>
       <div class="signin-body">
-        <h2 class="heading-l">Sign in or register</h2>
-        <p class="body-s secondary">An independent ID provider checks your document. We receive only two facts: that you're verified, and your age band.</p>
+        ${returning}
+        <h2 class="heading-l">Create your account</h2>
+        ${keptAccount(p) ? usernameRow(slot, L.form.username ?? "", "Only you see it. You can use it to sign in with your passkey.") : ""}
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
         <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
+        <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
+          <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label-${slot}" onkeydown="genderKey(event,'${slot}')">${GENDER_CHOICES.map(([v, label], n) => {
+            const chosen = L.form.gender ?? sc.gender, on = chosen === v;
+            // One tab stop, as a radio group has: the chosen one, or the first while none is.
+            const stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
+            return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" data-gender="${v}" onclick="pickGender('${slot}','${v}')">${label}</button>`;
+          }).join("")}</div></div>
+        <div class="form-row"><label class="field-label" for="email-${slot}">Email address (optional)</label><input class="input" id="email-${slot}" type="email" autocomplete="email" value="${esc(L.form.email ?? "")}"${p.signin && p.signin.made_up_only ? ` placeholder="A made-up address, like sam@example.com"` : ""} oninput="local['${slot}'].form.email=this.value"></div>
+        ${way === "sms" ? `<div class="form-row"><label class="field-label" for="number-${slot}">Phone number</label><input class="input" id="number-${slot}" type="tel" inputmode="tel" autocomplete="tel" value="${esc(L.form.number ?? "")}" placeholder="${p.signin && p.signin.made_up_only ? "A made-up number, like +44 7700 900123" : "Starting with + and your country code"}" oninput="local['${slot}'].form.number=this.value"></div>
+        ${sent ? `<div class="sms-demo" role="status"><p class="label" style="margin:0">${esc(sent.note)}</p><p class="body-s" style="margin: var(--space-1) 0 0">Your code is <span class="sms-code">${esc(sent.code)}</span></p></div>
+          <div class="form-row"><label class="field-label" for="code-${slot}">The code Belong texted you</label>
+            <div class="row"><input class="input" id="code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(L.form.code ?? "")}" oninput="local['${slot}'].form.code=this.value">
+            <button class="btn ghost sm" onclick="sendCode('${slot}')">Send a new code</button></div></div>` : ""}` : ""}
       </div>
       <div class="signin-foot">
-        <button class="btn block lg" onclick="verify('${slot}')">Verify with the ID provider</button>
-        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p>
+        ${primary}
+        ${other ? `<p class="caption" style="margin: var(--space-3) 0 0; text-align: center">${other}</p>` : ""}
+      </div></div>`;
+  },
+
+  // Their ID document gave no gender (payments.py): they choose it themselves, and it's kept as stated.
+  gender(slot, p, L) {
+    const chosen = L.payGender ?? (p.gender || L.form.gender);
+    return `<div class="signin"><div class="signin-body">
+        <h2 class="heading-l" id="paygender-${slot}">Your gender</h2>
+        <div class="segmented choice" role="radiogroup" aria-labelledby="paygender-${slot}">${GENDER_CHOICES.map(([v, label], n) => {
+          const on = chosen === v, stop = on || (n === 0 && !GENDER_CHOICES.some(([g]) => g === chosen));
+          return `<button role="radio" aria-checked="${on}" class="${on ? "on" : ""}" tabindex="${stop ? 0 : -1}" onclick="local['${slot}'].payGender='${v}'; renderPhone('${slot}')">${label}</button>`;
+        }).join("")}</div>
+      </div>
+      <div class="signin-foot"><button class="btn block lg" onclick="payGender('${slot}')">Done</button></div></div>`;
+  },
+
+  // A kept account made before usernames: asked for one each time the app opens, until it saves one (SPEC §2).
+  username(slot, p, L) {
+    return `<div class="signin"><div class="signin-body">
+        <h2 class="heading-l">Choose your username</h2>
+        <p class="body-s secondary">Every Belong account has one now. Only you see it, and you can use it to sign in with your passkey.</p>
+        ${usernameRow(slot, L.unameDraft ?? "", "3 to 20 letters, digits or _. You can change it later in Settings.", "unameDraft")}
+      </div>
+      <div class="signin-foot">
+        <button class="btn block lg" onclick="saveUsername('${slot}')">Save</button>
+        <p class="caption" style="margin: var(--space-3) 0 0; text-align: center"><button class="btn ghost sm" onclick="signOut('${slot}')">Log out</button></p>
       </div></div>`;
   },
 
@@ -882,14 +1232,64 @@ const SCREENS = {
   },
 
   belong(slot, p, L) {
-    const shown = p.listings.filter(l => !untouched(l));
+    // A listing an opportunity made live is the match's, not one of theirs to manage: it is shown in Opportunities.
+    const shown = p.listings.filter(l => !untouched(l) && !(l.from_opportunity && l.listed));
+    // The person's own layout (set through their agent; the usual one by default): opportunities first or last, and a
+    // compact match list.
+    const first = viewOf(p).order === "opportunities_first", opps = opportunitiesHtml(slot, p, first);
     if (!shown.length) {
-      return `<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
-        <p class="body-s secondary">Create a listing and your agent will help you write it: a tutor, a bandmate, a repair, or someone to love.</p>
-        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>`;
+      return `${first ? opps : ""}<div class="empty card md"><h2 class="heading-l">What are you looking for?</h2>
+        <p class="body-s secondary">Create a listing and tell your agent who or what you're looking for, in your own words.</p>
+        <button class="btn block" onclick="newListing('${slot}')">Create a listing</button></div>${first ? "" : opps}`;
     }
-    return `<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
-      <div class="stack">${shown.map(l => listingCard(slot, p, l)).join("")}</div>`;
+    return `${first ? opps : ""}<div class="list-head"><h2 class="heading-m grow">Your listings</h2><button class="btn secondary sm" onclick="newListing('${slot}')">New listing</button></div>
+      <div class="stack${viewOf(p).compact ? " compact" : ""}">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${first ? "" : opps}`;
+  },
+
+  // Your info: what your listings say about you, gathered in one place, and your chat with your agent about it. Only
+  // this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
+  info(slot, p, L) {
+    const items = p.info || [], shownItems = items.filter(i => i.visibility !== "hidden"), hiddenItems = items.filter(i => i.visibility === "hidden");
+    // Each item a row to tap, as highlighted text on a listing is: it opens a sheet to edit, hide or remove it.
+    const row = i => `<button class="info-row" data-key="${esc(i.key)}" data-vis="${i.visibility}" onclick="openInfoEdit('${slot}',this.dataset.key,this.dataset.vis)">
+        <span class="grow"><span class="label tertiary">${esc(i.label)}</span><span>${esc(i.values.join(", "))}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>`;
+    // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimized to its latest message.
+    return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
+      <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
+      ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
+          ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
+          ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
+      ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
+      ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
+          <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
+          <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
+      ${hiddenItems.length ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
+          <div style="margin-top: var(--space-2)">${hiddenItems.map(row).join("")}</div>
+          <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}</div>
+      ${infoChatHtml(slot, p, L)}`;
+  },
+
+  // Your agent: the main agent's chat, the whole screen like a new listing's. It acts for you through the same checks
+  // as your own taps, and passes what a listing needs to that listing's own agent. A listing it started or wrote to
+  // can be opened from its reply.
+  agent(slot, p, L) {
+    const chat = p.main_chat || [], busy = p.main_busy || L.mainSending, paused = agentsPaused(p);
+    // What they sent shows at once, until the server has it (a check-in meanwhile brings it with the chat).
+    const lastMine = [...chat].reverse().find(m => m.from === "me");
+    const sending = L.mainSending && !(p.main_busy && lastMine && lastMine.text === L.mainSending) ? L.mainSending : null;
+    const titled = id => p.listings.find(l => l.id === id);
+    // Its one question before opportunities are on, answered with a tap (or in words): never the coral button.
+    const asked = m => m.ask && !busy ? `<div class="bubble-note"><button class="btn secondary sm" onclick="answerAsk('${slot}',true)">Yes, show me</button>
+        <button class="btn ghost sm" onclick="answerAsk('${slot}',false)">No thanks</button></div>` : "";
+    const opens = m => (m.listings || []).map(titled).filter(Boolean).map(l =>
+      `<div class="bubble-note"><button class="btn secondary sm" onclick="openListing('${slot}','${l.id}')">Open ${esc(l.title || "listing")}</button></div>`).join("");
+    return `<div class="chat-sheet full"><div class="sheet-head static"><span class="eyebrow">Your agent</span></div>
+      <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? opens(m) + asked(m) + planNote(slot, m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+        ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
+      ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="main-${slot}" aria-label="Message to your agent" placeholder="${paused ? PAUSED_PLACEHOLDER : "What would you like to do?"}" ${paused ? "disabled" : ""} oninput="local['${slot}'].mainText=this.value"
+          onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendMain('${slot}')}">${esc(L.mainText || "")}</textarea>
+        <button class="btn" ${busy || paused ? "disabled" : ""} onclick="sendMain('${slot}')">Send</button></div></div>`;
   },
 
   found(slot, p, L) {
@@ -903,7 +1303,7 @@ const SCREENS = {
         const t = i.thread || [], lastMsg = t[t.length - 1];
         return `<button class="found-card card sm" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">
           <span class="monogram" aria-hidden="true">${esc((i.view.fields.first_name || "?").slice(0, 1).toUpperCase())}</span>
-          <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")}</span>
+          <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")} ${verifiedBadge(i.view)}</span>
             <span class="caption secondary">${esc(cap(i.listing.title))}</span>
             <span class="body-s ${lastMsg ? "" : "tertiary"} msg-preview">${lastMsg ? (lastMsg.mine ? "You: " : "") + esc(lastMsg.text) : "Say hello"}</span></span>
           ${unread(slot, i) ? '<span class="unread-dot" aria-label="New message"></span>' : !(i.thread || []).length ? badge("accent", "New") : ""}</button>`;
@@ -922,10 +1322,10 @@ const SCREENS = {
       <div class="thread-head">
         <button class="btn ghost sm back" onclick="go('${slot}','found')" aria-label="Back to Found"><span class="back-chev" aria-hidden="true"></span></button>
         ${avatar(name)}
-        <div class="grow"><div class="heading-s">${esc(name)}</div>
+        <div class="grow"><div class="heading-s">${esc(name)} ${verifiedBadge(i.view)}</div>
           <button class="why" aria-expanded="${!!L.why}" onclick="local['${slot}'].why=!local['${slot}'].why; renderPhone('${slot}')">Why you matched<span class="chevron" aria-hidden="true"></span></button></div></div>
       ${L.why ? `<div class="why-panel">${i.view.reason ? `<p class="reason" style="margin-top:0">${esc(i.view.reason)}</p>` : ""}<div>${tags(facts)}</div>
-        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${connectedBlock(slot, i.listing, i)}</div>` : ""}
+        ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}${heldLine(i)}${connectedBlock(slot, i.listing, i)}</div>` : ""}
       <div class="chat-pane thread-pane">
         <p class="caption tertiary thread-note">${i.their_assistant
           ? `You both said yes. ${esc(name)} uses Belong through their own AI assistant, so what you write to them passes through that assistant's provider.`
@@ -944,12 +1344,13 @@ const SCREENS = {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
       <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
-        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}</div></div></div>
+        <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
             oninput="local['${slot}'].pname=this.value; $('save-name-${slot}').disabled = !this.value.trim() || this.value.trim() === S.phones['${slot}'].name"
             onkeydown="if(event.key==='Enter' && !composing(event) && !$('save-name-${slot}').disabled) saveProfile('${slot}')"></div>
-        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. Your age band comes from your ID check and can't be changed.</p>
+        <p class="caption secondary" style="margin: var(--space-2) 0 0">Shown on all your listings. ${!verifyOn(p) ? "Your age band and gender can't be changed here." : p.id_verified ? (p.staff_verified ? "Belong staff checked your age band and gender, and they can't be changed." : "Your age band and gender come from your ID check and can't be changed.")
+          : `Your age band and gender are as you gave them when you signed up, and can't be changed here. <button class="btn ghost sm" onclick="menuGo('${slot}','plan')">Get verified</button>`}</p>
         <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span>
           <button class="btn sm" id="save-name-${slot}" ${!(L.pname ?? p.name).trim() || (L.pname ?? p.name).trim() === p.name ? "disabled" : ""} onclick="saveProfile('${slot}')">Save</button></div></div>
       <div class="card md" style="margin-top: var(--space-4)">
@@ -960,20 +1361,106 @@ const SCREENS = {
   settings(slot, p, L) {
     // Account-wide, both off until the person turns one on. They only set a listing's own choices (the gear on it).
     const set = shownSettings(slot, p), change = key => `setSetting('${slot}','${key}',this.checked)`;
+    const tab = shownTab(slot, p), tabChange = key => `setTab('${slot}','${key}',this.checked)`;
     return `<h2 class="heading-s page-title">Settings</h2>
-      <p class="eyebrow group-title" style="margin-top:0">Your listings</p>
+      ${keptAccount(p) && p.account ? usernameSettings(slot, p, L) : p.account && !keptAccount(p) && p.taken_over ? `<p class="eyebrow group-title" style="margin-top:0">Username</p><div class="card md"><p class="body-s secondary" style="margin:0">Simulated people have no username.</p></div>` : ""}
+      <p class="eyebrow group-title"${keptAccount(p) ? "" : ' style="margin-top:0"'}>Your listings</p>
       <div class="card pop-rows">
         ${popRow("Always include close matches", "Added without asking if there's no match yet", set.always_close, change("always_close"), false, "always_close")}
-        ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}</div>
+        ${popRow("Always allow questions", "New listings start with questions on", set.always_questions, change("always_questions"), false, "always_questions")}
+        ${verifyOn(p) ? popRow("Always verified people only", "New listings match only people who passed the ID check", set.always_verified, change("always_verified"), false, "always_verified") : ""}</div>
       <p class="caption secondary settings-foot">Each listing has its own settings too: tap the gear on it.</p>
+      <p class="eyebrow group-title">Ideas for you</p>
+      <div class="card pop-rows">
+        ${popRow("Opportunities", "Listings by other people looking for what you could offer", tab.opportunities, tabChange("opportunities"), false, "opportunities")}</div>
+      <p class="eyebrow group-title">Plan</p>
+      <div class="card md"><div class="row"><span class="body-s grow">${p.plan === "monthly" ? "Monthly" : "Free"}</span>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
+        <p class="caption" style="margin: var(--space-2) 0 0"><button class="btn ghost sm" onclick="menuGo('${slot}','plan')">See your plan</button></p></div>
+      <p class="eyebrow group-title">Email</p>
+      ${emailSettings(slot, p, L)}
       <p class="eyebrow group-title">Your agent</p>
-      <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p>
-        <p class="caption" style="margin: var(--space-2) 0 0"><span class="connect-agent" aria-disabled="true" title="Coming soon">Connect your own agent</span></p></div>`;
+      <div class="card md"><p class="body-s" style="margin:0">${p.agent_kind === "model" ? "In this demo your agent runs on a hosted AI model." : "In this demo your agent runs on fixed rules, not an AI model."}</p></div>
+      ${keptAccount(p) ? accountSettings(slot, p, L) : ""}`;
+  },
+
+  // Log out (when it would delete the account), log out of every device, or delete the account: what happens, said
+  // first, true of this account as it is now.
+  ask(slot, p, L) {
+    const off = passkeysOff(p), lost = unreachable(p), n = passkeysOf(p).length;
+    const add = lost && !off ? `<button class="btn secondary sm" onclick="addPasskey('${slot}')">Add a passkey</button>` : "";
+    const cancel = `<button class="btn secondary sm" onclick="menuGo('${slot}','settings')">Cancel</button>`;
+    const kinds = {
+      logout: ["Log out and delete this account?",
+        "This account has no passkey or email address, so logging out deletes it. Add a passkey first to keep it.",
+        "Log out and delete", "logout"],
+      logout_all: ["Log out of every device?",
+        `Every browser signed in to this account is logged out, this one too${connectedAis(p).length ? ", and your AIs are disconnected" : ""}.${n ? ` Your ${n === 1 ? "passkey still signs" : "passkeys still sign"} in: if a device that has one is lost, remove it in Settings first.`
+          : lost ? " This account has no passkey or email address, so it is deleted too. Add a passkey first to keep it." : ""}`,
+        lost ? "Log out and delete" : "Log out everywhere", "logout_all"],
+      delete: ["Delete your account?",
+        `Your account, its sessions and passkeys are deleted now, and every listing comes off the board.${connectedAis(p).length ? " Your AIs are disconnected." : ""}${p.plan === "monthly" ? " Your Monthly plan is canceled." : ""} The people you were introduced to see that you left.${n ? " Belong asks for your passkey first." : ""} The public log of the Warden's checks stays: its listing ids lead nowhere. This can't be undone.`,
+        "Delete account", "delete"],
+    };
+    const [title, note, act, step] = kinds[L.ask] || kinds.delete;
+    return `<h2 class="heading-s page-title" id="ask-${slot}">${title}</h2>
+      <div class="card md" role="alertdialog" aria-labelledby="ask-${slot}" aria-describedby="ask-note-${slot}">
+        <p class="body-s secondary" id="ask-note-${slot}" style="margin:0">${note}</p>
+        <div class="pop-actions">${add}${cancel}<button class="btn destructive sm" onclick="accountStep('${slot}','${step}')">${act}</button></div></div>`;
+  },
+
+  // Their plan and their account (plans.py; SPEC §2): Free or Monthly, what their agents used today, and verified or
+  // not. Their own alone. Payment and the ID check go through Stripe's sandbox when the server has its keys, else they
+  // are simulated (the trust page says which; the screen stays without the note). One coral button: Subscribe while on
+  // Free.
+  plan(slot, p, L) {
+    const u = p.usage || {}, monthly = p.plan === "monthly", pr = p.prices || {};
+    const pct = u.allowance ? Math.min(100, Math.round(100 * (u.used || 0) / u.allowance)) : 0;
+    // An allowance of their own, set for their account by Belong (Free only): said as such, and at 0 a pause with no
+    // "until tomorrow" (plans.NOTICE "held").
+    const own = !monthly && u.own_limit, held = own && u.allowance === 0;
+    const today = held ? "Belong has paused your agents for now. Your listings keep matching, and you can still answer matches, send messages and change settings."
+      : u.paused ? "Your agents have used today's allowance, so they're paused until tomorrow. Your listings keep matching, and you can still answer matches, send messages and change settings."
+      : `Your agents have used ${pct}% of today's ${monthly ? "limit" : "allowance"}. It starts again tomorrow.`;
+    const ownLine = own ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Your daily allowance: ${Number(u.allowance).toLocaleString("en-US")} tokens, set for your account by Belong.</p>` : "";
+    const fee = usd(pr.verification_usd), price = usd(pr.monthly_usd);
+    return `<h2 class="heading-s page-title">Plan</h2>
+      ${verifyOn(p) && p.pay && p.pay.pending && !p.pay.needs ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Checking your ID</div>` : ""}
+      ${verifyOn(p) ? `<div class="card md" style="margin-bottom: var(--space-4)"><div class="row"><span class="heading-m grow">Your account</span>${badge("", p.id_verified ? "Verified" : "Not verified")}</div>
+        ${p.id_verified || (p.pay && p.pay.pending) ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" onclick="getVerified('${slot}')">Get verified${fee && !(p.pay && p.pay.input) ? ` for ${fee}` : ""}</button></div>`}</div>` : ""}
+      <div class="card md"><div class="row"><span class="heading-m grow">Today</span>${u.paused ? badge("warning", "Paused") : ""}</div>
+        <p class="body-s secondary" style="margin: var(--space-2) 0 0">${today}</p>${ownLine}</div>
+      <p class="eyebrow group-title">Plans</p>
+      <div class="card md plan-card${monthly ? "" : " current"}"><div class="row"><span class="heading-s grow">Free</span>${monthly ? "" : badge("", "Your plan")}</div>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">A daily allowance for your agents.</p></div>
+      <div class="card md plan-card${monthly ? " current" : ""}" style="margin-top: var(--space-3)"><div class="row"><span class="heading-s grow">Monthly${price ? `, ${price} a month` : ""}</span>${monthly ? badge("", "Your plan") : ""}</div>
+        <p class="body-s secondary" style="margin: var(--space-1) 0 0">Your agents keep going.${verifyOn(p) ? " Verification included." : ""}</p>
+        <div class="row" style="margin-top: var(--space-3)">${monthly ? `<button class="btn ghost sm" onclick="endPlan('${slot}')">Go back to Free</button>`
+          : `<button class="btn sm" onclick="subscribe('${slot}')">Subscribe${price ? ` for ${price} a month` : ""}</button>`}</div></div>`;
   },
 
   signedout(slot, p, L) {
-    return `<div class="welcome"><span class="wordmark">Belong.</span><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
+    return `<div class="welcome"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
       <button class="btn block" onclick="local['${slot}'].signedOut=false; go('${slot}','belong')">Log in as ${esc(p.name)}</button>`;
+  },
+
+  // Their own badges (SPEC §2, "Badges"): each they hold, a code to add one, and notices of badges no longer held. An
+  // invite they typed or opened shows the accept screen here first: the badge as the Warden let it out, its issuer,
+  // and the fixed disclosures. Accept is the screen's one coral button.
+  badges(slot, p, L) {
+    const b = p.badges || { held: [], notices: [] };
+    if (b.offer) return badgeOffer(slot, b.offer, !!L.badgeCode);
+    const rows = (b.held || []).map(h => badgeRow(slot, h, L)).join("");
+    return `<h2 class="heading-s page-title">Badges</h2>
+      <div class="card sm" style="margin-bottom: var(--space-4)"><p class="body-s secondary" style="margin:0">A badge says what you are, from whoever invited you to it. Your badges are never shown to anyone. A listing can ask for one of them in its gear, so it matches only people who hold it too.</p></div>
+      ${rows || '<p class="body-s tertiary">No badges yet.</p>'}
+      <p class="eyebrow group-title">Add a badge with a code</p>
+      <div class="card md"><label class="field-label" for="bcode-${slot}">Invite code</label>
+        <div class="badge-code"><input class="input" id="bcode-${slot}" maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX"
+            value="${esc(L.badgeTyped || "")}" oninput="local['${slot}'].badgeTyped=this.value"
+            onkeydown="if(event.key==='Enter'&&!composing(event))previewBadge('${slot}',this.value)">
+          <button class="btn secondary sm" onclick="previewBadge('${slot}',$('bcode-${slot}').value)">Look up</button></div></div>
+      ${(b.notices || []).length ? `<p class="eyebrow group-title">No longer held</p>
+        ${b.notices.slice().reverse().map(n => `<div class="receipt-row"><span class="grow">${esc(n.name)}, No. ${esc(n.number)}: ${esc(n.text.replace(/^No longer held: /, ""))}</span><span class="caption tertiary">${esc(n.day)}</span></div>`).join("")}` : ""}`;
   },
 
   receipts(slot, p, L) {
@@ -987,6 +1474,244 @@ const SCREENS = {
 // ---------------------------------------------------------------------------------
 // Listings: every listing, each with its matches in a collapsible section
 // ---------------------------------------------------------------------------------
+// Private badges (SPEC §2, "Badges"). Only an account using Belong's app can hold one (not a simulated person taken over,
+// not Belong by email).
+const canHoldBadges = p => !!(p && p.badges && p.badges.can_hold);
+// The accept screen: the badge, its number and its issuer as its issuer wrote them, then what Belong says of every
+// badge, in fixed words: Belong hasn't checked the issuer, what a match through holders only tells, and what the issuer
+// sees. Declining records nothing.
+function badgeOffer(slot, o, hasCode) {
+  return `<h2 class="heading-s page-title">A badge for you</h2>
+    <div class="card md" role="dialog" aria-labelledby="bo-${slot}" aria-describedby="bo-terms-${slot}">
+      <div class="row"><span class="heading-m grow" id="bo-${slot}">${esc(o.name)}</span><span class="caption secondary">No. ${esc(o.number)}</span></div>
+      <p class="body-s" style="margin: var(--space-1) 0 0">Issued by ${esc(o.issuer_name)}</p>
+      ${o.description ? `<p class="body-s secondary" style="margin: var(--space-3) 0 0">${esc(o.description)}</p>` : ""}
+      <ul class="badge-terms" id="bo-terms-${slot}">
+        <li>Belong hasn't checked who issued this badge.</li>
+        <li>Your badges are never shown on your profile or listings. If you match someone through a holders-only listing, you'll both know you hold this badge, even if they help run it.</li>
+        <li>Its issuer sees how many people hold it and whether an invite it sent was used, but never your account, profile or listings.</li>
+      </ul>
+      ${hasCode ? "" : `<p class="caption secondary" style="margin: var(--space-3) 0 0">This page no longer has the invite's code. To accept, go back and type the code again.</p>`}
+      <div class="pop-actions"><button class="btn ghost sm" onclick="declineBadge('${slot}')">${hasCode ? "Decline" : "Back"}</button>
+        ${hasCode ? `<button class="btn sm" onclick="acceptBadge('${slot}')">Accept</button>` : ""}</div></div>`;
+}
+const BADGE_STATE = {
+  pending: "Accepted. It starts counting for your listings within 15 minutes.",
+  leaving: "Left. Your listings stop using it within 15 minutes.",
+  paused: "Its issuer changed this badge. Keep it?",
+};
+function badgeRow(slot, h, L) {
+  const ask = L.badgeAsk === h.number;
+  const actions = h.state === "paused"
+    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
+    : h.state === "leaving" ? ""
+    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button>`
+    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Leave</button>`;
+  return `<div class="card md badge-card"${ask ? ` role="alertdialog" aria-labelledby="bl-${slot}-${h.number}"` : ""}>
+    <div class="row"><span class="heading-s grow" id="bl-${slot}-${h.number}">${ask ? `Leave ${esc(h.name)}?` : esc(h.name)}</span><span class="caption secondary">No. ${esc(h.number)}</span></div>
+    <p class="caption secondary" style="margin: var(--space-1) 0 0">Issued by ${esc(h.issuer_name)}</p>
+    ${h.state === "paused" && h.description ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${esc(h.description)}</p>` : ""}
+    ${ask ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Listings that ask for it stop matching within 15 minutes. To hold it again you need a new invite.</p>`
+      : BADGE_STATE[h.state] ? `<p class="body-s" style="margin: var(--space-2) 0 0" role="status">${BADGE_STATE[h.state]}</p>` : ""}
+    ${actions ? `<div class="pop-actions">${actions}</div>` : ""}</div>`;
+}
+async function previewBadge(slot, code) {
+  code = String(code || "").trim();
+  if (!code) return;
+  Object.assign(local[slot], { view: "badges", menu: false, badgeCode: code });
+  if (await api("badge_preview", { slot, code })) local[slot].badgeTyped = "";
+  else local[slot].badgeCode = null;
+  renderPhone(slot);
+}
+async function acceptBadge(slot) {
+  const code = local[slot].badgeCode;
+  if (await api("badge_accept", { slot, code })) toast("Accepted. It starts counting for your listings within 15 minutes.");
+  local[slot].badgeCode = null;
+  renderPhone(slot);
+}
+async function declineBadge(slot) {
+  local[slot].badgeCode = null;
+  await api("badge_decline", { slot });
+  renderPhone(slot);
+}
+async function leaveBadge(slot, number) {
+  if (await api("badge_leave", { slot, number })) toast("Left. Your listings stop using it within 15 minutes.");
+  local[slot].badgeAsk = null;
+  renderPhone(slot);
+}
+async function confirmBadge(slot, number) {
+  if (await api("badge_confirm", { slot, number })) toast("Kept. It counts for your listings again within 15 minutes.");
+  renderPhone(slot);
+}
+// An invite link opened on this page: shown on the first phone here that can hold a badge, once one is signed in.
+function offerBadgeLink() {
+  if (!badgeLink || !S) return;
+  const slot = VIEW.find(s => canHoldBadges(S.phones[s]));
+  if (!slot) return;
+  const code = badgeLink;
+  badgeLink = null;
+  previewBadge(slot, code);
+}
+// The gear's "Holders only": one of the person's own badges that counts now, or anyone. One they no longer hold stays
+// chosen (it matches no one) until they change it.
+function holdersRow(slot, p, l) {
+  const live = ((p.badges || {}).held || []).filter(b => b.state === "live");
+  if (!live.length && l.holders_only == null) return "";
+  const id = `ho-${slot}-${l.id}`;
+  const opts = [`<option value="">Anyone</option>`, ...live.map(b => `<option value="${b.number}" ${b.number === l.holders_only ? "selected" : ""}>${esc(b.name)}, No. ${b.number}</option>`)];
+  if (l.holders_only != null && !live.some(b => b.number === l.holders_only)) opts.push(`<option value="${l.holders_only}" selected>No. ${l.holders_only}, no longer held</option>`);
+  return `<div class="pop-row holders-row"><span class="pop-text"><label class="pop-label" for="${id}">Holders only</label>
+      <span class="pop-note">Holders-only listings start matching once at least 20 other holders, each a holder for a week, have listings that could meet yours.</span></span>
+    <select class="select" id="${id}" onchange="setHolders('${slot}','${l.id}',this.value)">${opts.join("")}</select></div>`;
+}
+async function setHolders(slot, listing_id, value) {
+  await api("set_prefs", { slot, listing_id, prefs: { holders_only: value === "" ? null : Number(value) } });
+  renderPhone(slot);
+  document.querySelector(`#ho-${CSS.escape(slot)}-${CSS.escape(listing_id)}`)?.focus();
+}
+
+// The account in Settings, with kept accounts: its passkeys (each only its name and dates; add, rename, remove),
+// log out of every device, and delete the account. Without passkeys here, why not.
+// Usernames (usernames.py; SPEC §2): only this phone ever shows its own. While it's typed, the server says only
+// "available" or "not available" (taken, held back and not allowed read the same), at most every 400 ms.
+const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const USERNAME_SHAPE = "3 to 20 letters, digits or _";
+const unameTimers = {};
+function usernameRow(slot, value, caption, key = "username") {
+  return `<div class="form-row"><label class="field-label" for="uname-${slot}">Username</label>
+      <input class="input" id="uname-${slot}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" value="${esc(value)}" oninput="typedUsername('${slot}', this.value, '${key}')">
+      <p class="caption secondary" id="uname-status-${slot}" role="status" style="margin: var(--space-1) 0 0">${esc(caption)}</p></div>`;
+}
+function typedUsername(slot, value, key) {
+  const L = local[slot];
+  if (key === "username") L.form.username = value; else L[key] = value;
+  clearTimeout(unameTimers[slot]);
+  const say = text => { const el = $(`uname-status-${slot}`); if (el) el.textContent = text; };
+  if (!value) return;
+  if (!USERNAME_RE.test(value)) return say(USERNAME_SHAPE);
+  unameTimers[slot] = setTimeout(async () => {
+    try {
+      const url = SINGLE ? `/api/username/check?phone=${encodeURIComponent(VIEW[0])}` : "/api/username/check";
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, username: value }) });
+      const d = await r.json();
+      const now = key === "username" ? L.form.username : L[key];
+      if (now !== value) return;  // typed on since
+      say(d.error ? d.error : d.username === "available" ? "Available" : d.username === "invalid" ? USERNAME_SHAPE : "Not available");
+    } catch (_) { /* the final save checks again */ }
+  }, 400);
+}
+async function saveUsername(slot, key = "unameDraft") {
+  const name = (local[slot][key] ?? "").trim();
+  if (!USERNAME_RE.test(name)) return toast(`A username is ${USERNAME_SHAPE}.`);
+  if (await api("set_username", { slot, username: name })) { local[slot][key] = null; local[slot].unameEdit = false; renderPhone(slot); toast("Username saved."); }
+}
+function usernameSettings(slot, p, L) {
+  const next = p.username_next_change;
+  return `<p class="eyebrow group-title" style="margin-top:0">Username</p>
+    <div class="card md">${L.unameEdit
+      ? `${usernameRow(slot, L.unameNew ?? p.username ?? "", next ? `You can change it again on ${dayText(next)}.` : "Your old username is held for 30 days, so nobody takes it at once.", "unameNew")}
+         <div class="row" style="margin-top: var(--space-2)"><button class="btn secondary sm" onclick="saveUsername('${slot}','unameNew')">Save</button>
+         <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{unameEdit:false,unameNew:null}); renderPhone('${slot}')">Cancel</button></div>`
+      : `<div class="row"><span class="body-s grow">${esc(p.username || "None yet")}</span><button class="btn ghost sm" onclick="local['${slot}'].unameEdit=true; renderPhone('${slot}')">Change</button></div>`}
+      <p class="caption secondary" style="margin: var(--space-2) 0 0">Only you see it.${next && !L.unameEdit ? ` You can change it again on ${dayText(next)}.` : ""}</p></div>`;
+}
+
+function accountSettings(slot, p, L) {
+  const off = passkeysOff(p), list = passkeysOf(p);
+  const row = k => L.pkEdit === k.id
+    ? `<div class="pk-row"><label class="field-label" for="pk-name-${slot}">Name</label>
+        <div class="row"><input class="input" id="pk-name-${slot}" maxlength="40" value="${esc(k.label)}" onkeydown="if(event.key==='Enter'&&!composing(event))renamePasskey('${slot}','${esc(k.id)}')">
+        <button class="btn secondary sm" onclick="renamePasskey('${slot}','${esc(k.id)}')">Save</button>
+        <button class="btn ghost sm" onclick="local['${slot}'].pkEdit=null; renderPhone('${slot}')">Cancel</button></div></div>`
+    : L.pkAsk === k.id
+    ? `<div class="pk-row" role="alertdialog" aria-labelledby="pk-ask-${slot}"><span class="pop-label" id="pk-ask-${slot}">Remove ${esc(k.label)}?</span>
+        <p class="pop-note">It stops signing in to this account.${list.length === 1 && !(p.email && p.email.confirmed) ? " With no passkey or email address, logging out will delete the account." : ""}</p>
+        <div class="pop-actions"><button class="btn secondary sm" onclick="local['${slot}'].pkAsk=null; renderPhone('${slot}')">Cancel</button>
+          <button class="btn destructive sm" onclick="removePasskey('${slot}','${esc(k.id)}')">Remove</button></div></div>`
+    : `<div class="pk-row"><div class="row"><span class="pop-text"><span class="pop-label">${esc(k.label)}</span>
+        <span class="pop-note">Added ${dayText(k.added)}${k.last_used ? `, last used ${dayText(k.last_used)}` : ""}</span></span>
+        <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{pkEdit:'${esc(k.id)}',pkAsk:null}); renderPhone('${slot}')">Rename</button>
+        <button class="btn ghost sm" onclick="Object.assign(local['${slot}'],{pkAsk:'${esc(k.id)}',pkEdit:null}); renderPhone('${slot}')">Remove</button></div></div>`;
+  return `<p class="eyebrow group-title">Passkeys</p>
+      <div class="card md stack">
+        <p class="caption secondary" style="margin:0">Sign in on another device, or here after logging out. Your device checks it's you. Belong keeps only the passkey's public key, its name and dates, never anything about your device.</p>
+        ${list.map(row).join("")}
+        ${off ? `<p class="caption secondary" style="margin:0">${esc(off)}</p>`
+          : `<div><button class="btn secondary sm" onclick="addPasskey('${slot}')">Add a passkey</button></div>`}
+        ${unreachable(p) && !connectedAis(p).length ? `<p class="caption secondary" style="margin:0">Without a passkey or a confirmed email address, this account is deleted when you log out.</p>` : ""}</div>
+      ${connectedAisSettings(slot, p, L)}
+      <p class="eyebrow group-title">Account</p>
+      <div class="card md stack">
+        <div><button class="btn ghost sm" onclick="openView('${slot}','ask',{ask:'logout_all'})">Log out of every device</button></div>
+        <div><button class="btn ghost sm danger-text" onclick="openView('${slot}','ask',{ask:'delete'})">Delete account</button></div></div>`;
+}
+
+// Connected AIs in Settings (oauth.py; SPEC §2, "Your own AI"): the AIs this account connected, each with where its
+// sign-in returns and two days, and Disconnect (its next call fails); the address to add Belong at in an AI.
+function connectedAisSettings(slot, p, L) {
+  const rows = connectedAis(p);
+  const row = a => L.aiAsk === a.id
+    ? `<div class="pk-row" role="alertdialog" aria-labelledby="ai-ask-${slot}"><span class="pop-label" id="ai-ask-${slot}">Disconnect ${esc(a.label)}?</span>
+        <div class="pop-actions"><button class="btn secondary sm" onclick="local['${slot}'].aiAsk=null; renderPhone('${slot}')">Cancel</button>
+          <button class="btn destructive sm" onclick="disconnectAi('${slot}','${esc(a.id)}')">Disconnect</button></div></div>`
+    : `<div class="pk-row"><div class="row"><span class="pop-text"><span class="pop-label">${esc(a.label)}</span>
+        <span class="pop-note">${a.returns_to === "this computer" ? "On this computer" : `Signs in through ${esc(a.returns_to)}`}, connected ${dayText(a.connected_on)}${a.last_used_on !== a.connected_on ? `, last used ${dayText(a.last_used_on)}` : ""}</span></span>
+        <button class="btn ghost sm" onclick="local['${slot}'].aiAsk='${esc(a.id)}'; renderPhone('${slot}')">Disconnect</button></div></div>`;
+  return `<p class="eyebrow group-title">Connected AIs</p>
+      <div class="card md stack">
+        ${rows.length ? rows.map(row).join("") : `<p class="body-s secondary" style="margin:0">No AIs connected.</p>`}
+        ${p.connector ? `<p class="caption secondary" style="margin:0">Add Belong in your AI at <span class="mono-s">${esc(p.connector)}</span></p>` : ""}</div>`;
+}
+async function disconnectAi(slot, id) {
+  if (await call("account/disconnect_ai", { slot, id })) { local[slot].aiAsk = null; toast("Disconnected."); }
+  renderPhone(slot);
+}
+
+// Belong by email in Settings (mail.py, SPEC §6.3): their own address, shown to them alone. It counts once they type
+// here the code Belong emailed to it; then Belong by email and email updates can be turned on or off.
+function emailSettings(slot, p, L) {
+  const e = p.email, typed = L.emailTyped || {};
+  if (!e) {
+    return `<div class="card md stack">
+        <div><label class="field-label" for="email-add-${slot}">Email address</label>
+          <div class="row"><input class="input" id="email-add-${slot}" type="email" autocomplete="email" value="${esc(typed.address ?? "")}"${p.signin && p.signin.made_up_only ? ` placeholder="A made-up address, like sam@example.com"` : ""} oninput="(local['${slot}'].emailTyped ||= {}).address=this.value">
+          <button class="btn secondary sm" onclick="addEmail('${slot}')">Add</button></div></div>
+        <p class="caption secondary" style="margin:0">Use Belong by email too: talk to your agent, answer matches and message the people you're connected with. Belong emails you a code to type here.</p></div>`;
+  }
+  if (!e.confirmed) {
+    return `<div class="card md stack">
+        <div class="row"><span class="body-s grow">${esc(e.address)}</span>${badge("warning", "Not confirmed yet")}</div>
+        <div><label class="field-label" for="email-code-${slot}">The code Belong emailed you</label>
+          <div class="row"><input class="input" id="email-code-${slot}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(typed.code ?? "")}" oninput="(local['${slot}'].emailTyped ||= {}).code=this.value">
+          <button class="btn secondary sm" onclick="confirmEmail('${slot}')">Confirm</button></div></div>
+        <div><button class="btn ghost sm" onclick="setEmail('${slot}', '')">Take it off</button></div></div>`;
+  }
+  const change = key => `setEmailPref('${slot}','${key}',this.checked)`;
+  return `<div class="card md"><div class="row"><span class="body-s grow">${esc(e.address)}</span>${badge("", "Confirmed")}</div></div>
+      <div class="card pop-rows" style="margin-top: var(--space-2)">
+        ${popRow("Belong by email", "Read and answer what you send from this address", e.on, change("on"), false, "email_on")}
+        ${popRow("Email updates", "Matches, questions and messages by email, as your listings' own switches allow", e.updates, change("updates"), false, "email_updates")}</div>
+      <p class="caption settings-foot"><button class="btn ghost sm" onclick="setEmail('${slot}', '')">Take this address off</button></p>`;
+}
+async function addEmail(slot) {
+  const a = ($("email-add-" + slot)?.value || "").trim();
+  if (a && await setEmail(slot, a)) toast("Belong emailed a code to that address. Type it here to confirm it.");
+}
+async function setEmail(slot, address) {
+  const ok = await api("email_address", { slot, address });
+  if (ok) local[slot].emailTyped = {};
+  renderPhone(slot);
+  return ok;
+}
+async function confirmEmail(slot) {
+  const code = ($("email-code-" + slot)?.value || "").trim();
+  if (await api("email_confirm", { slot, code })) { local[slot].emailTyped = {}; toast("Your address is confirmed."); }
+  renderPhone(slot);
+}
+async function setEmailPref(slot, key, on) {
+  await api("email_settings", { slot, settings: { [key]: on } });
+  renderPhone(slot); refocusSwitch(slot, key === "on" ? "email_on" : "email_updates");
+}
 // A row of a settings menu (a listing's gear, and the menu's Settings page): a label, a short line under it, a switch
 // (id: which one, so focus can come back to it after the redraw its answer makes).
 function popRow(label, note, on, change, disabled, id = "") {
@@ -996,8 +1721,9 @@ function popRow(label, note, on, change, disabled, id = "") {
 }
 function listingCard(slot, p, l) {
   const c = local[slot].ls[l.id] ||= { draft: null, draftFrom: null, chatText: "", editing: false, chatMin: false, seenChat: 0, sending: null };
-  const waiting = needsAnswer(l), asks = l.followups.filter(q => q.question_id !== "broaden");
-  const broaden = l.followups.find(q => q.question_id === "broaden"), total = l.intros.length + asks.length;
+  const intros = shownIntros(p, l);
+  const waiting = needsAnswer(l, p), asks = l.followups.filter(q => q.question_id !== "broaden");
+  const broaden = l.followups.find(q => q.question_id === "broaden"), total = intros.length + asks.length;
   // Open the matches when something new needs an answer, not only the first time the card is drawn.
   if (c.open === undefined || waiting > (c.seenWaiting || 0)) c.open = waiting > 0 || !!c.open;
   c.seenWaiting = waiting;
@@ -1009,7 +1735,7 @@ function listingCard(slot, p, l) {
     : total
       ? `<details class="matches" ${c.open ? "open" : ""} ontoggle="local['${slot}'].ls['${l.id}'].open=this.open">
           <summary>${waiting ? "Matches and questions" : "Matches"} (${total})</summary>
-          <div class="stack" style="margin-top: var(--space-3)">${asks.map(q => followupCard(slot, l, q)).join("")}${l.intros.map(i => introCard(slot, l, i)).join("")}</div></details>`
+          <div class="stack" style="margin-top: var(--space-3)">${asks.map(q => followupCard(slot, l, q)).join("")}${intros.map(i => introCard(slot, l, i)).join("")}</div></details>`
       : broaden ? broadenCard(slot, l) : "";
   const pr = shownPrefs(slot, l), open = local[slot].gear === l.id, active = l.listed && l.active !== false;
   // Deleting asks first, in the same place: it can't be undone. What it says is true of the listing as it is now:
@@ -1026,13 +1752,170 @@ function listingCard(slot, p, l) {
                  active, `setActive('${slot}','${l.id}',this.checked)`, !l.listed, `${l.id}:active`)}
         ${popRow("Close matches", "Almost what you asked for", pr.notify_close, `setPref('${slot}','${l.id}','notify_close',this.checked)`, false, `${l.id}:notify_close`)}
         ${popRow("Questions", "To help find you a match", pr.notify_questions, `setPref('${slot}','${l.id}','notify_questions',this.checked)`, false, `${l.id}:notify_questions`)}
+        ${verifyOn(p) ? popRow("Verified people only", "Only people who passed the ID check", pr.verified_only, `setPref('${slot}','${l.id}','verified_only',this.checked)`, false, `${l.id}:verified_only`) : ""}
+        ${holdersRow(slot, p, l)}
         <div class="pop-sep" role="separator"></div>
         <button class="pop-row danger" onclick="askDelete('${slot}','${l.id}')">${TRASH}<span>Delete listing</span></button></div>`;
   return `<div class="card md listing-card${paused ? " paused" : ""}">
     <button class="gear" data-id="${esc(l.id)}" onclick="toggleGear('${slot}','${l.id}')" aria-expanded="${open}" aria-label="Settings for ${esc(l.title)}" title="Settings">${GEAR}</button>${pop}
     <button class="listing-open" onclick="openListing('${slot}','${l.id}')" aria-label="Open ${esc(l.title)}">
       <span class="row"><span class="heading-m grow">${esc(cap(l.title))}</span>${status}</span>
-      <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary)}</span><span class="caption text-accent">Edit</span></span></button>${body}</div>`;
+      <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary)}</span><span class="caption text-accent">Edit</span></span></button>
+    ${l.holders_only_lost ? `<p class="caption secondary" role="note" style="margin: var(--space-2) 0 0">You no longer hold the badge this listing requires, so it matches no one. Change who it's for in the gear.</p>` : ""}${body}</div>`;
+}
+
+// ---------------------------------------------------------------------------------
+// Below your listings (SPEC §6.1): one suggestion, and opportunities
+// ---------------------------------------------------------------------------------
+const X_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;  // Lucide "x"
+// A footnote to your listings: what many people near you look for that you could offer and don't yet. On unless you
+// turn it off in Settings; it involves nobody else.
+function suggestionLine(slot, p) {
+  const sg = p.suggestion;
+  if (!sg || !shownTab(slot, p).suggestions) return "";
+  return `<p class="suggest-line" role="note"><span class="grow">${esc(cap(sg.seeking))} is wanted in ${esc(sg.city)}.</span>
+    <button class="text-btn" onclick="startSuggested('${slot}')">Start a listing</button>
+    <button class="x-btn" onclick="dismissSuggestion('${slot}')" aria-label="Dismiss this suggestion" title="Dismiss">${X_ICON}</button></p>`;
+}
+// The lower half of the tab, on the sunken grey: off until you turn it on. On, the listings by other people looking for
+// what your info says you could offer, each showing only what that listing shows to anyone it's matched with.
+function opportunitiesHtml(slot, p, first = false) {
+  const on = shownTab(slot, p).opportunities;
+  // Not on the tab at all, not even its name, until the person has said yes (to their agent's question, or in
+  // Settings), and not while their own layout hides it.
+  if (!on || (viewOf(p).hide || []).includes("opportunities")) return "";
+  const head = `<div class="row opps-head"><h2 class="heading-s" id="opps-${slot}">Opportunities</h2></div>`;
+  const cards = p.opportunities || [], live = (p.listings || []).some(l => l.listed && l.active && !l.from_opportunity);
+  // Matches sent from a card: who, and whether they've said yes yet (a connection is in Found, as any match is).
+  const sent = (p.listings || []).filter(l => l.from_opportunity && l.listed).flatMap(l => l.intros || []);
+  const sentHtml = sent.length ? `<div class="stack" style="margin-bottom: var(--space-3)">${sent.map(i => `<div class="card sm row opp-sent">
+      <span class="grow"><span class="heading-s">${esc(i.view.fields.first_name || "Someone")}</span><span class="caption secondary" style="display:block">${
+        i.status === "connected" ? "You're connected. Say hello in Found." : i.status === "closed" ? "They passed this time." : "Match sent with your yes. Waiting for theirs."}</span></span></div>`).join("")}</div>` : "";
+  // By category (grouped, the usual layout), or one list in the order the person chose (sorted on the server).
+  const listed = (viewOf(p).sort_opportunities || "category") === "category" ? oppGroups(slot, p, cards)
+    : `<div class="stack">${cards.map(o => opportunityCard(slot, o)).join("")}</div>`;
+  return `<section class="opps${first ? " first" : ""}" aria-labelledby="opps-${slot}">${head}${sentHtml}
+    ${cards.length ? listed
+      : !live ? `<p class="body-s secondary">Cards show once one of your listings is live. Meanwhile, tell your agent about yourself in Your info.</p>`
+      : `<p class="body-s secondary">Nothing yet. When someone near you is looking for what your info says you could offer, it shows here.</p>`}</section>`;
+}
+// Cards gathered by what of the person's own info they fit, as the server read it (each card's category: the value of
+// their own shown info it fits, the rule that found it, else what it looks for), each group a bar that opens to its
+// cards (the user's choice). The page does no word matching of its own.
+function oppGroups(slot, p, cards) {
+  const groups = new Map();
+  for (const o of cards) {
+    const c = cap(o.category || o.view.fields.seeking || "");
+    groups.set(c, [...(groups.get(c) || []), o]);
+  }
+  const open = local[slot].oppGroupOpen || {};
+  return `<div class="stack">${[...groups].map(([c, list]) => `<details class="opp-group"${open[c] ? " open" : ""}
+      ontoggle="local['${slot}'].oppGroupOpen = { ...(local['${slot}'].oppGroupOpen || {}), [this.dataset.c]: this.open }" data-c="${esc(c)}">
+    <summary class="row opp-group-bar"><span class="heading-s grow">${esc(c)} (${list.length})</span><span class="opp-chev" aria-hidden="true"></span></summary>
+    <div class="stack" style="margin-top: var(--space-2)">${list.map(o => opportunityCard(slot, o)).join("")}</div></details>`).join("")}</div>`;
+}
+function opportunityCard(slot, o) {
+  // A one-line bar (who, and what they're looking for) that opens to the rest when tapped (the user's choice); which are
+  // open is kept on the page, so a redraw doesn't close one.
+  const f = o.view.fields, { facts, wishes } = matchFacts(f, false), open = (local[slot].oppOpen || {})[o.id];
+  // What they wish for that your info lacks is asked right here, from the choices their own listing shows; once picked,
+  // Interested is a direct match.
+  const picks = (local[slot].oppPicks || {})[o.id] || {};
+  const asks = o.missing.map(label => {
+    const key = Object.keys(f).find(k => /^(them|both):/.test(k) && cap(k.split(":")[1]) === label);
+    const opts = key ? [].concat(f[key]).filter(x => typeof x === "string") : [];
+    return { label, name: key ? key.split(":")[1] : label.toLowerCase(), opts };
+  });
+  const ready = asks.every(a => picks[a.name]);
+  const askHtml = asks.map(a => `<div style="margin-top: var(--space-3)"><p class="caption secondary" style="margin: 0 0 var(--space-1)">Your ${esc(a.label.toLowerCase())}?</p>
+      <div>${a.opts.map(v => `<button class="tag${picks[a.name] === v ? " on" : ""}" onclick="oppPick('${slot}','${esc(o.id)}','${esc(a.name)}','${esc(v)}')">${esc(v)}</button>`).join(" ")}</div></div>`).join("");
+  const go = asks.length && !ready
+    ? `They'd like to know your ${esc(andList(o.missing.map(m => m.toLowerCase())))}. Pick one, then tap Interested.`
+    : "Nobody is told unless you tap Interested. Then they get a match with your yes already given, and you're connected only if they say yes too.";
+  return `<details class="card sm opp-card"${open ? " open" : ""} ontoggle="oppToggle('${slot}','${esc(o.id)}',this.open)">
+    <summary class="row opp-bar"><span class="monogram" aria-hidden="true">${esc((f.first_name || "?").slice(0, 1).toUpperCase())}</span>
+      <div class="grow"><div class="heading-s">${esc(f.first_name || "Someone")} ${verifiedBadge(o.view)}</div>
+        <div class="caption secondary">Looking for ${esc(f.seeking || "")}</div></div><span class="opp-chev" aria-hidden="true"></span></summary>
+    ${o.view.reason ? `<p class="reason">${esc(o.view.reason)}</p>` : ""}
+    ${facts.length ? `<div style="margin-top: var(--space-3)">${tags(facts)}</div>` : ""}
+    ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}
+    ${askHtml}
+    <div class="actions-row"><button class="btn ghost sm" onclick="dismissOpportunity('${slot}','${esc(o.id)}')">Not for me</button><span class="grow"></span>
+      <button class="btn secondary sm" ${ready ? "" : "disabled"} onclick="takeOpportunity('${slot}','${esc(o.id)}')">Interested</button></div>
+    <p class="caption tertiary" style="margin: var(--space-2) 0 0">${go}</p></details>`;
+}
+function oppToggle(slot, id, open) { local[slot].oppOpen = { ...(local[slot].oppOpen || {}), [id]: open }; }
+function oppPick(slot, id, name, value) {
+  const all = local[slot].oppPicks || (local[slot].oppPicks = {});
+  all[id] = { ...(all[id] || {}), [name]: value };
+  renderPhone(slot);
+}
+async function startSuggested(slot) {
+  if (await api("start_suggested", { slot })) { local[slot].current = S.phones[slot].current; openView(slot, "profile"); }
+}
+async function dismissSuggestion(slot) { await api("dismiss_suggestion", { slot }); renderPhone(slot); }
+// A direct match: the listing is made and live, and the match is sent with their yes; they stay on Belong and are told.
+async function takeOpportunity(slot, id) {
+  const answers = (local[slot].oppPicks || {})[id] || {};
+  if (await api("take_opportunity", { slot, id, answers })) {
+    const l = S.phones[slot].listings.find(x => x.id === S.phones[slot].current);
+    toast(l && l.listed ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
+    renderPhone(slot);
+  }
+}
+async function dismissOpportunity(slot, id) { await api("dismiss_opportunity", { slot, id }); renderPhone(slot); }
+// Your info's edit sheet, as a listing's detail sheet: its values one per line (one more empty line to add one), shown or
+// hidden, remove, and Done to keep the change.
+function openInfoEdit(slot, key, vis) {
+  const i = (S.phones[slot].info || []).find(x => x.key === key && x.visibility === vis);
+  if (!i) return;
+  local[slot].infoEdit = { key, vis, from: vis, label: i.label, sensitive: i.sensitive, values: [...i.values] };
+  renderPhone(slot);
+}
+function infoSheet(slot) {
+  const e = local[slot].infoEdit;
+  if (!e) return "";
+  const lines = [...e.values, ""];
+  return `<div class="scrim" onclick="local['${slot}'].infoEdit=null; renderPhone('${slot}')"></div>
+    <div class="detail-sheet" role="dialog" aria-label="${esc(e.label)}" tabindex="-1">
+      <div class="field"><div class="head"><span class="label">${esc(e.label)}</span></div>
+        ${lines.map((v, n) => `<input class="input" style="margin-top: var(--space-2)" aria-label="${esc(e.label)} ${n + 1}" value="${esc(v)}"
+          ${n === e.values.length ? `placeholder="Add another"` : ""} oninput="local['${slot}'].infoEdit.values[${n}]=this.value">`).join("")}
+        ${e.sensitive ? `<p class="caption secondary" style="margin: var(--space-2) 0 0">Always hidden: used for matching, never shown.</p>`
+          : `<div class="segmented" role="group" aria-label="Shown or hidden" style="margin-top: var(--space-3)">
+            <button class="${e.vis === "shown" ? "on" : ""}" onclick="local['${slot}'].infoEdit.vis='shown'; renderPhone('${slot}')">Shown</button>
+            <button class="hidden-choice ${e.vis === "hidden" ? "on" : ""}" onclick="local['${slot}'].infoEdit.vis='hidden'; renderPhone('${slot}')">Hidden</button></div>`}</div>
+      <div class="row actions"><button class="btn ghost" onclick="infoDelete('${slot}')">Remove</button>
+        <span class="grow"></span><button class="btn" onclick="infoSave('${slot}')">Done</button></div>
+    </div>`;
+}
+async function infoSave(slot) {
+  const e = local[slot].infoEdit, values = e.values.map(v => (v || "").trim()).filter(Boolean);
+  if (await api("info_edit", { slot, key: e.key, visibility: e.from || e.vis, values })) {
+    if (e.from && e.from !== e.vis) await api("info_visibility", { slot, key: e.key, visibility: e.vis });
+    local[slot].infoEdit = null; renderPhone(slot);
+  }
+}
+async function infoDelete(slot) {
+  const e = local[slot].infoEdit;
+  if (await api("info_remove", { slot, key: e.key, visibility: e.from || e.vis })) { local[slot].infoEdit = null; renderPhone(slot); }
+}
+async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
+async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
+async function answerAsk(slot, yes) { await api("opportunity_ask", { slot, yes }); renderPhone(slot); }
+async function sendMain(slot) {
+  const L = local[slot], text = (L.mainText || "").trim();
+  if (!text || L.mainSending || S.phones[slot].main_busy) return;
+  Object.assign(L, { mainText: "", mainSending: text });
+  renderPhone(slot);
+  try { await api("main_message", { slot, text }, true); } finally { L.mainSending = null; renderPhone(slot); }
+}
+async function sendInfo(slot) {
+  const L = local[slot], text = (L.infoText || "").trim();
+  if (!text || L.infoSending || S.phones[slot].info_busy) return;
+  Object.assign(L, { infoText: "", infoSending: text });
+  renderPhone(slot);
+  try { await api("info_message", { slot, text }); } finally { L.infoSending = null; renderPhone(slot); }
 }
 
 // ---------------------------------------------------------------------------------
@@ -1112,21 +1995,22 @@ function checklist(c, l) {
     ? { done: false, label: "What you are to them", ask: "To them, I'm ", need: true }
     : { done: !!(shown.seeking && shown.offering), label: "Who you're looking for", ask: "I'm looking for ", need: true };
   const hiddenItem = { done: hidden.length > 0, label: "A hidden detail", optional: true, ask: "Something private that could improve my matches: " };
-  // Dating needs who you'd like to meet, your own gender and their ages: it's how the right people find
-  // you. Gender may stay hidden, but a hidden detail never decides a match, so the person is told what that means.
+  // Dating needs who you'd like to meet and their ages: it's how the right people find you. Your own gender is an
+  // account fact, so it is never asked for; it may stay hidden, but a hidden detail never decides a match, so
+  // the person is told what that means.
   const gender = (d ? d.fields : []).find(f => f.key === "gender" && f.enabled && hasValue(f.value));
   const lf = lookingFor(c, l);
   const datingNeeds = [
-    gender && gender.visibility === "hidden"
-      ? { done: true, label: "Your gender", ask: "I'm a ", warn: true, need: true,
-          why: "Your gender is hidden, so it can't help people looking for a woman or a man find you: hidden details never decide a match. You may get fewer matches." }
-      : { done: !!gender, label: "Your gender", ask: "I'm a ", need: true, why: "Your gender is needed so people looking for a woman or a man can find you." },
+    ...(gender && gender.visibility === "hidden"
+      ? [{ done: true, label: "Your gender", warn: true,
+           why: "Your gender is hidden, so it can't help people looking for a woman or a man find you: hidden details never decide a match. You may get fewer matches." }]
+      : []),
     { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true,
       why: lf.def ? `No ages yet, so you're open to people aged ${agesText(lf.def)}, one age band either side of yours.` : "" },
   ];
   // What to add next is the agent's call, by common sense for this request (the problem for a
   // repair, interests for dating). Who and where are always needed, for matching, and for dating
-  // your gender and the ages you want.
+  // the ages you want.
   const essentials = d && d.kind === "dating"
     ? [{ done: lf.genders.length > 0, label: "Who you'd like to meet", ask: "I'd like to meet ", need: true,
          why: "Who you'd like to meet (a woman, a man, or anyone): you're only introduced to people you'd like to meet who'd also like to meet you." },
@@ -1184,7 +2068,7 @@ function detailSentence(f, word) {
 function profileWords(c, l) {
   const d = c.draft, { shown } = draftValues(c), layout = layoutFor(c), items = checklist(c, l);
   const fields = d ? d.fields : [];
-  const labelOf = k => ((fields.find(f => f.key === k) || {}).label || k).replace(" (from ID check)", "");
+  const labelOf = k => ((fields.find(f => f.key === k) || {}).label || k);
   const ask = label => items.findIndex(i => i.label === label);
   const word = (key, text) => ({ key, text, label: labelOf(key) });
   // A detail that's needed and missing is a blank to fill in, unless a model agent drafted this: then it says
@@ -1255,7 +2139,7 @@ function profileWords(c, l) {
 const started = c => !!(c.draft && (c.editing || c.draft.intent_text
   || Object.keys(draftValues(c).shown).some(k => !["first_name", "age_band"].includes(k))));
 
-// Progress is what matching needs (who, where if they meet in person, for dating your gender and theirs).
+// Progress is what matching needs (who, where if they meet in person, for dating who and what ages).
 // Everything else helps but is optional, the agent's suggestions included, so it never moves the finish line.
 function progressOf(items) {
   const need = items.filter(i => i.need);
@@ -1271,7 +2155,7 @@ function profileCard(slot, p, l, c, top = "") {
   const something = started(c);
   const blanks = new Set(sentences.flat().filter(w => w.blank).map(w => w.label));
   const missing = items.map((it, n) => ({ ...it, n })).filter(i => !i.done && !i.quiet && !blanks.has(i.label)).slice(0, 4);
-  // Why an essential matters (dating: your gender, the ages you want), while it's missing or hidden.
+  // Why an essential matters (dating: the ages you want; a hidden gender), while it's missing or hidden.
   const why = items.filter(i => i.why && (!i.done || i.warn));
   const entry = l.entry;
   // The part being changed in the sheet keeps a coral underline behind it, so you can see what you're changing.
@@ -1291,11 +2175,11 @@ function profileCard(slot, p, l, c, top = "") {
           <div class="grow"><h2 class="hello-name">Hi, I'm <span class="drop">${esc(first)}</span>${rest.length ? " " + esc(rest.join(" ")) : ""}.</h2>
             ${p.age_band ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(p.age_band).replace("-", "–"))}</div>` : ""}</div></div>
         ${something && sentences.length ? `<p class="in-words">${sentences.map(sentence).join(" ")}</p>` : ""}
-      </div>${offersHtml(slot, l)}
+      </div>${showRequestsHtml(slot, l)}${offersHtml(slot, l)}
     </div>
     ${something ? `${facts.length ? `<div class="profile-details"><div class="facts">${facts.map(f => `<div class="fact-row"><span class="label tertiary">${esc(f.label)}</span>
           <span><button class="fact${on(f.key)}" data-key="${esc(f.key)}" onclick="openDetail('${slot}',this.dataset.key,event)" aria-label="Change ${esc(f.label.toLowerCase())}: ${esc(f.text)}">${esc(f.text)}</button></span></div>`).join("")}</div></div>` : ""}
-      ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
+      ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
           ${hidden.map(f => `<div class="body-s" style="margin-top: var(--space-1)">${esc(f.label)}: <button class="fact${on(f.key)}" data-key="${esc(f.key)}" onclick="openDetail('${slot}',this.dataset.key,event)"
             aria-label="Change ${esc(f.label.toLowerCase())}: ${esc(val(f.value))}">${esc(val(f.value))}</button></div>`).join("")}
           <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
@@ -1322,7 +2206,7 @@ function editorHtml(slot, c) {
   return `<div class="editor">
       <div class="row"><p class="eyebrow grow">What you're looking for</p>${d.by === "claude" ? badge("ai", "Agent draft") : ""}</div>
       <textarea class="textarea" style="margin-top: var(--space-2)" aria-label="What you're looking for" oninput="cur('${slot}').draft.intent_text=this.value">${esc(d.intent_text)}</textarea>
-      <p class="caption text-ai" style="margin: var(--space-2) 0 0">Used for matching, never shown to anyone.</p>
+      <p class="caption text-ai" style="margin: var(--space-2) 0 0">Used for matching, never shown to other people.</p>
       <div class="exactness">Wide net <input type="range" min="0" max="1" step="0.1" value="${d.exactness}" aria-label="How exact" oninput="cur('${slot}').draft.exactness=+this.value"> Exact</div>
       ${normal.length ? `<p class="eyebrow group-title">Your details</p>
       <div class="card md">${normal.map(f => fieldRow(slot, f)).join("")}</div>` : ""}
@@ -1335,13 +2219,33 @@ function editorHtml(slot, c) {
     </div>`;
 }
 
+// Your info's agent, in the same chat sheet as a listing's (chatHtml): its header opens or minimizes it, and minimized
+// it shows the agent's latest message.
+function infoChatHtml(slot, p, L) {
+  const chat = p.info_chat || [], sending = L.infoSending, busy = p.info_busy || sending, min = L.infoChatMin !== false, paused = agentsPaused(p);
+  const last = [...chat].reverse().find(m => m.from === "agent");
+  const flip = `local['${slot}'].infoChatMin=${min ? "false" : "true"}; renderPhone('${slot}')`;
+  const head = `<button class="sheet-head" aria-expanded="${!min}" aria-label="Your agent: press to ${min ? "open" : "minimize"}" onclick="${flip}">
+      <span class="handle" aria-hidden="true"></span><span class="eyebrow">Your agent</span><span class="chevron" aria-hidden="true"></span></button>`;
+  if (min) {
+    const peek = busy ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Adding to your info</div>`
+      : last ? `<div class="bubble agent"><span class="clamp">${esc(last.text)}</span></div>` : "";
+    return `<div class="chat-sheet min">${head}${peek ? `<button class="peek" onclick="${flip}" aria-label="Open the chat with your agent">${peek}</button>` : ""}</div>`;
+  }
+  return `<div class="chat-sheet">${head}
+    <div class="chat-pane">${chat.map(m => `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`).join("")}${sending ? `<div class="bubble me">${esc(sending)}</div>` : ""}
+      ${busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
+    ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="info-${slot}" aria-label="Tell your agent about yourself" placeholder="${paused ? PAUSED_PLACEHOLDER : "What you do, what you're good at"}" ${paused ? "disabled" : ""} oninput="local['${slot}'].infoText=this.value"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();sendInfo('${slot}')}">${esc(L.infoText || "")}</textarea>
+      <button class="btn" ${busy || paused ? "disabled" : ""} onclick="sendInfo('${slot}')">Send</button></div></div>`;
+}
 function chatHtml(slot, l, c) {
   const sc = SCENARIOS[scenario]?.[slot];
   // The scenario's opening line pre-fills the first listing's box, only before its first message.
-  const text = c.chatText || (l.n === 1 && !l.chat.some(m => m.from === "me") && sc && sc.message ? sc.message : "");
+  const text = c.chatText || (l.n === 1 && !l.chat.some(fromThem) && sc && sc.message ? sc.message : "");
   const lastMine = [...l.chat].reverse().find(m => m.from === "me");
   const pending = c.sending && !(l.agent_busy && lastMine && lastMine.text === c.sending) ? `<div class="bubble me">${esc(c.sending)}</div>` : "";
-  const busy = c.sending || l.agent_busy;
+  const busy = c.sending || l.agent_busy, paused = agentsPaused(S.phones[slot]);
   // "Save changes" only applies to updates made after the listing last went live.
   const liveAt = l.chat.map(m => !!m.live).lastIndexOf(true);
   const lastUpdate = l.chat.map(m => !!m.draft_updated).lastIndexOf(true);
@@ -1365,14 +2269,14 @@ function chatHtml(slot, l, c) {
   // (No "Profile updated" before there's a profile on screen.)
   return `<div class="chat-sheet${full ? " full" : ""}"${c.chatH && !full ? ` style="height: ${Math.round(c.chatH)}px"` : ""}>${head}
     <div class="chat-pane">
-      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>`) + (full ? "" :
+      ${l.chat.map((m, n) => (m.from === "change" ? `<p class="change-line">${esc(m.text)}</p>` : m.from === "main" ? `<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">${esc(m.text)}</div>` : m.from === "me" && m.via ? `<p class="change-line">From ${esc(m.via)}</p><div class="bubble me">${esc(m.text)}</div>` : `<div class="bubble ${m.from}">${esc(m.text)}</div>${m.from === "agent" ? planNote(slot, m) : ""}`) + (full ? "" :
         m.draft_updated && l.unsaved && n === lastUpdate && canSave(c, l) ? `<div class="bubble-note">${badge("ai", "Profile updated")} <button class="btn sm" onclick="submit('${slot}')">Save changes</button></div>` :
          m.draft_updated ? `<div class="bubble-note">${badge("ai", "Profile updated")}${l.listed && n > liveAt ? ` <span class="caption secondary">Save changes to make it live</span>` : ""}</div>` : "")).join("")}${pending}
       ${holding ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
         : busy ? `<div class="bubble agent typing" aria-label="Your agent is replying"><span></span><span></span><span></span></div>` : ""}</div>
-    <div class="composer-bar"><textarea class="textarea" id="chat-${slot}" aria-label="Message to your agent" placeholder="${l.chat.length > 1 ? "Reply to your agent" : "What are you looking for?"}" oninput="cur('${slot}').chatText=this.value"
+    ${paused ? pausedLine(slot) : ""}<div class="composer-bar"><textarea class="textarea" id="chat-${slot}" aria-label="Message to your agent" placeholder="${paused ? PAUSED_PLACEHOLDER : l.chat.length > 1 ? "Reply to your agent" : "What are you looking for?"}" ${paused ? "disabled" : ""} oninput="cur('${slot}').chatText=this.value"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!composing(event)){event.preventDefault();send('${slot}')}">${esc(text)}</textarea>
-      <button class="btn" ${busy || holding ? "disabled" : ""} onclick="send('${slot}')">Send</button></div>
+      <button class="btn" ${busy || holding || paused ? "disabled" : ""} onclick="send('${slot}')">Send</button></div>
   </div>`;
 }
 
@@ -1394,7 +2298,7 @@ function profileShown(slot, l, c, opened) {
     Object.assign(c, { revealed: true, revealAt: null, chatMin: true });
     return true;
   }
-  const reply = l.chat.slice(l.chat.map(m => m.from).lastIndexOf("me") + 1);
+  const reply = l.chat.slice(l.chat.map(fromThem).lastIndexOf(true) + 1);
   if (!c.revealAt && !c.sending && !l.agent_busy && reply.some(m => m.draft_updated) && draftReady(c, l)) {
     c.revealAt = Date.now();
     setTimeout(() => revealWhenSaved(slot, l.id), REVEAL_HOLD);
@@ -1582,7 +2486,7 @@ function detailSheet(slot, l, c) {
   const d = c.draft;
   const rows = c.detail && d ? (DETAIL_KEYS[c.detail] || [c.detail]).map(k => d.fields.find(f => f.key === k)).filter(Boolean) : [];
   if (!rows.length) { c.detail = null; return ""; }  // the detail has gone (another kind of match, a new draft): nothing to reopen later
-  const title = DETAIL_KEYS[c.detail] ? "Where" : rows[0].label.replace(" (from ID check)", "");
+  const title = DETAIL_KEYS[c.detail] ? "Where" : rows[0].label;
   const rise = c.detailRise ? " rise" : "";
   return `<div class="scrim${rise}" onclick="closeDetail('${slot}')"></div>
     <div class="detail-sheet${rise}" role="dialog" aria-label="${esc(title)}" tabindex="-1" onkeydown="detailKey(event,'${slot}')">
@@ -1601,14 +2505,14 @@ function suggest(slot, n) {
 function fieldRow(slot, f) {
   const i = cur(slot).draft.fields.indexOf(f);
   const at = `'${slot}',${i}`;
-  const label = esc(f.label.replace(" (from ID check)", ""));
+  const label = esc(f.label);
   if (f.sensitive && !f.enabled) {
     return `<div class="field" data-key="${esc(f.key)}"><div class="head"><span class="label">${label}</span><span class="caption tertiary push">Off</span>
       <button class="btn secondary sm" onclick="enable(${at},true)">Turn on</button></div></div>`;
   }
   let control;
   const open = detailParts(f.key);
-  if (f.locked) control = `<span class="body-s">${esc(f.value)}</span> <span class="caption tertiary">from your ID check</span>`;
+  if (f.locked || f.fixed) control = `<span class="body-s">${esc(f.key === "gender" ? genderLabel(f.value) : f.value)}</span> <span class="caption tertiary">${f.key === "gender" && S.phones[slot] && S.phones[slot].gender_stated ? "stated by you" : S.phones[slot] && S.phones[slot].id_verified && verifyOn(S.phones[slot]) ? "from your ID check" : "from your account"}</span>`;
   // An open detail's steps are its agent's scale, picked by position (never by their words, which can have an
   // apostrophe): one step about you or what you both share, neighboring steps for what you'd like in them.
   else if (open && f.compare === "steps") control = `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
@@ -1645,6 +2549,9 @@ async function changeKind(slot, kind) {
   d.kind = kind || null;  // the profile follows the kind you choose
   const layout = await (await fetch(`/api/layout?kind=${encodeURIComponent(kind || "")}`)).json();
   d.fields = relayout(d.fields, layout, c.stash ||= {}, curListing(slot)?.choices || {});
+  // Their gender is the ID check's: a row the new kind brings has it already, and only shown or hidden is theirs.
+  const g = d.fields.find(f => f.key === "gender"), mine = S.phones[slot].gender;
+  if (g && mine) Object.assign(g, { value: mine, fixed: true, options: [] });
   renderPhone(slot);
 }
 // A row new to this copy starts with the person's choice of shown or hidden for it on this listing, if any
@@ -1729,6 +2636,22 @@ function offersHtml(slot, l) {
       <button class="btn ghost sm" onclick="answerOffers('${slot}',[])">Leave as is</button></div></div></div>`;
 }
 
+// A sensitive detail the person's own AI asked to show: only their tap here shows it (the server's confirm_shown, through
+// the editor's own confirmation). One line and one tap, cream, never coral.
+function showRequestsHtml(slot, l) {
+  const asked = l.show_requests || [];
+  if (!asked.length) return "";
+  return `<div class="offers-band">${asked.map(r => `<div class="offers" role="group" aria-label="Your AI asked to show ${esc(r.label.toLowerCase())}">
+    <div class="offer"><div class="grow body-s">Your AI asked to show ${esc(r.label.toLowerCase())}.</div>
+      <button class="btn secondary sm" data-key="${esc(r.key)}" onclick="confirmShown('${slot}',this.dataset.key,true)">Show it</button>
+      <button class="btn ghost sm" data-key="${esc(r.key)}" onclick="confirmShown('${slot}',this.dataset.key,false)">Not now</button></div></div>`).join("")}</div>`;
+}
+async function confirmShown(slot, key, yes) {
+  const l = curListing(slot);
+  if (!l) return;
+  await api("confirm_shown", { slot, listing_id: l.id, key, yes });
+}
+
 // No match yet: the one question Belong asks without an opt-in, because a yes is the opt-in to close matches (questions
 // keep their own switch). Asked once per listing; with "Always include close matches" on, they're turned on instead.
 function broadenCard(slot, l) {
@@ -1748,11 +2671,11 @@ function introCard(slot, l, i) {
   else if (i.status === "closed") action = `<p class="body-s secondary" style="margin: var(--space-4) 0 0">Not this time.</p>`;
   else { status = badge("success", "Introduced"); action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" onclick="openView('${slot}','thread',{thread:'${i.intro_id}'})">Open chat in Found</button>`; }
   return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match: not exactly what you asked for</p>` : ""}
-    <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${status}</div>
+    <div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3>${verifiedBadge(i.view)}${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(wants)}</p>` : ""}
-    <div style="margin-top: var(--space-3)">${tags(facts)}</div>
-    ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div>` : ""}
-    ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${action}</div>`;
+    <div class="intro-facts" style="margin-top: var(--space-3)">${tags(facts)}</div>
+    ${wishes.length ? `<div class="intro-wishes"><p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${tags(wishes)}</div></div>` : ""}
+    ${i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${heldLine(i)}${action}</div>`;
 }
 function connectedBlock(slot, l, i) {
   const name = esc(i.view.fields.first_name || "them");
@@ -1770,9 +2693,100 @@ function connectedBlock(slot, l, i) {
 }
 
 // actions
+// A gender chosen on the sign-up form: what's typed so far stays as it is, and focus stays on the choice.
+function keepSignin(slot) {
+  readSignin(slot);
+  renderPhone(slot);
+}
+// What's typed on the sign-up form so far, onto the phone's copy of it (a field not on screen keeps what it had).
+function readSignin(slot) {
+  const F = local[slot].form, sc = SCENARIOS[scenario]?.[slot] || {}, typed = id => { const el = $(`${id}-${slot}`); return el ? el.value : undefined; };
+  // (Each field keeps the phone's copy as it's typed; this picks up what a field shows that was never typed, a preset's.)
+  for (const k of ["name", "age", "email", "number", "code"]) { const v = typed(k); if (v) F[k] = v; }
+  const u = typed("uname"); if (u) F.username = u;
+  F.gender = F.gender ?? sc.gender;
+  return F;
+}
+function pickGender(slot, v) {
+  local[slot].form.gender = v;
+  keepSignin(slot);
+  document.querySelector(`#phone-${slot} [data-gender="${v}"]`)?.focus();
+}
+// Arrow keys move the choice along the group, as in any radio group.
+function genderKey(e, slot) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const at = GENDER_CHOICES.findIndex(([v]) => v === e.target.dataset.gender);
+  pickGender(slot, GENDER_CHOICES[(at + step + GENDER_CHOICES.length) % GENDER_CHOICES.length][0]);
+}
+// The first sign-in opens their agent, which greets them and asks about them for Your info.
+// The username typed at sign-up, when this server keeps accounts (it asks then); none otherwise.
+const usernameOf = slot => keptAccount(S.phones[slot]) && local[slot].form.username ? { username: String(local[slot].form.username).trim() } : {};
+function signedIn(slot) {
+  local[slot].signup = null;
+  go(slot, "belong");
+  if (S.phones[slot].greeted) openView(slot, "agent");
+}
+// A text message or the ID check: what's typed stays as it is.
+function signupWay(slot, way) {
+  readSignin(slot);
+  local[slot].signup = { way };
+  renderPhone(slot);
+}
+// The text message door's first step: a code to their number (simulated: the answer carries it, and the phone shows it
+// with the server's "Demo only" note). Asked only once the rest of the form is filled in.
+async function sendCode(slot) {
+  const F = readSignin(slot);
+  if (!String(F.name || "").trim() || !F.age || !F.gender) return toast("Enter your first name and age, and choose your gender.");
+  if (await api("sms_start", { slot, number: F.number || "" }) && lastReply && lastReply.door) {
+    local[slot].signup = { way: "sms", sent: { code: String(lastReply.door.code), note: String(lastReply.door.note) } };
+    F.code = "";
+    renderPhone(slot);
+  }
+}
+// While text messages are off: the server's compute puzzle (DemoSession.signup_puzzle), solved here in short chunks so
+// the page stays responsive, then the account through it (DemoSession.sign_up, "proof_of_work"): not verified, their
+// age and gender as stated. Nothing but the puzzle's answer is sent with the form.
+function zeroBits(bytes) {
+  let n = 0;
+  for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
+  return n;
+}
+async function solvePuzzle(c) {
+  const enc = new TextEncoder();
+  for (let n = 0; ; n++) {
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(c.challenge + ":" + n)));
+    if (zeroBits(d) >= c.bits) return String(n);
+    if (n % 2000 === 1999) await new Promise(r => setTimeout(r, 0));
+  }
+}
+async function puzzleSignUp(slot, F) {
+  if (local[slot].solving) return false;
+  if (!String(F.name || "").trim() || !F.age || !F.gender) { toast("Enter your first name and age, and choose your gender."); return false; }
+  local[slot].solving = true; renderPhone(slot);
+  try {
+    if (!await api("signup_puzzle", { slot }) || !lastReply || !lastReply.puzzle) return false;
+    const c = lastReply.puzzle, counter = await solvePuzzle(c);
+    return await api("sign_up", { slot, door: "proof_of_work", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
+                                  proof: { challenge: c.challenge, counter }, email: (F.email || "").trim() || null });
+  } finally { local[slot].solving = false; renderPhone(slot); }
+}
+// An account through the text message door (DemoSession.sign_up, "sms"): not verified, their age and gender as stated.
+async function createAccount(slot) {
+  const F = readSignin(slot);
+  if (!verifyOn(S.phones[slot])) { if (await puzzleSignUp(slot, F)) signedIn(slot); return; }
+  if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
+                             proof: { number: F.number || "", code: (F.code || "").trim() }, email: (F.email || "").trim() || null })) signedIn(slot);
+}
+// Straight through the ID check (DemoSession.verify): verified at once, simulated.
 async function verify(slot) {
-  local[slot].form = { name: $("name-" + slot).value, age: $("age-" + slot).value };
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age })) go(slot, "belong");
+  const F = readSignin(slot);
+  F.email = (F.email || "").trim();
+  const payRef = local[slot].payRef ? { pay_ref: local[slot].payRef } : {};
+  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
+                            email: local[slot].form.email || null, ...usernameOf(slot), ...payRef })
+      && !(lastReply && lastReply.payment && !lastReply.payment.done) && S.phones[slot] && S.phones[slot].account) signedIn(slot);
 }
 // Shown or hidden choices made in the editor and not saved yet, as the server's "visibility" action takes
 // them: every detail switched since the server's copy, and a new row only when it was hidden (a new row's
@@ -1950,7 +2964,8 @@ async function setActive(slot, listing_id, active) {
 // A switch's choice, from the tap until the server has answered every switch tapped since: a second switch tapped
 // before the first is answered sends both as the screen shows them, never the first one's older value. Per listing
 // (its two switches) and per phone (the account's two settings).
-const pendingPrefs = {}, pendingSettings = {};
+const pendingPrefs = {}, pendingSettings = {}, pendingTab = {};
+const shownTab = (slot, p) => (pendingTab[slot] || {}).values || p.tab || {};
 const shownPrefs = (slot, l) => (pendingPrefs[`${slot}/${l.id}`] || {}).values || l.prefs || {};
 const shownSettings = (slot, p) => (pendingSettings[slot] || {}).values || p.settings || {};
 async function setChoice(pending, at, now, key, on, send) {
@@ -1968,6 +2983,86 @@ async function setPref(slot, listing_id, key, on) {
 // The person's account settings (the menu's Settings page): where a new listing's choices start.
 async function setSetting(slot, key, on) {
   await setChoice(pendingSettings, slot, shownSettings(slot, S.phones[slot]), key, on, settings => api("settings", { slot, settings }));
+  renderPhone(slot); refocusSwitch(slot, key);
+}
+// The plan screen's actions (simulated payment and ID check): the ID check on Free, Monthly (its ID check included),
+// and back to Free. Each is the server's to refuse; it says why.
+async function getVerified(slot) {
+  if (await api("get_verified", { slot, via: S.phones[slot].plan === "monthly" ? "monthly" : "payment" }) && !(lastReply && lastReply.payment)) toast("Your account is verified.");
+  renderPhone(slot);
+}
+async function subscribe(slot) {
+  if (await api("subscribe", { slot }) && !(lastReply && lastReply.payment)) toast(S.phones[slot].id_verified && verifyOn(S.phones[slot]) ? "You're on Monthly, and your account is verified." : "You're on Monthly.");
+  renderPhone(slot);
+}
+// Stripe (payments.py), when the server runs with its sandbox keys: where a reply says the phone goes next. Only to
+// Stripe's own Checkout or ID check pages (the server checks the same); back here, the page's own check (pay_return).
+const STRIPE_ORIGINS = ["https://checkout.stripe.com", "https://verify.stripe.com"];
+function stripeOrigin(url) { try { return STRIPE_ORIGINS.includes(new URL(url).origin); } catch (_) { return false; } }
+function paymentNext(slot, pay) {
+  // A new account's ID check still processing: asked again now and then (payPoll), until it says anything else.
+  const signingUp = !(S.phones[slot] && S.phones[slot].account);
+  local[slot].payWait = signingUp && !!pay.pending && !!local[slot].payRef;
+  if (signingUp && pay.error) local[slot].payRef = null;  // that check is over: the form starts a new one
+  if (pay.redirect && stripeOrigin(pay.redirect)) {
+    try { sessionStorage.setItem("belong_pay_slot", slot); } catch (_) { /* the first phone, then */ }
+    location.assign(pay.redirect);
+    return;
+  }
+  if (pay.needs === "gender") { local[slot].payNeeds = "gender"; renderPhone(slot); return; }
+  if (pay.signup_form) { local[slot].signin = true; local[slot].signup = { way: "verified" }; renderPhone(slot); return; }
+  if (pay.done === "verified") {
+    local[slot].payNeeds = local[slot].payRef = null;
+    toast("Your account is verified.");
+    if (S.phones[slot] && S.phones[slot].account && screenFor(slot) === "gender") go(slot, "belong");
+    else if (S.phones[slot] && S.phones[slot].account && !local[slot].view && !local[slot].tab) signedIn(slot);
+  } else if (pay.done === "monthly" && !pay.redirect) toast("You're on Monthly.");
+  else if (pay.done === "free") toast("You're on Free. Your account stays as it is.");
+  else if (pay.error) toast(pay.error);
+}
+// The gender their document didn't give, chosen by them (kept as stated).
+async function payGender(slot) {
+  const L = local[slot], p = S.phones[slot], gender = L.payGender ?? (p.gender || L.form.gender);
+  if (!gender) return toast("Please choose your gender.");
+  await api("pay_gender", { slot, gender, ...(L.payRef ? { ref: L.payRef } : {}) });
+}
+// Back from Stripe: the address says which payment (pay) and whether its page was left (cancel); nothing changed yet.
+// The page takes them out of the address and asks the server, same-origin with its cookies, to check with Stripe.
+const PAY_BACK = (() => {
+  const q = new URLSearchParams(location.search), ref = q.get("pay");
+  if (!ref || !/^[0-9a-f]{32}$/.test(ref)) return null;
+  q.delete("pay"); q.delete("cancel");
+  const cancel = new URLSearchParams(location.search).get("cancel") === "1";
+  history.replaceState(null, "", location.pathname.replace(/^\/pay\/return$/, "/") + (q.toString() ? "?" + q : ""));
+  let slot = null;
+  try { slot = sessionStorage.getItem("belong_pay_slot"); sessionStorage.removeItem("belong_pay_slot"); } catch (_) { /* none */ }
+  return { ref, cancel, slot };
+})();
+async function payBack() {
+  if (!PAY_BACK) return;
+  const slot = VIEW.includes(PAY_BACK.slot) ? PAY_BACK.slot : VIEW[0];
+  if (!S.phones[slot] || !S.phones[slot].account) local[slot].payRef = PAY_BACK.ref;
+  await api("pay_return", { slot, ref: PAY_BACK.ref, ...(PAY_BACK.cancel ? { cancel: true } : {}) });
+}
+// While an ID check is under way (a reload, another device, Stripe still processing): ask again now and then.
+const payAsked = {};
+function payPoll() {
+  for (const slot of VIEW) {
+    const p = S && S.phones[slot], L = local[slot];
+    const signup = p && !p.account && L && L.payWait && L.payRef;
+    if (!p || inflight || !(signup || (p.pay && p.pay.pending && !p.pay.needs))) continue;
+    if (Date.now() - (payAsked[slot] || 0) < 12000) continue;
+    payAsked[slot] = Date.now();
+    api("pay_return", signup ? { slot, ref: L.payRef } : { slot }, true);
+  }
+}
+async function endPlan(slot) {
+  if (await api("end_plan", { slot })) toast("You're on Free. Your account stays as it is.");
+  renderPhone(slot);
+}
+// What the Belong tab offers beyond your listings: suggestions and opportunities.
+async function setTab(slot, key, on) {
+  await setChoice(pendingTab, slot, shownTab(slot, S.phones[slot]), key, on, settings => api("tab_settings", { slot, settings }));
   renderPhone(slot); refocusSwitch(slot, key);
 }
 async function newListing(slot) {
@@ -2024,12 +3119,13 @@ function renderRoom() {
   $("room").innerHTML = `
     <p class="eyebrow">Presenter view</p>
     <h2 class="display-s" style="margin-top: var(--space-2)">Behind the scenes</h2>
-    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>.${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
-      What private matching reads and what Belong sends out. The goal for production is that no one can see this, not even the people who run Belong. It's shown here only because the data is synthetic.</p>
+    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. Belong by email: <a href="/mail" target="_blank">the mailboxes</a>. Plans and limits: <a href="/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people. An accepted badge counts from the next batch, within 15 minutes, or at once with Run the badge batch.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
+      What private matching reads and what Belong sends out. Matching internals like these are shown here only because the data is synthetic; no one using Belong would see them.</p>
     <div class="controls">
       <select class="select" id="scenario" aria-label="Scenario" onchange="scenario=this.value; resetLocal(false); render(['A','B'])">${Object.entries(SCENARIOS).map(([k, s]) => `<option value="${k}" ${k === scenario ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
       <button class="btn secondary sm" ${ffBusy ? "disabled" : ""} ${scenario === "blank" ? 'title="Pick a scenario first"' : ""} onclick="fastForward()">${ffBusy ? "Fast-forwarding…" : "Fast-forward both phones"}</button>
       <button class="btn secondary sm" onclick="api('attack')">Simulate a compromised Matchmaker</button>
+      <button class="btn ghost sm" onclick="api('badge_batch')">Run the badge batch</button>
       <button class="btn ghost sm" ${resetBusy ? "disabled" : ""} onclick="reset()">${resetBusy ? "Resetting…" : "Reset"}</button>
     </div>
     <p class="caption secondary" style="margin: var(--space-2) 0 0">The Matchmaker runs on its own while this page is open: whenever something changes, and once a minute${r.matchmaker_last_run ? ` (last run at ${esc(r.matchmaker_last_run.slice(11, 16))} demo time)` : ""}. The log shows only runs that send something or are held back.${aiLine(r.matchmaker)}</p>
@@ -2045,9 +3141,18 @@ function renderRoom() {
 function insideCard(l) {
   return `<div class="inside"><p class="label" style="margin:0">What the Matchmaker agent reads about ${esc(l.name)} (${l.slot}): ${esc(l.title)}</p>
     <p class="intent">${esc(l.intent_text)}</p>
-    ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label.replace(" (from ID check)", ""))}</span>
+    ${accountRow(l.account)}
+    ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label)}</span>
       <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}
         <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>` : esc(f.value)}</span></div>`).join("")}</div>`;
+}
+// Their account as matching reads it, for the presenter alone (never on a phone): verified or not, the way in it came
+// through (simulated doors), their plan, and whether this listing matches verified people only.
+const DOOR_NAMES = { known_client: "a registered AI client", proof_of_work: "a solved compute puzzle", sms: "a text message code", id_check: "the ID check" };  // the first two: accounts opened before
+function accountRow(a) {
+  if (!a) return "";
+  const off = S.room && S.room.verify === false;
+  return `<div class="frow"><span class="k">Account</span><span>${off ? "" : `${a.verified ? "Verified" : "Not verified"} · `}through ${esc(DOOR_NAMES[a.door] || a.door)} · ${a.plan === "monthly" ? "Monthly" : "Free"}${!off && a.verified_only ? " · verified people only" : ""}</span></div>`;
 }
 // The shared list of details in use, as the Warden built it today: what every person's agent is given (phones
 // never are). Entries only: it holds no counts and nothing hidden.
@@ -2105,7 +3210,8 @@ async function fastForward() {
     for (const slot of ["A", "B"]) {
       const sc = SCENARIOS[scenario][slot];
       toast(`Setting up phone ${slot}…`);
-      if (!S.phones[slot].verified && !await api("verify", { slot, name: sc.name, age: sc.age })) return;
+      if (!S.phones[slot].account && !await (verifyOn(S.phones[slot]) ? api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })
+                                                                      : puzzleSignUp(slot, { name: sc.name, age: sc.age, gender: sc.gender }))) return;
       let l = S.phones[slot].listings.find(x => x.chat.some(m => m.from === "me" && m.text === sc.message));
       if (!l) {
         if (!await api("new_listing", { slot })) return;
@@ -2139,16 +3245,27 @@ function render(force = []) {
     const snap = JSON.stringify(S.phones[slot] ?? null);
     if (force.includes(slot) || snap !== last[slot]) { last[slot] = snap; renderPhone(slot); }
   }
+  offerBadgeLink();
   if (SINGLE) return;  // the presenter panel isn't on a single-phone page
   const roomSnap = JSON.stringify(S.room) + scenario + ffBusy + resetBusy;
   if (roomSnap !== last.room) { last.room = roomSnap; renderRoom(); }
 }
-fetch(STATE_URL).then(r => r.json()).then(d => { S = d; render(VIEW); });
+// The phones the page has shown (renderPhone): one the server no longer has was handed back; one it never had is a
+// link to no phone, and each says so in plain words.
+const everSeen = new Set();
+// The server's state, or no phones at all when it has none of this page's (a single phone it doesn't have answers 404).
+const stateOf = async r => {
+  const d = await r.json().catch(() => null);
+  if (r.ok && d && d.phones) return d;
+  if (SINGLE) return { phones: {} };
+  throw new Error("no state");  // the presenter's page waits for the next check-in
+};
+fetch(STATE_URL).then(stateOf).then(d => { S = d; render(VIEW); payBack(); });
 // Keep in sync with actions from other windows or devices (e.g. each person on their own phone).
 // Each check-in also lets the Matchmaker run (every few seconds), so matches arrive without a button.
 setInterval(async () => {
   if (inflight) return;
-  try { const d = await (await fetch(STATE_URL)).json(); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); } } catch (_) {}
+  try { const d = await stateOf(await fetch(STATE_URL)); if (!inflight) { const first = !S; S = d; render(first ? VIEW : []); payPoll(); } } catch (_) {}
 }, 2500);
 </script>
 </body>

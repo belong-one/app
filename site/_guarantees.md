@@ -2,8 +2,8 @@
 
 Each holds whatever a front end or the matcher does.
 
-- Only verified people enter, one account per identity document.
-- Access is per front end, scoped, revocable on the next call, and key-bound where the front end
+<!--#verify-->- Only verified people enter, one account per identity document.
+<!--#/verify-->- Access is per front end, scoped, revocable on the next call, and key-bound where the front end
   supports DPoP.
 - A listing that names or describes one particular person is refused.
 - A match meets both people's requests, hard limits included.

@@ -14,11 +14,11 @@ from tests.test_demo import fill
 def climbers(s: DemoSession):
     """Two phones, each drafted by the rule-based agent in words on the demo's shared list of details in use
     ("a climbing partner", a level, free time, interests), each with hidden details of their own."""
-    s.verify("A", "Yuki", 27)
+    s.verify("A", "Yuki", 27, "woman")
     s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
                          "climber and I'm into bouldering and ramen.")
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["ramen"]}))
-    s.verify("B", "Ren", 29)
+    s.verify("B", "Ren", 29, "man")
     s.agent_message("B", "Looking for a climbing partner at Osaka gyms. I'm free weekends, I'm an intermediate "
                          "climber and I also like jazz and ramen.")
     s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist", "health": "ADHD"}))
@@ -148,21 +148,31 @@ class WhatTheModelIsTold(unittest.TestCase):
 
 
 class OpenAIChatModel(unittest.TestCase):
-    def test_a_smaller_model_writes_replies_and_the_main_one_steps_in(self):
+    def test_luna_writes_replies_and_the_other_tier_steps_in(self):
+        """Simulated people's replies run on the LUNA tier at effort "none" (models.py); if the key doesn't have it,
+        the TERRA tier's model writes them instead, and the presenter is told which one did."""
         import io
         import json
+        import os
         import urllib.error
+        from unittest import mock
+        from belong import models
         from belong.agent_openai import OpenAIAgent
+        luna, terra = models.TIER_MODELS[models.LUNA], models.TIER_MODELS[models.TERRA]
         asked = []
 
         def post(url, payload, headers):
-            asked.append(payload["model"])
-            if payload["model"] == "gpt-5-mini":
+            asked.append((payload["model"], payload.get("reasoning_effort")))
+            if payload["model"] == luna:
                 raise urllib.error.HTTPError(url, 404, "no", {}, io.BytesIO(b"{}"))
             return {"choices": [{"message": {"content": json.dumps({"reply": "Hi!", "react": ""})}}]}
-        llm = OpenAIAgent(api_key="test", model="gpt-5", post=post)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            llm = OpenAIAgent(api_key="test", post=post)
         self.assertEqual(llm.chat_json("system", [], {}), {"reply": "Hi!", "react": ""})
-        self.assertEqual(asked, ["gpt-5-mini", "gpt-5"])
+        self.assertEqual(asked, [(luna, "none"), (terra, "none")])
+        self.assertEqual(llm.describe(), f"OpenAI agent ({terra})")
+        with mock.patch.dict(os.environ, {"OPENAI_CHAT_MODEL": "chat-x"}, clear=True):
+            self.assertEqual(OpenAIAgent(api_key="test", post=post).chat_model, "chat-x")
 
 
 class TakenOver(unittest.TestCase):

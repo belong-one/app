@@ -10,12 +10,14 @@ import random
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
-from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, CITY_COORDS, FIELD_REGISTRY, FORMATS,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
+                     NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
-                     LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, Field, Listing, age_span, canonical, detail_key,
+                     LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, is_detail_key, mentions_sensitive, only_said, plain_place, said, says_nothing,
                      split_key)
 from .schema import _CONTRACTED
+from . import places
 
 
 def with_wants_age(fields: tuple, value: str) -> tuple:
@@ -94,7 +96,7 @@ from .matching.intent import (_MEETING, _ROMANTIC, _TASK_AFTER, HOBBY_END, _is_d
                               request_kind as _dating_request, without_hobbies)
 
 LABELS = {
-    "first_name": "First name", "city": "City", "country": "Country", "age_band": "Age band (from ID check)",
+    "first_name": "First name", "city": "City", "country": "Country", "age_band": "Age band",
     "gender": "Gender", "seeking": "Looking for", "offering": "You are (to them)", "topics": "Related topics",
     "headline": "Headline", "pay": "Pay", "format": "Format", "travel": "How far you'll travel",
     "children": "Children", "neighborhood": "Neighborhood", "employer": "Employer",
@@ -113,10 +115,30 @@ DATING_ONLY = ("wants_gender", "wants_age")
 _BY_KIND = {"dating": ["gender", *DATING_ONLY, "children", "kinks"], "other": ["seeking", "offering", "pay", "format"]}
 _KIND_NAMES = {"dating": "a relationship or date", "other": "something else"}
 assert tuple(_KIND_NAMES) == MATCH_KINDS and set(_BY_KIND) == set(MATCH_KINDS)
-# Why dating needs your gender, and what hiding it means (hidden details never decide a match).
-GENDER_NOTE = ("Please tell me your gender. It's needed so people looking for a woman or a man can find you. "
-               "You can keep it hidden, but a hidden detail never decides a match, so then only people open to "
-               "anyone can match you, and you may get fewer matches.")
+
+
+def fill_account_gender(draft, gender, visibility=None):
+    """The person's gender is an account fact (Person.gender: stated at sign-up, or the ID check's), like their age
+    band: never asked, never written by an agent, never edited on the profile. On a draft it is filled in wherever the draft carries the
+    gender detail (every row of it), and added to a dating draft that lacks it, marked "fixed" (the phone shows it
+    with "from your ID check", or "from your account" when stated; only its shown or hidden is the person's: visibility, their choice for this listing,
+    else the default). Nothing changes when the gender isn't known (not one of GENDERS). Returns the draft (changed
+    in place)."""
+    if gender not in GENDERS or not isinstance(draft, dict) or not isinstance(draft.get("fields"), list):
+        return draft
+    rows = [f for f in draft["fields"] if isinstance(f, dict) and f.get("key") == "gender"]
+    if not rows and draft.get("kind") == "dating":
+        spec = FIELD_REGISTRY["gender"]
+        row = {"key": "gender", "label": LABELS["gender"], "value": None,
+               "visibility": visibility if visibility in (SHOWN, HIDDEN) else spec.default, "sensitive": spec.sensitive,
+               "multi": spec.multi, "enabled": True, "locked": False}
+        at = next((i for i, f in enumerate(draft["fields"]) if isinstance(f, dict) and f.get("key") in DATING_ONLY),
+                  len(draft["fields"]))
+        draft["fields"].insert(at, row)
+        rows = [row]
+    for f in rows:
+        f.update({"value": gender, "fixed": True, "enabled": True, "options": []})
+    return draft
 
 
 def field_options(kind=None, city=None) -> dict:
@@ -246,7 +268,7 @@ _OTHERS_OWN = _re.compile(r"[\w'’-]*(?:['’]s|s['’])\s")
 _PARTNER_PHRASE = _re.compile(r"\b(?:a|an|some)\s+((?:[a-z'-]+\s+){0,2}?[a-z'-]+)\s+(?:partner|buddy|companion)s?\b")
 _NOT_AN_ACTIVITY = {"life", "long", "term", "long-term", "lifelong", "romantic", "serious", "loving", "committed",
                     "steady", "new", "nice", "good", "kind", "great", "potential", "future", "real", "special",
-                    "perfect", "ideal", "business", "possible", "the", "my", "your", "our"}
+                    "perfect", "ideal", "possible", "the", "my", "your", "our"}
 
 
 def _lower(text) -> str:
@@ -267,9 +289,8 @@ class Words:
     listed topics, never one that reads as dating. values: {value: (about, name, compare, steps)} for each
     listed value it may write as the person's own (me) or the request's (both), and every step of a listed
     scale about the person or the request (the scale is listed, so each of its steps is a listed word): only
-    one listed under exactly one name, never "any". cities: {plain city: {countries}}, the cities with a known
-    center (schema.CITY_COORDS) and the listed places; a city in two countries ("Cambridge") has no country of
-    its own."""
+    one listed under exactly one name, never "any". cities: {plain city: {countries}}, the listed places (every
+    other city is looked up in the world city list, places.py)."""
     activities: tuple = ()
     values: dict = field(default_factory=dict)
     cities: dict = field(default_factory=dict)
@@ -316,8 +337,6 @@ def words_in_use(vocabulary=None) -> Words:
     values = {_lower(v[4]): v[:4] for names in found.values() if len(names) == 1 for v in names.values()}
 
     cities: dict = {}
-    for city, where in CITY_COORDS:
-        cities.setdefault(city, set()).add(_country(where) or _title(where))
     for e in _entries(vocabulary, "places"):
         city, country = plain_place(e.get("city")), e.get("country")
         if city and isinstance(country, str) and not mentions_sensitive(city):
@@ -403,11 +422,11 @@ _I_ENJOY = _re.compile(r"\b(?:i'?m into|i am into|i (?:really |also |just )?(?:e
                        r"my hobbies (?:are|include)|i'?m (?:a )?(?:big )?fan of)\s+([a-z][a-z ,'\-]{2,80}?)"
                        r"(?=[.!?;]|$|\s(?:but|so|because)\b|\sand i\b|\s" + HOBBY_END + ")")
 # How someone describes the person they'd like to meet: "a girlfriend who skis", "someone that loves
-# quizzes", "a date with a sailor", "ideally a squash player". An activity there is that person's, not
-# something they want to do together, so it is never a choice of activity, nor anything about them.
+# quizzes", "a date with a sailor". An activity there is that person's, not something they want to do together, so
+# it is never a choice of activity, nor anything about them. Read from the sentence's structure only (a relative
+# clause, "with a ..."), never from a noun one domain uses for its people.
 _TRAITS = _re.compile(r"\b(?:who|that|whose)\b[^.,;!?]*"
-                      r"|\bwith\s+(?:a|an|someone|somebody|people|men|women|guys|girls)\b[^.,;!?]*"
-                      r"|\b(?:a|an)\s+(?:[a-z'-]+\s+)?players?\b")
+                      r"|\bwith\s+(?:a|an|someone|somebody|people|men|women|guys|girls)\b[^.,;!?]*")
 
 
 def _first_person_activities(low: str, words=None) -> list:
@@ -1021,7 +1040,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
 
 
 def draft_from_message(message: str, first_name: str, age_band: str, kind=None, activity=None,
-                       words=None, earlier=None) -> dict:
+                       words=None, earlier=None, gender="") -> dict:
     """Read the person's own words and suggest a listing. Returns a plain dict the
     app shows for review; nothing is submitted until the person says so.
 
@@ -1078,8 +1097,10 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
             v["country"] = country
     ages = note = None
     if kind == "dating":
-        if gender := own_gender(low):
-            v["gender"] = gender
+        # Their gender is an account fact (gender), never asked; without one (a fixture with no account), what
+        # they say about themselves.
+        if gender in GENDERS or own_gender(low):
+            v["gender"] = gender if gender in GENDERS else own_gender(low)
         # Who they'd like to meet, and the ages, as the agent understood them (shown, so matching uses
         # them and the person can check them on their profile).
         if parsed.seeking:
@@ -1168,8 +1189,6 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
         notes.append(f"You didn't say what ages you'd like, so for now you're open to "
                      f"{ages_text(default_age_range(age_band))} (one age band either side of yours). Tell me "
                      f"if you'd like different ages.")
-    if kind == "dating" and "gender" not in v:
-        notes.append(GENDER_NOTE)
 
     keys = (["kind"] if kind else []) + _COMMON + _BY_KIND.get(kind, [])
     keys += [k for k in ("headline", "topics") if k in v]
@@ -1206,8 +1225,9 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
         understood.append(f"(will travel {v['travel'].lower()})")
     # "listed": the details this agent chose shown or hidden for on purpose. It chooses none: every visibility
     # here is a default, so a choice the person already made stays (keep_visibility).
-    return {"intent_text": _description(old.get("intent_text"), text) if same else text, "exactness": exactness,
-            "kind": kind, "fields": fields, "understood": " ".join(understood), "notes": notes, "listed": []}
+    return fill_account_gender({"intent_text": _description(old.get("intent_text"), text) if same else text,
+                                "exactness": exactness, "kind": kind, "fields": fields,
+                                "understood": " ".join(understood), "notes": notes, "listed": []}, gender)
 
 
 # --------------------------------------------------------------------------------------
@@ -1218,24 +1238,63 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
 # activity they teach or want to learn. Anything else is left for the agent (and the person).
 # --------------------------------------------------------------------------------------
 
+# Every country and territory with an ISO 3166-1 code, by its short English name, plus a few common other names: a
+# complete list, so where someone lives is read the same way whichever country it is.
 COUNTRIES = [
-    "Ireland", "United Kingdom", "UK", "England", "Scotland", "Wales", "France", "Germany", "Spain", "Portugal",
-    "Italy", "Netherlands", "Belgium", "Switzerland", "Austria", "Sweden", "Norway", "Denmark", "Finland",
-    "Poland", "Greece", "Turkey", "Japan", "China", "South Korea", "Korea", "Taiwan", "Singapore", "India",
-    "Thailand", "Vietnam", "Indonesia", "Philippines", "Australia", "New Zealand", "Canada", "United States",
-    "USA", "US", "Mexico", "Brazil", "Argentina", "Chile", "Colombia", "South Africa", "Nigeria", "Kenya", "Egypt",
-    "Morocco", "Israel", "United Arab Emirates", "UAE",
+    "Afghanistan", "Åland Islands", "Albania", "Algeria", "American Samoa", "Andorra", "Angola", "Anguilla",
+    "Antarctica", "Antigua and Barbuda", "Argentina", "Armenia", "Aruba", "Australia", "Austria", "Azerbaijan",
+    "Bahamas", "Bahrain", "Bangladesh", "Barbados", "Belarus", "Belgium", "Belize", "Benin", "Bermuda", "Bhutan",
+    "Bolivia", "Bonaire", "Bosnia and Herzegovina", "Botswana", "Bouvet Island", "Brazil",
+    "British Indian Ocean Territory", "Brunei", "Bulgaria", "Burkina Faso", "Burundi", "Cabo Verde", "Cape Verde",
+    "Cambodia", "Cameroon", "Canada", "Cayman Islands", "Central African Republic", "Chad", "Chile", "China",
+    "Christmas Island", "Cocos Islands", "Colombia", "Comoros", "Congo", "Democratic Republic of the Congo",
+    "Cook Islands", "Costa Rica", "Côte d'Ivoire", "Ivory Coast", "Croatia", "Cuba", "Curaçao", "Cyprus", "Czechia",
+    "Czech Republic", "Denmark", "Djibouti", "Dominica", "Dominican Republic", "Ecuador", "Egypt", "El Salvador",
+    "Equatorial Guinea", "Eritrea", "Estonia", "Eswatini", "Ethiopia", "Falkland Islands", "Faroe Islands", "Fiji",
+    "Finland", "France", "French Guiana", "French Polynesia", "French Southern Territories", "Gabon", "Gambia",
+    "Georgia", "Germany", "Ghana", "Gibraltar", "Greece", "Greenland", "Grenada", "Guadeloupe", "Guam", "Guatemala",
+    "Guernsey", "Guinea", "Guinea-Bissau", "Guyana", "Haiti", "Heard Island and McDonald Islands", "Holy See",
+    "Honduras", "Hong Kong", "Hungary", "Iceland", "India", "Indonesia", "Iran", "Iraq", "Ireland", "Isle of Man",
+    "Israel", "Italy", "Jamaica", "Japan", "Jersey", "Jordan", "Kazakhstan", "Kenya", "Kiribati", "North Korea",
+    "South Korea", "Kosovo", "Kuwait", "Kyrgyzstan", "Laos", "Latvia", "Lebanon", "Lesotho", "Liberia", "Libya",
+    "Liechtenstein", "Lithuania", "Luxembourg", "Macao", "Madagascar", "Malawi", "Malaysia", "Maldives", "Mali",
+    "Malta", "Marshall Islands", "Martinique", "Mauritania", "Mauritius", "Mayotte", "Mexico", "Micronesia",
+    "Moldova", "Monaco", "Mongolia", "Montenegro", "Montserrat", "Morocco", "Mozambique", "Myanmar", "Namibia",
+    "Nauru", "Nepal", "Netherlands", "New Caledonia", "New Zealand", "Nicaragua", "Niger", "Nigeria", "Niue",
+    "Norfolk Island", "North Macedonia", "Northern Mariana Islands", "Norway", "Oman", "Pakistan", "Palau",
+    "Palestine", "Panama", "Papua New Guinea", "Paraguay", "Peru", "Philippines", "Pitcairn", "Poland", "Portugal",
+    "Puerto Rico", "Qatar", "Réunion", "Romania", "Russia", "Rwanda", "Saint Barthélemy", "Saint Helena",
+    "Saint Kitts and Nevis", "Saint Lucia", "Saint Martin", "Saint Pierre and Miquelon",
+    "Saint Vincent and the Grenadines", "Samoa", "San Marino", "Sao Tome and Principe", "Saudi Arabia", "Senegal",
+    "Serbia", "Seychelles", "Sierra Leone", "Singapore", "Sint Maarten", "Slovakia", "Slovenia", "Solomon Islands",
+    "Somalia", "South Africa", "South Georgia and the South Sandwich Islands", "South Sudan", "Spain", "Sri Lanka",
+    "Sudan", "Suriname", "Svalbard and Jan Mayen", "Sweden", "Switzerland", "Syria", "Taiwan", "Tajikistan",
+    "Tanzania", "Thailand", "Timor-Leste", "East Timor", "Togo", "Tokelau", "Tonga", "Trinidad and Tobago", "Tunisia",
+    "Türkiye", "Turkey", "Turkmenistan", "Turks and Caicos Islands", "Tuvalu", "Uganda", "Ukraine",
+    "United Arab Emirates", "UAE", "United Kingdom", "UK", "England", "Scotland", "Wales", "Northern Ireland",
+    "United States", "USA", "US", "Uruguay", "Uzbekistan", "Vanuatu", "Venezuela", "Vietnam", "Virgin Islands",
+    "Wallis and Futuna", "Western Sahara", "Yemen", "Zambia", "Zimbabwe",
 ]
 _COUNTRY_ALIASES = {"uk": "United Kingdom", "england": "United Kingdom", "scotland": "United Kingdom",
-                    "wales": "United Kingdom", "usa": "United States", "us": "United States", "korea": "South Korea",
-                    "uae": "United Arab Emirates"}
+                    "wales": "United Kingdom", "northern ireland": "United Kingdom", "usa": "United States",
+                    "us": "United States", "korea": "South Korea", "uae": "United Arab Emirates",
+                    "czech republic": "Czechia", "ivory coast": "Côte d'Ivoire", "cape verde": "Cabo Verde",
+                    "east timor": "Timor-Leste", "türkiye": "Turkey", "turkiye": "Turkey"}
+# One pattern for every country name longer than three letters, longest first ("South Sudan" before "Sudan"), read in
+# the plain form places are compared in (accents aside).
+_COUNTRY_RX = _re.compile(r"\b(" + "|".join(sorted({_re.escape(plain_place(c) or c.lower()) for c in COUNTRIES
+                                                     if len(c) > 3}, key=lambda c: (-len(c), c))) + r")\b")
+_COUNTRY_BY_PLAIN = {plain_place(c) or c.lower(): c for c in COUNTRIES}
 
 
 def _country(name: str):
     low = name.strip().lower()
     if low in _COUNTRY_ALIASES:
         return _COUNTRY_ALIASES[low]
-    return next((c for c in COUNTRIES if c.lower() == low), None)
+    plain = plain_place(low) or low
+    if plain in _COUNTRY_ALIASES:
+        return _COUNTRY_ALIASES[plain]
+    return _COUNTRY_BY_PLAIN.get(plain)
 
 
 def _title(place: str) -> str:
@@ -1243,9 +1302,14 @@ def _title(place: str) -> str:
 
 
 def city_country(city, words=None):
-    """The country of a known city, when it is in only one ("Cambridge" is in two: None)."""
+    """The country of a city: a listed place's, when it is listed in only one and the world city list doesn't have the
+    name in more than one country, else the world city list's (the one city of that name it can be, places.resolve),
+    else None: never a guess."""
     countries = _words(words).cities.get((plain_place(city) or "").lower(), set()) if city else set()
-    return next(iter(countries)) if len(countries) == 1 else None
+    if len(countries) == 1 and len(places.shared_by(city)) <= 1:
+        return next(iter(countries))
+    place = places.resolve(city) if city and not countries else None
+    return place.country if place else None
 
 
 # Where someone is (the offline agent; the instant first draft only when there's no model agent). People can
@@ -1283,12 +1347,33 @@ _PLACE_THEN_COUNTRY = _re.compile(r"(?:\b(?:i|we)\s+(?:now\s+)?live\s+in|\b(?:i'
 _FROM = _re.compile(r"\bfrom\s+(?:the\s+)?(?:[a-z]+\s+)?$")  # "from Brazil", "from northern Spain": not where they are
 
 
+_A_WORD = _re.compile(r"[^\W\d_][\w'-]*")
+
+
+def _listed_cities_in(sentence: str) -> list:
+    """(kind, name, where it starts) for the cities of the world city list a sentence names right where it says where
+    the person is (_counts): one to three words, the longest the list knows as a city's own name (never only another
+    name it goes by, nor a country's name)."""
+    found, words = [], list(_A_WORD.finditer(sentence))
+    for i, m in enumerate(words):
+        if not _counts(sentence, sentence[:m.start()], "city"):
+            continue
+        for n in (3, 2, 1):
+            if i + n <= len(words):
+                span = sentence[m.start():words[i + n - 1].end()]
+                named = [] if (plain_place(span) or "") in _COUNTRY_BY_PLAIN else places.candidates(span, own_name=True)
+                if named:  # a city's own name, even one several countries' cities have (city_country then gives none)
+                    found.append(("city", named[0].name, m.start()))
+                    break
+    return found
+
+
 def _places_in(sentence: str, words: Words) -> list:
-    """(kind, name, where it starts) for the known cities and countries a sentence names."""
+    """(kind, name, where it starts) for the known cities (the listed places, then the world city list) and countries
+    a sentence names."""
     found = [("city", m.group(1), m.start()) for m in words._city_rx.finditer(sentence)] if words._city_rx else []
-    for c in COUNTRIES:
-        if len(c) > 3:
-            found += [("country", c, m.start()) for m in _re.finditer(r"\b" + _re.escape(c.lower()) + r"\b", sentence)]
+    found += [f for f in _listed_cities_in(sentence) if not any(at == f[2] for _, _, at in found)]
+    found += [("country", _COUNTRY_BY_PLAIN[m.group(1)], m.start()) for m in _COUNTRY_RX.finditer(sentence)]
     return found
 
 
@@ -1305,7 +1390,7 @@ def _counts(sentence: str, before: str, kind: str) -> bool:
 
 def where_they_are(text, words=None) -> tuple:
     """(city or None, country or None) for where the person is, only from the explicit forms above, among
-    the known cities (schema.CITY_COORDS and the listed places, words_in_use) and countries."""
+    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries."""
     words = _words(words)
     low = plain_place(" ".join(str(text or "").lower().split())) or ""
     cities, countries = [], []
@@ -1314,7 +1399,7 @@ def where_they_are(text, words=None) -> tuple:
             if not _counts(sentence, sentence[:at], kind):
                 continue
             if kind == "city":
-                cities.append(_title(name))
+                cities.append(_title(name) if name == name.lower() else name)  # the world city list's own name
             else:
                 countries.append(_country(name) or _title(name))
     cities, countries = list(dict.fromkeys(cities)), list(dict.fromkeys(countries))
@@ -1336,12 +1421,50 @@ def known_city(text, words=None) -> tuple:
     return (city, country) if city else (None, None)
 
 
+def _currency_signs() -> str:
+    import unicodedata
+    return "".join(c for c in map(chr, range(0x10000)) if unicodedata.category(c) == "Sc")
+
+
+_CURRENCY_SIGNS = _currency_signs()  # every currency sign Unicode has (category Sc), all alike
+_AMOUNT = r"\d[\d,]*(?:\.\d+)?"
+_PAY_UNIT = r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?"
+_PAY_SIGN = _re.compile(rf"(?P<sym>[{_re.escape(_CURRENCY_SIGNS)}])\s?(?P<a>{_AMOUNT})(?P<k>k)?{_PAY_UNIT}", _re.I)
+_PAY_CODE = _re.compile(rf"(?:\b(?P<c1>[A-Z]{{3}})\s?(?P<a1>{_AMOUNT})(?P<k1>k)?|(?P<a2>{_AMOUNT})(?P<k2>k)?\s?(?P<c2>[A-Z]{{3}})\b)"
+                        r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?")
+_PAY_WORD = _re.compile(rf"(?P<a>{_AMOUNT})(?P<k>k)?\s?(?P<word>yen|dollars?|euros?|pounds?){_PAY_UNIT}")
+_PAY_WORD_SIGN = {"yen": "¥", "dollar": "$", "dollars": "$", "euro": "€", "euros": "€", "pound": "£", "pounds": "£"}
+
+
+def _pay(text: str, low: str) -> dict:
+    """{"pay": one normalized form} for an amount of pay stated plainly (see quick_facts), else {}: the currency sign or
+    code as written, then the amount, then "per <unit>"."""
+    plain = " ".join(str(text).split())
+    found = []
+    for m in _PAY_SIGN.finditer(low):
+        found.append((m.start(), m.group("sym"), m.group("a"), m.group("k"), m.group("unit")))
+    for m in _PAY_CODE.finditer(plain):
+        code = m.group("c1") or m.group("c2")
+        found.append((m.start(), code + " ", m.group("a1") or m.group("a2"), m.group("k1") or m.group("k2"),
+                      (m.group("unit") or "").lower() or None))
+    for m in _PAY_WORD.finditer(low):
+        found.append((m.start(), _PAY_WORD_SIGN[m.group("word")], m.group("a"), m.group("k"), m.group("unit")))
+    if not found:
+        return {}
+    _, symbol, amount, thousand, unit = min(found)
+    if not (unit or _re.search(r"\b(?:pay|offer|budget|rate|charge|salary)\w*\b", low)):
+        return {}
+    value = float(amount.replace(",", "")) * (1000 if thousand else 1)
+    unit = {"hr": "hour", "h": "hour"}.get(unit, unit)
+    return {"pay": f"{symbol}{value:,.0f}" + (f" per {unit}" if unit else "")}
+
+
 def quick_facts(text: str, words=None) -> dict:
     """Built-in facts stated plainly in one message, as field -> value, only in words the agent recognizes:
-    a known city and its country, a country, their gender, an amount of pay, how they'll meet and how far
-    they'll travel (fixed choices), and a listed activity they teach or want to learn. Nothing else from the
-    message is copied: "I live in Galway" (not a known city) or "I'm in therapy" sets no city, "I'm offering
-    bible study lessons" no teaching phrase."""
+    a known city and its country, a country, an amount of pay, how they'll meet and how far they'll travel
+    (fixed choices), and a listed activity they teach or want to learn. Nothing else from the message is copied:
+    "I live in Kinvara" (not on the world city list) or "I'm in therapy" sets no city, "I'm offering bible study lessons" no
+    teaching phrase. Never their gender: that is an account fact (fill_account_gender)."""
     low = " ".join(text.lower().split())
     out = {}
 
@@ -1351,21 +1474,11 @@ def quick_facts(text: str, words=None) -> dict:
         out["city"] = city
     if country:
         out["country"] = country
-    if gender := own_gender(low):
-        out["gender"] = gender  # "I'm a woman", "I am non-binary"
 
-    # Pay: "4000 yen per hour", "¥4,000/hr", "$30 an hour", "€500 a month".
-    m = _re.search(r"(?:(?P<sym>[¥$€£])\s?(?P<a1>\d[\d,]*(?:\.\d+)?)(?P<k1>k)?|(?P<a2>\d[\d,]*(?:\.\d+)?)(?P<k2>k)?\s?"
-                   r"(?P<word>yen|dollars?|usd|euros?|eur|pounds?|gbp))"
-                   r"(?:\s*(?:per|an|a|/)\s*(?P<unit>hour|hr|h|session|lesson|class|month|week|day))?", low)
-    if m and (m.group("unit") or _re.search(r"\b(?:pay|offer|budget|rate|charge|salary)\w*\b", low)):
-        symbol = m.group("sym") or {"yen": "¥", "dollar": "$", "dollars": "$", "usd": "$", "euro": "€", "euros": "€",
-                                    "eur": "€", "pound": "£", "pounds": "£", "gbp": "£"}[m.group("word")]
-        amount = float((m.group("a1") or m.group("a2")).replace(",", ""))
-        if m.group("k1") or m.group("k2"):
-            amount *= 1000
-        unit = {"hr": "hour", "h": "hour"}.get(m.group("unit"), m.group("unit"))
-        out["pay"] = f"{symbol}{amount:,.0f}" + (f" per {unit}" if unit else "")
+    # Pay: "¥4,000/hr", "$30 an hour", "₹500 a session", "CHF 40 per lesson", "300 SEK a month": any currency sign
+    # (Unicode's currency symbols, every one alike) or a three-letter currency code in capitals, next to an amount, kept
+    # as written; and a few currency names in words ("4000 yen per hour"). No list of countries' currencies decides it.
+    out.update(_pay(text, low))
     fmt = format_from_text(low)
     if fmt and has_format(_parse_intent(low).kind):  # "a date in Osaka, online works for me": no format
         out["format"] = fmt
@@ -1456,23 +1569,38 @@ def dating_wants(draft) -> dict | None:
             "said": {"genders": [g for g in GENDERS if g in said.seeking], "ages": years(said.age_range)}}
 
 
-def ready(draft) -> bool:
-    """Can this draft go live: what it's for (dating: who they'd like to meet; anything else: both phrases, who
-    they're looking for and what they are to them, since matching compares the two), and where unless it can meet
-    online. One rule for Start matching on every page (demo.html canSave, DemoSession._ready), for when the phone
-    first shows a new listing's profile (demo.html profileShown), and for what a model agent is told after a save
-    (agent_llm._summary)."""
+def still_needs(draft) -> list:
+    """What this draft still needs before it can go live, as schema.START_NEEDS's fixed phrases, in that order ([] when
+    it can): what it's for (dating: who they'd like to meet; anything else: both phrases, who they're looking for and
+    what they are to them, since matching compares the two), and where unless it can meet online. The one rule behind
+    ready (so DemoSession._ready, which tells the phone whether a draft is ready and has its profile) and what the
+    person's own AI is told and refused with (connected.Tools._start_needs, the one place the server holds Start
+    matching to it). The phone's canSave checks the same things in its own script, on the draft as edited on screen,
+    and offers Start matching only then: a change here is made there too. DemoSession.submit itself doesn't check it:
+    the Warden's entry check decides what goes live."""
     if not draft:
-        return False
+        return [NEED_SEEKING, NEED_OFFERING, NEED_PLACE]
     shown = {f["key"]: f["value"] for f in draft.get("fields", [])
              if f.get("enabled") and f.get("visibility") != HIDDEN and f.get("value") not in (None, "", [])}
+    needs = []
     if draft.get("kind") == "dating":
         said = (dating_wants(draft) or {}).get("said") or {}
-        who = bool(shown.get("wants_gender") or said.get("genders"))
+        if not (shown.get("wants_gender") or said.get("genders")):
+            needs.append(NEED_WHO_TO_MEET)
     else:
-        who = bool(shown.get("seeking") and shown.get("offering"))
+        needs += [NEED_SEEKING] if not shown.get("seeking") else []
+        needs += [NEED_OFFERING] if not shown.get("offering") else []
     online = shown.get("format") in ("Online", "In person or online")
-    return who and bool(shown.get("city") or shown.get("country") or online)
+    if not (shown.get("city") or shown.get("country") or online):
+        needs.append(NEED_PLACE)
+    return needs
+
+
+def ready(draft) -> bool:
+    """Can this draft go live: nothing still_needs lists. One rule for offering Start matching (DemoSession._ready, which
+    demo.html canSave mirrors on screen), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
+    model agent is told after a save (agent_llm._summary), and for the person's own AI (connected.py)."""
+    return bool(draft) and not still_needs(draft)
 
 
 def empty_draft(first_name: str, age_band: str) -> dict:
@@ -1489,20 +1617,64 @@ def empty_draft(first_name: str, age_band: str) -> dict:
             "notes": [], "missing": [], "complete": False, "by": "quick"}
 
 
+# A draft whose country was filled in from its city (agent_llm.build_draft) says so under this key: until the person
+# chooses the country's shown or hidden themselves, or changes it, it follows the city's (country_follows_city).
+FROM_CITY = "country_from_city"
+# Where a country on a draft came from, for the app's own agent check (agent_llm.own_country). COUNTRY_THEIRS holds the
+# country the person gave for the listing as a whole (they set it on their profile themselves, or their words named
+# it): theirs whatever the city. COUNTRY_ANSWERED {"city": the city's key, "country": ...} holds a country their agent
+# saved from their answer after it asked which country that city is in: theirs for that city only, so a new city of a
+# shared name is asked about again. COUNTRY_ASKED {"city": the city's key, "typed": how many messages they had typed}
+# says their agent was told to ask which country that city is in: a message they type after it is their answer. All
+# three are the person's own data, kept on their own draft only.
+COUNTRY_THEIRS = "country_theirs"
+COUNTRY_ANSWERED = "country_answered"
+COUNTRY_ASKED = "country_asked"
+
+
+def withhold_country(draft) -> bool:
+    """A draft whose save left the country out on purpose (COUNTRY_ASKED: its agent was told to ask which country) has
+    none, whatever a later step carried over from the profile before (carry_over fills empty fields). Returns whether it
+    took one off."""
+    if not (draft or {}).get(COUNTRY_ASKED):
+        return False
+    took = False
+    for f in draft.get("fields") or []:
+        if f.get("key") == "country" and f.get("value") not in (None, "", []):
+            f["value"], took = None, True
+    return took
+
+
+def country_follows_city(draft, choices=None) -> bool:
+    """A country filled in from the city (FROM_CITY) takes the city's shown or hidden, unless the person chose the
+    country's themselves (`choices`: their choices for this listing). Hiding the city never leaves the country it
+    alone gave on show. Returns whether it changed anything."""
+    if not (draft or {}).get(FROM_CITY) or "country" in (choices or {}):
+        return False
+    by = {f.get("key"): f for f in draft.get("fields") or []}
+    city, where = by.get("city"), by.get("country")
+    if not city or not where or city.get("visibility") not in (SHOWN, HIDDEN) or where.get("visibility") == city["visibility"]:
+        return False
+    where["visibility"] = city["visibility"]
+    return True
+
+
 def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
     """Put built-in facts into empty fields of a draft (never overwriting anything set). Returns the
     keys filled. Fields the draft doesn't have yet are added, except a format on a kind that has
     none (has_format): a dating listing isn't made online only by "online works for me". The kind
     of match is the agent's to record, never carried over, and a detail only dating has (carries) never
-    goes on another kind. Open details are never filled in: an agent writes them in full each time.
+    goes on another kind. Open details are never filled in: an agent writes them in full each time. A built-in
+    the draft's agent cleared on purpose (CLEARED) stays empty.
     visibilities: the shown or hidden each filled detail takes, where known (the person's choice, or the
     one it had on the draft it came from)."""
     filled = []
     by_key = {f["key"]: f for f in draft["fields"]}
     options = field_options()
+    cleared = set(draft.get(CLEARED) or ())
     for key, value in facts.items():
         spec = FIELD_REGISTRY.get(key)
-        if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key):
+        if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key) or key in cleared:
             continue
         f = by_key.get(key)
         if f is None and key == "format" and not has_format(draft.get("kind")):
@@ -1549,11 +1721,91 @@ def keep_visibility(new: dict, old, choices=None) -> None:
             f["visibility"] = was
 
 
+# The built-ins a draft's agent cleared on purpose (listed with no value: agent_llm.build_draft records them): nothing
+# fills them in from before (fill_gaps), unlike one left out of the save. Shown or hidden stays the person's choice.
+CLEARED = "cleared"
+
+
+def _value_at(draft, key):
+    return next((f.get("value") for f in (draft or {}).get("fields", []) if f.get("key") == key), None)
+
+
+def _same_place(a, b, within=None) -> bool:
+    """Do two values name the same place: the same name as places are looked up, or the same country, or the same city
+    of the world list read within `within` (the place it sits in, where known; a name it can't tell apart is not the
+    same)."""
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return a == b
+    if places.key(a) == places.key(b):
+        return True
+    ca = places.country(a)
+    if ca is not None and ca == places.country(b):
+        return True
+    within = within if isinstance(within, str) and within.strip() else None
+    ra = places.resolve(a, within)
+    return ra is not None and ra == places.resolve(b, within)
+
+
+def _restated(after, before, outer) -> bool:
+    """Is `after` the outermost place `before` was, written another way? An outermost place (one that sits within
+    nothing, schema.WITHIN) is one the world list names every one of, so where it reads `before` but can't read `after`
+    as any one of them, `after` is another way of writing a place, never shown to be another one: it doesn't count as
+    a change. A name read inside a longer one (places.countries_named) counts as the place it names."""
+    if outer in WITHIN or not (isinstance(after, str) and isinstance(before, str)):
+        return False
+    was = places.country(before)
+    if was is None or places.country(after) is not None:
+        return False
+    named = places.countries_named(after)
+    return not named or named == {was[0]}
+
+
+def _depth(key) -> int:
+    n = 0
+    while key in WITHIN and n < len(WITHIN):
+        key, n = WITHIN[key], n + 1
+    return n
+
+
+def outside_its_place(new: dict, old, facts: dict) -> set:
+    """The built-ins of `old` that must not carry over to `new` (facts: what would carry) because where they sit no
+    longer fits (schema.WITHIN). One that sits within another: the one it sits within had a value and the new draft's
+    is another, or empty after carrying (its own outer one changed, or it was cleared); outer ones first, so a change of
+    country leaves out the city and with it the neighborhood, but the same country written in a way the list can't
+    tell from it doesn't (_restated). And the other way: an outer one the new draft left empty,
+    when the new draft gives another inner one that the world list places in another outer one (a city of another
+    country); where the list can't tell, it carries over as before."""
+    out = set()
+    for inner, outer in WITHIN.items():
+        was_in, now_in, was_out = _value_at(old, inner), _value_at(new, inner), _value_at(old, outer)
+        if outer not in facts or _value_at(new, outer) not in (None, "", []) or \
+                now_in in (None, "", []) or was_in in (None, "", []) or _same_place(now_in, was_in, was_out):
+            continue
+        there = getattr(places.resolve(now_in) if isinstance(now_in, str) else None, outer, None)
+        if isinstance(there, str) and not _same_place(there, was_out):
+            out.add(outer)
+    for key in sorted(WITHIN, key=_depth):
+        outer = WITHIN[key]
+        before = _value_at(old, outer)
+        if before in (None, "", []):
+            continue
+        after = _value_at(new, outer)
+        if after in (None, "", []):
+            after = before if outer in facts and outer not in out else None
+        around = WITHIN.get(outer)
+        context = (_value_at(new, around) or _value_at(old, around)) if around else None
+        if after in (None, "", []) or not (_same_place(after, before, context) or _restated(after, before, outer)):
+            out.add(key)
+    return out
+
+
 def carry_over(new: dict, old, choices=None) -> list:
     """Keep what's already on the profile when a new agent draft replaces it: any built-in the new draft
     left empty (fill_gaps, never a sensitive detail or the kind, and after a change of kind only what's
     about the person), each with the shown or hidden it had, then the person's choices of shown or hidden
-    for the rest (keep_visibility). Open details are not carried over: a model agent restates them in full
+    for the rest (keep_visibility). Never one the new draft's agent cleared on purpose (CLEARED), and never
+    a built-in within another whose outer one changed (outside_its_place: a neighborhood once its city is
+    another). Open details are not carried over: a model agent restates them in full
     with every save (build_draft tells it about one the person chose shown or hidden that it left out), and
     the offline agent keeps those it can't write (keep_details). Returns the keys filled."""
     if not old and not choices:
@@ -1561,11 +1813,14 @@ def carry_over(new: dict, old, choices=None) -> list:
     # A change of kind is a new request: only what's about the person carries over (where they are, how far
     # they'll travel), never the old request's own details (its phrases, its pay, who they'd like to meet).
     changed = bool((old or {}).get("kind") and new.get("kind") and old.get("kind") != new.get("kind"))
-    filled = fill_gaps(new, {f["key"]: f["value"] for f in (old or {}).get("fields", [])
-                             if f.get("enabled") and f.get("value") not in (None, "", [])
-                             and not f.get("sensitive") and f["key"] not in ("first_name", "age_band")
-                             and not (changed and f["key"] in _KIND_SPECIFIC)},
-                       _prior_visibility(old, choices))
+    facts = {f["key"]: f["value"] for f in (old or {}).get("fields", [])
+             if f.get("enabled") and f.get("value") not in (None, "", [])
+             and not f.get("sensitive") and f["key"] not in ("first_name", "age_band")
+             and not (changed and f["key"] in _KIND_SPECIFIC) and f["key"] not in (new.get(CLEARED) or ())}
+    # A built-in within another (a neighborhood in its city) never outlives a change of the one it sits within.
+    for key in outside_its_place(new, old, facts):
+        facts.pop(key, None)
+    filled = fill_gaps(new, facts, _prior_visibility(old, choices))
     keep_visibility(new, old, choices)
     return filled
 
@@ -1660,7 +1915,7 @@ import difflib as _difflib
 import unicodedata as _unicodedata
 
 DESCRIPTION = "intent_text"  # the description is a part too: never shown, and matching reads it
-_NOT_PARTS = ("first_name", "age_band")  # from the ID check: nobody changes them on the profile
+_NOT_PARTS = ("first_name", "age_band")  # account facts: nobody changes them on the profile
 # A word of this many letters or fewer is grammar (an article that changed with the word after it), and so is one a
 # letter longer among several replaced together (the conjunction between two of them).
 SHORT_WORD = 2
@@ -1755,7 +2010,7 @@ def part_value(draft, key):
 
 
 def parts(draft) -> list:
-    """A profile's parts by key, in its order: every detail but those from the ID check, then the description."""
+    """A profile's parts by key, in its order: every detail but the account facts, then the description."""
     return [*dict.fromkeys(f["key"] for f in (draft or {}).get("fields", []) if f.get("key") not in _NOT_PARTS),
             DESCRIPTION]
 

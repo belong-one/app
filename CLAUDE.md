@@ -5,7 +5,7 @@ and tested) before changing code.
 
 ## Priorities (in order; the higher one wins a conflict)
 
-1. Perfect privacy
+1. Privacy between users: nobody learns anything about anyone, or finds them, without a two-way match
 2. No spam, no fakes
 3. Efficiency
 
@@ -44,13 +44,15 @@ and tested) before changing code.
   `_JudgeOffLock` screen in front of it), every request is kept, and `leaks.py` audits each one (A8).
   Whether a listing hunts one person is asked about it alone; a verdict counts only while every listing of
   its request is unchanged.
-- **The Matchmaker AI is a mock while it runs on OpenAI.** Synthetic and test profiles only, and every
-  security check runs as if it were enclosed; TRUST.md and the trust page must keep saying so. It only
+- **The Matchmaker AI is the matchmaker, on OpenAI's API, and is still treated as hostile.** Every request
+  is checked by the Warden before it goes (`Warden.exit_judge_request`), every proposal is checked as the
+  rules' own, `leaks.py` audits each request (A8), and tests use stub judges only. The demo itself still
+  runs on synthetic profiles; keep saying so where it's true. It only
   judges inside the rules (the hard rules, the Proposal contract, the Warden's checks) and its answer is
   read strictly (`hybrid.read_answer`). Any new way it could misbehave gets a stub-judge attack in
   `belong/probe.py` with a remove-the-rule case in `tests/test_trust.py`.
-- **Only the Warden creates outputs.** Introduction / FollowUpOut / Reveal / DetailsInUse need the
-  private seal in `belong/warden.py`. Never reference `_SEAL` elsewhere.
+- **Only the Warden creates outputs.** Introduction / FollowUpOut / Reveal / DetailsInUse / Demand / Suggestion /
+  Opportunity need the private seal in `belong/warden.py`. Never reference `_SEAL` elsewhere.
 - **The Warden checks; it never decides who matches.** Its checks are fixed rules,
   no AI judgment.
 - **Hidden fields:** never the only reason (qualifying logic gets a `ShownView`);
@@ -86,11 +88,17 @@ and tested) before changing code.
 - **The receipt log is append-only and hash-chained.** Never rewrite or drop receipts.
 - **Phones see only what their person may know** (`DemoSession.phone_state`). Matching
   internals go only to the presenter panel.
-- **Don't overclaim.** "Not even we can access it" needs the Step 3 enclave work
-  (see TRUST.md §5). Pages and docs must keep saying what is simulated.
+- **Don't overclaim.** Pages and docs must keep saying what is simulated.
 
 ## How we talk about it (user-facing copy)
 
+- **User-to-user privacy is the headline.** Nobody can see your profile, find you or learn anything about
+  you (hidden details above all) without a two-way match: your shown details reach only someone you're
+  looking for who is looking for someone like you, your hidden details only if you both choose to compare,
+  and contact only once you've both said yes; until then you're anonymous to each other. Say only what the
+  code does. The code is open so anyone can check that. What Belong can see (the data people give it, used
+  to run and improve the service; matching goes through OpenAI's API) is stated plainly in TRUST.md ("What
+  Belong can see") and on the trust page, never hidden and never a selling point: no banners, no emphasis.
 - In text the name is **Belong**, with no full stop: page copy, shown attributes, page titles, agent
   messages, docs and comments. "Belong." with its full stop is the logo only: the wordmark, and the
   phone's tab labels "Belong." and "Found.", which keep the logo style (both the user's choice), and the Use page's
@@ -125,7 +133,7 @@ All pages use the Belong design system (artifact https://claude.ai/artifact/KDPc
 bands and highlight panels, not a tint on everything. Coral (`accent-default`) is the one action color,
 one primary button per screen, with a dark ink label (`text-on-accent`); a thin coral line (tab underline,
 focus ring, selected border) uses the deeper `border-accent`. Periwinkle (`accent-ai`) marks agent output
-and every hidden field; mint (`accent-olive`) is live status, at most once per screen. The phone's top bar carries no status pill (the user's choice). On a listing's profile there is no back row taking up height: a home icon left of the menu button takes the person back to their listings, and the profile's lower part is the phone's own off-white, not cream (both the user's choice). Hidden fields use the fixed look: sunken well, periwinkle hairline, "Hidden" badge, "Used for
+and every hidden field; mint (`accent-olive`) is live status, at most once per screen. The phone's top bar carries no status pill (the user's choice). A chat icon sits beside the profile icon (Your info) on every screen but its own: it opens the main agent (`main_agent.py`, `DemoSession.main_message`), the listing chat's look full screen, which acts only through the methods the person's taps call and the listing agents (the owner's choice). After the first sign-in the phone opens it on its greeting, and its icon carries the pure red notification dot while it has a message the person hasn't seen. The Opportunities section is not on the Belong tab at all (not even its name) until the person says yes, to the agent's one question (two quiet buttons under it, "Yes, show me" secondary and "No thanks" ghost, never coral) or in Settings. Their own opportunity limits show in Your info as an "Opportunities" row that opens the agent. Display preferences (`preferences.VIEW_CHOICES`) change only that person's layout; the current design is the default (all the owner's choice). On a listing's profile there is no back row taking up height: a home icon left of the menu button takes the person back to their listings, and the profile's lower part is the phone's own off-white, not cream (both the user's choice). Hidden fields use the fixed look: sunken well, periwinkle hairline, "Hidden" badge, "Used for
 matching, never shown". Sentence case, no emoji, no lock/shield/eye imagery; say "shown" and
 "hidden", never synonyms. Exception, by the user's choice: after a match say "See what else you
 have in common" / "Compare", not the design system's "Reveal to each other". Also by the user's choice: no "A SuperFoundry company" family mark in the footer. And notification dots on the phone are pure red (`--notify: #ff0000`), outside the token palette. And the site's "Continue with Google" buttons carry Google's own G in Google's colors. And message reactions use a fixed few emoji (`REACTIONS` in demo.py), the one place emoji appear. And chat bubbles are rounder (18px) than the system's radii. And the title screen's "Sign in / Register" is orange text alone (`border-accent`, 19px, regular weight, though lighter than the contrast the system asks of small text), not a button. And a new listing starts as the agent's
@@ -148,7 +156,17 @@ panel ("Change these too?"), one tap each or all, never coral. A change made mea
 (`keepChange` in demo.html, `DemoSession.keep_change`, TRUST.md #34). And on the phone's profile, hidden
 details sit in a red band of their own (`--accent-error-muted` over white), between the shown details and
 what's left to do, there only when something is hidden; it keeps the Hidden badge and "Used for matching,
-never shown".
+never shown". Below the listings on the Belong tab (SPEC §6.1): a one-line suggestions footnote (caption text,
+"Start a listing" as a text button, a small dismiss icon; on by default, off in Settings), then the Opportunities
+section, the lower half of the tab on `surface-sunken` grey so it reads as not one of your active listings: off by
+default with one line and a secondary "Turn on opportunities"; on, white cards with secondary "Interested?" and ghost
+"Not for me", a ghost "See your info" and "Turn off" (no coral there: the one primary stays the listings'). Cards show
+only while a listing of the person's own is live, a few new ones a day (the Warden's caps, `exit_opportunity`), and
+their copy says what really happens: "Interested?" makes a draft listing to check, matched like any other once they
+start matching, never "nobody is told unless you both say yes". "Your info" is a menu-style page (home icon in the top
+bar): shown values on a card, hidden ones in the same red band (an item with both shows as two rows), the Shown /
+Hidden segmented control and remove on each row, and "Tell your agent more about you" chat below. Your info goes only to
+its own phone; opportunity cards and suggestions are Warden outputs (`Opportunity`, `Suggestion`) with audits A10, A9.
 
 ## Documentation
 
@@ -164,12 +182,24 @@ python3 -m belong run       # 300-person simulation, then again with agent diale
 python3 -m belong run --matcher hostile   # the same with a stand-in Matchmaker AI that answers as badly as it can (no network)
 python3 tools/compare_judges.py           # rules vs the Matchmaker AI (live, costs money: sends nothing without --yes; never in tests)
 python3 -m belong serve     # demo / (and /demo), connector mockup /connector, landing /welcome, trust /trust, inspector /inspector
-python3 tools/build_site.py # the public website (site/: landing and Use pages) into out/site; no demo or repo links
+python3 -I tools/make_gazetteer.py <dir>/cities15000.txt <dir>/countryInfo.txt belong/places.tsv   # rebuild the world city list
+python3 tools/build_site.py # the public website (site/: landing, Use, developer, Sign in and account pages) into out/site; no demo or repo links
 ```
+
+The world city list (`belong/places.tsv`, read only through `belong/places.py`) is built from GeoNames' cities15000 and
+countryInfo dumps (CC BY 4.0: keep the credit in README and on the trust page). Download them into a folder of their own
+and pass their paths; the output is sorted, so a rebuild diffs cleanly. It is published and measured with the Warden
+(`attest.WARDEN_DATA`). Matching never opens it: the Warden puts each listing's shown city center on it (`Listing.center`).
 
 Pure standard library: don't add dependencies without asking. The one exception is the
 optional `anthropic` package (requirements.txt), used only by belong/agent_llm.py. The OpenAI
-agent (belong/agent_openai.py) uses the standard library. Agent choice: OPENAI_API_KEY ->
+agent (belong/agent_openai.py) uses the standard library. Which OpenAI model each use runs on is `belong/models.py`
+(published; fixed rules and their reasons): gpt-6-luna for nearly everything (tool uses at reasoning effort "none"),
+gpt-6.1-terra for the Matchmaker AI's pair verdicts and its check of whether one listing hunts one person (gpt-6-luna
+only if the key lacks gpt-6.1-terra; a flag stands, nothing asks to clear it); a step up only by its fixed rules and only to a
+model that can call tools over Chat Completions. Settings: OPENAI_LUNA_MODEL, OPENAI_TERRA_MODEL, OPENAI_MODEL (pins
+every agent tool use, and the judge unless OPENAI_MATCHMAKER_MODEL is set), OPENAI_CHAT_MODEL, OPENAI_MATCHMAKER_MODEL.
+Agent choice: OPENAI_API_KEY ->
 OpenAI, else Claude if configured, else rules (BELONG_AGENT overrides). Matchmaker choice (the demo):
 BELONG_MATCHMAKER=ai|rules, otherwise the Matchmaker AI (belong/matchmaker_openai.py, standard library)
 when OPENAI_API_KEY is set; `belong run` and CI stay on the rules unless `--matcher ai`. Its requests go only to

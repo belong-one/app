@@ -1,12 +1,26 @@
 # Belong prototype
 
-Belong connects two people, for dating or practical needs, through AI agents: private
-details can improve a match without ever being revealed.
+Belong connects two people, for dating or practical needs, through AI agents, with privacy
+between users: nobody can see your profile, find you or learn anything about you until you're a
+two-way match, and your hidden details can improve a match without ever being shown to anyone you
+meet. It's open source, so anyone can check that.
 
 This repository is the Step 2 prototype from [SPEC.md](SPEC.md). It uses synthetic people
 (5,000 in the demo, set with `BELONG_PEOPLE`; 300 in tests and the batch run), with names from
-their region, and plain Python; secure hardware comes in Step 3.
+their region, and plain Python.
 
+- **Anyone can join; verifying is optional.** Every account opens the same way, whichever app or AI
+  you come from: on Belong's own pages, with a code by text message checked once (one account per
+  number; a number is never a way to sign in). Text messages and the ID check are off unless the server
+  runs with `BELONG_VERIFY=on` (below, "Run it"); off, accounts open with a compute puzzle instead and
+  nothing about verification is offered or shown. It is a weak gate that limits how many accounts one
+  actor can make, and the door is never shown to anyone. You
+  state your age and gender at sign-up. Getting verified (a third-party ID check, $3, included with
+  Monthly) replaces them with the checked ones. Every match shows "Verified" or "Not verified", in
+  the Warden's words only, and each listing can ask for **verified people only** (off unless you turn
+  it on, private: nobody learns a listing asks for it). Free gives your agents a daily allowance:
+  near it they say so once, at it they pause until tomorrow, and matching, answers and messages carry
+  on. Monthly ($9) has a high cap. SPEC §2, TRUST.md #1 and #65 to #74.
 - **Any kind of match.** A listing is for dating, which has fixed rules of its own (who each
   person would like to meet, and their ages), or for anything else: a short "looking for" phrase
   and a "you are" phrase, written by the agent ("a fishing teacher" / "a fishing student", "a ska
@@ -35,15 +49,68 @@ their region, and plain Python; secure hardware comes in Step 3.
   when a listing has no match yet, and says so in its chat). People you've both said yes to appear
   under **Found**, where you can message each other.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
-  and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-5-mini by
+  and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
-- **Connector (mockup).** `/connector` shows one person using Belong inside a ChatGPT-style chat
-  app through a connector, in dark mode: connecting, drafting, going live and
-  matches, all in the conversation. Saying yes and going live always need the person's own tap.
-  It runs on its own demo session, separate from the phones, and isn't affiliated with OpenAI.
-  "Test with a phone" opens person B on a phone beside the chat, in the same session, so you
-  can match yourself across the chat and a phone. Ask the same agent for something different
-  ("I'm also looking for...") and it starts a separate listing; every live listing has its card.
+- **Belong by email (simulated).** People can use Belong entirely by email (`belong/mail.py`, SPEC §6.3):
+  sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to their agent, start matching by replying
+  "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
+  address. Nothing is really sent: each address has a mailbox in memory. The demo's mailbox page, `/mail`
+  (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
+  write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Someone registered in
+  the app adds their address at sign-up or in Settings, and it counts once they type the code Belong emails to it. Forged mail is ignored; TRUST.md #58 to #64 say what Belong's emails can and can't contain.
+- **Your own AI.** Belong is an OAuth 2.1 authorization server and an MCP server for a person's own AI:
+  add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`); the AI
+  sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, then calls
+  Belong's tools, exactly what your phone can do for your own account (SPEC §6.4): listings (drafts through
+  the same rules as Belong's own agents), matches and answers, questions, connections and messages, settings.
+  Settings, Connected AIs lists and disconnects it. These paths (and `/puzzle`, where your browser can solve
+  the compute puzzle a new listing from an AI that isn't known needs) are open without the demo password.
+  The quickest check on this computer: `python3 -m belong serve`, then `python3 tools/mcp_try.py` (it
+  registers, opens Belong's page in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists
+  the tools, reads your account and starts a listing, solving the puzzle itself). With the MCP Inspector:
+  `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers only for that
+  origin; never set it on the VM), then `npx @modelcontextprotocol/inspector`, Streamable HTTP,
+  `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on
+  screen). A non-loopback address over plain http offers no sign-in: it needs https (Caddy). Moving to another
+  name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
+  Listings still reset when the server restarts. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
+  from your own AI" under "Run it online". TRUST.md #107 to #119.
+- **Connector (demo of the real flow).** `/connector` is a plain chat window playing an AI app that has added Belong
+  as a connector, with everything real but the AI's replies: Connect registers it (dynamic client registration with
+  `/connector/callback` as its sign-in address), opens Belong's own sign-in page, swaps the code for tokens at
+  `/oauth/token` and calls `/mcp` with them. Each message goes to `/api/connector/think`, where Belong's own agent
+  turns it into one tool call (a tool name and arguments, never a result), and the page makes that call over MCP. It
+  is an AI Belong doesn't know, so it solves the compute puzzle for each new listing itself. Matches show as the real
+  match card in a sandboxed frame, the page acting as its MCP Apps host, and the same account's Belong phone sits beside
+  the chat and updates along with it. It stays behind the demo password; tokens live in the page's memory only.
+- **Admin.** `/admin` (linked from the presenter panel) holds every number behind plans and doors
+  (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
+  price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
+  change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
+  accounts only. The running server keeps the numbers in `out/admin.json` (git-ignored). Payments are
+  simulated: nothing is charged. TRUST.md #73 and #74. Its Private badges card shows badge counts and lets Belong
+  find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
+  the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown
+  masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100. Its People card
+  is Belong staff's person tools, on only with kept accounts and `BELONG_ADMIN_PASSWORD` set (at least 16
+  characters, not the demo's password; put it in `.env`): staff sign in with it, search by part of a username, open
+  one account's card (username, first name, door, plan, verified and how, age band, gender, today's tokens, daily
+  allowance; never listings, matches, hidden details, badges, messages, phone number or email), verify it by hand or
+  remove its verification, and set its own daily allowance on Free. Every search, open and change is a receipt; the
+  person's own receipts and chat say what staff did. TRUST.md #103 to #106.
+- **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
+  sign-up with a live "Available" / "Not available" check, shown only on the person's own phone (Settings and the top
+  menu), changeable once every 30 days, and usable to pick the account when signing in with a passkey. Accounts made
+  before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
+  usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
+- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
+  passkey or a confirmed email address) creates private badges and makes invite links and codes for them (single
+  use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
+  holder count floored, once a day, never who. On a phone, an invite link or a code typed under Badges in the menu
+  opens the accept screen; a listing's gear can then ask for that badge ("Holders only"), and a match through it
+  tells both people they both hold it. Holders-only matching waits for 20 other holders, each holding for a week, who
+  could meet the listing, so the demo's seeded badge is the one to try it with. The presenter panel shows
+  the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #97.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live
@@ -62,7 +129,7 @@ their region, and plain Python; secure hardware comes in Step 3.
   typed says), with the person's yes to their agent's question and by values alone, to show what reading
   values alone would cost on those musts (TRUST.md #45).
 - **[TRUST.md](TRUST.md)** lists every privacy promise with the code that enforces it,
-  the test that proves it, and what isn't guaranteed yet. Start there.
+  the test that proves it, what Belong itself can see, and what isn't guaranteed yet. Start there.
 - **[SPEC.md](SPEC.md)** is the product spec.
 
 ## How matching works
@@ -135,11 +202,12 @@ above):
 2. **Where, by travel distance.** Two people in the same city can meet. Two people in different
    cities can meet only if the distance between them is within what *both* said they'd travel:
    Osaka and Kobe (about 28 km) need "up to 30 km" from both; Osaka and Kyoto (about 43 km) need
-   "up to 100 km". Someone who doesn't say stays in their own city. Distances come from a short
-   list of approximate city centers, each known only in its own country, and are used only when
-   both people show the same country: a Cambridge in the United States is never near London. Any
-   other city, or a city shown without a country, only matches a city of the same name. Someone
-   who gives a country but no city is open to anywhere in it.
+   "up to 100 km". Someone who doesn't say stays in their own city. Distances come from the world
+   city list (`belong/places.tsv`: every city of 15,000 people or more, from GeoNames), each city
+   read only in the country shown with it, and are used only when both people show the same
+   country: a Cambridge in the United States is never near London. A city the list doesn't know
+   there, or a city shown without a country, only matches a city of the same name. Someone who
+   gives a country but no city is open to anywhere in it.
 3. **What, by meaning.** Dating is compared with dating. Everything else is compared by its
    "looking for" and "you are" phrases, but only with listings that share a word (or the start of
    one, so "repair" meets "repairman") between what one looks for and what the other is, shows
@@ -185,8 +253,9 @@ above):
 - **What you didn't say isn't a strict preference.** A wish you didn't make is no wish: any value
   will do. No ages: people within one age band of your own (25 to 39 if you're 30 to 34). If you've
   turned on questions, Belong may ask what ages you'd like, to narrow it.
-- **Your gender** is how people looking for a woman or a man find you, so the profile asks for it
-  and says why. You can keep it hidden, but a hidden detail never decides a match, so then only
+- **Your gender** is how people looking for a woman or a man find you. It's an account fact:
+  what you said at sign-up (Male, Female or Other), or your ID check's once you're verified, so no agent asks for it: a dating listing carries it by
+  itself, and you only choose whether it's shown. You can keep it hidden, but a hidden detail never decides a match, so then only
   people open to anyone can match you, and you may get fewer matches. Without knowing who you'd
   like to meet, Belong can't match a dating listing at all.
 - **When a listing records nothing,** for instance an older one, the description is read by simple
@@ -205,15 +274,15 @@ above):
   you want. These rules are a fallback: what people type has no end, which is why your agent records
   what it understood instead.
 
-**The Matchmaker AI** ([hybrid.py](belong/matching/hybrid.py), [matchmaker_openai.py](belong/matchmaker_openai.py))
-is a mock of the model that will run enclosed: OpenAI's API stands in for it, for synthetic and test profiles
-only. The rules above still narrow and decide everything hard and exact; the AI judges only the fuzzy part of
-each pair they allow (does each give what the other wants, also where two agents named or scaled a detail
-differently), from what both listings show and their descriptions, with every first name, id and hidden text
-taken out. Its answer is read as verdicts and a number only, the proposal is the rules' own contract, and the
-Warden checks it as before. Every request goes only once the Warden's check passes it, against the board as it
-is just before it goes (`warden.exit_judge_request`), and is kept and audited again by the leak report
-(`leaks.py`, A8); every security check runs as if it were enclosed (TRUST.md #39 to #44, limit 27).
+**The Matchmaker AI** ([hybrid.py](belong/matching/hybrid.py),
+[matchmaker_openai.py](belong/matchmaker_openai.py)) runs on OpenAI's API (the demo's profiles are synthetic)
+and is treated as hostile. The rules above still narrow and decide everything hard and exact; the AI judges only
+the fuzzy part of each pair they allow (does each give what the other wants, also where two agents named or
+scaled a detail differently), from what both listings show and their descriptions, with every first name, id and
+hidden text taken out. Its answer is read as verdicts and a number only, the proposal is the rules' own
+contract, and the Warden checks it as before. Every request goes only once the Warden's check passes it, against
+the board as it is just before it goes (`warden.exit_judge_request`), and is kept and audited again by the leak
+report (`leaks.py`, A8; TRUST.md #39 to #44, limit 27).
 
 ## Run it
 
@@ -223,13 +292,37 @@ personal agent in the demo.
 **To use a real AI agent in the demo** (otherwise each phone falls back to a simple
 rule-based agent, and the presenter panel says so): copy `.env.example` to `.env`, put your
 OpenAI key in it (`OPENAI_API_KEY=...`), and restart `python3 -m belong serve`. `.env` is
-git-ignored. To use Claude instead, `pip install -r requirements.txt`, set
+git-ignored. **Which OpenAI model does what** is one small table, `belong/models.py` (published, with its
+reasons): mostly gpt-6-luna (the agents' turns at reasoning effort "none", Your info, the main agent, synthetic
+people's replies), and gpt-6.1-terra where it pays: the Matchmaker AI's pair verdicts, and its check of whether one
+listing alone seems to hunt one particular person, which takes the stronger reasoner (gpt-6-luna answers only if your
+key doesn't have gpt-6.1-terra; a flag from either stands, and nothing asks to clear it). A personal agent's turn steps up
+after two refused tool rounds in a row, or for a very long message, but only to a model that can call tools over Chat
+Completions (gpt-6.1-terra needs the Responses API for tools, so by default it stays on gpt-6-luna and the step up is
+logged as skipped). A model your key doesn't have falls back once to the other tier's. Settings: `OPENAI_LUNA_MODEL`,
+`OPENAI_TERRA_MODEL` (the two tiers), `OPENAI_MODEL` (pins every agent tool use to one model, and the Matchmaker AI
+unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The presenter panel shows the models that actually
+answered. The ids are the newest of each tier as of November 2026 (there is no gpt-6.1-luna); check them against
+OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
 `ANTHROPIC_API_KEY`, and leave `OPENAI_API_KEY` empty (or set `BELONG_AGENT=claude`).
 
+**Text messages and the ID check** are off unless the server's environment has `BELONG_VERIFY=on`
+(exactly "on"; in `.env` locally, or `/etc/belong/env` on the VM, then `sudo systemctl restart belong`). Off is the
+default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
+text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
+verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
+every page, email, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
+with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
+accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
+switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
+`<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
+messages and the ID check with it on, and `tests/test_verify_off.py` the default (TRUST.md #122).
+
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
-"Matchmaker AI: OpenAI ... (a mock of the enclosed model; synthetic and test profiles only)", or
+"Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
 "Matchmaker: rules"). `BELONG_MATCHMAKER=rules` turns it off, `BELONG_MATCHMAKER=ai` on. Its settings:
-`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`, else gpt-5); `BELONG_MATCHMAKER_URL` to use another
+`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else pair verdicts and the check of one listing alone both on
+gpt-6.1-terra, `belong/models.py`); `BELONG_MATCHMAKER_URL` to use another
 server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
 or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY`
 if it needs one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default
@@ -247,6 +340,35 @@ nothing), to show the leak reports still pass. `python3 tools/compare_judges.py 
 compares the rules with the Matchmaker AI on the same shortlists and on pairs outside them, by
 disagreement bucket, with the simulation's ground truth saying who is right, and the tokens used; it
 sends nothing without `--yes` (live, it costs money).
+
+**Stripe: the real ID check and payments, in Stripe's sandbox only.** Put `STRIPE_SECRET_KEY` (`sk_test_...`) and
+`STRIPE_PUBLISHABLE_KEY` (`pk_test_...`) in `.env` and restart `python3 -m belong serve`: "Get verified" then goes to
+Stripe Identity (a document and a matching live selfie, on Stripe's own page) and the $3 fee and the $9 Monthly plan to
+Stripe Checkout (the amounts from the admin panel's numbers). The server checks the key's shape and asks Stripe whether
+it is in live mode before it listens; a live key (anything but `sk_test_`/`pk_test_`), or a live answer, stops it with
+exit code 78, and it says `Stripe: sandbox, webhooks on` or `off`. It never prints a key. In the sandbox no real card
+is charged: pay with the test card `4242 4242 4242 4242` (any future date, any CVC), and use Stripe's test documents on
+the ID page. Webhooks need `STRIPE_WEBHOOK_SECRET`; locally, run `stripe listen --forward-to
+localhost:8000/api/stripe/webhook` and copy the `whsec_...` it prints. Without it the return page's own check does
+what a person's flow needs, but a cancellation in Stripe's dashboard or a failed renewal isn't seen until they come
+back. The hosted demo needs its public address added as a webhook endpoint in Stripe's dashboard
+(`https://<host>/api/stripe/webhook`) with these events by name: `checkout.session.completed`,
+`checkout.session.expired`, `customer.subscription.updated`, `customer.subscription.deleted`,
+`invoice.payment_failed`, `identity.verification_session.verified`, `identity.verification_session.requires_input`,
+`identity.verification_session.canceled`, `identity.verification_session.redacted`. One identity document verifies one
+account, and a deleted account's document stays held for 30 days: if every sandbox check returns the same test
+document, a second test account is refused ("That identity document already verified another account."). That is the
+rule working: use another of Stripe's test documents, or a fresh test database. Payments need kept accounts, and
+only the person's own phone starts one: a connected AI's tools offer no plan change or ID check. Without Stripe keys
+everything below stays simulated.
+
+**What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
+month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
+no text message is sent") and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
+per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
+forgets them, except what the accounts' database holds (one account per number and document). The server keeps
+the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
+messages start again on a restart.
 
 ## Run it online
 
@@ -269,6 +391,30 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
 
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
+**Passkeys** check their signatures with one package, installed once on the VM:
+`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the demo still runs and says passkeys
+aren't available. Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own
+computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
+address loses every passkey.
+
+**Accounts.** The online server is the only real account system. Accounts (not listings, which still start again on
+every restart) live in `/var/lib/belong/belong.db`, a folder only the service's user can open, outside anything a
+deploy replaces. Their key, where the database is and the site's name are in `/etc/belong/env` (root only:
+`BELONG_ACCOUNT_KEY`, `BELONG_DB`, `BELONG_HOSTS`), which setup.sh makes once and never overwrites. The server says at
+start which database it opened (`sudo journalctl -u belong`). If it stops with exit code 78, the key is missing or
+doesn't match the database: put the old key back, or delete both the database and `/etc/belong/env` and run setup.sh
+again to start with no accounts. Backups or disk snapshots of the VM hold copies of the database.
+
+**Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
+the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs
+`python3-cryptography`, makes `/var/lib/belong` and `/etc/belong/env`, and installs the new service file. If the merge
+goes first, the server refuses to start rather than lose anything.
+
+A local server (`python3 -m belong serve`) keeps its own throwaway database, `out/belong.db` with its key in
+`out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
+a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
+open them from the presenter's own browser, or sign in on another device with a passkey.
+
 **Updates deploy themselves.** Once set up, every merge to `main` that passes the tests is sent to
 the VM by GitHub ([ci.yml](.github/workflows/ci.yml)), and the demo restarts fresh. One-time setup:
 a deploy key (its private half is a GitHub secret, `VM_SSH_KEY`), the VM's address and host key as
@@ -276,6 +422,62 @@ repo variables (`VM_HOST`, `VM_KNOWN_HOSTS`), and on the VM `sudo sh deploy/allo
 key>"`. That key can only run [belong-update](deploy/belong-update), which replaces the app's code and
 restarts it; it never runs anything from the upload as root and never touches `.env`. Without the
 setup, upload a new archive and run step 3 again (`.env` is kept).
+
+### Use Belong from your own AI
+
+Belong's MCP server runs inside the same server at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`, today
+`34-66-86-34.sslip.io`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
+`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page (a passkey or this browser's session, or a new
+account with a made-up number while text messages are simulated). Listings still reset when the server restarts; an
+account and its connected AIs stay.
+
+- **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
+  in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists the tools, reads your account and starts a
+  listing (solving the compute puzzle itself). Or the MCP Inspector:
+  `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers for that origin only;
+  never on the VM), `npx @modelcontextprotocol/inspector`, transport Streamable HTTP, URL
+  `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on screen).
+  The Inspector draws MCP Apps cards, so a match card can be looked at there. `/connector` shows the same flow in
+  the browser.
+- **Claude** (web, Desktop and mobile; custom connectors need a plan that has them): Settings, Connectors, *Add custom
+  connector*, URL `https://NAME/mcp`, advanced settings left empty, then Connect: Belong's page opens; sign in or up
+  and press Connect. Turn Belong on in a chat from its tools menu. **Claude Code:**
+  `claude mcp add --transport http belong https://NAME/mcp`, then `/mcp` to sign in. Claude Code runs on your own
+  computer, so Belong never treats it as a known AI: it solves a compute puzzle for each new listing.
+- **ChatGPT:** with developer mode on (Settings, Apps and Connectors, Advanced), create a connector with the URL
+  `https://NAME/mcp` and OAuth as its authentication. OpenAI's own help pages describe the current menus.
+- **Gemini, Grok and others:** any client that supports remote MCP servers with OAuth can add `https://NAME/mcp` the same
+  way; each is an AI Belong doesn't know and solves a compute puzzle for each new listing (untested).
+- **Match cards.** Where the AI app supports MCP Apps (Claude and ChatGPT say they do), a match shows as Belong's card
+  with what the other person shows and Yes and No, checking for changes while it is on screen; elsewhere the same reply
+  arrives as text. The Belong app always updates too.
+- **Disconnect** from Belong itself: Settings, Connected AIs.
+
+**Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
+only the compute puzzle for a new listing. A connection is known in one of two ways: its company signs each token
+request (no company publishes the keys for that yet), or its sign-in returns to that AI's own address and every token
+request comes from inside the company's own published egress ranges (Anthropic's outbound addresses for Claude,
+OpenAI's `chatgpt-connectors.json` for ChatGPT; the sources and the day they were read are in `clients.py`). A renewal
+from outside the ranges makes a connection unknown for good. Claude Code, Gemini, Grok and every other AI solve the
+puzzle. Belong reads the caller's address from the connection, or from `X-Forwarded-For` only behind its own proxy
+(`BELONG_BEHIND_PROXY=1`, as on the VM), and the ranges change: refresh them in `clients.py` from those sources from
+time to time.
+
+### Moving from sslip.io to belong.one
+
+1. DNS at the registrar: an `A` record for `belong.one` (and `www` if wanted) pointing at the VM's static external IP,
+   and an `AAAA` record only if the VM has IPv6.
+2. Caddy gets a certificate for every name on its address line by itself once DNS points at the VM: in
+   `/etc/caddy/Caddyfile`, change the first line to `belong.one, 34-66-86-34.sslip.io {` (both names while people
+   move), then `sudo systemctl reload caddy`.
+3. In `/etc/belong/env` (root only; setup.sh never overwrites it) set `BELONG_HOSTS=belong.one,34-66-86-34.sslip.io`:
+   the first name is the one Settings shows for adding Belong to an AI, and each listed name answers as its own
+   issuer. Then `sudo systemctl restart belong`. Later, drop the old name from both files.
+
+What a move costs: accounts stay (they are on the VM, not tied to a name). A passkey made at one name never works at
+another, so people add a new one after signing in another way. Connected AIs must be added again at the new address:
+the OAuth issuer and the token audience are the name, so tokens from the old one don't work at the new one (a
+connection made at the old name keeps working there while it is listed).
 
 ### Or on Google Cloud Run
 
@@ -288,13 +490,18 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
 # The key from your .env, and a password you choose (typed, not shown, not saved in history):
 grep '^OPENAI_API_KEY=' .env | cut -d= -f2- | tr -d '\r\n "' | gcloud secrets create openai-api-key --data-file=-
 read -s "PW?Demo password: " && printf %s "$PW" | gcloud secrets create belong-password --data-file=- && unset PW
+# The account key the server needs to start (64 hex characters, made here, never shown or saved):
+python3 -c 'import secrets; print(secrets.token_hex(32), end="")' | gcloud secrets create belong-account-key --data-file=-
 # Let Cloud Run read them:
 SA="$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-for s in openai-api-key belong-password; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
-# Build and deploy (run again to update; each deploy starts the demo fresh):
+for s in openai-api-key belong-password belong-account-key; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
+# Build and deploy (run again to update; each deploy starts the demo fresh). The first deploy prints the service's
+# address; put its name (without https://) in BELONG_HOSTS and deploy again, or every page answers 421:
+HOST=belong-XXXXXXXXXX-uc.a.run.app
 gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated \
   --min-instances 1 --max-instances 1 \
-  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_PASSWORD=belong-password:latest
+  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_PASSWORD=belong-password:latest,BELONG_ACCOUNT_KEY=belong-account-key:latest \
+  --set-env-vars BELONG_HOSTS=$HOST
 ```
 
 `--allow-unauthenticated` lets the page load at all; the demo password is what keeps people out.
@@ -302,14 +509,22 @@ gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated
 when idle, at the cost of one instance kept warm. To take it down:
 `gcloud run services delete belong --region us-central1`.
 
+Cloud Run isn't a setup for accounts: an instance has no disk of its own, so accounts go with it, and the image has
+no `cryptography`, so there are no passkeys (TRUST.md §5, limit 35). The server still needs `BELONG_ACCOUNT_KEY`
+and `BELONG_HOSTS` (both in the commands above): without the key it stops at start (exit 78), and without the host
+every page answers 421.
+
 ## The website
 
-`site/` is the public website, two pages by choice: the landing page (`index.html`, short and visual, for anyone)
-and the Use page (`use.html`): the ways to use Belong first, then everything an AI agent or developer needs to
-connect. That technical part is Markdown, `site/use.md`, made into the page through `site/_page.html`; the Markdown
-itself is published beside it, with `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
-HTML on the Belong design system, with its logo files, and runs nothing on the visitor's side but the hero scene's
-pause button. `python3 tools/build_site.py` builds it into `out/site` with the design system's files, fonts and logo
+`site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
+the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
+page (`developers.html`), for connecting an app, Sign in (`signin.html`) and the account (`account.html`). The
+technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
+pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
+`site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
+HTML on the Belong design system, with its logo files; what runs on the visitor's side is only its own small
+scripts (the password gate, in-page scrolling, the hero scene's pause button, the badges, and the Sign in and account
+forms). `python3 tools/build_site.py` builds it into `out/site` with the design system's files, fonts and logo
 copied in, so it loads nothing from any other host. It never links to the demo, which is internal, or to the source
 repository. Locally, `python3 -m http.server 8100 -d out/site` (or the `site` preview in `.claude/launch.json`).
 
@@ -325,7 +540,7 @@ nothing. On `belong-one/website`, Settings > Pages publishes the `main` branch w
 its stop and the design system's logo, "shown" and "hidden" only, colors from the tokens alone, motion only without
 reduced motion, never overclaiming privacy, none of the demo's examples,
 no link to the demo or the repository, every local link working, and nothing loaded from elsewhere. It checks there
-are exactly the two pages.
+are exactly the five pages and the three plain texts.
 
 ## Layout
 
@@ -340,6 +555,10 @@ belong/                                    [open] = published as open source
                           Matchmaker AI is sent)
   attest.py        [open] measurements, simulated attestation, the
                           list of published files
+  places.py        [open] the world city list: resolve a city, how     §5
+                          far apart two are (reads places.tsv)
+  places.tsv       [open data] the world city list itself, built by
+                          tools/make_gazetteer.py from GeoNames
   matching/        private matching: no network, files or logging
     __init__.py    [open] isolation rules for matching code
     contract.py    [open] the only shapes the Matchmaker may hand the Warden
@@ -357,7 +576,7 @@ belong/                                    [open] = published as open source
                    and draft checks shared by every model-powered agent
   agent_openai.py  personal agent powered by OpenAI (standard library only)
   matchmaker_openai.py [open] the Matchmaker AI's judge over a Chat     §3, §8.3
-                   Completions API (OpenAI's, as a mock; standard library only)
+                   Completions API (OpenAI's by default; standard library only)
   synth.py         synthetic people (regional names) + ground truth §8.1
   evaluate.py      match quality vs ground truth; narrowing's word index
                    vs the catch-all group it replaced
@@ -366,11 +585,38 @@ belong/                                    [open] = published as open source
                    synthetic people taken over from the inspector
   probe.py         canary test + attack suite for outside agents, and stand-in
                    Matchmaker AIs that answer as badly as they can
+  doors.py         [open] the door in (text message), the compute       §2
+                          puzzle, and the ID check (simulated)
+  clients.py       [open] the known AIs, from their companies' own docs  §2
+  oauth.py         [open] Belong as the authorization server for a      §2
+                          person's own AI (codes, tokens, renewal)
+  jws.py           [open] a known AI's signed client assertion (RS256)   §2
+  cimd.py          [open] the one outbound fetch: an AI's client document §2
+  mcp.py           [open] the MCP endpoint: both eras, the bearer token,  §6.4
+                          and the account a call acts for
+  connected.py     the tools a person's own AI calls: the phone's own      §6.4
+                          actions, replies from the phone's own view
+  connector_demo.py  /connector's played AI: a message as one tool call    §6.4
+  accounts.py      [open] kept accounts (SQLite), signed-in browsers,     §2
+                          passkey challenges, which phone a browser holds
+  passkeys.py      [open] passkeys checked strictly (WebAuthn: CBOR,      §2
+                          keys, signatures through cryptography)
+  plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
+  usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
-  web/             demo.html, trust.html, index.html (inspector), nav.js (menu)
+  web/             demo.html, trust.html, index.html (inspector), mail.html (mailboxes),
+                   admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
+                   (a new listing's compute puzzle, in the person's browser), match-card.html (the match
+                   card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the
+                   /connector demo), nav.js (menu)
     ds/            the Belong design system: tokens.css (generated by
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust
 tools/             compare_narrowing.py, compare_judges.py (rules vs the Matchmaker AI;
-                   live, opt-in), make_tokens_css.py
+                   live, opt-in), make_tokens_css.py, make_gazetteer.py (the world city list)
 ```
+
+## Credits
+
+The world city list (`belong/places.tsv`) is built from [GeoNames](https://www.geonames.org) data
+(cities15000 and countryInfo), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

@@ -8,9 +8,13 @@
   2. Where, by travel distance (in person only). Two cities are in reach when the distance
      between them is within *both* people's shown "travel" (same city = 0 km; no travel
      given = the same city only). A distance is used only between two cities in the country
-     both people show, each city's center read in that country: a city whose center isn't
-     known there (or a listing that shows no country) is only in reach of a city of the same
-     name. In the same country, someone who gives no city is open to anywhere in it.
+     both people show, each city's center read in that country: the listing's center
+     (Listing.center), put on it outside matching from the world city list (places.placed,
+     at the Warden's entry check), so nothing here reads a file. A city with no center (one
+     the list doesn't know there, or a listing that shows no country) is only in reach of a
+     city of the same name. In the same country, someone who gives no city is open to
+     anywhere in it. Listings are grouped by their center's square of the map (one degree a
+     side), and each looks only in the squares its travel distance reaches.
   3. What, by meaning. Dating, which has rules of its own, is compared with dating (the kind the
      listing shows, else the one read from its description: matcher.understood, the same reading
      every decision uses). Every other listing is compared by its "looking for" / "you are"
@@ -29,11 +33,12 @@ shortlisted, so they can't become the reason two people meet.
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from typing import Optional
 
-from ..schema import (ANY, CITY_COORDS, MAX_TRAVEL_KM, TRAVEL, TRAVEL_DEFAULT, UNDERSTOOD_FIELDS, Field, Listing,
-                      canonical, km_between, meeting_format, own, plain_place, split_key, travel_choice, value_strings)
+from ..schema import (ANY, TRAVEL, TRAVEL_DEFAULT, UNDERSTOOD_FIELDS, Field, Listing, canonical, km_apart,
+                      meeting_format, own, plain_place, split_key, travel_choice, value_strings)
 from .intent import ParsedIntent
 from .text import TfIdf, cosine
 
@@ -65,6 +70,9 @@ class ShownView:
         self.person_id = listing.person_id
         self.intent_text = listing.intent_text
         self.exactness = listing.exactness
+        # Where its shown city is (Listing.center), only while both its city and its country are shown.
+        at = listing.center
+        self.center = tuple(at) if self._shown.get("city") and self._shown.get("country") and _point(at) else ()
 
     def get(self, key: str):
         return self._shown.get(key)
@@ -115,8 +123,16 @@ def _cached(cache: dict, value, read):
 _PLACES: dict = {}
 _FORMATS: dict = {}
 _TRAVEL: dict = {}
-_KM: dict = {}
-_NEAR: dict = {}
+# A square of the map is one degree of latitude a side (about 111 km, more than the longest travel distance), and
+# as many degrees of longitude as the same.
+_KM_PER_DEGREE = 110.0
+
+
+def _point(at) -> bool:
+    """A (latitude, longitude) pair of numbers on the globe."""
+    return isinstance(at, tuple) and len(at) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                                          and math.isfinite(x) for x in at) \
+        and -90 <= at[0] <= 90 and -180 <= at[1] <= 180
 
 
 def _place(value):
@@ -143,22 +159,24 @@ def travel_km(view: ShownView) -> float:
     return TRAVEL[choice or TRAVEL_DEFAULT]
 
 
-def _km(a: str, b: str, country: str):
-    """The distance between two cities in one country (plain names), or None if either isn't known there."""
-    key = (a, b, country) if a <= b else (b, a, country)
-    return _cached(_KM, key, lambda k: km_between(k[0], k[2], k[1], k[2]))
+def _square(at: tuple) -> tuple:
+    return (math.floor(at[0]), math.floor(at[1]))
 
 
-def _near(city: str, country) -> list:
-    """Known cities in the same country within the longest travel distance of this one, with their
-    distance: worked out once, so a listing only ever looks at the cities it could reach. A city whose
-    center isn't known in the country shown with it (or with no country) has none."""
-    if not _NEAR:
-        for a, a_country in CITY_COORDS:
-            _NEAR[(a, a_country)] = sorted(
-                (km, b) for b, b_country in CITY_COORDS if b_country == a_country and b != a
-                for km in [km_between(a, a_country, b, b_country)] if km <= MAX_TRAVEL_KM)
-    return _NEAR.get((city, country), [])
+def _squares_within(at: tuple, km: float) -> list:
+    """Every square of the map holding a point within `km` of `at` (and maybe a few more): the squares a
+    listing looks in."""
+    lat, lon = at
+    reach = km / _KM_PER_DEGREE
+    lo, hi = max(-90.0, lat - reach), min(90.0, lat + reach)
+    widest = min(89.999, max(abs(lo), abs(hi)))
+    span = reach / math.cos(math.radians(widest))
+    rows = range(math.floor(lo), math.floor(hi) + 1)
+    if span >= 180:
+        cols = range(-180, 180)
+    else:
+        cols = sorted({((c + 180) % 360) - 180 for c in range(math.floor(lon - span), math.floor(lon + span) + 1)})
+    return [(r, c) for r in rows for c in cols]
 
 
 def within_reach(av: ShownView, bv: ShownView):
@@ -167,8 +185,8 @@ def within_reach(av: ShownView, bv: ShownView):
     one is open to anywhere in it (no city given), else None. Shown fields only.
 
     A distance needs both people to show the same country, and each city's center is read in that
-    country, so a Cambridge in one country is never near a London in another. Without both
-    countries, a city is only in reach of a city of the same name."""
+    country (ShownView.center), so a Cambridge in one country is never near a London in another.
+    Without both countries, or a center, a city is only in reach of a city of the same name."""
     a_city, b_city = _place(av.get("city")), _place(bv.get("city"))
     a_country, b_country = _place(av.get("country")), _place(bv.get("country"))
     if a_country and b_country and a_country != b_country:
@@ -176,10 +194,9 @@ def within_reach(av: ShownView, bv: ShownView):
     if a_city and b_city:
         if a_city == b_city:
             return "city"
-        if not (a_country and b_country):
-            return None  # no shown country, so no known center: only the same city
-        km = _km(a_city, b_city, a_country)
-        return "city" if km is not None and km <= min(travel_km(av), travel_km(bv)) else None
+        if not (a_country and b_country and av.center and bv.center):
+            return None  # no shown country or no known center: only the same city
+        return "city" if km_apart(av.center, bv.center) <= min(travel_km(av), travel_km(bv)) else None
     if a_country and b_country:
         return "country"
     return None
@@ -210,7 +227,7 @@ _POSTED: dict = {}
 
 def _places_posted(p: ParsedIntent, view: ShownView) -> list:
     """The place groups a listing belongs to (steps 1-2)."""
-    key = (p.kind == "dating", p.remote_ok, view.get("format"), view.get("city"), view.get("country"))
+    key = (p.kind == "dating", p.remote_ok, view.get("format"), view.get("city"), view.get("country"), view.center)
     try:
         return _cached(_POSTED, key, lambda _: _places_of(p, view))
     except TypeError:  # a value that can't be a key (not a string): work it out each time
@@ -224,6 +241,8 @@ def _places_of(p: ParsedIntent, view: ShownView) -> list:
     if IN_PERSON in modes:
         if city:
             out.append(("city", city))
+            if country and view.center:
+                out.append(("square", country, *_square(view.center)))
         if country:
             out.append(("country", country))
             if not city:
@@ -234,8 +253,9 @@ def _places_of(p: ParsedIntent, view: ShownView) -> list:
 
 
 def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
-    """The place groups a listing looks in: its own city and the cities in its shown country within
-    its own travel distance (the other person's distance is checked by the filter), anyone in its country who
+    """The place groups a listing looks in: its own city and the squares of the map in its shown country its own
+    travel distance reaches from its center (the other person's distance is checked by the filter; a city the list
+    knows by two names is 0 km from itself, so its own square is always one), anyone in its country who
     is open to anywhere in it (or, with no city, everyone in its country), and online if it
     meets online. Together they hold everyone it could meet."""
     modes = meeting_modes(p, view)
@@ -245,7 +265,8 @@ def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
         if city:
             limit = travel_km(view)
             out.append(("city", city))
-            out += [("city", other) for km, other in _near(city, country) if km <= limit]
+            if country and view.center:
+                out += [("square", country, *sq) for sq in _squares_within(view.center, limit)]
             if country:
                 out.append(("anywhere in", country))
         elif country:
@@ -255,10 +276,7 @@ def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
     return out
 
 
-OPEN = "open to company"  # listings whose "looking for" may be met without a shared word (see shortlists)
-
-
-def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> tuple[dict, TfIdf]:
+def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None, widen: bool = False) -> tuple[dict, TfIdf]:
     """For each listing (or only those in `focus`): the `size` most similar candidates that pass
     the hard filters (the same kind of match; a way to meet).
 
@@ -268,13 +286,17 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
     only when a phrase listing first looks in it, so a run for a few listings never indexes the whole
     board.
 
-    words(view) -> (want, have, open): a listing's index keys, read the way the Matchmaker's own
+    words(view) -> (want, have): a listing's index keys, read the way the Matchmaker's own
     decisions read it (matcher.index_words): `want` from what it looks for, `have` from what it is
-    and shows, and whether its "looking for" could be met without any shared word. Want keys are
-    looked up among others' have keys and the other way round, so two listings meet if either
-    one's want shares a key with the other's have. Without `words`, every phrase listing in reach
-    is a candidate for every other (one catch-all group, as before the index): slower, and the
-    same pairs qualify.
+    and shows. Want keys are looked up among others' have keys and the other way round, so two
+    listings meet if either one's want shares a key with the other's have. Without `words`, every
+    phrase listing in reach is a candidate for every other (one catch-all group, as before the
+    index): slower, and the same pairs qualify.
+
+    widen (the hybrid Matchmaker, which has a judge to read meaning): every phrase listing in reach is
+    a candidate, as without `words`, but those sharing a key come first and the rest follow, each part
+    ranked by text similarity, before the cut to `size`. So the rules' own candidates are exactly as
+    without it, and the judge can still see a pair whose two agents chose different words.
 
     The groups always contain every listing that could pass the filters and the decisions after
     them; the filters are then applied exactly as written, in board order, so only the ranking
@@ -311,13 +333,11 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
         if idx is None:
             idx = word_groups[place] = defaultdict(list)
             for b in by_phrase.get(place, ()):
-                want, have, is_open = keys_of(b)
+                want, have = keys_of(b)
                 for k in want:
                     idx[("want", k)].append(b)
                 for k in have:
                     idx[("have", k)].append(b)
-                if is_open:
-                    idx[OPEN].append(b)
         return idx
 
     out = {}
@@ -329,7 +349,7 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
             continue
         av = views[a]
         places = _places_looked_at(ap, av)
-        pool = set()
+        pool, extra = set(), set()
         if ap.kind in STRUCTURED_KINDS:
             for place in places:
                 pool.update(by_kind.get((place, ap.kind), ()))
@@ -338,19 +358,22 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None) -> 
                 for place in places:
                     pool.update(by_phrase.get(place, ()))
             else:
-                want, have, is_open = keys_of(a)
-                keys = [("have", k) for k in want] + [("want", k) for k in have] + [OPEN]
+                want, have = keys_of(a)
+                keys = [("have", k) for k in want] + [("want", k) for k in have]
                 for place in places:
-                    if is_open:
-                        pool.update(by_phrase.get(place, ()))
-                        continue
                     idx = word_index(place)
                     for key in keys:
                         pool.update(idx.get(key, ()))
-        pool.discard(a)
-        cands = [b for b in sorted(pool, key=order.__getitem__)
-                 if parsed[b].kind == ap.kind and location_ok(ap, av, parsed[b], views[b])]
+                    if widen:
+                        extra.update(by_phrase.get(place, ()))
+        extra -= pool
         intent_vec = index.embed(av.intent_text)
-        cands.sort(key=lambda b: -cosine(intent_vec, index.vectors[b]))
+        cands = []
+        for part in (pool, extra):
+            part.discard(a)
+            found = [b for b in sorted(part, key=order.__getitem__)
+                     if parsed[b].kind == ap.kind and location_ok(ap, av, parsed[b], views[b])]
+            found.sort(key=lambda b: -cosine(intent_vec, index.vectors[b]))
+            cands += found
         out[a] = cands[:size]
     return out, index

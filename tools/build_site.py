@@ -12,13 +12,19 @@ The technical parts of the Use and developer pages are Markdown (site/use.md, si
 page in its own layout (site/_developers.html, or site/_page.html when it has none of its own), read by the
 small Markdown reader below, which knows only what it uses: headings, paragraphs, lists (one level of nesting),
 tables, fenced code, `code`, **bold** and [links](url). Each Markdown file is published beside its page, shared
-pieces in place, for AI agents to read (site/llms.txt points to them). Pure standard library."""
+pieces in place, for AI agents to read (site/llms.txt points to them).
+
+Text messages and the ID check (belong/switches.py): a part of a page or Markdown file between <!--#verify--> and
+<!--#/verify--> is published only with BELONG_VERIFY=on, and one between <!--#noverify--> and <!--#/noverify--> only
+without it (the default, so a publish never shows them by accident); the markers themselves never are. Pure standard
+library."""
 from __future__ import annotations
 
 import argparse
 import html
 import re
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +32,8 @@ SITE = ROOT / "site"
 DS = ROOT / "belong" / "web" / "ds"
 DS_FILES = ("tokens.css", "belong.css")
 ICON = ROOT / "belong" / "web" / "apple-touch-icon.png"
+sys.path.insert(0, str(ROOT))
+from belong.switches import strip_verify, verify_on  # noqa: E402  (standard library only)
 
 
 # -- Markdown ---------------------------------------------------------------------------------------------------
@@ -129,8 +137,10 @@ def include(page: str) -> str:
 
 # -- Build ------------------------------------------------------------------------------------------------------
 
-def build(out: Path) -> list[Path]:
-    """Write the site into `out` (emptied first) and return every file written."""
+def build(out: Path, verify: bool = None) -> list[Path]:
+    """Write the site into `out` (emptied first) and return every file written. verify: text messages and the ID check
+    on (True) or off (False); None reads BELONG_VERIFY (switches.verify_on: off unless it is "on")."""
+    verify = verify_on() if verify is None else verify is True
     if out.exists():
         shutil.rmtree(out)
     written = []
@@ -139,14 +149,15 @@ def build(out: Path) -> list[Path]:
             continue
         dst = out / src.relative_to(SITE)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if src.suffix in (".html", ".md"):
-            dst.write_text(include(src.read_text(encoding="utf-8")), encoding="utf-8")
+        if src.suffix in (".html", ".md", ".txt"):
+            dst.write_text(strip_verify(include(src.read_text(encoding="utf-8")), verify), encoding="utf-8")
         else:
             shutil.copyfile(src, dst)
         written.append(dst)
         if src.suffix == ".md":
             page, own = dst.with_suffix(".html"), src.parent / f"_{src.stem}.html"
-            layout = include((own if own.exists() else src.parent / "_page.html").read_text(encoding="utf-8"))
+            layout = strip_verify(include((own if own.exists() else src.parent / "_page.html").read_text(encoding="utf-8")),
+                                  verify)
             page.write_text(doc_page(dst, layout), encoding="utf-8")
             written.append(page)
     for sub in ("fonts", "logo"):

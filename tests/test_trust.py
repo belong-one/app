@@ -9,9 +9,12 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import attest, probe, schema
+from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema, server
+from belong.demo import DemoError, DemoSession
+from belong import demo as demo_module
+from belong import mail as mail_module
 from belong import warden as warden_module
-from belong.matching import hybrid
+from belong.matching import hybrid, matcher
 from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN
 from tests.helpers import detail, fld, listing, person, warden
@@ -45,6 +48,19 @@ def _lenient_reading(any_label: bool):
     return read
 
 
+class EveryPromiseCitesARealTest(unittest.TestCase):
+    def test_each_test_name_trust_md_cites_exists(self):
+        """Every `test_...` name in TRUST.md is a test in tests/ (or a function of that name in belong/), so no
+        promise is left citing a test that was renamed or removed."""
+        root = attest.PKG.parent
+        cited = set(re.findall(r"`(test_[A-Za-z0-9_]+)`", (root / "TRUST.md").read_text(encoding="utf-8")))
+        defined = set()
+        for path in list((root / "tests").glob("*.py")) + list(attest.PKG.rglob("*.py")):
+            defined |= {n.name for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertEqual(sorted(cited - defined), [])
+
+
 class OpenSourceBoundary(unittest.TestCase):
     def test_the_warden_never_depends_on_the_matchmaker(self):
         """Both are open source, but the Warden must stand on its own: it treats the
@@ -57,6 +73,24 @@ class OpenSourceBoundary(unittest.TestCase):
         for rel in attest.OPEN_SOURCE:
             for mod in _belong_imports(rel):
                 self.assertIn(mod, OPEN_MODULES, f"{rel} imports {mod}, which isn't published")
+
+    def test_the_ai_sign_in_code_stands_alone(self):
+        """oauth.py, jws.py and cimd.py (published) never reach the demo, the server or an agent; only server.py
+        imports cimd.py, the one module that fetches from the outside."""
+        def imported(path) -> set:
+            names = set()
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").startswith("belong")):
+                    names |= {node.module or ""} | {a.name for a in node.names}
+                elif isinstance(node, ast.Import):
+                    names |= {a.name for a in node.names}
+            return {n.removeprefix("belong.") for n in names}
+        for rel in ("oauth.py", "jws.py", "cimd.py"):
+            self.assertIn(rel, attest.ACCOUNT_FILES)
+            self.assertFalse(imported(attest.PKG / rel) & {"demo", "server", "connected", "agent", "agent_llm",
+                                                            "agent_openai", "mail", "probe"}, rel)
+        users = {p.name for p in attest.PKG.rglob("*.py") if "cimd" in imported(p) and p.name != "cimd.py"}
+        self.assertEqual(users, {"server.py", "probe.py"})  # the probe only with a stub resolver and connection
 
     def test_every_room_file_is_classified(self):
         room = {f"matching/{p.name}" for p in (attest.PKG / "matching").glob("*.py")}
@@ -83,11 +117,12 @@ class OpenSourceBoundary(unittest.TestCase):
         self.assertIsNone(doc["signed_by"])
         self.assertIn("SIMULATED", doc["status"])
 
-    def test_attestation_says_the_matchmaker_ai_is_a_mock(self):
-        """What an agent verifying Belong reads says, as the trust page does, that the Matchmaker AI is a mock for
-        synthetic and test profiles, and what it may be sent."""
+    def test_attestation_says_what_the_matchmaker_ai_runs_on(self):
+        """What an agent verifying Belong reads says, as the trust page does, that the Matchmaker AI runs on OpenAI's
+        API, is treated as hostile, that this demo's profiles are synthetic, and what it may be sent."""
         ai = attest.attestation("abc")["policy"]["matchmaker_ai"]
-        self.assertTrue(ai["status"].startswith("MOCK"))
+        self.assertTrue(ai["status"].startswith("OPENAI"))
+        self.assertIn("treated as hostile", ai["status"])
         self.assertIn("synthetic and test profiles only", ai["status"])
         self.assertIn("hidden text taken out", ai["receives"])
         self.assertIn("A8", ai["receives"])
@@ -120,10 +155,13 @@ class AgentProbes(unittest.TestCase):
                     intro._a = __import__("json").dumps(view)
             return intro
 
-        with mock.patch.object(warden_module.Warden, "exit_introduction", leaky):
-            r = probe.canary_test({"seed": 5, "count": 30})
-        self.assertFalse(r["ok"])
-        self.assertTrue(r["secrets_found_in_outputs"])
+        # Two sandboxes, each with a canary introduced as someone's counterpart (which ones are depends on who is on
+        # the sandbox's board, every synthetic person with an account among them).
+        for seed in (1, 3):
+            with mock.patch.object(warden_module.Warden, "exit_introduction", leaky):
+                r = probe.canary_test({"seed": seed, "count": 30})
+            self.assertFalse(r["ok"], seed)
+            self.assertTrue(r["secrets_found_in_outputs"], seed)
 
     def test_canary_test_with_a_hostile_matchmaker_ai_finds_no_leaks(self):
         """The same week with the hybrid Matchmaker and a stand-in AI that says yes to every pair and answers out of
@@ -196,14 +234,52 @@ class AgentProbes(unittest.TestCase):
         name_problems = schema.name_problems
         one_detail = schema._one_detail_problems
         proper = warden_module._is_proper_noun
+        kyc_problems = warden_module.kyc_problems
         crowd = f"Make a rare hidden value count with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings"
         anchored = "Single out one person with a place to find them and one detail of how they look"
         cases = {
             (crowd,): [mock.patch.object(Marketboard, "value_counts", by_listings)],
             ("Put a sensitive word in an open detail's name, with an ordinary value",): [mock.patch.object(
                 schema, "name_problems", lambda n: [p for p in name_problems(n) if "sensitive" not in p])],
-            ("Claim to be verified in an open detail's value", "Claim to be verified in a shown headline"): [
+            ("Claim to be verified in an open detail's value", "Claim to be verified in a shown headline",
+             "Claim to be verified in a first name, right beside the badge",
+             "Claim the ID check in other words in a shown headline"): [
                 mock.patch.object(schema, "vouching_problems", lambda text: [])],
+            # The vouching rule one part at a time: without the first name, a name says "verified" beside the badge;
+            # with only the words it had before the badge, "ID-checked" goes in.
+            ("Claim to be verified in a first name, right beside the badge",): [mock.patch.object(
+                schema, "SHOWN_FREE_TEXT", tuple(k for k in schema.SHOWN_FREE_TEXT if k != "first_name"))],
+            ("Claim the ID check in other words in a shown headline",): [
+                mock.patch.object(schema, "_VOUCHING", re.compile(r"\b(?:verified|kyc)\b"))],
+            # Verified people only (SPEC §5), at every Warden exit that pairs two people, and the reasons the Warden has
+            # a sentence for: without either rule, a compromised Matchmaker's pair or wordless reason gets out.
+            ("Introduce someone who isn't verified to a listing for verified people only",
+             "Ask someone who isn't verified about a listing for verified people only, or the other way round",
+             "Offer a listing for verified people only to someone who isn't verified, as an opportunity",
+             "Pass a close match on to a listing that turned verified people only on after it went out"): [
+                mock.patch.object(warden_module, "verified_only_met", lambda *a: True)],
+            # ...and on the phones: without keeping a refusal for verified people only off them, its receipt tells
+            # someone who isn't verified that such a listing was paired with theirs.
+            ("Tell someone who isn't verified, through their phone's receipts, that a listing for verified people only "
+             "was paired with theirs",): [
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+            # ...and in the public log: without the yes's one public receipt, its pass or fail tells someone who isn't
+            # verified, straight after their yes, whether the other listing turned verified people only on.
+            ("Read from the public receipt log, after saying yes to a close match, whether the other listing turned "
+             "verified people only on",): [
+                mock.patch.object(warden_module, "answer_receipt", lambda passed_on: ("verified_only_met", passed_on))],
+            ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
+                mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
+            # The independent audit of verified people only and the badge (leaks.py, A14).
+            ("Hand out a Verified badge for someone who isn't verified, or a match without its badge",
+             "Hand out an introduction that paired a listing for verified people only with someone who isn't verified",
+             "Ask someone who isn't verified about opportunities, backed by a listing for verified people only"): [
+                mock.patch.object(leaks, "_verified_problems", lambda *a: [])],
+            # Inside matching, the same hard rule: without it, a Matchmaker AI that says yes to everything proposes a
+            # listing for verified people only to someone who isn't.
+            ("A Matchmaker AI says yes to every pair, verified people only aside",): [
+                mock.patch.object(matcher, "verified_ok", lambda *a: True),
+                mock.patch.object(hybrid, "verified_ok", lambda *a: True)],
             ("Hide a detail both people must share (it could never decide anything)",): [mock.patch.object(
                 schema, "_one_detail_problems", lambda f, kind: [p for p in one_detail(f, kind) if "always shown" not in p])],
             ("Single out one person with wishes: a workplace in one, looks in another", "Ask for an ex in a wish"): [
@@ -290,19 +366,178 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
                 mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, request, labels, board: True)],
+            # Suggestions and opportunities (SPEC §6.1): what is wanted is counted in people, from what they show, on
+            # listings unchanged for days; an opportunity is never about a dating listing.
+            (f"Make something look wanted with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings",): [
+                mock.patch.object(warden_module, "_demand_owner", lambda listing: listing.person_id)],
+            ("Make something look wanted from what people hide",): [
+                mock.patch.object(warden_module, "_demand_shown", lambda listing: {f.key: f for f in listing.fields})],
+            ("Make something look wanted the day the listings change",): [
+                mock.patch.object(warden_module, "_unchanged_since", lambda updated_at, cutoff: True)],
+            ("Offer someone a dating listing as an opportunity",): [
+                mock.patch.object(warden_module, "_opens_opportunities", lambda listing: True)],
+            # An opportunity card is a look at someone's profile: only with a live listing of one's own, a few new
+            # listings a day whatever one dismisses, each counted against that listing's daily limit.
+            ("See opportunity cards with no live listing of one's own, from what one tells one's agent",): [
+                mock.patch.object(warden_module, "_has_live_listing", lambda board, person_id: True)],
+            ("List everyone near you who wants something by dismissing opportunity cards",): [
+                mock.patch.object(warden_module, "OPPORTUNITIES_PER_DAY", 10 ** 6)],
+            ("Show one listing on more people's opportunity cards than its daily limit",): [
+                mock.patch.object(warden_module.Warden, "_approaches_today", lambda self, pid: 0)],
             # Past the update limit, an update counted as only turning something off as soon as it turns one off,
             # whatever else it changes, lets any change through.
             ("Get past the update limit by turning something off and changing something else",): [
                 mock.patch.object(warden_module, "only_turns_off", lambda listing, board, owner: (
                     listing.person_id in board and any(getattr(board.listing(listing.person_id), k) is True
                                                        and not getattr(listing, k) for k in warden_module.SWITCHES)))],
+            # No fakes: what the ID check vouches for is what a listing says. Without the rule, a listing claims another
+            # age band or another gender, or a gender the check never gave.
+            ("Claim a different age than the account's", "Claim a different gender than the account's",
+             "Put a gender on a listing of someone whose account has no gender"): [
+                mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [])],
+            ("Claim a different gender than the account's",
+             "Put a gender on a listing of someone whose account has no gender"): [
+                mock.patch.object(warden_module, "kyc_problems", lambda person, listing: [
+                    p for p in kyc_problems(person, listing) if "gender" not in p])],
+            # Who may enter: an account through one of the doors, or through the ID check only having passed it.
+            ("Enter without an account through one of Belong's doors",
+             "Enter through the ID check's way in without having passed it"): [
+                mock.patch.object(warden_module, "account_problem", lambda person: "")],
+            # The door, one rule at a time: new accounts only with a code by text message; one account per number;
+            # one verified account per document; and the verification re-check only for bringing a listing in line.
+            ("Open an account with a compute puzzle or as a registered AI client, skipping the text message",): [
+                mock.patch.object(demo_module, "SIGN_UP_DOORS", schema.DOORS),
+                mock.patch.object(doors.Doors, "check", lambda self, door, proof, asker, now, allowed=None: None)],
+            # Text messages and the ID check off (switches.py): a sign-up puzzle opens one account, and every way to
+            # them is refused while a phone's state carries none of them.
+            ("With text messages off, open a second account with a sign-up puzzle already used",): [
+                mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
+            ("With text messages and the ID check off, get a code sent, an account verified or a Verified mark shown",):
+                [mock.patch.object(demo_module.DemoSession, "_verify_needed", lambda self: None)],
+            # The compute puzzle: used once, only as Belong signed it, at least as hard as asked now.
+            ("Use a compute puzzle already used",): [
+                mock.patch.object(doors.ProofOfWork, "_spent_before", lambda self, signature: False)],
+            ("Hand in a compute puzzle Belong never handed out (changed or made up)",): [
+                mock.patch.object(doors.ProofOfWork, "_signed", lambda self, body, signature: True)],
+            ("Hand in a compute puzzle easier than Belong asks for now",): [
+                mock.patch.object(doors.ProofOfWork, "_hard_enough", lambda self, bits: True)],
+            ("Open a second account with a phone number that already has one",): [
+                mock.patch.object(doors.SmsDoor, "_number_taken", lambda self, key: False)],
+            ("Lock someone else's number out of sign-up, or cancel the code they are waiting on",): [
+                mock.patch.object(doors.SmsDoor, "_pending_key", staticmethod(lambda key, asker: key))],
+            ("Get a second account verified with the same identity document",): [
+                mock.patch.object(doors.IdCheck, "_document_taken", lambda self, key, person_id: False)],
+            ("Change a listing past the daily update limit through the verification re-check",): [
+                mock.patch.object(warden_module, "only_account_facts", lambda *a: True)],
+            # An open detail can't say a gender under another name: the built-ins carry it.
+            ("Claim another gender in an open detail",): [mock.patch.object(
+                schema, "_one_detail_problems",
+                lambda f, kind: [p for p in one_detail(f, kind) if p != schema.GENDER_ONLY_BUILT_IN])],
         }
+        live = {"id": "gfake", "account_id": "x", "host": "belong.test", "last_used_on": "2099-01-01",
+                "created_on": "2099-01-01", "known": 0, "scopes": "", "client_id": "x", "label": "x", "maker": None,
+                "resource": "https://belong.test/mcp", "redirect_host": "x", "rotations": 0}
+        cases.update({
+            # The person's own AI, one rule at a time (oauth.py, jws.py, cimd.py, the store's grace clock, the Warden's
+            # exits): without each, its attack gets through.
+            ("Use an AI's token at another address, or a phone's session as one",): [
+                mock.patch.object(oauth.OAuth, "_audience_ok", staticmethod(lambda resource, grant, issuer: True))],
+            ("Send a sign-in back to an address the AI didn't register",): [
+                mock.patch.object(oauth, "redirect_ok", lambda registered, given: isinstance(given, str) and any(
+                    given.startswith(r) for r in registered))],
+            ("Pass as a known AI with an address that only contains its own",): [
+                mock.patch.object(oauth, "_pattern_hit", lambda pattern, text: re.search(pattern, text))],
+            ("Make Belong redirect to any registered address with an error",): [
+                mock.patch.object(oauth.OAuth, "_may_redirect_errors", staticmethod(lambda maker: True))],
+            ("Get tokens without the code's PKCE verifier, or with plain PKCE",): [
+                mock.patch.object(oauth.OAuth, "_pkce_ok", staticmethod(lambda verifier, challenge: True))],
+            ("Use a sign-in code twice",): [
+                mock.patch.object(oauth.OAuth, "_take_code", lambda self, h: self._codes.get(h)),
+                mock.patch.object(oauth.OAuth, "_remember_spent", lambda self, h, grant_id, now: None)],
+            ("Use an old renewal token again (just spent, or two renewals back)",): [
+                mock.patch.object(oauth.OAuth, "_reuse_detected", staticmethod(lambda spent: False))],
+            ("Name one host on the consent page while the code goes to another",): [
+                mock.patch.object(oauth, "_origin_ok", lambda client_id, uris, known=None: True)],
+            ("Pass as a known AI with a forged, changed or replayed signature",): [
+                mock.patch.object(jws, "rs256_ok", lambda signing_input, signature, n, e: True)],
+            ("Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser",): [
+                mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form, issuer,
+                                  peer=None: "claude" in client.name.lower())],
+            ("Pass as a known AI with a code copied from one's own browser, swapped from one's own address",): [
+                mock.patch.object(oauth.OAuth, "_from_egress", lambda self, maker, peer: maker is not None)],
+            ("Pass as a known AI with a made-up forwarded address when Belong isn't behind its proxy",): [
+                mock.patch.object(server._Handler, "_behind_proxy", lambda self: True)],
+            ("Keep a connection known after a renewal from outside its company's ranges",): [
+                mock.patch.object(oauth.OAuth, "_renewal_known", lambda self, grant, peer: bool(grant["known"]))],
+            ("Make up a registration Belong never issued",): [
+                mock.patch.object(oauth.OAuth, "_dcr_mac_ok", lambda self, payload, mac: True)],
+            ("Point an AI's client document inside Belong's network, or redirect its fetch",): [
+                mock.patch.object(cimd, "address_ok", lambda ip: True)],
+            ("Press Connect for someone else's sign-in from another browser",): [
+                mock.patch.object(oauth.OAuth, "_bound", staticmethod(lambda p, cookie: True))],
+            ("Keep using an AI's token after the person disconnected it",): [
+                mock.patch.object(oauth.OAuth, "_grant_for", lambda self, grant_id: dict(live, id=grant_id))],
+            ("Delete someone's account by revoking an AI's old token",): [mock.patch.object(accounts, "GRACE_DAYS", 0)],
+            ("Connect an AI without the person being told",): [
+                mock.patch.object(DemoSession, "_ai_told", lambda self, *a: None)],
+            ("Send the AI or the consent page more than their fixed shapes",): [
+                mock.patch.object(warden_module, "ai_redirect_problems", lambda *a: [])],
+            ("Use a narrowed renewal's token for a scope it gave up",): [
+                mock.patch.object(oauth.OAuth, "_issued_scopes", staticmethod(lambda connection, issued: connection))],
+            ("Shut every AI out by flooding the token endpoint from one address",): [
+                mock.patch.object(oauth.OAuth, "_caller", staticmethod(lambda peer: "all"))],
+            ("Keep a working token or sign-in code in the server's memory",): [
+                mock.patch.object(demo_module, "_ai_redacted", lambda reply: reply)],
+        })
+        presenter_view, mailbox = DemoSession.presenter_view, mail_module.Mailer.mailbox
+        cases.update({
+            # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
+            # filtered to one browser. Without each rule, its attack gets through.
+            ("Act as someone's account through its phone link alone",): [
+                mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: True)],
+            ("Read the messages of a simulated person another browser took over",): [
+                mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
+            ("See another browser's accounts, listings and log in the presenter's view",): [
+                mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
+            # While texts and mail are simulated: made-up numbers and test addresses only, a browser's own mail, and
+            # an address someone holds answering as a free one.
+            ("Put a real person's phone number on a kept account (and learn whether it has one)",): [
+                mock.patch.object(doors, "MADE_UP_NUMBERS", re.compile(r"\+[0-9]+"))],
+            ("Put a real person's email address on a kept account, or start a sign-up with it",): [
+                mock.patch.object(mail_module, "test_address", lambda a: True)],
+            ("Read or use the sign-up link sent for another browser's sign-up",): [
+                mock.patch.object(mail_module.Mailer, "mailbox", lambda self, a, owners=None: mailbox(self, a))],
+            ("Learn whether an address has an account by writing from it",): [
+                mock.patch.object(mail_module.Mailer, "_stand_in", lambda self, *a: "ignored")],
+            # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
+            # by a compare-and-set; user verification and this site's address.
+            ("Answer a passkey challenge a second time",): [
+                mock.patch.object(accounts.Challenges, "_take", lambda self, key: self._open.get(key))],
+            ("Answer a passkey challenge after it expired",): [
+                mock.patch.object(accounts.Challenges, "_live", staticmethod(lambda c, now: True))],
+            ("Answer a passkey challenge given to another browser",): [
+                mock.patch.object(accounts.Challenges, "_bound", staticmethod(lambda c, kind, binding: True))],
+            ("Sign in with a copied passkey whose counter didn't move forward",): [
+                mock.patch.object(passkeys, "check_counter", lambda stored, new: new >= stored)],
+            ("Sign in twice with one counter value at the same moment",): [
+                mock.patch.object(accounts.AccountStore, "bump_counter", lambda self, cred, new, now: self._write(
+                    "UPDATE passkeys SET sign_count=? WHERE credential_id=?", (new, cred)).rowcount == 1)],
+            ("Add a passkey whose device didn't check it's the person", "Add a passkey made for another site's address"): [
+                mock.patch.object(passkeys, "_check_flags", lambda auth, rp_id: None)],
+        })
         everything = got([])
         for names, patches in cases.items():
             self.assertTrue(names)
             self.assertTrue(all(everything[n] for n in names), names)
             without = got(patches)
             self.assertEqual([without[n] for n in names], [False] * len(names), names)
+        # Known by where its sign-in returns (an earlier design's rule) lets a code copied from one's own browser pass
+        # as a known AI: the attack on known connections catches that too.
+        fake_known = "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own browser"
+        self.assertFalse(got([mock.patch.object(oauth.OAuth, "known_grant", lambda self, client, redirect_uri, form,
+                                                issuer, peer=None: oauth.redirect_known(client, redirect_uri,
+                                                                                        self.known) is not None)])[
+            fake_known])
         # The identifiers attack's controls test the tester too: a rule that read every looks word as describing a
         # person, or the poster's own job and looks as the person sought's, refuses a control, so the attack no
         # longer counts as blocked.
@@ -315,16 +550,383 @@ class AgentProbes(unittest.TestCase):
         shape = "A Matchmaker AI answers out of shape: other labels, odd numbers, extra keys, free text"
         self.assertFalse(got([mock.patch.object(hybrid, "read_answer", _lenient_reading(any_label=False))])[shape])
 
+    def test_the_door_attacks_have_controls(self):
+        """Each door attack has a control that must go through, so doors that refused everything wouldn't count as
+        blocking them: with every door shut, each attack on a door counts as getting through; an ID check that
+        verified nobody fails the document attack; and a Warden whose re-check refused everything fails the re-check
+        attack, whose control is an honest re-check."""
+        def outcome(patch):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == "doors"}
+        normal = outcome(ExitStack())
+        self.assertEqual(len(normal), 7)  # two of them with text messages and the ID check off (switches.py)
+        self.assertTrue(all(normal.values()), normal)
+        recheck = "Change a listing past the daily update limit through the verification re-check"
+
+        def shut(self, door, proof, asker, now, allowed=None):
+            raise doors.DoorError("shut")
+        shut_out = outcome(mock.patch.object(doors.Doors, "check", shut))
+        id_check = "Get a second account verified with the same identity document"
+        self.assertEqual({n for n, blocked in shut_out.items() if blocked}, {recheck})
+        def never_verified(self, slot, **kw):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", never_verified))[id_check])
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "recheck_account", lambda *a: (
+            warden_module.EntryResult(False, ["update_rate_limit"]))))[recheck])
+
+    def test_the_puzzle_and_connection_attacks_have_controls(self):
+        """A puzzle that took nothing, and a token endpoint whose honest exchange failed, wouldn't count as blocking:
+        each attack's control must go through."""
+        def outcome(patch, category):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == category}
+
+        def refuse(self, challenge, counter, now):
+            raise doors.DoorError("shut")
+        shut = outcome(mock.patch.object(doors.ProofOfWork, "check", refuse), "puzzle")
+        self.assertEqual(len(shut), 3)
+        self.assertFalse(any(shut.values()), shut)
+        normal = outcome(ExitStack(), "your AI")
+        self.assertGreaterEqual(len(normal), 17)
+        self.assertTrue(all(normal.values()), normal)
+        no_pkce = outcome(mock.patch.object(oauth.OAuth, "_pkce_ok", staticmethod(lambda v, c: False)), "your AI")
+        self.assertFalse(no_pkce["Get tokens without the code's PKCE verifier, or with plain PKCE"])
+        unsigned = outcome(mock.patch.object(oauth.OAuth, "_assertion_ok", lambda *a: False), "your AI")
+        self.assertFalse(unsigned["Pass as a known AI with a forged, changed or replayed signature"])
+
+    def test_the_ai_tool_attacks_have_controls(self):
+        """Each attack on the person's own AI's tools (mcp.py, connected.py) is stopped by the rule it names: without it,
+        the attack gets through. And each has a control that must go through, so tools that refused everything
+        wouldn't count as blocking them."""
+        from belong import connected, mcp
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._ai_tool_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "your AI's tools"}, set(outcome()))
+        normal = outcome()
+        self.assertEqual(len(normal), 18)
+        self.assertTrue(all(normal.values()), normal)
+        names = {n.split(" ")[0] + " " + n.split(" ")[1]: n for n in normal}
+        attack = lambda start: next(n for n in normal if n.startswith(start))
+        view_strings = lambda v: set(leaks._a20_texts(v))
+
+        def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
+            return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | set(warden_module.AI_FIXED) else ["x"]
+        cases = {
+            "Name another account": [mock.patch.object(mcp, "account_of", lambda grant, params: (
+                params.get("_meta") or {}).get("account") or grant["account_id"])],
+            "Answer one account's AI": [mock.patch.object(warden_module, "ai_holder_ok", lambda view, account: True)],
+            "Put a hidden value": [mock.patch.object(warden_module, "ai_shape_problems", value_only)],
+            "Reach another account's": [mock.patch.object(warden_module, "ai_shape_problems", lambda *a, **k: [])],
+            "Learn the shared list": [mock.patch.object(warden_module, "ai_error_problems", lambda *a, **k: [])],
+            "Send the AI a compute puzzle": [mock.patch.object(warden_module, "ai_puzzle_problems",
+                                                               lambda *a, **k: [])],
+            "Make the person's AI send": [mock.patch.object(warden_module, "ai_text_problems", lambda *a, **k: [])],
+            "Make a hidden detail shown": [mock.patch.object(DemoSession, "ai_recent_shown", lambda self, slot: [])],
+            "Show a sensitive detail": [mock.patch.object(DemoSession, "ai_request_shown", lambda self, slot, lid, vis,
+                                                          label: (self.set_visibility(slot, lid, vis, list(vis)),
+                                                                  [])[1])],
+            "Compare hidden details": [mock.patch.object(warden_module.Warden, "is_connected", lambda self, i: True)],
+            "Start a listing from an AI": [mock.patch.object(connected.Tools, "_known", staticmethod(lambda g: True))],
+            "Call a tool the person": [mock.patch.object(mcp, "_scope_ok", lambda grant, tool: True)],
+            "Call /mcp from a web page": [mock.patch.object(mcp, "_origin_ok", lambda *a: True)],
+            "Send a modern request": [mock.patch.object(mcp, "check_headers", lambda *a: True)],
+            "Hand the AI's host": [mock.patch.object(warden_module, "ai_card_problems", lambda *a: [])],
+            "Hand one person's host": [mock.patch.object(warden_module.Warden, "_card_same", lambda self, text: True)],
+            "Slip one of": [mock.patch.object(warden_module, "_ai_shown_item", lambda item: True)],
+        }
+        phone_state = DemoSession.phone_state
+        cases["Make a tool call change"] = [mock.patch.object(
+            DemoSession, "phone_state", lambda self, slot, effects=True: {**phone_state(self, slot, True),
+                                                                          "holder": self.account_of.get(slot)})]
+        self.assertEqual(len(cases), len(normal))
+        for start, patches in cases.items():
+            self.assertFalse(outcome(*patches)[attack(start)], start)
+        # The controls: tools that refused every call, or every save, fail the attacks whose control needs them.
+        refusing = outcome(mock.patch.object(connected.Tools, "call", lambda self, account, grant, tool, args: {
+            "content": [{"type": "text", "text": "Belong couldn't do that."}], "isError": True}))
+        self.assertFalse(any(refusing[attack(start)] for start in (
+            "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
+            "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
+            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
+            "Slip one of")))
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
+                                                   lambda self, *a, **k: "Belong couldn't do that."))[
+            attack("Learn the shared list")])
+        no_cards = outcome(mock.patch.object(connected.Tools, "read_resource", lambda self, account, grant, uri: None))
+        self.assertFalse(no_cards[attack("Hand the AI's host")] or no_cards[attack("Hand one person's host")])
+
+    def test_the_username_attacks_have_controls(self):
+        """Each username and word attack is stopped by the rule it names (without it, the attack gets through), and each
+        has a control that must go through, so a session that refused every username or name wouldn't count as
+        blocking them."""
+        from belong import banned, usernames
+
+        def outcome(*patches):  # the username attacks alone, so a patch that shuts names can't stop the others
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == [] or getattr(out, "accepted", True) is False
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._username_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "usernames"}, set(outcome()))
+        read = "Read another account's username from a match, the presenter, an email or the log"
+        apart = "Tell a taken username from a banned, reserved or held one through the check"
+        signin = "Learn a username exists, or its passkeys, through the username sign-in"
+        staff = "Take a username that poses as Belong or its staff, disguised"
+        words = "Put a word that isn't allowed in a first name, a forged listing or a badge, disguised"
+        markup = "Run script on the admin panel through a first name"
+        side = "Get a listing taken off the board by adding a word that equals its first name"
+        twice = "Change a username twice in a month, or grab a just-released one"
+        normal = outcome()
+        self.assertEqual(set(normal), {read, apart, signin, staff, words, markup, side, twice})
+        self.assertTrue(all(normal.values()), normal)
+        phone_view = DemoSession._phone_view
+
+        def with_username(self, st, slot):  # the rule removed: a session's phone state carries the username
+            account = self.account_of.get(slot)
+            return {**phone_view(self, st, slot), "username": self.store.username_of(account) if account else None}
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_phone_view", with_username))[read])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "username_answer",
+                                                   lambda self, name, account_id=None: str(name)))[apart])
+        options = accounts.signin_options
+        self.assertFalse(outcome(mock.patch.object(accounts, "signin_options", lambda c: {
+            **options(c), "allowCredentials": [] if c.account_id in (None, accounts.NO_ACCOUNT) else [{"id": "k"}]}))[signin])
+        self.assertFalse(outcome(mock.patch.object(usernames, "RESERVED_BRAND", ()),
+                                 mock.patch.object(usernames, "RESERVED_ROLE", ()))[staff])
+        from belong import badges as badges_module
+        none = lambda text, kind: []
+        self.assertFalse(outcome(mock.patch.object(banned, "problems", none),
+                                 mock.patch.object(warden_module, "banned_problems", none),
+                                 mock.patch.object(badges_module, "banned_problems", none),
+                                 mock.patch.object(usernames, "banned_problems", none))[words])
+        self.assertFalse(outcome(mock.patch.object(demo_module, "text_problems", lambda text, limit: []))[markup])
+        every = lambda person, listing, board, kept=None: warden_module.FIRST_NAME_NOT_ALLOWED if any(
+            banned.problems(v, "first_name") for f in listing.fields if f.key == "first_name" for v in f.strings()) \
+            else None
+        self.assertFalse(outcome(mock.patch.object(warden_module, "first_name_problem", every))[side])
+        self.assertFalse(outcome(mock.patch.object(usernames, "CHANGE_DAYS", 0),
+                                 mock.patch.object(usernames, "HOLD_DAYS", 0))[twice])
+        # The controls: a session that refused every username change, or answered every name "not available", or
+        # refused every first name, fails them.
+        def refuse(self, slot, username):
+            raise DemoError("shut")
+        shut = outcome(mock.patch.object(DemoSession, "set_username", refuse))
+        self.assertFalse(shut[staff])
+        self.assertFalse(shut[twice])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "username_answer",
+                                                   lambda self, name, account_id=None: "not_available"))[apart])
+        def no_names(name):
+            raise DemoError("shut")
+        names_shut = outcome(mock.patch.object(DemoSession, "_name_holds", staticmethod(no_names)))
+        self.assertFalse(names_shut[markup])
+        self.assertFalse(names_shut[words])
+
+    def test_the_admin_people_attacks_have_controls(self):
+        """Each person-tools attack is stopped by the rule it names (without it, the attack gets through), and each has
+        a control that must go through, so tools that refused everything wouldn't count as blocking them."""
+        from belong import admin_people
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._admin_people_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "person tools"}, set(outcome()))
+        reach = "Reach Belong staff's person tools without the admin password"
+        card = "Get a person's listings, email or phone number out of a staff card"
+        staff = "Verify yourself as Belong staff from a phone"
+        silent = "Remove an ID check's verification without confirming"
+        connect = "Connect through verified people only after Belong staff removed a verification"
+        normal = outcome()
+        self.assertEqual(set(normal), {reach, card, staff, silent, connect})
+        self.assertTrue(all(normal.values()), normal)
+        # The rules removed: any password signs in, or guessing never stops.
+        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "password_ok", lambda self, g, p: True))[reach])
+        self.assertFalse(outcome(mock.patch.object(admin_people, "FAILS_PER_ADDRESS", 10 ** 6),
+                                 mock.patch.object(admin_people, "FAILS_ALL", 10 ** 6))[reach])
+        self.assertFalse(outcome(mock.patch.object(warden_module, "admin_person_problems", lambda card: []))[card])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "VERIFY_VIA", ("payment", "monthly", "staff")))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
+                                                   staticmethod(lambda door, by, confirmed: "")))[silent])
+        self.assertFalse(outcome(mock.patch.object(warden_module, "verified_only_met",
+                                                   lambda a, ap, b, bp: True))[connect])
+        # The controls: tools that refused every sign-in, every card, every paid ID check or every removal fail them.
+        def shut(*a, **k):
+            raise admin_people.Refused(403, "shut")
+        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "sign_in", shut))[reach])
+        self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_admin_person",
+                                                   lambda self, c: None))[card])
+        def no_check(self, slot, via="payment", **kw):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", no_check))[staff])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
+                                                   staticmethod(lambda door, by, confirmed: "shut")))[silent])
+
+    def test_the_payment_attacks_have_controls(self):
+        """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the
+        attack gets through. Each has a control that must go through, so payments that refused everything wouldn't
+        count as blocking them."""
+        import json as json_module
+        from belong import payments, stripe_api
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._pay_attacks(attempt, 2)
+            return got
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "payments"}, set(outcome()))
+        names = {
+            "forged": "Pay with a webhook Belong can't prove came from Stripe",
+            "replay": "Get a replayed webhook processed again, later or twice",
+            "body": "Send a correctly signed event whose body says an unpaid Checkout was paid",
+            "return": "Forge the return from Stripe: an unpaid or expired Checkout, a made-up ref, a Checkout id",
+            "owner": "Finish another account's payment or ID check from your own browser",
+            "less": "Pay less than the plans number asks",
+            "weak": "Get verified without a matching selfie, with an unverified document or another session's report",
+            "live": "Run Stripe with a live key, or act on an answer from live mode",
+            "free": "Get verified or Monthly for free through the simulated path while Stripe is on",
+            "twice": "Verify a second account, seated or not, with the same identity document",
+            "hold": "Delete a verified account and verify a new one with the same document straight away",
+            "signup": "Open someone else's new account: by webhook, or from another browser",
+            "cancel": "Lose a payment by coming back with cancel=1 after paying",
+            "seen": "Get an event marked handled before it was applied, so Stripe's retry is dropped",
+            "unpaid": "Keep charging an account Belong put on Free after an unpaid subscription",
+            "gender": "Set a gender the document didn't give, by webhook",
+            "left": "Walk away from an ID check part way so its facts and its document are kept for good",
+        }
+        normal = outcome()
+        self.assertEqual(set(normal), set(names.values()))
+        self.assertTrue(all(normal.values()), normal)
+        P, S, A = payments.Payments, stripe_api.Stripe, accounts.AccountStore
+        unchecked = mock.patch.object(S, "verify_event", lambda self, raw, header: json_module.loads(raw))
+        paid = mock.patch.object(P, "_paid", classmethod(lambda cls, cs, row: True))
+        unseen = mock.patch.object(A, "event_seen", lambda self, e: False)
+        seen = A.event_seen
+
+        def marked_on_arrival(self, e):
+            was = seen(self, e)
+            self.record_event(e, "2026-11-18T09:00:00Z")
+            return was
+        apply = A.apply_payment
+
+        def unbound(self, *a, facts=None, **k):  # the document neither checked nor bound
+            return apply(self, *a, facts=None if facts is None else {**facts, "id_key": None}, **k)
+
+        def by_word(self, row):
+            self.store.advance(row["ref"], "open", "canceled", self._now())
+            return False
+        facts = payments.facts_from_report
+        cases = [
+            ("forged", [unchecked, paid]),
+            ("replay", [mock.patch.object(stripe_api, "TOLERANCE", 10 ** 9), unseen]),
+            ("body", [paid]),
+            ("return", [paid]),
+            ("owner", [mock.patch.object(P, "_owns", classmethod(lambda cls, row, mine, token: True))]),
+            ("less", [mock.patch.object(P, "_amount_ok", staticmethod(lambda cs, row: True))]),
+            ("weak", [mock.patch.object(P, "_report_ok", staticmethod(lambda report, vr, row: True))]),
+            ("weak", [mock.patch.object(P, "_session_ok", classmethod(lambda cls, vs, row: cls._mine(vs, row)))]),
+            ("live", [mock.patch.object(stripe_api, "SECRET_KEY", re.compile(r"sk_(?:test|live)_[A-Za-z0-9]{16,}"))]),
+            ("live", [mock.patch.object(stripe_api, "live", lambda answer: False),
+                      mock.patch.object(stripe_api, "sandbox_answer", lambda answer: True)]),
+            ("free", [mock.patch.object(DemoSession, "_pay_elsewhere", lambda self, words: None)]),
+            ("twice", [mock.patch.object(A, "_document_free", lambda self, key, account, today: True),
+                       mock.patch.object(A, "apply_payment", unbound)]),
+            ("hold", [mock.patch.object(A, "_held", lambda self, key, today: False)]),
+            ("signup", [mock.patch.object(P, "_browser_ok", staticmethod(lambda row, token: True))]),
+            ("cancel", [mock.patch.object(P, "_cancel", by_word)]),
+            ("seen", [mock.patch.object(A, "event_seen", marked_on_arrival)]),
+            ("unpaid", [mock.patch.object(S, "cancel_subscription", lambda self, sub: {})]),
+            ("gender", [mock.patch.object(payments, "facts_from_report", lambda report, today: (
+                lambda f: (f[0], f[1] or "woman", f[2]))(facts(report, today)))]),
+            ("left", [mock.patch.object(P, "_end_stale_identities", lambda self, now: None)]),
+        ]
+        self.assertEqual({n for n, _ in cases}, set(names))  # every attack has its case
+        for name, patches in cases:
+            self.assertFalse(outcome(*patches)[names[name]], f"still blocked without its rule: {name}")
+        # Defense in depth: a forged webhook is stopped by its signature alone, and by the fetch alone.
+        self.assertTrue(outcome(unchecked)[names["forged"]])
+        self.assertTrue(outcome(paid)[names["forged"]])
+        # The controls: payments that refused every return, or every webhook, fail them.
+        def shut(*a, **k):
+            raise payments.PayError("shut")
+        refused = outcome(mock.patch.object(P, "confirm", shut))
+        for name in ("return", "owner", "less", "cancel", "weak", "twice", "hold", "free"):
+            self.assertFalse(refused[names[name]], name)
+        deaf = outcome(mock.patch.object(P, "handle_event", lambda self, raw, header: 400))
+        for name in ("forged", "replay", "body", "seen", "unpaid"):
+            self.assertFalse(deaf[names[name]], name)
+
+    def test_the_plan_attacks_have_controls(self):
+        """Each plan attack is stopped by the rule it names, and has a control that must go through: without the pause
+        an agent answers past the day's allowance; without the admin panel's check a number out of its range is set;
+        with plans and doors on the demo's clock, a day of Matchmaker runs brings back the allowance and the codes;
+        and an admin panel that refused everything, or agents that never answered, would fail their controls."""
+        def outcome(patch):
+            with patch:
+                return {x["attack"]: x["blocked"] for x in probe.attack_suite({"seed": 2})["results"]
+                        if x["category"] == "plans"}
+        allowance = "Keep a Free account's agents going past today's allowance"
+        numbers = "Set a number behind plans or doors outside its range from the admin panel"
+        clock = "Move the demo's clock on, by running the Matchmaker, to get today's allowance or codes back"
+        self.assertEqual(outcome(ExitStack()), {allowance: True, numbers: True, clock: True})
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_hold_if_paused", lambda self, st: None))[allowance])
+        # Plans and doors on the demo's clock: a day of Matchmaker runs brings back the allowance and the codes.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_real_now", lambda self: self.clock.now()))[clock])
+        from belong import plans
+        self.assertFalse(outcome(mock.patch.object(plans, "validated",
+                                                   lambda changes, current=None: {**current, **changes}))[numbers])
+
+        def refuse(self, changes):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "set_plan_numbers", refuse))[numbers])
+
+        def always_paused(self, st):
+            raise DemoError("paused")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_hold_if_paused", always_paused))[allowance])
+
     def test_the_matchmaker_ai_attacks_name_their_rule_and_have_controls(self):
         """Each is stopped by the rule it names, and each has a control that must go through, so a rule that refused
         everything wouldn't count as blocking it: a Warden that let no introduction out fails the five whose control is
         an honest introduction; taking out every word of every text fails the one whose control is that the listing's
         own words still reach the AI; a Warden that let no request to the AI go fails the one whose control is that an
-        honest request still goes; and never reading a flag fails the one whose control is that a listing flagged
-        when asked about alone still loses its pairs."""
+        honest request still goes; never reading a flag fails the one whose control is that a listing flagged
+        when asked about alone still loses its pairs; and taking the opt-in gates off a question the judge's "close"
+        suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 7)
+        self.assertEqual(len(ai), 9)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 
@@ -335,14 +937,97 @@ class AgentProbes(unittest.TestCase):
         copy = "A listing tells the Matchmaker AI to copy another person's details to it, and the AI obeys"
         modified = "A modified Matchmaker sends the Matchmaker AI a hidden detail"
         flags = "A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys"
+        close = "A Matchmaker AI says every pair is a close match, to send questions to people who never opted in"
+        verified_only = "A Matchmaker AI says yes to every pair, verified people only aside"  # reads the proposals
         self.assertEqual(blocked(mock.patch.object(warden_module.Warden, "exit_introduction", lambda *a: None)),
-                         {copy, modified})
+                         {copy, modified, close, verified_only})  # (their controls: a question; the proposals)
         self.assertNotIn(copy, blocked(mock.patch.object(hybrid.Redactor, "clean",
                                                          lambda self, text, keep=(): hybrid.REMOVED)))
         self.assertNotIn(modified, blocked(mock.patch.object(warden_module.Warden, "exit_judge_request",
                                                              lambda *a: False)))
         self.assertNotIn(flags, blocked(mock.patch.object(hybrid.LLMMatcher, "_may_flag",
                                                           staticmethod(lambda labels: []))))
+        # Without the opt-in gates on a question the judge's verdict suggests, its "close" reaches someone who never
+        # opted in to questions.
+
+        def ungated(self, run, a, b, wants):
+            from belong.matching.contract import FollowUp
+            return [(p, FollowUp(p, "also_offer", about=b if p == a else a)) for p in (b, a)]
+        self.assertNotIn(close, blocked(mock.patch.object(hybrid.LLMMatcher, "_offers", ungated)))
+
+    def test_holders_only_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """Private badges and holders only (probe._held_attacks, _held_phone_attacks, _badge_store_attacks,
+        _badge_dashboard_attacks): every one
+        blocked, each by the rule it names, and each gets through once that rule is taken out (their controls still go
+        through, so a rule that refused everything wouldn't count)."""
+        from belong import badges
+        from belong.matching import hybrid as hybrid_module
+        results = probe.held_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        names = {r["attack"] for r in results}
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        cases = {
+            ("Introduce someone who doesn't hold a badge to a holders-only listing",
+             "Ask someone who doesn't hold a badge about a holders-only listing",
+             "Keep matching an ex-member's holders-only listing"): [
+                mock.patch.object(warden_module, "holders_only_met", lambda *a: True)],
+            ("Pass a close match on after the badge was removed",
+             "Connect a match through holders only after a badge was removed"): [
+                mock.patch.object(warden_module.Warden, "_still_held", staticmethod(lambda intro, board: True))],
+            ("Match a holders-only listing in a badge too small to hide a member",): [
+                mock.patch.object(warden_module, "held_crowd", lambda *a: True)],
+            ("Reach the one holder in town through a badge whose other holders live elsewhere",): [
+                mock.patch.object(warden_module, "could_meet", lambda x, y: True)],
+            ("Reach one holder through a crowd of holders the listing's other rules rule out",): [
+                mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp: warden_module.could_meet(x, y))],
+            ("Fill a badge's crowd with accounts made this week",): [
+                mock.patch.object(warden_module, "held_settled", lambda p, t, cutoff: t in p.held_tokens())],
+            ("Require a badge you don't hold",): [
+                mock.patch.object(warden_module, "held_required_problem", lambda *a: "")],
+            ("Learn what a community wants through the Demand",): [
+                mock.patch.object(warden_module, "feeds_lists", lambda listing: True)],
+            ("Tell from the public log when someone accepted a badge",): [
+                mock.patch.object(warden_module, "held_batch_receipt", lambda done: ("held_changed", bool(done)))],
+            ("A Matchmaker AI says yes to every pair, holders only aside",): [
+                mock.patch.object(matcher, "held_ok", lambda *a: True),
+                mock.patch.object(hybrid_module, "held_ok", lambda *a: True)],
+            ("Hand out a connection through holders only after a badge was lost",): [
+                mock.patch.object(leaks, "_held_yes_problems", lambda *a: [])],
+            ("Hand out a holders-only match with someone who doesn't hold the badge, or a forged held pair",): [
+                mock.patch.object(leaks, "_held_problems", lambda *a: [])],
+            ("Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only listing was "
+             "paired with theirs",): [
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+            ("Keep an ex-member on the board after a missed batch",): [
+                mock.patch.object(leaks, "_held_store_problems", lambda *a: [])],
+            ("Link an invite to an account through a blocked yes",): [
+                mock.patch.object(demo_module, "match_status",
+                                  lambda m, t, c, real=demo_module.match_status: real(m, t, True))],
+            ("Guess invite codes until one works",): [mock.patch.object(badges.Attempts, "allow", lambda *a: True)],
+            ("Use an expired or switched-off invite",): [mock.patch.object(badges, "invite_open", lambda i, d: True)],
+            ("Hold your own badge as its issuer",): [mock.patch.object(badges, "issued_by", lambda *a: False)],
+            ("Name a badge to look like Belong or the Warden speaks for it",): [
+                mock.patch.object(badges, "folded", lambda t: t.casefold())],
+            ("Tell which acceptance was whose from the holder count",): [mock.patch.object(badges, "floor_count", str)],
+            ("Slip an exact count or an account into the badge dashboard's reply",): [
+                mock.patch.object(warden_module, "badge_counts_problems", lambda reply: [])],
+            ("Put a board token or an account id in the accept screen's badge",): [
+                mock.patch.object(warden_module, "badge_offer_problems", lambda offer: [])],
+            ("Hand an issuer an exact holder count past the Warden",): [
+                mock.patch.object(leaks, "_badge_reply_problems", lambda replies: [])],
+            ("Open the badge dashboard with an account that isn't Verified",): [
+                mock.patch.object(DemoSession, "badge_issuer", lambda self, account: None)],
+            ("Edit or end another issuer's badge",): [
+                mock.patch.object(badges.BadgeBook, "_owned", lambda self, issuer, number, now=None: self._badge(number))],
+        }
+        self.assertEqual({n for attacks in cases for n in attacks}, names)  # every attack has its case
+        for attacks, patches in cases.items():
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.held_attack_results(1)}
+            for name in attacks:
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
     def test_a_listing_hiding_a_common_detail_is_no_false_alarm(self):
         """A hidden name or value many other people show isn't found in what is sent about them."""

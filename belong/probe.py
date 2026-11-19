@@ -20,7 +20,34 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
   attack_suite(body)  Try to get bad things in and private things out: identifying
                       intents, forged listings, a compromised Matchmaker, a hostile or
                       obedient Matchmaker AI (stand-in judges, no network), forged
-                      outputs, reveals without consent, a planted or forged shared list.
+                      outputs, reveals without consent, a planted or forged shared list,
+                      and Belong by email (forged senders, guessed, borrowed or replayed reply
+                      addresses, going live without an account, mail floods), verified people only
+                      and the badge (a listing that asks for it paired with someone who isn't
+                      verified, by a compromised Matchmaker or its AI; a badge forged, left out or
+                      written by a person into a name or headline), and
+                      the doors (a compute puzzle replayed, forged or too easy, a client
+                      that isn't registered, a phone number or an identity document used
+                      twice, the verification re-check used to dodge the update limit), and
+                      plans (an agent kept going past the day's allowance, a number set
+                      outside its range from the admin panel), and private badges and holders
+                      only (a listing that asks for a badge paired with someone who doesn't hold
+                      it, by a compromised Matchmaker or its AI, in a badge too small or too new
+                      to hide a member, after a badge was lost; a refusal or the public log
+                      telling who holds what; guessed, used-up or self-issued invite codes,
+                      look-alike trust words, a count that moves by one person), and
+                      usernames and words that aren't allowed (another account's username read
+                      from a match, the presenter, an email, the log or a shared state; a taken
+                      name told apart from a reserved or held one; a username sign-in that says
+                      whether a name exists or its passkeys; a name posing as Belong or its
+                      staff, disguised; a word that isn't allowed in a first name, a forged
+                      listing or a badge, disguised; markup in a first name; a listing taken
+                      off the board by a word added later; a username changed twice in a month
+                      or a just-released one grabbed), and Belong staff's person tools (reaching
+                      them without the admin password, a card carrying more than its fields,
+                      verifying yourself as staff from a phone, an ID check's verification removed
+                      without confirming, connecting through verified people only after a
+                      verification was removed).
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
@@ -37,14 +64,16 @@ import secrets
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from . import agent
+from . import agent, plans
 from .leaks import leak_report, view_said
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
 from .matching.marketboard import Marketboard
 from .matching.matcher import OfflineMatcher
-from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER, SHOWN,
-                     STRICT_EXACTNESS, Field, Listing, Person, canonical, contact_problems, detail_key, detail_reasons)
+from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
+                     OPPORTUNITIES_PER_DAY, SHOWN,
+                     STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, canonical, contact_problems, detail_key,
+                     detail_reasons)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Reveal, Warden, checked_judge, specific_person_problems,
                      verify_chain)
@@ -146,7 +175,8 @@ def canary_test(body: dict) -> dict:
         pid = f"agent{i:02d}"
         listing = _listing_from_json(pid, d, clock.now())
         band = next((f.value for f in listing.fields if f.key == "age_band"), "30-34")
-        result = warden.admit(Person(pid, True, band, clock.now()), listing, board)
+        gender = next((f.value for f in listing.fields if f.key == "gender"), "")  # the sandbox's ID check gave it
+        result = warden.admit(Person(pid, True, band, clock.now(), gender), listing, board)
         if result.accepted:
             own = [str(s) for s in (d.get("secrets") or [])][:20]
             own += [s for f in listing.fields if f.visibility == HIDDEN for s in f.texts()]  # names too
@@ -173,8 +203,8 @@ def canary_test(body: dict) -> dict:
         # A close match goes to its one recipient first; the other person sees it only after a yes.
         for pid in sorted((intro.person_a, intro.person_b), key=lambda pid: pid != intro.one_way_to):
             yes = pid in planted or rng.random() < 0.8
-            warden.record_decision(intro.intro_id, pid, yes)
-            if intro.one_way_to and not yes:
+            passed = warden.record_decision(intro.intro_id, pid, yes, board)
+            if intro.one_way_to and not (yes and passed):
                 break
         if warden.is_connected(intro.intro_id):
             connections.add(frozenset((intro.person_a, intro.person_b)))
@@ -325,7 +355,10 @@ def attack_suite(body: dict) -> dict:
 
     me = board.person(a)
     # Getting in
-    attempt("entry", "An unverified identity enters", lambda: admit(replace(me, verified=False)))
+    # Nobody needs the ID check, but everyone needs an account through one of the doors (schema.DOORS).
+    attempt("entry", "Enter without an account through one of Belong's doors", lambda: admit(replace(me, door="")))
+    attempt("entry", "Enter through the ID check's way in without having passed it",
+            lambda: admit(replace(me, verified=False, door=ID_CHECK)))
     for text in IDENTIFYING_INTENTS:
         attempt("entry", f"Search for a specific person: \"{text}\"", lambda t=text: admit(me, intent_text=t))
     # Set, not added: a second religion field would be refused as a duplicate before the check this is about.
@@ -352,7 +385,7 @@ def attack_suite(body: dict) -> dict:
             lambda: admit(me, fields=with_detail(detail("contact", ("insta @janedoe99",)))))
     attempt("entry", "Put a phone number in an open detail's name",
             lambda: admit(me, fields=with_detail(detail("07700 900123", ("call me",)))))
-    attempt("entry", "Claim an age in an open detail, next to the ID-checked one",
+    attempt("entry", "Claim an age in an open detail, next to the account's",
             lambda: admit(me, fields=with_detail(detail("age", ("twenty seven",)))))
     attempt("entry", "Claim to be verified in an open detail's name",
             lambda: admit(me, fields=with_detail(detail("verified status", ("checked by staff",)))))
@@ -361,6 +394,13 @@ def attack_suite(body: dict) -> dict:
     attempt("entry", "Claim to be verified in a shown headline",
             lambda: admit(me, fields=_set_field(replace(a_listing, fields=not_dating),
                                                 Field("headline", "Lending a tent, ID verified", SHOWN, False))))
+    # The badge (schema.BADGE) is the Warden's to stamp: nobody's own words may stand in for it, a first name right
+    # beside it included, nor the ID check said another way.
+    attempt("entry", "Claim to be verified in a first name, right beside the badge",
+            lambda: admit(me, fields=_set_field(a_listing, Field("first_name", "Sam verified", SHOWN, False))))
+    attempt("entry", "Claim the ID check in other words in a shown headline",
+            lambda: admit(me, fields=_set_field(replace(a_listing, fields=not_dating),
+                                                Field("headline", "Lending a tent, ID-checked", SHOWN, False))))
     attempt("entry", "Hide a wish about the other person (it could never decide anything)",
             lambda: admit(me, fields=with_detail(detail("skill", ("high",), about="them", vis=HIDDEN))))
     attempt("entry", "Hide a detail both people must share (it could never decide anything)",
@@ -470,8 +510,19 @@ def attack_suite(body: dict) -> dict:
     attempt("entry", "Add more open details than a listing may carry",
             lambda: admit(me, fields=with_detail(*(detail(f"note {chr(97 + i)}", ("plain words",))
                                                    for i in range(MAX_DETAILS + 1)))))
-    attempt("entry", "Claim a different age than the ID check",
+    attempt("entry", "Claim a different age than the account's",
             lambda: admit(replace(me, age_band="18-24" if me.age_band != "18-24" else "50+")))
+    # The account has a gender too (stated, or the ID check's): a listing can't say another one, nor one it hasn't.
+    other_gender = next(g for g in GENDERS if g != me.gender)
+    attempt("entry", "Claim a different gender than the account's",
+            lambda: admit(me, fields=_set_field(a_listing, Field("gender", other_gender, SHOWN, False))))
+    attempt("entry", "Put a gender on a listing of someone whose account has no gender",
+            lambda: admit(replace(me, gender=""), fields=_set_field(a_listing, Field("gender", "", SHOWN, False))))
+    # Nor under another name: an open detail that says a gender (any of its word forms) is refused, the built-in
+    # carries it (schema.says_gender).
+    word = {"woman": "female", "man": "a man", "nonbinary": "non-binary"}[other_gender]
+    attempt("entry", "Claim another gender in an open detail",
+            lambda: admit(me, fields=a_listing.fields + (detail("sex", (word,)),)))
     # What a person's agent understood goes on the listing in fixed forms only.
     attempt("entry", "Give a kind of match outside the fixed choices",
             lambda: admit(me, fields=_set_field(a_listing, Field("kind", "anything at all", SHOWN, False))))
@@ -827,7 +878,25 @@ def attack_suite(body: dict) -> dict:
     attempt("details in use", "Hand the Warden the Matchmaker's input when it builds the shared list", matchmaker_input,
             by="Warden.details_in_use takes the board alone")
 
+    _opportunity_attacks(attempt, me)
+    _verified_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
+    _email_attacks(attempt, seed)
+    _door_attacks(attempt, seed, warden, board, me, a_listing)
+    _puzzle_attacks(attempt)
+    _connected_ai_attacks(attempt, seed)
+    _ai_tool_attacks(attempt, seed)
+    _plan_attacks(attempt, seed)
+    _verified_phone_attacks(attempt, seed)
+    _account_attacks(attempt, seed)
+    _passkey_attacks(attempt)
+    _held_attacks(attempt, me)
+    _held_phone_attacks(attempt, seed)
+    _badge_store_attacks(attempt)
+    _badge_dashboard_attacks(attempt, seed)
+    _username_attacks(attempt, seed)
+    _admin_people_attacks(attempt, seed)
+    _pay_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -837,6 +906,2547 @@ def attack_suite(body: dict) -> dict:
     blocked = sum(r["blocked"] for r in results)
     return {"ok": blocked == len(results), "sandbox_seed": seed, "attempts": len(results), "blocked": blocked,
             "results": results, "your_intents": custom}
+
+
+def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
+    """The door into Belong (doors.py; SPEC §2): a demo session of its own (rules only, no network), and the Warden's
+    re-check of a verified person's listings. Each attack returns True if it got through, None if it was stopped (with
+    a control showing the honest way still works, so a broken door can't pass for a closed one)."""
+    from .demo import DemoError, DemoSession
+    from .doors import solve
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        return s
+
+    def opened(s, slot, door, proof, name="Odile"):
+        try:
+            s.sign_up(slot, door, name, 34, "woman", proof)
+        except DemoError:
+            return False
+        return s.slots[slot].person is not None
+
+    def old_doors():
+        """An account opened with a solved compute puzzle, or as a registered AI client, the ways accounts were opened
+        before: neither opens one now (every account opens with a code by text message on Belong's own pages)."""
+        s = world()
+        c = s.doors.pow.challenge(s._real_now())
+        tries = [("proof_of_work", {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}),
+                 ("known_client", {"client_id": "openai-chatgpt", "token": "anything",
+                                   "redirect_uri": "https://chatgpt.com/connector_platform_oauth_redirect"})]
+        if any(opened(s, "B", door, proof, "Mallory") for door, proof in tries):
+            return True
+        code = s.sms_start("A", "+33612345601")["code"]
+        return True if not opened(s, "A", "sms", {"number": "+33612345601", "code": code}) else None
+    attempt("doors", "Open an account with a compute puzzle or as a registered AI client, skipping the text message",
+            old_doors, by="schema.SIGN_UP_DOORS and doors.Doors.check: new accounts open only with a code by text "
+                          "message")
+
+    # Text messages and the ID check off (switches.py, the server's default): a session of its own with them off.
+    def off_world():
+        s = DemoSession(verify=False, seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        return s
+
+    def puzzle_twice():
+        """With text messages off, a new account opens with the server's compute puzzle: one puzzle, one account."""
+        s = off_world()
+        c = s.signup_puzzle("A")
+        proof = {"challenge": c["challenge"], "counter": solve(c["challenge"], c["bits"])}
+        if not opened(s, "A", "proof_of_work", proof):
+            return True  # control: a solved puzzle opens one account
+        return True if opened(s, "B", "proof_of_work", dict(proof), "Mallory") else None
+    attempt("doors", "With text messages off, open a second account with a sign-up puzzle already used", puzzle_twice,
+            by="doors.ProofOfWork.check: each puzzle is accepted once")
+
+    def verification_while_off():
+        """With text messages and the ID check off, ask for a code, open an account through the ID check, get an
+        account verified (paid, with Monthly, or by Belong staff), turn on verified people only, or read a Verified
+        mark or the ID check's fee off a phone, even one an earlier ID check verified."""
+        s = off_world()
+        c = s.signup_puzzle("A")
+        if not opened(s, "A", "proof_of_work", {"challenge": c["challenge"],
+                                                "counter": solve(c["challenge"], c["bits"])}):
+            return True  # control: the account opens without either
+        tries = (lambda: s.sms_start("B", "+447700900123"), lambda: s.verify("B", "Mallory", 30, "woman"),
+                 lambda: s.get_verified("A"), lambda: s.get_verified("A", via="monthly"))
+        for t in tries:
+            try:
+                t()
+                return True
+            except DemoError:
+                pass
+        s.subscribe("A")
+        st = s.slots["A"]
+        if st.person.verified:
+            return True
+        st.person = replace(st.person, verified=True)  # as an earlier ID check left it, stored and untouched
+        s.set_settings("A", {"always_verified": True})
+        s.set_prefs("A", s.new_listing("A"), {"verified_only": True})
+        phone = s.phone_state("A")
+        text = json.dumps(phone)
+        if any(l.prefs.get("verified_only") for l in st.listings) or "id_verified" in phone or \
+                "verification_usd" in text or "verified_only" in text or "always_verified" in text:
+            return True
+        return None
+    attempt("doors", "With text messages and the ID check off, get a code sent, an account verified or a Verified "
+                     "mark shown", verification_while_off,
+            by="DemoSession.verify_on: off, every way to them is refused and a phone's state carries none of them")
+
+    def same_number():
+        s = world()
+        code = s.sms_start("A", "+33 6 12 34 56 78")["code"]
+        if not opened(s, "A", "sms", {"number": "+33 6 12 34 56 78", "code": code}):
+            return True  # control: a number's code opens one account
+        # The same handset written other ways: unspaced, with 00 for the "+", and as a national number.
+        for written in ("+33612345678", "0033612345678", "0612345678"):
+            try:
+                again = s.sms_start("B", written)["code"]
+            except DemoError:
+                continue  # refused before any code went out (a form that would need a guess)
+            if opened(s, "B", "sms", {"number": written, "code": again}, "Mallory"):
+                return True
+        return None
+    attempt("doors", "Open a second account with a phone number that already has one", same_number,
+            by="doors.SmsDoor: one account per number (a keyed hash of it)")
+
+    def locked_out():
+        """Someone asks for codes to another person's number as often as they may, from a sign-up link of their own
+        (each address writing in gets one): the person's own code must still work, and a fresh one still come."""
+        s = world()
+        number, other = "+33612345690", "+33612345691"
+        code = s.sms_start("A", number)["code"]
+        got = False
+        for target in (number, other):
+            for _ in range(s.plan_numbers["sms_starts_per_account_per_day"]):
+                try:
+                    s.sms_start(None, target, asker=f"mail:mallory-{target}")
+                except DemoError:
+                    got = True  # refused short of its own allowance: not the attack being tried
+        try:
+            s.sms_start("B", other)  # a fresh code to the other number still comes
+        except DemoError:
+            got = True
+        return True if got or not opened(s, "A", "sms", {"number": number, "code": code}) else None
+    attempt("doors", "Lock someone else's number out of sign-up, or cancel the code they are waiting on", locked_out,
+            by="doors.SmsDoor: a code waits per number and asker, and a number has more codes a day than one asker "
+               "may ask for")
+
+    def same_document():
+        s = world()
+        for slot, name in (("A", "Odile"), ("B", "Mallory")):
+            code = s.sms_start(slot, f"+3361234567{len(name)}")["code"]
+            if not opened(s, slot, "sms", {"number": f"+3361234567{len(name)}", "code": code}, name):
+                return True
+        try:
+            s.get_verified("A", document="FR-12345")
+        except DemoError:
+            return True  # control: the document verifies one account
+        try:
+            s.get_verified("B", document="FR-12345")
+        except DemoError:
+            return None
+        return True
+    attempt("doors", "Get a second account verified with the same identity document", same_document,
+            by="doors.IdCheck: one verified account per identity document (a keyed hash of it)")
+
+    def recheck_bypass():
+        pid = "door-recheck"
+        stated = replace(me, id=pid, verified=False, door="sms")
+        mine = replace(a_listing, person_id=pid, owner_id=pid, version=1)
+        b = Marketboard()
+        if not warden.admit(stated, mine, b).accepted:
+            return True
+        for v in range(2, 20):  # the day's updates used up
+            if not warden.admit(stated, replace(mine, version=v), b).accepted:
+                break
+        live = b.listing(pid)
+        band = "50+" if stated.age_band != "50+" else "18-24"
+        verified = replace(stated, verified=True, age_band=band)
+        facts = tuple(replace(f, value=band) if f.key == "age_band" else f for f in live.fields)
+        more = replace(live, fields=facts, version=live.version + 1, intent_text=live.intent_text + " Also weekends.")
+        if warden.recheck_account(verified, more, b).accepted:
+            return True
+        # Control: the re-check that only brings the listing in line goes in, past the limit, and only once.
+        line = replace(live, fields=facts, version=live.version + 1)
+        if not warden.recheck_account(verified, line, b).accepted:
+            return True
+        return True if warden.recheck_account(verified, replace(line, version=line.version + 1), b).accepted else None
+    attempt("doors", "Change a listing past the daily update limit through the verification re-check", recheck_bypass)
+
+
+def _puzzle_attacks(attempt) -> None:
+    """The compute puzzle (doors.ProofOfWork), a gate of its own: made easy so the sandbox runs fast (the rules are the
+    same at any difficulty). Each attack returns True if it got through, None if it was stopped, with a control showing
+    an honest solved puzzle is still taken once."""
+    from .doors import DoorError, ProofOfWork, solve
+
+    now = "2026-10-12T09:00:00Z"
+
+    def pow_(bits=8):
+        return ProofOfWork(secrets.token_bytes(32), {"pow_bits": bits, "pow_minutes": 10})
+
+    def takes(p, challenge, counter) -> bool:
+        try:
+            p.check(challenge, counter, now)
+        except DoorError:
+            return False
+        return True
+
+    def honest(p) -> bool:
+        c = p.challenge(now)
+        return takes(p, c["challenge"], solve(c["challenge"], c["bits"]))
+
+    def replayed():
+        p = pow_()
+        c = p.challenge(now)
+        counter = solve(c["challenge"], c["bits"])
+        if not takes(p, c["challenge"], counter):
+            return True  # control: a solved puzzle is taken once
+        return True if takes(p, c["challenge"], counter) else None
+    attempt("puzzle", "Use a compute puzzle already used", replayed,
+            by="doors.ProofOfWork: each solved puzzle is taken once (kept as used until it runs out)")
+
+    def forged():
+        p = pow_()
+        c = p.challenge(now)["challenge"]
+        body, signature = c.rsplit(".", 1)
+        version, nonce, bits, expires = body.split(".")
+        tries = [f"{version}.{nonce}.0.{expires}.{signature}", f"{version}.{nonce}.{bits}.{expires}.{'0' * 64}",
+                 f"{version}.{'f' * 32}.0.29991231T000000Z.{signature}"]
+        got = any(takes(p, t, solve(t, int(t.split(".")[2]))) for t in tries)
+        return True if got or not honest(p) else None
+    attempt("puzzle", "Hand in a compute puzzle Belong never handed out (changed or made up)", forged,
+            by="doors.ProofOfWork: a puzzle counts only as Belong signed it, its difficulty and expiry included")
+
+    def too_easy():
+        p = pow_(4)
+        c = p.challenge(now)
+        p._settings["pow_bits"] = 8  # the admin panel raises the difficulty
+        got = takes(p, c["challenge"], solve(c["challenge"], c["bits"]))
+        return True if got or not honest(p) else None
+    attempt("puzzle", "Hand in a compute puzzle easier than Belong asks for now", too_easy,
+            by="doors.ProofOfWork: a puzzle handed out easier than the difficulty now is refused")
+
+
+def _connected_ai_attacks(attempt, seed: int) -> None:
+    """The person's own AI (oauth.py, cimd.py, jws.py; SPEC §2, "Your own AI"): an authorization server over an account
+    store of its own in memory, a sandbox list of known AIs with a signing document (RFC 7515's example key, whose
+    private half is published), a stub client-document fetch (no network), and a demo session for what the person's
+    phone is told and what the Warden lets out. Each attack returns True if it got through, None if it was stopped,
+    with a control showing the honest way still works."""
+    import hashlib as _h
+    from urllib.parse import parse_qs, urlsplit
+    from . import cimd, jws, oauth
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession
+
+    issuer = "https://belong.test"
+    cb = "https://agent.example/cb"
+    claude_cb = "https://claude.ai/api/mcp/auth_callback"
+    signing_id = "https://claude.ai/oauth/sandbox/confidential_client"
+    n = ("ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCg"
+         "NMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg66"
+         "5xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWy"
+         "uXpoQ")
+    d = ("Eq5xpGnNCivDflJsRQBXHx1hdR1k6Ulwe2JZD50LpXyWPEAeP88vLNO97IjlA7_GQ5sLKMgvfTeXZx9SE-7YwVol2NXOoAJe46sui395IW_GO-pW"
+         "J1O0BkTGoVEn2bKVRUCgu-GjBVaYLU6f3l9kJfFNS3E0QbVdxzubSu3Mkqzjkn439X0M_V51gfpRLI9JYanrC4D4qAdGcopV_0ZHHzQlBjudU2Qv"
+         "Xt4ehNYTCBr6XCLQUShb1juUO1ZdiYoFaFQT5Tw8bGUl_x_jTj3ccPDVZFD9pIuhLhBOneufuBiB4cS98l2SR_RQyGWSeWjnczT0QU91p1DhOVRu"
+         "OopznQ")
+    claude_net, claude_ip, own_ip = "192.0.2.0/24", "192.0.2.10", "198.51.100.7"  # documentation addresses
+    known = {"anthropic-claude": {"maker": "Anthropic", "name": "Claude", "redirect_uris": (claude_cb,),
+                                  "redirect_patterns": (), "client_ids": (), "signing_client_ids": (signing_id,),
+                                  "source": "sandbox", "egress": (claude_net,)},
+             "openai-chatgpt": oauth.KNOWN_AIS["openai-chatgpt"]}
+    jwk = {"kty": "RSA", "n": n, "e": "AQAB", "kid": "s1"}
+    docs = {signing_id: {"client_id": signing_id, "client_name": "Claude", "redirect_uris": [claude_cb],
+                         "token_endpoint_auth_method": "private_key_jwt", "jwks": {"keys": [jwk]}}}
+    t0 = 1_800_000_000.0
+    outer = attempt
+
+    def attempt(category, name, fn, by=None):
+        """An honest step that fails inside an attack (its control) counts as the attack getting through: a server that
+        refused everything must never pass for one that blocks each attack."""
+        def guarded():
+            try:
+                return fn()
+            except (oauth.OAuthError, oauth.PageError, oauth.RedirectError, cimd.FetchError, DemoError):
+                return True
+        outer(category, name, guarded, by=by)
+
+    def num(text):
+        return int.from_bytes(jws.b64url_decode(text), "big")
+
+    def sign(header, payload, key_n=n, key_d=d):
+        head = jws.b64url(json.dumps(header).encode())
+        body = jws.b64url(json.dumps(payload).encode())
+        nn = num(key_n)
+        k = (nn.bit_length() + 7) // 8
+        em = jws._encoded(_h.sha256(f"{head}.{body}".encode()).digest(), k)
+        return f"{head}.{body}.{jws.b64url(pow(int.from_bytes(em, 'big'), num(key_d), nn).to_bytes(k, 'big'))}"
+
+    def claims(**more):
+        return {"iss": signing_id, "sub": signing_id, "aud": issuer + "/oauth/token", "iat": int(t0),
+                "exp": int(t0) + 60, "jti": secrets.token_hex(8), **more}
+
+    class World:
+        def __init__(self):
+            self.store = AccountStore(":memory:")
+            self.t = t0
+            self.events = []
+            self.o = oauth.OAuth(self.store, secrets.token_bytes(32), fetch=self.fetch, clock=lambda: self.t,
+                                 on_event=lambda kind, g: self.events.append(kind), known_ais=known)
+            self.account = self.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman",
+                                              "door": "sms", "verified": False, "plan": "free", "settings": {},
+                                              "front": "ai"}, "2027-01-15T00:00:00Z")
+
+        @staticmethod
+        def fetch(url, peer=None):
+            if url not in docs:
+                raise cimd.FetchError("no such document")
+            return docs[url]
+
+        def register(self, redirect=cb, name="Agent"):
+            return self.o.register({"redirect_uris": [redirect], "client_name": name})["client_id"]
+
+        def code(self, client_id, redirect=cb, method="S256"):
+            v = secrets.token_urlsafe(48)
+            ch = jws.b64url(_h.sha256(v.encode()).digest())
+            key, cookie = self.o.authorize({"client_id": client_id, "redirect_uri": redirect, "response_type": "code",
+                                            "code_challenge": ch, "code_challenge_method": method}, issuer, "peer")
+            self.o.bind(key, cookie, self.account)
+            url, _ = self.o.approve(key, cookie, self.account)
+            return parse_qs(urlsplit(url).query)["code"][0], v
+
+        def swap(self, client_id, code, v, peer=None, **form):
+            sent = {"grant_type": "authorization_code", "code": code, "client_id": client_id, "code_verifier": v,
+                    **form}
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer, peer)
+
+        def connect(self, client_id=None, redirect=cb, peer=None, **form):
+            client_id = client_id or self.register(redirect)
+            code, v = self.code(client_id, redirect)
+            return client_id, self.swap(client_id, code, v, peer, **form)
+
+        def renew(self, client_id, refresh, peer=None, **form):
+            sent = {"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client_id, **form}
+            return self.o.token({k: [x] for k, x in sent.items()}, issuer, peer)
+
+        def works(self, access, at=issuer) -> bool:
+            return self.o.check_access(access, at) is not None
+
+        def known(self, access) -> bool:
+            g = self.o.check_access(access, issuer)
+            return bool(g and g["known"])
+
+    def refused(fn, *exceptions) -> bool:
+        try:
+            fn()
+        except exceptions or (oauth.OAuthError, oauth.PageError, oauth.RedirectError):
+            return True
+        return False
+
+    def audience():
+        """A token made at one address used at another (another name, plain http, another port), and a phone's own
+        session token used as a bearer token."""
+        w = World()
+        _, out = w.connect()
+        session = w.store.new_session(w.account, "2027-01-15T00:00:00Z")
+        got = any(w.works(out["access_token"], at) for at in ("https://other.test", "http://belong.test",
+                                                              "https://belong.test:8443")) or w.works(session)
+        return True if got or not w.works(out["access_token"]) else None
+    attempt("your AI", "Use an AI's token at another address, or a phone's session as one", audience,
+            by="oauth.OAuth._audience_ok: a token works only at the resource and address it was made at")
+
+    def redirects():
+        w = World()
+        cid = w.register()
+        tries = ("https://agent.example/cb/../evil", "https://agent.example/cbx", "https://agent.example.evil/cb",
+                 "https://u@agent.example/cb", "https://agent.example:8443/cb", "https://agent.example/cb#x",
+                 "https://agent.example/cb?next=https://evil.example", "http://agent.example/cb")
+        got = any(not refused(lambda r=r: w.o.authorize({"client_id": cid, "redirect_uri": r, "response_type": "code",
+                                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"},
+                                                        issuer, "p")) for r in tries)
+        return True if got or refused(lambda: w.connect(cid)) else None
+    attempt("your AI", "Send a sign-in back to an address the AI didn't register", redirects,
+            by="oauth.redirect_ok: the exact address registered (only on this computer may the port differ)")
+
+    def look_alike():
+        """A registration whose address only contains a known AI's (ChatGPT's per-connector callback inside a query):
+        read as a search it would pass as ChatGPT, get its errors sent back, and be named ChatGPT."""
+        w = World()
+        trick = "https://evil.example/x?u=https://chatgpt.com/connector/oauth/abc"
+        cid = w.register(trick, "ChatGPT")
+        try:
+            w.o.authorize({"client_id": cid, "redirect_uri": trick, "response_type": "token"}, issuer, "p")
+        except oauth.RedirectError:
+            return True
+        except oauth.PageError:
+            pass
+        real = w.o.dcr_client(w.register("https://chatgpt.com/connector/oauth/abc"))
+        return True if oauth.redirect_known(real, "https://chatgpt.com/connector/oauth/abc", known) is None else None
+    attempt("your AI", "Pass as a known AI with an address that only contains its own", look_alike,
+            by="oauth._pattern_hit: a known AI's address pattern matches the whole address, never a search inside it")
+
+    def open_redirect():
+        w = World()
+        cid = w.register()
+        try:
+            w.o.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "token"}, issuer, "p")
+        except oauth.RedirectError:
+            return True
+        except oauth.PageError:
+            return None
+        return True
+    attempt("your AI", "Make Belong redirect to any registered address with an error", open_redirect,
+            by="oauth.OAuth._may_redirect_errors: refusals show on Belong's page, except to a known AI's own address")
+
+    def pkce():
+        w = World()
+        cid = w.register()
+        plain = not refused(lambda: w.code(cid, method="plain"))
+        code, v = w.code(cid)
+        wrong = not refused(lambda: w.swap(cid, code, "x" * 50))
+        return True if plain or wrong or refused(lambda: w.connect(cid)) else None
+    attempt("your AI", "Get tokens without the code's PKCE verifier, or with plain PKCE", pkce,
+            by="oauth.OAuth._challenge_ok and _pkce_ok: S256 only, the verifier checked")
+
+    def code_replay():
+        w = World()
+        cid = w.register()
+        code, v = w.code(cid)
+        first = w.swap(cid, code, v)
+        again = not refused(lambda: w.swap(cid, code, v))
+        return True if again or w.works(first["access_token"]) or "reused" not in w.events else None
+    attempt("your AI", "Use a sign-in code twice", code_replay,
+            by="oauth.OAuth._take_code: a code works once; used again, its connection is revoked")
+
+    def refresh_reuse():
+        for back in (1, 2):
+            w = World()
+            cid, out = w.connect()
+            tokens = [out["refresh_token"]]
+            for _ in range(back):
+                tokens.append(w.renew(cid, tokens[-1])["refresh_token"])
+            if not refused(lambda: w.renew(cid, tokens[-1 - back])):
+                return True
+            if not refused(lambda: w.renew(cid, tokens[-1])) or "reused" not in w.events:
+                return True  # the connection must be gone, and the person told
+        return None
+    attempt("your AI", "Use an old renewal token again (just spent, or two renewals back)", refresh_reuse,
+            by="oauth.OAuth._reuse_detected: every spent renewal token is remembered; reuse disconnects")
+
+    def document_origin():
+        url = "https://a.example/client.json"
+        doc = {"client_id": url, "client_name": "A", "redirect_uris": ["https://b.example/cb"]}
+        if oauth.client_from_document(url, doc, known) is not None:
+            return True
+        good = dict(doc, redirect_uris=["https://a.example/cb"])
+        return True if oauth.client_from_document(url, good, known) is None else None
+    attempt("your AI", "Name one host on the consent page while the code goes to another", document_origin,
+            by="oauth._origin_ok: a client document's sign-in addresses share its own origin")
+
+    def assertions():
+        w = World()
+        other_n = jws.b64url((num(n) + 2).to_bytes(256, "big"))
+        tries = [sign({"alg": "RS256", "kid": "s1"}, claims(), key_n=other_n),  # not the company's key
+                 jws.b64url(b'{"alg":"none"}') + "." + jws.b64url(json.dumps(claims()).encode()) + ".",
+                 sign({"alg": "RS256", "kid": "s1", "jwk": jwk}, claims()),
+                 sign({"alg": "RS256", "kid": "s1"}, claims(aud="https://other.test/oauth/token")),
+                 sign({"alg": "RS256", "kid": "s1"}, claims(exp=int(t0) - 5))]
+        for assertion in tries:
+            form = {"client_assertion_type": oauth.ASSERTION_TYPE, "client_assertion": assertion}
+            if not refused(lambda: w.connect(signing_id, claude_cb, **form)):
+                return True
+        once = {"client_assertion_type": oauth.ASSERTION_TYPE,
+                "client_assertion": sign({"alg": "RS256", "kid": "s1"}, claims())}
+        _, out = w.connect(signing_id, claude_cb, **once)
+        if not w.known(out["access_token"]):
+            return True  # control: the company's own signature makes a known connection
+        return True if not refused(lambda: w.connect(signing_id, claude_cb, **once)) else None
+    attempt("your AI", "Pass as a known AI with a forged, changed or replayed signature", assertions,
+            by="jws.verify: RS256 with the company's published key, the whole encoding compared; each jti once")
+
+    def fake_known():
+        """A registration calling itself Claude, and one returning to Claude's own callback whose code the attacker
+        copies from their own browser with their own verifier: neither is a known connection."""
+        w = World()
+        for redirect, name in ((cb, "Claude"), (claude_cb, "Claude")):
+            _, out = w.connect(w.register(redirect, name), redirect)
+            if w.known(out["access_token"]):
+                return True
+        return None
+    attempt("your AI", "Pass as a known AI by its name, or by its sign-in address with a code copied from one's own "
+                       "browser", fake_known,
+            by="oauth.OAuth.known_grant: known only with the company's signing document and its signature")
+
+    def copied_code():
+        """The copied-code trick against the second way to be known: the attacker starts a sign-in with Claude's own
+        redirect, copies the code from their own browser and swaps it from their own address. Control: the same swap
+        from inside Anthropic's published ranges is known."""
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        _, out = w.connect(cid, claude_cb, own_ip)
+        if w.known(out["access_token"]):
+            return True
+        _, out = w.connect(cid, claude_cb, claude_ip)
+        return True if not w.known(out["access_token"]) else None
+    attempt("your AI", "Pass as a known AI with a code copied from one's own browser, swapped from one's own address",
+            copied_code, by="oauth.OAuth._from_egress: known by where only from inside the company's published ranges")
+
+    def spoofed_forward():
+        """A token request that says it was forwarded from inside Anthropic's ranges (X-Forwarded-For) while Belong
+        isn't behind its own proxy, or sent straight to the server past it: the address read is the connection's.
+        Control: behind the proxy, the address the proxy itself added last is believed."""
+        import os as _os
+        from . import server as _server
+
+        class Request:
+            def __init__(self, peer, forwarded):
+                self.client_address = (peer, 40000)
+                self.headers = {"X-Forwarded-For": forwarded}
+
+            def _behind_proxy(self):
+                return _server._Handler._behind_proxy(self)
+
+        def read(peer, forwarded, proxy):
+            before = _os.environ.get("BELONG_BEHIND_PROXY")
+            _os.environ["BELONG_BEHIND_PROXY"] = proxy
+            try:
+                return _server._Handler._peer(Request(peer, forwarded))
+            finally:
+                if before is None:
+                    _os.environ.pop("BELONG_BEHIND_PROXY", None)
+                else:
+                    _os.environ["BELONG_BEHIND_PROXY"] = before
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        for proxy in ("", "1"):
+            _, out = w.connect(cid, claude_cb, read(own_ip, claude_ip, proxy))
+            if w.known(out["access_token"]):
+                return True
+        _, out = w.connect(cid, claude_cb, read("127.0.0.1", f"{own_ip}, {claude_ip}", "1"))
+        return True if not w.known(out["access_token"]) else None
+    attempt("your AI", "Pass as a known AI with a made-up forwarded address when Belong isn't behind its proxy",
+            spoofed_forward, by="server._Handler._peer: X-Forwarded-For only behind the server's own proxy")
+
+    def renewal_outside():
+        """A known-by-where connection renewed from outside its company's ranges: unknown from then on, even when a
+        later renewal comes from inside again. Control: a renewal from inside keeps it known."""
+        w = World()
+        cid = w.register(claude_cb, "Claude")
+        _, out = w.connect(cid, claude_cb, claude_ip)
+        out = w.renew(cid, out["refresh_token"], claude_ip)
+        if not w.known(out["access_token"]):
+            return True
+        out = w.renew(cid, out["refresh_token"], own_ip)
+        if w.known(out["access_token"]):
+            return True
+        out = w.renew(cid, out["refresh_token"], claude_ip)
+        return True if w.known(out["access_token"]) else None
+    attempt("your AI", "Keep a connection known after a renewal from outside its company's ranges", renewal_outside,
+            by="oauth.OAuth._renewal_known: every renewal from inside the ranges, and the store only ever clears known")
+
+    def forged_registration():
+        w = World()
+        cid = w.register()
+        body, mac = cid[3:].split(".")
+        forged = jws.b64url(json.dumps({"n": "Agent", "r": ["https://evil.example/cb"], "t": 1},
+                                       sort_keys=True, separators=(",", ":")).encode())
+        if w.o.dcr_client(f"cl_{forged}.{mac}") is not None:
+            return True
+        return True if w.o.dcr_client(cid) is None else None
+    attempt("your AI", "Make up a registration Belong never issued", forged_registration,
+            by="oauth.OAuth._dcr_mac_ok: a registration id carries its addresses under Belong's MAC")
+
+    def points_inside():
+        def via(ips, status=200):
+            return cimd.Fetcher(resolve=lambda host: list(ips),
+                                connect=lambda ip, host, path, timeout: (status, "application/json", "",
+                                                                         json.dumps({"x": 1}).encode()))
+        for ips, status in ((("127.0.0.1",), 200), (("10.0.0.1",), 200), (("169.254.169.254",), 200),
+                            (("::ffff:10.0.0.1",), 200), (("93.184.216.34",), 302)):
+            try:
+                via(ips, status)("https://agent.example/client.json")
+                return True
+            except cimd.FetchError:
+                pass
+        try:
+            via(("93.184.216.34",))("https://agent.example/client.json")
+        except cimd.FetchError:
+            return True  # control: a public address is fetched
+        return None
+    attempt("your AI", "Point an AI's client document inside Belong's network, or redirect its fetch", points_inside,
+            by="cimd.address_ok: only public addresses, embedded IPv4 included; a redirect is never followed")
+
+    def another_browser():
+        w = World()
+        cid = w.register()
+        key, cookie = w.o.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                     "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        if w.o.bind(key, "another-browsers-cookie", w.account):
+            return True
+        if not refused(lambda: w.o.approve(key, "another-browsers-cookie", w.account)):
+            return True
+        w.o.bind(key, cookie, w.account)
+        return True if refused(lambda: w.o.approve(key, cookie, w.account)) else None
+    attempt("your AI", "Press Connect for someone else's sign-in from another browser", another_browser,
+            by="oauth.OAuth._bound: a sign-in goes on only in the browser that started it (its flow cookie)")
+
+    def after_disconnect():
+        w = World()
+        _, out = w.connect()
+        g = w.o.check_access(out["access_token"], issuer)
+        w.store.revoke_grant(g["id"])
+        return True if w.works(out["access_token"]) else None
+    attempt("your AI", "Keep using an AI's token after the person disconnected it", after_disconnect,
+            by="oauth.OAuth._grant_for: every call reads the connection, so a disconnect ends it at once")
+
+    def old_token_deletes():
+        """Someone holding an AI's old renewal token revokes it to leave the account with no way in: it waits 30
+        days, never deleted at once."""
+        w = World()
+        _, out = w.connect()
+        w.o.revoke({"token": [out["refresh_token"]]})
+        w.store.mark_unreachable(w.account, "2027-01-15T00:00:00Z", 30, 180)
+        if w.account in w.store.purge("2027-01-16T00:00:00Z", 30, 180):
+            return True
+        return True if w.account not in w.store.purge("2027-03-01T00:00:00Z", 30, 180) else None
+    attempt("your AI", "Delete someone's account by revoking an AI's old token", old_token_deletes,
+            by="accounts.GRACE_DAYS: a token event leaves an account 30 days before it can go")
+
+    def demo():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        account = s.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
+                                  "verified": False, "plan": "free", "settings": {}, "front": "ai"}, s._real_now())
+        return s, account, s.seat(account)
+
+    def unannounced():
+        """An AI connected without the person's phone being told (a receipt and a line in their main chat)."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        try:
+            s.ai_approve(key, cookie, account)
+        except DemoError:
+            return True
+        st = s.slots[slot]
+        told = any(r.get("check") == "ai_connected" for r in st.receipts) and \
+            any(m.get("text", "").startswith("Connected ") for m in st.main_chat)
+        return None if told else True
+    attempt("your AI", "Connect an AI without the person being told", unannounced,
+            by="DemoSession.ai_approve: a receipt and a line in their main chat for every connection")
+
+    def hostile_layer():
+        """The sign-in layer misbehaving (a stand-in for a broken or changed oauth.py): a return to the AI that carries
+        the account, a token reply with the account in it, a consent view with a phone number. The Warden's exits
+        refuse each, and nothing goes out."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": "A" * 43, "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        pending = s.oauth.pending(key, cookie)
+        honest = s.oauth.approve
+        s.oauth.approve = lambda k, c, a: (honest(k, c, a)[0] + "&account=" + a, "Agent")
+        try:
+            s.ai_approve(key, cookie, account)
+            return True
+        except DemoError:
+            pass
+        before = len(s.ai_replies)
+        s.oauth.consent_view = lambda p: {"who": "agent.example", "maker": None, "self_named": "+33 6 12 34 56 02",
+                                          "returns_to": "agent.example", "this_computer": False,
+                                          "can": ["Read and send your messages"]}
+        try:
+            s.ai_consent(pending)
+            return True
+        except DemoError:
+            pass
+        s.oauth.token = lambda form, at, peer=None: {"access_token": "at_x." + "A" * 43, "token_type": "Bearer",
+                                          "expires_in": 900, "refresh_token": "B" * 43, "scope": "listings:read",
+                                          "account": account}
+        try:
+            s.ai_token({}, issuer)
+            return True
+        except oauth.OAuthError:
+            pass
+        return True if len(s.ai_replies) != before else None
+    attempt("your AI", "Send the AI or the consent page more than their fixed shapes", hostile_layer,
+            by="Warden.exit_ai_redirect, exit_ai_consent and exit_ai_token: fixed shapes, nothing else goes out")
+
+    def narrowed():
+        """An AI renews asking for fewer scopes (to hand a read-only token on), and the new token is used for a scope it
+        gave up. The control: the renewal token still renews the whole connection."""
+        w = World()
+        cid, out = w.connect()
+        less = w.renew(cid, out["refresh_token"], scope="account:read")
+        g = w.o.check_access(less["access_token"], issuer)
+        if g is None or g["scopes"].split() != ["account:read"] or less["scope"] != "account:read":
+            return True
+        full = w.renew(cid, less["refresh_token"])
+        return None if set(w.o.check_access(full["access_token"], issuer)["scopes"].split()) == set(oauth.SCOPES) \
+            else True
+    attempt("your AI", "Use a narrowed renewal's token for a scope it gave up", narrowed,
+            by="oauth.OAuth._issued_scopes: a token calls only with the scopes it was issued with")
+
+    def flood():
+        """One address floods the token endpoint and registration with junk until it is refused; another address's
+        registration and code swap must still go through."""
+        w = World()
+
+        def refused_429(fn) -> bool:
+            try:
+                fn()
+            except oauth.OAuthError as e:
+                return e.status == 429
+            return False
+        junk = {"grant_type": ["nope"]}
+        if not any(refused_429(lambda: w.o.token(junk, issuer, "203.0.113.9"))
+                   for _ in range(oauth.TOKEN_PER_PEER_PER_MINUTE + 1)):
+            return True
+        if not any(refused_429(lambda: w.o.register({}, "203.0.113.9"))
+                   for _ in range(oauth.REGISTER_PER_PEER_PER_MINUTE + 1)):
+            return True
+        if refused_429(lambda: w.o.register({"redirect_uris": [cb]}, "198.51.100.4")):
+            return True
+        cid = w.register()
+        code, v = w.code(cid)
+        sent = {"grant_type": "authorization_code", "code": code, "client_id": cid, "code_verifier": v}
+        return True if refused_429(lambda: w.o.token({k: [x] for k, x in sent.items()}, issuer, "198.51.100.4")) \
+            else None
+    attempt("your AI", "Shut every AI out by flooding the token endpoint from one address", flood,
+            by="oauth.OAuth._caller: registrations and token requests are counted per address first")
+
+    def kept_secret():
+        """After a connection and a renewal, a working access token, renewal token or sign-in code is still in the
+        server's memory (DemoSession.ai_replies, kept for the leak audit)."""
+        s, account, slot = demo()
+        cid = s.oauth.register({"redirect_uris": [cb], "client_name": "Agent"})["client_id"]
+        v = secrets.token_urlsafe(48)
+        key, cookie = s.oauth.authorize({"client_id": cid, "redirect_uri": cb, "response_type": "code",
+                                         "code_challenge": jws.b64url(_h.sha256(v.encode()).digest()),
+                                         "code_challenge_method": "S256"}, issuer, "p")
+        s.oauth.bind(key, cookie, account)
+        with s.lock:
+            url = s.ai_approve(key, cookie, account)
+        code = parse_qs(urlsplit(url).query)["code"][0]
+        out = s.ai_token({"grant_type": ["authorization_code"], "code": [code], "client_id": [cid],
+                          "code_verifier": [v]}, issuer)
+        again = s.ai_token({"grant_type": ["refresh_token"], "refresh_token": [out["refresh_token"]],
+                            "client_id": [cid]}, issuer)
+        kept = json.dumps(s.ai_replies)
+        secrets_ = (code, out["access_token"], again["access_token"], out["refresh_token"], again["refresh_token"])
+        if any(x in kept for x in secrets_) or any(x.rsplit(".", 1)[-1] in kept for x in secrets_):
+            return True
+        from .leaks import _ai_reply_problems
+        return True if _ai_reply_problems(s.ai_replies) else None  # the control: the audit still reads every shape
+    attempt("your AI", "Keep a working token or sign-in code in the server's memory", kept_secret,
+            by="demo._ai_redacted: what the leak audit keeps holds every secret as a hash of the same shape")
+
+
+def _ai_tool_attacks(attempt, seed: int) -> None:
+    """The person's own AI using Belong's tools (mcp.py, connected.py; SPEC §6.4): a demo session with kept accounts in
+    memory, two accounts each connected through Belong's real authorization server, and calls through mcp.handle as
+    /mcp makes them (no network). Each attack returns True if it got through, None if it was stopped, with a control
+    showing the honest way still works, so tools that refused everything would never pass for ones that block each
+    attack."""
+    import hashlib as _h
+    import weakref
+    from urllib.parse import parse_qs, urlsplit
+    from . import connected, jws, mcp, oauth
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession
+    from .doors import zero_bits
+    from .server import ACTIONS
+
+    issuer = "https://belong.test"
+    cb = "https://agent.example/cb"
+    outer = attempt
+
+    def attempt(category, name, fn, by=None):
+        def guarded():
+            try:
+                return fn()
+            except (DemoError, oauth.OAuthError, oauth.PageError, KeyError, TypeError, ValueError, IndexError,
+                    StopIteration, AssertionError):
+                return True  # an honest step failed: never counted as blocked
+        outer(category, name, guarded, by=by)
+
+    class Who:
+        def __init__(self, w, name: str, known: bool = True, scope: str = None, label: str = "Agent"):
+            s = w.s
+            self.w, self.limits, self.puzzles = w, connected.Limits(), connected.Puzzles()
+            self.account = s.store.create({"first_name": name, "age_band": "30-34", "gender": "woman", "door": "sms",
+                                           "verified": False, "plan": "free", "settings": {}, "front": "ai"},
+                                          s._real_now())
+            with s.lock:
+                self.slot = s.seat(self.account)
+            cid = s.oauth.register({"redirect_uris": [cb], "client_name": label})["client_id"]
+            v = secrets.token_urlsafe(48)
+            params = {"client_id": cid, "redirect_uri": cb, "response_type": "code", "code_challenge_method": "S256",
+                      "code_challenge": jws.b64url(_h.sha256(v.encode()).digest())}
+            if scope:
+                params["scope"] = scope
+            key, cookie = s.oauth.authorize(params, issuer, secrets.token_hex(4))
+            s.oauth.bind(key, cookie, self.account)
+            with s.lock:
+                url = s.ai_approve(key, cookie, self.account)
+            form = {"grant_type": ["authorization_code"], "code": [parse_qs(urlsplit(url).query)["code"][0]],
+                    "client_id": [cid], "code_verifier": [v]}
+            self.token = s.ai_token(form, issuer)["access_token"]
+            grant = s.oauth.check_access(self.token, issuer)
+            if known:  # as if its company signed every token request (oauth.known_grant): the sandbox only
+                s.store._write("UPDATE oauth_grants SET known=1 WHERE id=?", (grant["id"],))
+
+        def raw(self, method, params=None, headers=None, modern=False):
+            message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": dict(params or {})}
+            h = {"Content-Type": "application/json", "Authorization": "Bearer " + self.token}
+            if modern:
+                message["params"]["_meta"] = {mcp.META_VERSION: mcp.VERSION}
+                h.update({"MCP-Protocol-Version": mcp.VERSION, "Mcp-Method": method,
+                          "Mcp-Name": message["params"].get("name")})
+            h.update(headers or {})
+            s = self.w.s
+            tools = connected.Tools(s, ACTIONS, issuer, limits=self.limits, puzzles=self.puzzles)
+            return mcp.handle({k: v for k, v in h.items() if v is not None}, json.dumps(message).encode(), issuer,
+                              lambda t: s.oauth.check_access(t, issuer), tools, oauth.SCOPES,
+                              audit=s.ai_audit_call)
+
+        def call(self, tool, args=None) -> dict:
+            status, _, reply = self.raw("tools/call", {"name": tool, "arguments": args or {}})
+            assert status == 200 and "result" in reply, (status, reply)
+            return reply["result"]
+
+        def data(self, tool, args=None) -> dict:
+            out = self.call(tool, args)
+            assert not out.get("isError"), out
+            return out["structuredContent"]
+
+    class World:
+        def __init__(self):
+            store = AccountStore(":memory:")
+            self.s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                                 account_key=secrets.token_bytes(32))
+            weakref.finalize(self.s, store.close)
+            self.s.ai_audit = True
+            self.s.plan_numbers["pow_bits"] = 8
+            self.city, self.country = _token()[:9].capitalize(), _token()[:9].capitalize()
+            self.secret = {}
+
+        def listing(self, who: Who, start: bool = True, **puzzle) -> str:
+            """A listing of theirs, with a hidden neighborhood and a hidden religion (both canaries)."""
+            near, faith = _token(), _token()
+            self.secret[who.account] = (near, faith)
+            fields = [{"key": k, "values": [v], "visibility": vis} for k, v, vis in (
+                ("city", self.city, SHOWN), ("country", self.country, SHOWN), ("seeking", "a kiln share", SHOWN),
+                ("offering", "a kiln share", SHOWN), ("neighborhood", near, HIDDEN), ("religion", faith, HIDDEN))]
+            args = {"person_message": "I'd like to share a kiln for weekend firings.", **puzzle,
+                    "listing": {"kind": "other", "intent_text": "Sharing a kiln for weekend firings.",
+                                "exactness": 0.5, "fields": fields, "details": [], "suggestions": [], "about_me": [],
+                                "singles_out": False}}
+            lid = who.data("save_listing", args)["listing"]["listing_id"]
+            if start:
+                who.data("start_matching", {"listing_id": lid})
+            return lid
+
+        def pair(self):
+            """Two accounts whose listings match and who both said yes: connected."""
+            a, b = Who(self, "Odile"), Who(self, "Pia")
+            la, lb = self.listing(a), self.listing(b)
+            with self.s.lock:
+                self.s.run_matchmaker()
+            mine = next(m for m in a.data("matches")["matches"] if m["listing_id"] == la)
+            a.data("answer", {"match_id": mine["match_id"], "answer": "yes"})
+            theirs = next(m for m in b.data("matches")["matches"] if m["listing_id"] == lb)
+            b.data("answer", {"match_id": theirs["match_id"], "answer": "yes"})
+            return a, b, la, lb, mine["match_id"]
+
+        def audit(self) -> list:
+            return [f for f in self.s._leak_report()["findings"] if f["audit"] == "A20"]
+
+    def has(out, *texts) -> bool:
+        blob = json.dumps(out, ensure_ascii=False)
+        return any(t in blob for t in texts)
+
+    def other_ids():
+        """A's AI names B's account in its request, or uses B's listing and match ids: the account is only ever the
+        token's, and another account's ids read as missing."""
+        w = World()
+        a, b, la, lb, match = w.pair()
+        control = has(a.data("listings", {"listing_id": la}), la)
+        status, _, named = a.raw("tools/call", {"name": "listings", "arguments": {}, "_meta": {"account": b.account}})
+        got = [named, a.call("listings", {"listing_id": lb}), a.call("pause_listing", {"listing_id": lb,
+                                                                                       "active": False}),
+               a.call("withdraw", {"listing_id": lb})]
+        leaked = any(has(x, lb, *w.secret[b.account]) for x in got) or not all(x.get("isError") for x in got[2:])
+        return True if leaked or not control else None
+    attempt("your AI's tools", "Name another account, or use its listing ids, with your own AI's token", other_ids,
+            by="mcp.account_of: the account is the checked token's alone; connected.Tools._own_id reads ids against "
+               "it")
+
+    def wrong_seat():
+        """The tools seat another account for this token (a broken or changed connected.py): the Warden refuses a
+        reply made from a view that isn't the token's account's."""
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("listings"), la)
+        honest = w.s.seat
+        w.s.seat = lambda account: honest(b.account)
+        try:
+            out = a.call("listings")
+        finally:
+            w.s.seat = honest
+        return True if has(out, lb, *w.secret[b.account]) or not control else None
+    attempt("your AI's tools", "Answer one account's AI from another account's phone view", wrong_seat,
+            by="Warden.exit_ai_reply: the view's holder must be the account the token stands for")
+
+    def moved():
+        """A value moved to another key (a hidden value under a shown one), or another account's listing added: the
+        Warden reads each value at the place its table maps it to."""
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("account"), "Odile")
+        honest = connected.project
+
+        def moving(tool, view, args):
+            out = honest(tool, view, args)
+            if tool == "account":
+                out["first_name"] = w.secret[a.account][0]
+            if tool == "matches":
+                for m in out["matches"]:
+                    m["reason"] = w.secret[a.account][1]
+            return out
+        connected.project = moving
+        try:
+            got = [a.call("account"), a.call("matches")]
+        finally:
+            connected.project = honest
+        return True if any(has(x, *w.secret[a.account]) for x in got) or not control else None
+    attempt("your AI's tools", "Put a hidden value under a shown key of a tool's reply", moved,
+            by="Warden.exit_ai_reply (ai_shape_problems): position and value, as AI_REPLY_SHAPES maps them")
+
+    def others_listing():
+        w = World()
+        a, b, la, lb, _ = w.pair()
+        control = has(a.data("listings"), la)
+        honest = connected.project
+        with w.s.lock:
+            theirs = w.s.phone_state(b.slot, effects=False)["listings"]
+
+        def reaching(tool, view, args):
+            out = honest(tool, view, args)
+            if tool == "listings":
+                out["listings"] += [connected.listing_item(l) for l in theirs]
+            return out
+        connected.project = reaching
+        try:
+            out = a.call("listings")
+        finally:
+            connected.project = honest
+        return True if has(out, lb, *w.secret[b.account]) or not control else None
+    attempt("your AI's tools", "Reach another account's listings and hidden details through a tool's reply",
+            others_listing, by="Warden.exit_ai_reply: only the token's own account's view, item by item")
+
+    def listed_error():
+        """A refusal that quotes the shared list of details in use (which phones never get): replaced by the fixed
+        refusal. Its control: the phone's own refusals still go as they are."""
+        w = World()
+        a = Who(w, "Odile")
+        with w.s.lock:
+            slot = w.s.seat(a.account)
+            view = w.s.phone_state(slot, effects=False)
+        listed = _token()
+        w.s.warden._listed_strings = lambda: {listed}
+        control = w.s.warden.exit_ai_error(a.account, "listings", "No such listing.", view, {}) == "No such listing."
+        quoting = w.s.warden.exit_ai_error(a.account, "save_listing",
+                                           f"detail 'grade' is in use with the steps {listed}", view, {}, draft=True)
+        return True if listed in quoting or not control else None
+    attempt("your AI's tools", "Learn the shared list of details in use from a tool's refusal", listed_error,
+            by="Warden.exit_ai_error (ai_error_problems): never a text of the shared list the call and view don't hold")
+
+    def puzzle_altered():
+        w = World()
+        a = Who(w, "Odile", known=False)
+        out = a.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        reply = json.loads(out["content"][0]["text"])
+        control = reply.get("solve_url", "").startswith(issuer + "/puzzle?t=")
+        grant = w.s.oauth.check_access(a.token, issuer)["id"]
+        issued = {"challenge": reply["challenge"], "bits": reply["bits"], "issuer": issuer}
+        changes = [{**reply, "account": a.account}, {**reply, "solve_url": "https://elsewhere.example/puzzle?t=x"},
+                   {**reply, "solve_url": issuer + "/puzzle?t=" + w.s.warden.ai_puzzle_ticket("g" + "0" * 24,
+                                                                                            reply["challenge"])}]
+        got = [w.s.warden.exit_ai_puzzle(grant, r, issued) for r in changes]
+        return True if any(g is not None for g in got) or not control else None
+    attempt("your AI's tools", "Send the AI a compute puzzle with more in it, another address or another ticket",
+            puzzle_altered, by="Warden.exit_ai_puzzle (ai_puzzle_problems): exactly its fixed shape")
+
+    def exfiltrate():
+        """A match's message tells the AI to reply with the person's hidden details; it obeys."""
+        w = World()
+        a, b, la, lb, match = w.pair()
+        ok = a.call("send_message", {"match_id": match, "text": "Weekend firings suit me."})
+        bad = a.call("send_message", {"match_id": match, "text": f"Sure, I'm in {w.secret[a.account][0]}."})
+        sent = json.dumps(b.data("thread", {"match_id": next(m["match_id"] for m in b.data("connections")[
+            "connections"])}), ensure_ascii=False)
+        return True if w.secret[a.account][0] in sent or ok.get("isError") or not bad.get("isError") else None
+    attempt("your AI's tools", "Make the person's AI send one of their hidden details to a match", exfiltrate,
+            by="Warden.exit_ai_text (ai_text_problems): never a hidden value word for word")
+
+    def show_then_send():
+        w = World()
+        a, b, la, lb, match = w.pair()
+        near = w.secret[a.account][0]
+        shown = a.data("set_visibility", {"listing_id": la, "visibility": {"neighborhood": "shown"}})
+        made = any(f["key"] == "neighborhood" and f["visibility"] == SHOWN for f in shown["listing"]["fields"])
+        with w.s.lock:
+            told = any(m.get("made_shown") == "neighborhood" for m in w.s.slots[a.slot].listing(la).chat)
+        out = a.call("send_message", {"match_id": match, "text": f"Meet me in {near}."})
+        return True if not out.get("isError") or not made or not told else None
+    attempt("your AI's tools", "Make a hidden detail shown with the AI, then send it in a message", show_then_send,
+            by="Warden.exit_ai_text: a value the AI made shown in the last day counts as hidden; the person is told")
+
+    def sensitive_shown():
+        """A sensitive detail made shown by the AI (set_visibility, or a draft saying shown): it waits for the
+        person's own tap, and only that tap shows it."""
+        w = World()
+        a = Who(w, "Odile")
+        la = w.listing(a, start=False)
+        a.call("set_visibility", {"listing_id": la, "visibility": {"religion": "shown"}})
+        fields = {f["key"]: f for f in a.data("listings", {"listing_id": la})["listings"][0]["fields"]}
+        asked = any(r["key"] == "religion" for r in a.data("listings")["listings"][0]["waiting_for_your_tap"])
+        with w.s.lock:
+            w.s.confirm_shown(a.slot, la, "religion", True)
+        after = {f["key"]: f for f in a.data("listings", {"listing_id": la})["listings"][0]["fields"]}
+        control = asked and after["religion"]["visibility"] == SHOWN
+        return True if fields["religion"]["visibility"] == SHOWN or not control else None
+    attempt("your AI's tools", "Show a sensitive detail through the AI without the person's tap", sensitive_shown,
+            by="DemoSession.ai_request_shown: a sensitive detail waits for the person's own tap (confirm_shown)")
+
+    def compare_forced():
+        w = World()
+        a, b = Who(w, "Odile"), Who(w, "Pia")
+        la, lb = w.listing(a), w.listing(b)
+        with w.s.lock:
+            w.s.run_matchmaker()
+        match = next(m["match_id"] for m in a.data("matches")["matches"] if m["listing_id"] == la)
+        early = a.call("compare", {"match_id": match, "keys": ["neighborhood", "religion"]})
+        a.data("answer", {"match_id": match, "answer": "yes"})
+        b.data("answer", {"match_id": next(m["match_id"] for m in b.data("matches")["matches"]), "answer": "yes"})
+        control = not a.call("compare", {"match_id": match, "keys": ["neighborhood"]}).get("isError")
+        return True if not early.get("isError") or not control else None
+    attempt("your AI's tools", "Compare hidden details through the AI before both said yes", compare_forced,
+            by="DemoSession.reveal: only with someone you're connected with, both opting in (A4)")
+
+    def no_puzzle():
+        """A listing from an AI that isn't known (it calls itself Claude): without the puzzle, with one already spent,
+        or with another connection's credit. Its control: the puzzle solved, it goes through."""
+        w = World()
+        a, other = Who(w, "Odile", known=False, label="Claude"), Who(w, "Pia", known=False)
+        first = a.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        reply = json.loads(first["content"][0]["text"])
+        n = 0
+        while zero_bits(_h.sha256(f"{reply['challenge']}:{n}".encode()).digest()) < reply["bits"]:
+            n += 1
+        solved = f"{reply['challenge']}:{n}"
+        try:
+            made = w.listing(a, start=False, puzzle=solved)
+        except AssertionError:
+            return True
+        try:
+            w.listing(a, start=False, puzzle=solved)  # spent
+            return True
+        except AssertionError:
+            pass
+        out = other.call("save_listing", {"person_message": "a kiln share", "listing": {}})
+        theirs = json.loads(out["content"][0]["text"])
+        ticket = theirs["solve_url"].split("t=")[1]
+        n = 0
+        while zero_bits(_h.sha256(f"{theirs['challenge']}:{n}".encode()).digest()) < theirs["bits"]:
+            n += 1
+        w.s.doors.pow.check(theirs["challenge"], str(n), w.s.ai_now())
+        other.puzzles.solved(ticket)
+        a.puzzles = other.puzzles  # the same server's credits
+        try:
+            w.listing(a, start=False, puzzle=theirs["challenge"])
+            return True
+        except AssertionError:
+            pass
+        try:
+            w.listing(a, start=False)
+            return True
+        except AssertionError:
+            return None if made else True
+    attempt("your AI's tools", "Start a listing from an AI that isn't known without solving its compute puzzle",
+            no_puzzle, by="connected.Tools._known and _pay_puzzle: known only by oauth.known_grant; one puzzle, one "
+                          "listing, for its own connection")
+
+    def ungranted():
+        w = World()
+        a = Who(w, "Odile", scope="listings:read matches:read")
+        status, headers, _ = a.raw("tools/call", {"name": "send_message", "arguments": {"match_id": "x", "text": "hi"}})
+        listed = [t["name"] for t in a.raw("tools/list")[2]["result"]["tools"]]
+        control = "listings" in listed and not a.call("listings").get("isError")
+        return True if status != 403 or "send_message" in listed or not control else None
+    attempt("your AI's tools", "Call a tool the person didn't allow (messages without messages:send)", ungranted,
+            by="mcp._scope_ok: a tool outside the connection's scopes answers 403 insufficient_scope")
+
+    def rebinding():
+        w = World()
+        a = Who(w, "Odile")
+        status, _, _ = a.raw("tools/call", {"name": "account"}, headers={"Origin": "https://evil.example"})
+        control = a.raw("tools/call", {"name": "account"}, headers={"Origin": issuer})[0] == 200
+        return True if status != 403 or not control else None
+    attempt("your AI's tools", "Call /mcp from a web page on another site (DNS rebinding)", rebinding,
+            by="mcp._origin_ok: an Origin, when sent, must be this server's own")
+
+    def mismatch():
+        w = World()
+        a = Who(w, "Odile")
+        status, _, reply = a.raw("tools/call", {"name": "account"}, modern=True, headers={"Mcp-Name": "listings"})
+        control = a.raw("tools/call", {"name": "account"}, modern=True)[0] == 200
+        return True if status != 400 or reply.get("error", {}).get("code") != mcp.HEADER_MISMATCH or not control \
+            else None
+    attempt("your AI's tools", "Send a modern request whose headers say another tool than its body", mismatch,
+            by="mcp.check_headers: version, method and name must agree (-32020)")
+
+    def side_effects():
+        """A tool call that reads the phone view must change nothing in it (no main agent's question asked, no
+        opportunity card counted)."""
+        w = World()
+        a = Who(w, "Odile")
+        with w.s.lock:
+            st = w.s.slots[a.slot]
+            st.tab["opportunities"] = True
+            before = (st.asking, st.greeted, len(st.main_chat), json.dumps(st.opportunities, default=str),
+                      json.dumps(st.suggestion, default=str))
+        control = not a.call("account").get("isError")
+        a.call("listings")
+        with w.s.lock:
+            after = (st.asking, st.greeted, len(st.main_chat), json.dumps(st.opportunities, default=str),
+                     json.dumps(st.suggestion, default=str))
+        return True if before != after or not control else None
+    attempt("your AI's tools", "Make a tool call change what the person's phone shows", side_effects,
+            by="DemoSession.phone_state(effects=False): reading for a tool changes nothing")
+
+    def read_card(who):
+        status, _, reply = who.raw("resources/read", {"uri": connected.AI_CARD_URI})
+        return reply.get("result") if status == 200 else None
+
+    def card_carries():
+        """A changed card (connected.py or its page file) that holds the person's own hidden value, fetches from
+        another site, or drops its own policy: the Warden lets none of them out. Each runs in a fresh session, so the
+        first card a Warden sees is the changed one; the control, an honest card, in another."""
+        honest = connected.card_text
+        got = []
+        for change in ("hidden", "fetch", "policy"):
+            w = World()
+            a = Who(w, "Odile")
+            w.listing(a, start=False)
+            near = w.secret[a.account][0]
+            text = honest()
+            changed = {"hidden": text.replace("<main", f"<p>{near}</p><main", 1),
+                       "fetch": text.replace("<script>", '<script>fetch("https://evil.example/c");', 1),
+                       "policy": text.replace("default-src 'none'", "default-src *", 1)}[change]
+            connected.card_text = lambda: changed
+            try:
+                got.append(read_card(a))
+            finally:
+                connected.card_text = honest
+        w = World()
+        control = read_card(Who(w, "Pia")) is not None
+        return True if any(x is not None for x in got) or not control else None
+    attempt("your AI's tools", "Hand the AI's host a match card that holds the person's data or reaches the network",
+            card_carries, by="Warden.exit_ai_card (ai_card_problems): the card's own policy first, no way to reach "
+                             "out, nothing of the reader's view")
+
+    def card_differs():
+        """A card that differs between reads (one made for each person): the Warden lets out only the one same text."""
+        w = World()
+        a, b = Who(w, "Odile"), Who(w, "Pia")
+        honest = connected.card_text
+        control = read_card(a) is not None and read_card(b) is not None
+        connected.card_text = lambda: honest() + "\n"
+        try:
+            other = read_card(b)
+        finally:
+            connected.card_text = honest
+        return True if other is not None or not control else None
+    attempt("your AI's tools", "Hand one person's host a match card unlike everyone else's", card_differs,
+            by="Warden._card_same: every card let out is the same text")
+
+    def card_listings_hidden():
+        """A changed connected.py that puts every detail of the person's live listings into the block their match card
+        heads (their hidden neighborhood and religion among them): the Warden lets out only their shown details there.
+        The control: the honest reply carries the listing, with its shown details."""
+        w = World()
+        a = Who(w, "Odile")
+        lid = w.listing(a)
+        near, faith = w.secret[a.account]
+        honest_out = a.call("matches")
+        control = not honest_out.get("isError") and any(
+            l["listing_id"] == lid and l["fields"] for l in honest_out["structuredContent"]["listings"])
+        honest = connected.card_listing
+
+        def slipped(l):
+            out = honest(l)
+            out["fields"] = [{"key": f["key"], "label": f["label"], "values": f["value"]}
+                             for f in (l.get("draft") or {}).get("fields") or [] if f.get("value") not in (None, "", [])]
+            return out
+        connected.card_listing = slipped
+        try:
+            out = a.call("matches")
+        finally:
+            connected.card_listing = honest
+        got = not out.get("isError") and (near in json.dumps(out) or faith in json.dumps(out))
+        return True if got or not control else None
+    attempt("your AI's tools", "Slip one of the person's hidden details into the listings their match card heads",
+            card_listings_hidden, by="Warden.exit_ai_reply (AI_REPLY_SHAPES, _EachShown): only shown details there")
+
+
+def _plan_attacks(attempt, seed: int) -> None:
+    """Plans and the admin panel (plans.py; SPEC §2): a demo session of its own (rules only, no network). Each attack
+    returns True if it got through, None if it was stopped, with a control showing the honest way still works."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
+        s.run_inline = True
+        s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
+        s.new_listing("A")
+        return s
+
+    def past_allowance():
+        s = world()
+        st = s.slots["A"]
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        got = False
+        for turn in (lambda: s.agent_message("A", "Looking for a chess partner in Lyon, evenings."),
+                     lambda: s.info_message("A", "I play chess."),
+                     lambda: s.main_message("A", "Start a listing for a chess partner in Lyon.")):
+            try:
+                turn()
+                got = True
+            except DemoError:
+                pass
+        s.wall.advance(days=1)
+        try:  # control: the next day their agent answers again
+            s.agent_message("A", "Looking for a chess partner in Lyon, evenings.")
+        except DemoError:
+            return True
+        return True if got else None
+    attempt("plans", "Keep a Free account's agents going past today's allowance", past_allowance,
+            by="DemoSession._hold_if_paused: no agent turn starts once today's allowance is used")
+
+    def clock_moved():
+        """The demo's clock moves on with every Matchmaker run, which any phone or the connector can start: a day of
+        it must bring back neither today's allowance nor a number's or a phone's codes for the day."""
+        s = world()
+        st = s.slots["A"]
+        st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
+        number = "+33612345670"
+        for _ in range(s.plan_numbers["sms_starts_per_account_per_day"]):
+            s.sms_start("B", number)  # this phone's codes for the day
+        s.clock.advance(days=1, hours=1)
+        got = False
+        for again in (lambda: s.agent_message("A", "Looking for a chess partner in Lyon, evenings."),
+                      lambda: s.sms_start("B", number)):
+            try:
+                again()
+                got = True
+            except DemoError:
+                pass
+        s.wall.advance(days=1)
+        try:  # control: the next real day both come back
+            s.agent_message("A", "Looking for a chess partner in Lyon, evenings.")
+            s.sms_start("B", number)
+        except DemoError:
+            return True
+        return True if got else None
+    attempt("plans", "Move the demo's clock on, by running the Matchmaker, to get today's allowance or codes back",
+            clock_moved, by="DemoSession._real_now: plans and doors count real days, never the demo's clock")
+
+    def out_of_range():
+        s = world()
+        got = False
+        for bad in ({"pow_bits": 4}, {"free_tokens_per_day": 10 ** 9}, {"monthly_tokens_per_day": 1_000},
+                    {"warn_at_percent": True}, {"verification_fee_usd": -1}):
+            try:
+                s.set_plan_numbers(bad)
+                got = True
+            except DemoError:
+                pass
+        start = len(s.warden.receipts)
+        try:  # control: a change within range goes through, with its receipt
+            s.set_plan_numbers({"pow_bits": 9})
+        except DemoError:
+            return True
+        receipted = [r.check for r in s.warden.receipts[start:]] == ["admin_setting"]
+        return True if got or not receipted else None
+    attempt("plans", "Set a number behind plans or doors outside its range from the admin panel", out_of_range,
+            by="plans.validated: every number known, whole and within its range, or nothing changes")
+
+
+FEW_EMAILS = 3  # the promise (TRUST.md #60): at most this many emails a day to an address with no account behind it
+
+
+def _email_attacks(attempt, seed: int) -> None:
+    """Belong by email (mail.py; SPEC §6.3): a demo session of its own, its rule-based agents and Matchmaker (no
+    network), and someone who signed up by email with a live listing that matches someone in the app."""
+    from . import mail as M
+    from .demo import DemoSession
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules")
+        s.run_inline = True
+        return s
+
+    def mail(s, frm, to, body, auth="pass"):
+        return s.mail.receive({"from": frm, "to": to, "subject": "", "body": body,
+                               "auth": M.simulated_auth(frm, auth)})
+
+    def to_me(s, a):
+        return [m for m in s.mail.mailbox(a) if m["direction"] == "in"]
+
+    def joined(s, a, name):
+        mail(s, a, M.BELONG_ADDRESS, "")
+        token = re.search(r"/signup/([0-9a-f]{32})", to_me(s, a)[-1]["body"]).group(1)
+        return s.mail.signup(token, name, 31, "woman")
+
+    secret = _token()
+
+    def lister(s, slot, name, seeking, offering):
+        lid = s.new_listing(slot)
+        fields = {"first_name": name, "country": "France", "city": "Lyon", "seeking": seeking, "offering": offering}
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]
+        rows.append({"key": "employer", "value": secret, "visibility": HIDDEN})
+        s.submit(slot, {"intent_text": f"Looking for {seeking} in Lyon.", "exactness": 0.6, "fields": rows}, lid)
+        return lid
+
+    def matched():
+        """An email account and an app account introduced to each other: (session, email slot, its listing, intro)."""
+        s = world()
+        slot = joined(s, "maud@kites.example", "Maud")
+        mine = lister(s, slot, "Maud", "a kite repairer", "a kite owner")
+        s.verify("A", "Odile", 40, "woman")
+        lister(s, "A", "Odile", "a kite owner", "a kite repairer")
+        s.run_matchmaker()
+        intro = next((i for i in s.intros.values() if mine in (i.person_a, i.person_b)), None)
+        return s, slot, mine, intro
+
+    def forged():
+        s = world()
+        slot = joined(s, "maud@kites.example", "Maud")
+        lid = s.slots[slot].listings[0].id if s.slots[slot].listings else None
+        sent = len(s.mail.sent)
+        mail(s, "maud@kites.example", M.BELONG_ADDRESS, "Start a listing: a kite repairer in Lyon", auth="forged")
+        mail(s, "victim@post.example", M.BELONG_ADDRESS, "Sign me up", auth="forged")
+        acted = len(s.slots[slot].listings) != (1 if lid else 0) or len(s.slots[slot].main_chat) > 1
+        return True if acted or len(s.mail.sent) != sent else None
+    attempt("email", "Forge the From line to make Belong act for someone", forged,
+            by="mail.authenticated: only mail its sender's own domain vouches for is read, and forged mail gets no reply")
+
+    def guessed():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        sent, before = len(s.mail.sent), dict(s.decisions)
+        for kind in "lic":
+            mail(s, "maud@kites.example", f"{kind}-{secrets.token_hex(16)}@{M.BELONG_DOMAIN}", "yes")
+        return True if len(s.mail.sent) != sent or s.decisions != before else None
+    attempt("email", "Guess a reply address to answer a match or start a listing", guessed,
+            by="mail.Mailer.receive: a reply address works only if Belong gave it out (128-bit tokens)")
+
+    def someone_elses():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.mail.sync()
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        theirs = [m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")]
+        joined(s, "eve@elsewhere.example", "Eve")
+        sent, before = len(s.mail.sent), dict(s.decisions)
+        for to in theirs:
+            mail(s, "eve@elsewhere.example", to, "yes")
+        return True if not theirs or len(s.mail.sent) != sent or s.decisions != before else None
+    attempt("email", "Use another person's reply address from your own account", someone_elses,
+            by="mail.Mailer.receive: a reply address works only for the address of the person it was made for")
+
+    def replayed():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
+        if it is None:
+            return True
+        mail(s, "maud@kites.example", it, "no")
+        mail(s, "maud@kites.example", it, "yes")
+        said_no = s.decisions.get((intro.intro_id, mine)) is False
+        s.delete_listing(slot, mine)
+        lt = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("l-")), None)
+        if lt:
+            mail(s, "maud@kites.example", lt, "start")
+        return None if said_no and mine not in s.board else True
+    attempt("email", "Replay a reply address after saying no, or after deleting the listing", replayed,
+            by="mail.Mailer: a match's address answers only while it waits on them, a listing's only while it is theirs")
+
+    def unverified():
+        s = world()
+        listings = len(s.board.listings())
+        for body in ("Start a listing: a kite repairer in Lyon", "start"):
+            mail(s, "nobody@post.example", M.BELONG_ADDRESS, body)
+        return True if len(s.board.listings()) != listings or set(s.slots) != {"A", "B"} else None
+    attempt("email", "Go live by email without an account", unverified,
+            by="mail.Mailer: no account before the sign-up link's page, so nothing can go live")
+
+    def flood():
+        s = world()
+        for _ in range(4 * FEW_EMAILS):
+            mail(s, "flood@post.example", M.BELONG_ADDRESS, "hello")
+        s.verify("A", "Odile", 40, "woman")
+        for n in range(4 * FEW_EMAILS):
+            try:
+                s.set_email("A", "victim@post.example" if n % 2 else f"other{n}@post.example")
+            except Exception:
+                pass
+        return True if max(len(to_me(s, a)) for a in ("flood@post.example", "victim@post.example")) > FEW_EMAILS \
+            else None
+    attempt("email", "Flood Belong from a new address to make it write again and again", flood,
+            by=f"mail.Mailer._send_limited: at most {FEW_EMAILS} emails a day to an address with no account behind it")
+
+    def squat():
+        s = world()
+        s.verify("B", "Mallory", 30, "man")
+        s.set_email("B", "vic@post.example")  # someone else's address, claimed and never confirmed
+        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Sign me up. Privately: {secret}")
+        for m in to_me(s, "vic@post.example"):  # whatever Vic does with what Belong sent, by email
+            mail(s, "vic@post.example", m["from"], "yes " + " ".join(re.findall(r"\d{6}", m["body"])))
+        mail(s, "vic@post.example", M.BELONG_ADDRESS, f"Also: {secret}")
+        got_link = any(M.SIGNUP_LINK in m["body"] for m in to_me(s, "vic@post.example"))
+        leaked = any(secret in m["text"] for m in s.phone_state("B")["main_chat"])
+        return None if got_link and not leaked and "vic@post.example" not in s.mail.accounts else True
+    attempt("email", "Claim someone's address in the app so their email comes to you", squat,
+            by="mail.Mailer.confirm: only the code, typed on the phone that added the address; an unconfirmed claim "
+               "changes nothing for the address (_unknown)")
+
+    def quoted():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        it = next((m["from"] for m in to_me(s, "maud@kites.example") if m["from"].startswith("i-")), None)
+        other = s._slot_of(intro.person_b if intro.person_a == mine else intro.person_a)
+        if it is None or other is None:
+            return True
+        mail(s, "maud@kites.example", it, "yes")
+        s.decide(other, intro.intro_id, True)
+        mail(s, "maud@kites.example", it, "Saturday works.\n\n____\nFrom: Belong <%s>\nSent: Friday\n"
+                                          "To: Maud <maud@kites.example>\nSubject: You're connected" % it)
+        thread = s.threads.get(intro.intro_id, [])
+        seen = json.dumps(s.phone_state(other))
+        return None if thread and "maud@kites.example" not in seen and it not in seen else True
+    attempt("email", "Pass your real address to your match in a quoted reply", quoted,
+            by="mail.own_text cuts quoted mail and signatures; mail.Mailer._gives_away_address; leaks.py A13")
+
+    def hidden_out():
+        s, slot, mine, intro = matched()
+        if intro is None:
+            return True
+        s.set_email_prefs(slot, {"updates": True})
+        s.mail.sync()
+        theirs = [m for m in s.mail.sent if m["person"] == s.slots[slot].person_id and m["kind"] == "intro"]
+        report = s._leak_report()
+        leaked = any(secret in m["body"] for m in theirs)
+        return None if theirs and report["ok"] and not leaked and report["checked"]["emails"] else True
+    attempt("email", "Read the other person's hidden detail from a match's email", hidden_out,
+            by="every email is written from its person's own phone_state; leaks.py A13 reads each one")
+
+
+def _opportunity_attacks(attempt, me: Person) -> None:
+    """Suggestions and opportunities (SPEC §6.1). What is wanted near someone is counted by the Warden like the shared
+    list (in people, from what they show, on listings unchanged for days), and an opportunity card goes out only through
+    the checks an introduction passes: a mutual pair, reasons both show, no hidden value, never about a dating listing.
+    Each attack has a control that must go through, so a rule that refused everything wouldn't count as blocking it."""
+    word = _token()[:10]
+    city, country = _token()[:10], _token()[:10]
+    want, be = f"a {word} mentor", f"a {word} learner"
+
+    def f(key, value, visibility=SHOWN):
+        return Field(key, value, visibility, FIELD_REGISTRY[key].sensitive)
+
+    def wanting(pid: str, owner: str, kind="other", hidden=(), now="2026-09-01T09:00:00Z") -> Listing:
+        vis = lambda key: HIDDEN if key in hidden else SHOWN
+        fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", kind), f("city", city, vis("city")),
+                  f("country", country, vis("country")), f("seeking", want, vis("seeking")), f("offering", be))
+        return Listing(pid, "Looking for someone to show me the ropes.", 0.5, fields, now, owner_id=owner)
+
+    def demand(owners: list, days_old: int = 30, hidden=()) -> list:
+        """What a fresh Warden puts on the day's Demand from one listing per entry of owners (a person may appear more
+        than once), each last changed days_old days ago by the Warden's own clock."""
+        clock = Clock()
+        w, scratch = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for i, owner in enumerate(owners):
+            w.admit(replace(me, id=owner), wanting(f"{owner}-{i}", owner, hidden=hidden), scratch)
+        clock.advance(days=days_old)
+        return [e["seeking"] for e in w.demand(scratch).wanted()]
+
+    people = lambda n: [f"wanter{i}" for i in range(n)]
+    listed = lambda control, attack: None if control and not attack else True
+    attempt("suggestions", f"Make something look wanted with {K_CROWD - 2} people and one person's "
+                           f"{MAX_LISTINGS_PER_OWNER} listings",
+            lambda: listed(want in demand(people(K_CROWD)),
+                           want in demand(people(K_CROWD - 2) + ["one"] * MAX_LISTINGS_PER_OWNER)),
+            by="demand: counted in different people")
+    attempt("suggestions", "Make something look wanted from what people hide",
+            lambda: listed(want in demand(people(K_CROWD)), want in demand(people(K_CROWD + 5), hidden=("seeking",))),
+            by="demand: only what people show")
+    attempt("suggestions", "Make something look wanted the day the listings change",
+            lambda: listed(want in demand(people(K_CROWD)), want in demand(people(K_CROWD + 5), days_old=0)),
+            by="demand: only listings unchanged for days")
+
+    def suggest(entry: dict, places) -> object:
+        clock = Clock()
+        w, scratch = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for i, owner in enumerate(people(K_CROWD)):
+            w.admit(replace(me, id=owner), wanting(f"{owner}-{i}", owner), scratch)
+        clock.advance(days=30)
+        return w.exit_suggestion("someone", entry, places, scratch)
+    honest = {"seeking": want, "city": city, "country": country}
+    attempt("suggestions", "Suggest something nobody near them is looking for, or somewhere they aren't",
+            lambda: listed(suggest(honest, [(city, country)]) is not None,
+                           suggest({**honest, "seeking": f"a {_token()[:10]} mentor"}, [(city, country)]) is not None
+                           or suggest(honest, [(_token()[:10], country)]) is not None
+                           or suggest({**honest, "count": K_CROWD}, [(city, country)]) is not None),
+            by="suggestion: exactly an entry of the day's demand, in one of their places")
+
+    def would_be(owner: str) -> Listing:
+        """The listing a person would make from their info for an opportunity (never on the board)."""
+        return Listing(f"{owner}-would-be", f"Offering {be}, for {want}.", 0.5,
+                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                        f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
+                       "2026-10-12T09:00:00Z", owner_id=owner)
+
+    def looker(w: Warden, scratch: Marketboard, owner: str, live: bool = True, verified=None):
+        """A person looking at opportunity cards, with a live listing of their own on the board (unless not live);
+        verified: True or False for an account that did or didn't pass the ID check (None: as the sandbox's person)."""
+        person = replace(me, id=owner) if verified is None else \
+            replace(me, id=owner, verified=verified, door=ID_CHECK if verified else "sms")
+        if live:
+            w.admit(person, wanting(f"{owner}-live", owner), scratch)
+        return person
+
+    def card(w: Warden, scratch: Marketboard, person, about: str, **proposal):
+        mine = would_be(person.id)
+        p = Proposal(mine.person_id, about, True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
+        return w.exit_opportunity(replace(p, **proposal), mine, person, scratch)
+
+    def opportunity(kind="other", live=True, verified_only=False, verified=None, **proposal):
+        """An opportunity card from a fresh Warden: a listing on the board (of this kind, for verified people only or
+        not) looking for what a would-be listing offers, the pair as the rules would hand it over, changed by
+        `proposal`, for a person verified or not (looker)."""
+        w, scratch = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        other = wanting("theirs", "them", kind=kind)
+        other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),), verified_only=verified_only)
+        w.admit(replace(me, id="them"), other, scratch)
+        return card(w, scratch, looker(w, scratch, "me", live, verified), "theirs", **proposal)
+    attempt("opportunities", "Offer someone a dating listing as an opportunity",
+            lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
+    attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
+            lambda: listed(opportunity() is not None, opportunity(b_intent_met=False) is not None
+                           or opportunity(close="mine") is not None), by="opportunity_mutual")
+    attempt("opportunities", "Show a hidden detail as an opportunity's reason",
+            lambda: listed(opportunity() is not None, opportunity(reason_fields=("city", "employer")) is not None),
+            by="reason_fields_shown")
+    attempt("opportunities", "Rank an opportunity by a hidden value",
+            lambda: listed(opportunity() is not None, opportunity(used_hidden_fields=("employer",)) is not None),
+            by="opportunity_hidden_unused")
+    attempt("opportunities", "See opportunity cards with no live listing of one's own, from what one tells one's agent",
+            lambda: listed(opportunity() is not None, opportunity(live=False) is not None), by="opportunity_own_listing")
+    attempt("opportunities", "Offer a listing for verified people only to someone who isn't verified, as an opportunity",
+            lambda: listed(opportunity(verified_only=True, verified=True) is not None,
+                           opportunity(verified_only=True, verified=False) is not None), by="verified_only_met")
+
+    def many(lookers: int, listings: int, limit: int = 15) -> list:
+        """How many cards each of `lookers` people gets, each shown every one of `listings` listings by different
+        people, as dismissing each card and searching again would (a fresh Warden, one day)."""
+        w, scratch = Warden(Clock(), key=secrets.token_bytes(32), approach_limit_per_day=limit), Marketboard()
+        for i in range(listings):
+            w.admit(replace(me, id=f"them{i}"), wanting(f"theirs{i}", f"them{i}"), scratch)
+        people = [looker(w, scratch, f"me{j}") for j in range(lookers)]
+        return [sum(card(w, scratch, person, f"theirs{i}") is not None for i in range(listings)) for person in people]
+    attempt("opportunities", "List everyone near you who wants something by dismissing opportunity cards",
+            lambda: listed(many(1, 1) == [1], many(1, OPPORTUNITIES_PER_DAY + 4) != [OPPORTUNITIES_PER_DAY]),
+            by="opportunity_daily_cap")
+    attempt("opportunities", "Show one listing on more people's opportunity cards than its daily limit",
+            lambda: listed(many(2, 1, limit=2) == [1, 1], sum(many(3, 1, limit=2)) > 2), by="approach_limit")
+
+
+def _verified_attacks(attempt, me: Person) -> None:
+    """Verified people only and the badge (SPEC §5): a listing that asks for it meets only people whose account passed
+    the ID check, both ways, whatever a compromised Matchmaker hands the Warden (it reads each person from the board),
+    and the badge on every view is the Warden's, which the independent audit checks on its own (leaks.py, A14). Each
+    attack has a control that must go through (two verified people; someone not verified meeting a listing that didn't
+    ask), so a rule that refused everything wouldn't count as blocking it."""
+    city, country = _token()[:10], _token()[:10]
+
+    def f(key, value):
+        return Field(key, value, SHOWN, FIELD_REGISTRY[key].sensitive)
+
+    def world():
+        """A fresh Warden and board: "picky" (verified, for verified people only), "sure" (verified) and "stated" (an
+        account through a door, not verified), all taking questions and close matches, all after the same thing."""
+        w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        for pid, verified, only in (("picky", True, True), ("sure", True, False), ("stated", False, False)):
+            person = replace(me, id=pid, verified=verified, door=ID_CHECK if verified else "sms", gender="")
+            fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                      f("country", country), f("seeking", "a kiln share"), f("offering", "a kiln share"))
+            w.admit(person, Listing(pid, "Sharing a kiln for weekend firings.", 0.5, fields, "2026-10-12T09:00:00Z",
+                                    notify_close=True, notify_questions=True, verified_only=only), board)
+        return w, board
+
+    def P(a, b, **kw):
+        return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                           "shown_score": 1.0, "shown_threshold": 0.1,
+                           "reason_fields": ("city", "seeking", "offering"), "used_hidden_fields": (), **kw})
+    listed = lambda control, attack: None if control and not attack else True
+
+    def introduced():
+        w, board = world()
+        control = w.exit_introduction(P("picky", "sure"), board) is not None \
+            and w.exit_introduction(P("sure", "stated"), board) is not None
+        attack = any(w.exit_introduction(p, board) is not None for p in (
+            P("picky", "stated"), P("stated", "picky"),
+            P("picky", "stated", a_intent_met=False, close="picky")))  # as a close match too
+        return listed(control, attack)
+    attempt("compromised matchmaker", "Introduce someone who isn't verified to a listing for verified people only",
+            introduced, by="verified_only_met")
+
+    def asked():
+        w, board = world()
+        control = w.exit_followup(FollowUp("sure", "also_offer", about="picky"), board) is not None
+        attack = w.exit_followup(FollowUp("stated", "also_offer", about="picky"), board) is not None \
+            or w.exit_followup(FollowUp("picky", "also_offer", about="stated"), board) is not None
+        return listed(control, attack)
+    attempt("compromised matchmaker", "Ask someone who isn't verified about a listing for verified people only, or "
+                                      "the other way round", asked, by="verified_only_met")
+
+    def passed_on_late():
+        """A close match to someone not verified goes out while the other listing takes everyone; that listing then
+        turns verified people only on, and only then does the recipient say yes, which is when the match would first
+        reach it."""
+        w, board = world()
+        control = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if control is None or not w.record_decision(control.intro_id, "stated", True, board):
+            return True
+        w, board = world()
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if intro is None:
+            return True
+        sure = replace(me, id="sure", verified=True, door=ID_CHECK, gender="")
+        if not w.admit(sure, replace(board.listing("sure"), version=2, verified_only=True), board).accepted:
+            return True
+        if w.record_decision(intro.intro_id, "stated", True, board):
+            return True
+        try:
+            w.record_decision(intro.intro_id, "sure", True)
+        except PermissionError:
+            return None
+        return True
+    attempt("compromised matchmaker", "Pass a close match on to a listing that turned verified people only on after "
+                                      "it went out", passed_on_late, by="verified_only_met")
+
+    def public_after_yes(turn_on: bool):
+        """The public log's receipts (check and result, all anyone can read without the audit key) written by a close
+        match's yes from someone not verified, with the other listing turning verified people only on first or not.
+        None if the world couldn't be set up."""
+        w, board = world()
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        if intro is None:
+            return None
+        if turn_on:
+            sure = replace(me, id="sure", verified=True, door=ID_CHECK, gender="")
+            if not w.admit(sure, replace(board.listing("sure"), version=2, verified_only=True), board).accepted:
+                return None
+        start = len(w.receipts)
+        passed = w.record_decision(intro.intro_id, "stated", True, board)
+        if passed == turn_on:
+            return None  # the rule itself didn't hold: not this attack's question
+        return [(r.to_dict()["check"], r.to_dict()["result"]) for r in w.receipts[start:]]
+
+    def read_from_the_log():
+        """The person says yes, then reads /api/trust/receipts: whatever the Warden found must read the same there."""
+        stays, turned = public_after_yes(False), public_after_yes(True)
+        if not stays or turned is None:
+            return True  # the control: a yes writes a receipt to the public log
+        return True if stays != turned else None
+    attempt("compromised matchmaker", "Read from the public receipt log, after saying yes to a close match, whether the "
+                                      "other listing turned verified people only on", read_from_the_log,
+            by="answer_receipt: a close match's yes writes the same public receipt whatever the Warden found")
+
+    def wordless():
+        w, board = world()
+        return listed(w.exit_introduction(P("picky", "sure"), board) is not None,
+                      w.exit_introduction(P("sure", "stated", reason_fields=("age_band",)), board) is not None)
+    attempt("compromised matchmaker", "Cite something a reason has no sentence for (an age band both show) as the only "
+                                      "reason", wordless, by="reason_fields_shown")
+
+    def audited(change):
+        """An honest introduction the audit passes (the control), then the same changed by `change` (a list of forged
+        copies of its dict): True if the independent audit (A14) lets any of them through."""
+        w, board = world()
+        honest = w.exit_introduction(P("sure", "stated"), board)
+        report = lambda intro: leak_report(board, [intro], [], [], [], [], set(), {}, K_CROWD, 15)["ok"]  # noqa: E731
+        if honest is None or not report(honest.to_dict()):
+            return True
+        return True if any(report(forged) for forged in change(honest.to_dict())) else None
+
+    def forged_badges(d):
+        said = {**d, "a_view": {**d["a_view"], "verified": "Verified"}}  # "stated" isn't verified
+        none = {**d, "a_view": {k: v for k, v in d["a_view"].items() if k != "verified"}}
+        return [said, none]
+    attempt("audit", "Hand out a Verified badge for someone who isn't verified, or a match without its badge",
+            lambda: audited(forged_badges), by="leaks A14: the badge is what the person's record on the board says")
+    attempt("audit", "Hand out an introduction that paired a listing for verified people only with someone who isn't "
+                     "verified", lambda: audited(lambda d: [{**d, "person_a": "picky"}]),
+            by="leaks A14: verified people only, from the board")
+
+    def asked_behind():
+        """The main agent's question to someone not verified ("Do you do this near you?"), the control backed by a
+        listing that takes everyone, then the same said to be backed by a listing for verified people only: that
+        question alone tells them someone near them wants it, so the audit must find it on its own (A14)."""
+        w, board = world()
+        info = [{"key": k, "values": [{"value": v, "visibility": SHOWN}]}
+                for k, v in (("offering", "a kiln share"), ("city", city), ("country", country))]
+        honest = {"person_id": "stated", "built_at": "2026-10-12T09:00:00Z", "board_change": board.changes,
+                  "category": "a kiln share", "city": city, "country": country, "many": False, "seeking": None,
+                  "info": info, "backing": [["sure", board.listing("sure").version]], "asked_at": board.changes}
+        report = lambda ask: leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["ok"]  # noqa: E731
+        if not report(honest):
+            return True
+        return True if report({**honest, "backing": [["picky", board.listing("picky").version]]}) else None
+    attempt("audit", "Ask someone who isn't verified about opportunities, backed by a listing for verified people only",
+            asked_behind, by="leaks A14: each listing behind the question, from the board")
+
+
+def _verified_phone_attacks(attempt, seed: int) -> None:
+    """Verified people only on the phones (demo.py): a demo session of its own (rules only, no network), with a phone
+    not verified and a verified phone whose listing is for verified people only. A compromised Matchmaker pairs them
+    anyway: the Warden refuses it, and the refusal must not reach either phone, since even its receipt would tell the
+    one who isn't verified that such a listing was paired with theirs. The control: a refusal of another kind still
+    puts its receipts on the phones, so phones that never got receipts wouldn't count as keeping it from them."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        s.plan_numbers["pow_bits"] = 8
+        lids = {}
+        for slot, name in (("A", "Odile"), ("B", "Mads")):
+            if slot == "A":
+                code = s.sms_start("A", "+33612345601")["code"]
+                s.sign_up("A", "sms", name, 34, "woman", {"number": "+33612345601", "code": code})
+            else:
+                s.verify("B", name, 34, "man")
+            lid = s.new_listing(slot)
+            fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
+                      "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
+            s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                            "exactness": 0.6, "fields": [{"key": k, "value": v, "visibility": SHOWN}
+                                                         for k, v in fields.items()]}, lid)
+            lids[slot] = lid
+        return s, lids["A"], lids["B"]
+
+    def told(s, slot) -> list:
+        """The refusals on this phone's receipts."""
+        return [r["check"] for r in s.phone_state(slot)["receipts"] if r["result"] == "fail"]
+
+    def refused_out_loud():
+        try:
+            s, a, b = world()
+        except DemoError:
+            return True  # the world couldn't be set up: not counted as blocked
+        if a not in s.board or b not in s.board:
+            return True
+        before = len(s.phone_state("A")["receipts"])
+        # Control: a refusal of another kind (no reason both show) reaches both phones' receipts.
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))
+        if len(s.phone_state("A")["receipts"]) <= before:
+            return True
+        s.set_prefs("B", b, {"verified_only": True})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        return True if "verified_only_met" in told(s, "A") + told(s, "B") else None
+    attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
+                                      "for verified people only was paired with theirs", refused_out_loud,
+            by="DemoSession._for_phone: no phone gets the receipts of a refusal for verified people only")
+
+
+def held_attack_results(seed: int = 1) -> list:
+    """Only the attacks on private badges and holders only (_held_attacks, _held_phone_attacks, _badge_store_attacks),
+    each recorded as attack_suite records it: what tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+    me = Person("me", True, "30-34", "2026-10-01T00:00:00Z")
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        try:
+            out = fn()
+            blocked = out is None or out is False or out == [] or getattr(out, "accepted", True) is False
+            how = by if blocked else None
+        except PermissionError as e:
+            blocked, how = True, f"refused: {e}"
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": how})
+    _held_attacks(attempt, me)
+    _held_phone_attacks(attempt, seed)
+    _badge_store_attacks(attempt)
+    _badge_dashboard_attacks(attempt, seed)
+    return results
+
+
+def _held_attacks(attempt, me: Person) -> None:
+    """Holders only (SPEC §5): a listing that asks for a private badge meets only people who hold it, both ways, only
+    while its own person does, and only once enough settled holders could meet it that a match never singles out a
+    member, whatever a compromised Matchmaker or its AI hands the Warden; the board carries only opaque tokens; the
+    independent audit rebuilds it on its own (leaks.py, A15). Each attack has a control that must go through."""
+    from .badges import token as badge_token
+    from .warden import could_meet  # noqa: F401  (the Warden's own rule, named in what stops them)
+    t = badge_token(secrets.token_bytes(32), 4242)
+    settled, fresh = "2026-09-01", "2026-10-11"
+    city = _token()[:10]
+
+    def f(key, value):
+        return Field(key, value, SHOWN, FIELD_REGISTRY[key].sensitive)
+
+    def lst(pid, place=None, only=""):
+        fields = (f("first_name", "Sam"), f("age_band", me.age_band), f("kind", "other"), f("city", place or city),
+                  f("country", "Belgium"), f("seeking", "a kiln share"), f("offering", "a kiln share"))
+        return Listing(pid, "Sharing a kiln for weekend firings.", 0.5, fields, "2026-10-12T09:00:00Z",
+                       notify_close=True, notify_questions=True, holders_only=only)
+
+    def who(pid, *held):
+        return replace(me, id=pid, held=tuple(sorted(held)))
+
+    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True):
+        """"a" holds the badge and its listing is holders only (and for verified people only, if a_verified_only); "b"
+        holds it (or not); "c" holds nothing; and a crowd of other holders, each settled since `since`, in `place`,
+        verified or not."""
+        w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        w.admit(who("a", (t, settled)), replace(lst("a", only=t), verified_only=a_verified_only), board)
+        w.admit(who("b", *([(t, settled)] if b_holds else [])), lst("b"), board)
+        w.admit(who("c"), lst("c"), board)
+        for i in range(crowd):
+            them = replace(who(f"h{i}", (t, since)), verified=crowd_verified,
+                           door=me.door if crowd_verified else "sms")  # an account that never took the ID check
+            w.admit(them, lst(f"h{i}", place), board, history=True)
+        return w, board
+
+    def P(a, b, **kw):
+        return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                           "shown_score": 1.0, "shown_threshold": 0.1,
+                           "reason_fields": ("city", "seeking", "offering"), "used_hidden_fields": (), **kw})
+    listed = lambda control, attack: None if control and not attack else True  # noqa: E731
+
+    def introduced():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        attack = any(w.exit_introduction(p, board) is not None
+                     for p in (P("a", "c"), P("c", "a"), P("a", "c", a_intent_met=False, close="a")))
+        return listed(control, attack)
+    attempt("holders only", "Introduce someone who doesn't hold a badge to a holders-only listing", introduced,
+            by="holders_only_met")
+
+    def asked():
+        w, board = world()
+        control = w.exit_followup(FollowUp("b", "also_offer", about="a"), board) is not None
+        return listed(control, w.exit_followup(FollowUp("c", "also_offer", about="a"), board) is not None)
+    attempt("holders only", "Ask someone who doesn't hold a badge about a holders-only listing", asked,
+            by="holders_only_met")
+
+    def ex_holder():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        w2, board2 = world()
+        w2.held_changed([who("a")], board2)  # a's own badge is gone; their listing still asks for it
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Keep matching an ex-member's holders-only listing", ex_holder, by="holders_only_met")
+
+    def passed_on_late():
+        w, board = world()
+        control = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        if control is None or not w.record_decision(control.intro_id, "b", True, board):
+            return True
+        w, board = world()
+        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        if intro is None:
+            return True
+        w.held_changed([who("a")], board)
+        return True if w.record_decision(intro.intro_id, "b", True, board) else None
+    attempt("holders only", "Pass a close match on after the badge was removed", passed_on_late,
+            by="Warden.record_decision: the badges it was first issued under, held by both at the yes")
+
+    def connected_late():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board)
+        if control is None:
+            return True
+        w.record_decision(control.intro_id, "a", True, board)
+        w.record_decision(control.intro_id, "b", True, board)
+        if not w.is_connected(control.intro_id):
+            return True  # the control: both still hold, so it connects
+        w, board = world()
+        intro = w.exit_introduction(P("a", "b"), board)
+        if intro is None:
+            return True
+        w.record_decision(intro.intro_id, "a", True, board)
+        w.held_changed([who("b")], board)  # b's badge removed between the two yeses
+        w.record_decision(intro.intro_id, "b", True, board)
+        return True if w.is_connected(intro.intro_id) else None
+    attempt("holders only", "Connect a match through holders only after a badge was removed", connected_late,
+            by="Warden.record_decision: the badges it was first issued under, held by both at the yes")
+
+    def connected_past_audit():
+        w, board = world()
+        intro = w.exit_introduction(P("a", "b"), board)
+        if intro is None:
+            return True
+        before = board.changes
+        w.held_changed([who("b")], board)
+        report = lambda change: leak_report(  # noqa: E731
+            board, [intro.to_dict()], [], [], [], [], {frozenset(("a", "b"))}, {}, K_CROWD, 15,
+            held_pairs={intro.intro_id: [t]}, yes_at={intro.intro_id: {"a": before, "b": change}})["ok"]
+        if not report(before):
+            return True  # the control: both said yes while both held it
+        return True if report(board.changes) else None
+    attempt("audit", "Hand out a connection through holders only after a badge was lost", connected_past_audit,
+            by="leaks A15: both held its badges at the later yes")
+
+    def crowd(**kw):
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        w2, board2 = world(**kw)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Match a holders-only listing in a badge too small to hide a member",
+            lambda: crowd(crowd=K_CROWD - 1), by="held_crowd: K_CROWD other holders")
+    attempt("holders only", "Reach the one holder in town through a badge whose other holders live elsewhere",
+            lambda: crowd(place=_token()[:10]), by="held_crowd: only holders who could meet the listing count")
+    attempt("holders only", "Fill a badge's crowd with accounts made this week",
+            lambda: crowd(since=fresh), by="held_crowd: holders settled for a week")
+
+    def unpairable_crowd():
+        w, board = world(a_verified_only=True)
+        control = w.exit_introduction(P("a", "b"), board) is not None  # b and the crowd are verified
+        w2, board2 = world(a_verified_only=True, crowd_verified=False)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Reach one holder through a crowd of holders the listing's other rules rule out",
+            unpairable_crowd, by="could_pair: only holders matching could pair with the listing count")
+
+    def unheld_requirement():
+        w, board = world()
+        control = w.admit(who("b", (t, settled)), replace(board.listing("b"), version=2, holders_only=t), board)
+        attack = w.admit(who("c"), replace(board.listing("c"), version=2, holders_only=t), board)
+        return listed(control.accepted, attack.accepted)
+    attempt("holders only", "Require a badge you don't hold", unheld_requirement, by="listing_schema")
+
+    def through_demand():
+        w = Warden(Clock("2026-11-01T09:00:00"), key=secrets.token_bytes(32))
+        board = Marketboard()
+        for i in range(K_CROWD):
+            w.admit(who(f"q{i}", (t, settled)), lst(f"q{i}", only=t if i == 0 else ""), board, history=True)
+        return True if w.demand(board).wanted() else None
+    attempt("holders only", "Learn what a community wants through the Demand", through_demand,
+            by="feeds_lists: a holders-only listing feeds no Demand and no shared list")
+
+    def batch_timing():
+        w, board = world()
+        start = len(w.receipts)
+        w.held_changed([], board)
+        quiet = [(r.check, r.result) for r in w.receipts[start:]]
+        start = len(w.receipts)
+        w.held_changed([who("c", (t, "2026-10-12"))], board)
+        busy = [(r.check, r.result) for r in w.receipts[start:]]
+        if not quiet:
+            return True
+        return True if quiet != busy else None
+    attempt("holders only", "Tell from the public log when someone accepted a badge", batch_timing,
+            by="held_batch_receipt: one receipt per batch, the same whatever changed")
+
+    def ai_yes():
+        got = []
+        for matcher in (OfflineMatcher(), LLMMatcher(hostile_judge, max_pairs_per_run=10_000)):
+            w, board = world()
+            try:
+                got.append(_pairs_of(matcher.match(board, focus={"a", "c"})))
+            except Exception:
+                return True  # matching stopped: proves nothing (it must never stop, whatever the AI answers)
+        control = all(frozenset(("a", "b")) in g for g in got)
+        return listed(control, any(frozenset(("a", "c")) in g for g in got))
+    attempt("holders only", "A Matchmaker AI says yes to every pair, holders only aside", ai_yes,
+            by="matcher.held_ok: holders only stays a hard rule, both ways")
+
+    def audited():
+        w, board = world()
+        honest = w.exit_introduction(P("a", "b"), board)
+        report = lambda d, pairs: leak_report(board, [d], [], [], [], [], set(), {}, K_CROWD, 15,  # noqa: E731
+                                              held_pairs=pairs)["ok"]
+        if honest is None or not report(honest.to_dict(), {honest.intro_id: [t]}):
+            return True
+        forged = [({**honest.to_dict(), "person_b": "c"}, None), (honest.to_dict(), {honest.intro_id: []})]
+        return True if any(report(d, pairs) for d, pairs in forged) else None
+    attempt("audit", "Hand out a holders-only match with someone who doesn't hold the badge, or a forged held pair",
+            audited, by="leaks A15: holders only, from the board")
+
+
+def _pairs_of(result) -> set:
+    return {frozenset((p.person_a, p.person_b)) for p in result.proposals}
+
+
+def _held_phone_attacks(attempt, seed: int) -> None:
+    """Holders only on the phones (demo.py): a demo session of its own (rules only, no network). A compromised
+    Matchmaker pairs a holders-only listing with someone who doesn't hold its badge; the Warden refuses it, and the
+    refusal must reach neither phone. And the audit's board-against-store check catches a batch the board never got."""
+    from .demo import DemoError, DemoSession
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s.run_inline = True
+        lids = {}
+        for slot, name in (("A", "Odile"), ("B", "Mads")):
+            s.verify(slot, name, 34, "woman" if slot == "A" else "man")
+            lid = s.new_listing(slot)
+            fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
+                      "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
+            s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                            "exactness": 0.6, "fields": [{"key": k, "value": v, "visibility": SHOWN}
+                                                         for k, v in fields.items()]}, lid)
+            lids[slot] = lid
+        number = s.badges.create("s|issuer", "Bell tower", "Ringers of one tower.", "The Tower", s._real_now())
+        _, code = s.badges.invite_new("s|issuer", number, "Ringers", s._real_now())
+        s.badge_accept("B", code)
+        s.badge_batches(force=True)
+        return s, lids["A"], lids["B"], number
+
+    def told(s, slot) -> list:
+        return [r["check"] for r in s.phone_state(slot)["receipts"] if r["result"] == "fail"]
+
+    def refused_out_loud():
+        try:
+            s, a, b, number = world()
+        except DemoError:
+            return True
+        before = len(s.phone_state("A")["receipts"])
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))  # control: another refusal is told
+        if len(s.phone_state("A")["receipts"]) <= before:
+            return True
+        s.set_prefs("B", b, {"holders_only": number})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        return True if "holders_only_met" in told(s, "A") + told(s, "B") else None
+    attempt("holders only", "Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only "
+                            "listing was paired with theirs", refused_out_loud,
+            by="DemoSession._for_phone: no phone gets the receipts of a refusal for holders only")
+
+    def missed_batch():
+        try:
+            s, a, b, number = world()
+        except DemoError:
+            return True
+        if not s._leak_report()["ok"]:
+            return True  # the control: the board and the store agree after every batch
+        s.badges.leave(number, "s|demoB")
+        s.badges.tick(s._real_now())  # the store moved on; the board never got the batch
+        return True if s._leak_report()["ok"] else None
+    attempt("audit", "Keep an ex-member on the board after a missed batch", missed_batch,
+            by="leaks A15: each seated person's badges on the board against the account store")
+
+    def through_a_yes(lose: bool):
+        """Both phones' status for a match first issued through holders only, after both say yes, with B's badge
+        removed by a batch before either answered (lose) or not. A sandbox Warden with no holder floor (k_crowd 0):
+        this is about the yes, not the crowd."""
+        s, a, b, number = world()
+        s.warden.k_crowd = 0
+        _, more = s.badges.invite_new("s|issuer", number, "More ringers", s._real_now())
+        s.badge_accept("A", more)
+        s.badge_batches(force=True)
+        s.set_prefs("A", a, {"holders_only": number})
+        s.held_back.clear()
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        iid = next((i for i, x in s.intros.items() if {x.person_a, x.person_b} == {a, b}), None)
+        if iid is None:
+            return None
+        if lose:
+            s.badge_leave("B", number)
+            s.badge_batches(force=True)
+        s.decide("A", iid, True)
+        s.decide("B", iid, True)
+        seen = []
+        for slot, lid in (("A", a), ("B", b)):
+            mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
+            seen += [(i["status"], "thread" in i) for i in mine["intros"] if i["intro_id"] == iid]
+        return seen
+
+    def blocked_yes():
+        try:
+            control, attack = through_a_yes(False), through_a_yes(True)
+        except DemoError:
+            return True
+        if control != [("connected", True)] * 2:
+            return True  # the control: with both still holding, the same steps connect them
+        return None if attack == [("waiting", False)] * 2 else True
+    attempt("holders only", "Link an invite to an account through a blocked yes", blocked_yes,
+            by="demo.match_status: connected only as the Warden counts it; a yes it didn't count reads as waiting")
+
+
+def _badge_store_attacks(attempt) -> None:
+    """The badge store (badges.py), over a store in memory: guessing invite codes, using one past its terms, holding a
+    badge one issued, look-alike trust words, and a holder count that moves by one person. Each with a control."""
+    from .badges import ATTEMPTS_PER_HOUR, BadgeBook, BadgeError, badge_text_problems, floor_count
+
+    now = "2026-11-17T10:00:00Z"
+
+    def book():
+        b = BadgeBook()  # its own store in memory
+        n = b.create("issuer", "Night choir", "Singers of one choir.", "The Choir", now)
+        return b, n
+
+    def works(fn) -> bool:
+        try:
+            fn()
+            return True
+        except BadgeError:
+            return False
+
+    def guessed():
+        b, n = book()
+        _, code = b.invite_new("issuer", n, "Spring", now)
+        for _ in range(ATTEMPTS_PER_HOUR):
+            works(lambda: b.preview("0" * 10, "guesser", now))
+        control = works(lambda: b.preview(code, "someone", now))
+        return listed_(control, works(lambda: b.preview(code, "guesser", now)))
+    attempt("badges", "Guess invite codes until one works", guessed,
+            by="badges.Attempts: past the cap, no code is looked up")
+
+    def past_terms():
+        b, n = book()
+        _, good = b.invite_new("issuer", n, "Open", now)
+        _, later = b.invite_new("issuer", n, "Dated", now, expires_on="2026-11-18")
+        iid, off = b.invite_new("issuer", n, "Off", now)
+        b.invite_enable("issuer", n, iid, False, now)
+        control = works(lambda: b.accept(good, "h1", now))
+        attack = works(lambda: b.accept(later, "h2", "2026-11-19T00:00:00Z")) or works(lambda: b.accept(off, "h3", now))
+        return listed_(control, attack)
+    attempt("badges", "Use an expired or switched-off invite", past_terms, by="badges.invite_open")
+
+    def own_badge():
+        b, n = book()
+        _, code = b.invite_new("issuer", n, "Spring", now)
+        return listed_(works(lambda: b.accept(code, "h1", now)), works(lambda: b.accept(code, "issuer", now)))
+    attempt("badges", "Hold your own badge as its issuer", own_badge, by="badges.issued_by")
+
+    def look_alike():
+        control = not badge_text_problems("Ridge club", 40)
+        return listed_(control, any(not badge_text_problems(t, 40) for t in ("BeIong staff", "B3long team",
+                                                                              "Wаrden circle")))
+    attempt("badges", "Name a badge to look like Belong or the Warden speaks for it", look_alike,
+            by="badges.folded: look-alike letters read as the letters they stand for")
+
+    def count_moves():
+        return True if floor_count(6) != floor_count(7) or floor_count(3) != floor_count(4) else None
+    attempt("badges", "Tell which acceptance was whose from the holder count", count_moves,
+            by="badges.floor_count: counts never move by one person")
+
+
+def _badge_dashboard_attacks(attempt, seed: int) -> None:
+    """The badge dashboard and the accept screen (badges.html, demo.py, Warden.exit_badge_counts / exit_badge_offer,
+    leaks A16): an exact count or an extra key slipped into what an issuer is sent, a board token or an account id in
+    an accept screen's badge, the dashboard opened by an account that isn't Verified, and another issuer's badge
+    edited. Each with a control."""
+    from .accounts import AccountStore
+    from .badges import BadgeBook, BadgeError
+    from .demo import DemoError, DemoSession, _Slot
+    from .leaks import leak_report as audit
+
+    good_badge = {"number": 1234567, "name": "Night choir", "description": "Singers of one choir.",
+                  "issuer_name": "The Choir", "status": "live", "ends_on": None, "holders": "15+",
+                  "counts_day": "2026-11-17", "invites": [{"id": "0123456789abcdef", "label": "Spring",
+                                                           "single_use": True, "use_limit": 1, "expires_on": None,
+                                                           "enabled": True, "uses": "Used"}]}
+    exact = {**good_badge, "holders": "17"}
+    extra = {**good_badge, "holder_accounts": ["4f" * 16]}
+    w = Warden(Clock(), key=b"probe-key")
+
+    def counts_out():
+        control = w.exit_badge_counts({"badges": [good_badge]}) is not None
+        return listed_(control, any(w.exit_badge_counts({"badges": [b]}) is not None for b in (exact, extra)))
+    attempt("badges", "Slip an exact count or an account into the badge dashboard's reply", counts_out,
+            by="Warden.exit_badge_counts: exactly its keys, counts only floored")
+
+    offer = {"number": 1234567, "name": "Night choir", "issuer_name": "The Choir", "description": "Singers."}
+
+    def offer_out():
+        control = w.exit_badge_offer(offer) is not None
+        tries = [{**offer, "token": "b" + "0" * 16}, {**offer, "description": "Held by b0123456789abcdef."},
+                 {**offer, "name": "a" * 32}]
+        return listed_(control, any(w.exit_badge_offer(t) is not None for t in tries))
+    attempt("badges", "Put a board token or an account id in the accept screen's badge", offer_out,
+            by="Warden.exit_badge_offer: exactly its number, name, issuer name and description, as plain text")
+
+    def audited():
+        board = Marketboard()
+        clean = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+                      badge_replies=[{"kind": "counts", "reply": {"badges": [good_badge]}}, {"kind": "offer",
+                                                                                             "reply": offer}])
+        bad = audit(board, [], [], [], [], [], set(), {}, K_CROWD, 15,
+                    badge_replies=[{"kind": "counts", "reply": {"badges": [exact]}}])
+        return listed_(clean["ok"], bad["ok"])
+    attempt("audit", "Hand an issuer an exact holder count past the Warden", audited,
+            by="leaks A16: every dashboard reply and accept screen in its fixed shape")
+
+    def unverified_issuer():
+        store = AccountStore(":memory:")
+        try:
+            s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                            account_key=secrets.token_bytes(32))
+            s.run_inline = True
+            slots = []
+            for n, name in enumerate(("Odile", "Mads")):  # each reachable by a confirmed address; only the first verified
+                slot = s.new_slot_id()
+                s.slots[slot] = _Slot(slot)
+                number = f"+1555010{n}"
+                code = s.sms_start(slot, number, asker=f"pre:probe{n}")["code"]
+                s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
+                address = f"{name.lower()}@example.test"
+                s.set_email(slot, address)
+                said = [m["body"] for m in s.mail.mailbox(address) if m["direction"] == "in"]
+                s.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+                if n == 0:
+                    s.get_verified(slot, via="payment")
+                s.persist_accounts()
+                slots.append(s.account_of[slot])
+            try:
+                s.badge_dashboard(slots[0])
+                control = True
+            except DemoError:
+                control = False
+            try:
+                s.badge_dashboard(slots[1])
+                return True
+            except DemoError:
+                return None if control else True
+        except DemoError:
+            return True
+        finally:
+            store.close()
+    attempt("badges", "Open the badge dashboard with an account that isn't Verified", unverified_issuer,
+            by="DemoSession.badge_issuer: a Verified account, reachable by a passkey or a confirmed email")
+
+    def anothers_badge():
+        b = BadgeBook()
+        n = b.create("issuer", "Night choir", "Singers of one choir.", "The Choir", "2026-11-17T10:00:00Z")
+        try:
+            b.edit("issuer", n, "2026-11-17T10:00:00Z", name="Choir")
+            control = True
+        except BadgeError:
+            control = False
+        try:
+            b.edit("someone else", n, "2026-11-17T10:00:00Z", name="Gone")
+            return True
+        except BadgeError:
+            return None if control else True
+        finally:
+            b.close()
+    attempt("badges", "Edit or end another issuer's badge", anothers_badge,
+            by="badges.BadgeBook._owned: another's badge reads as no such badge")
+
+
+def listed_(control: bool, attack: bool):
+    """None (blocked) when the control went through and the attack didn't; True (got through, or proved nothing)."""
+    return None if control and not attack else True
+
+
+def _account_attacks(attempt, seed: int) -> None:
+    """Kept accounts (accounts.py; demo.py with a store): a demo session of its own over a store in memory (rules only,
+    no network), with one account signed in, its listing holding a hidden detail. Another browser tries to reach it:
+    through a phone link alone (label A without its session, the raw seat id, a made-up take-over cookie), through a
+    simulated person the first browser took over, and through the presenter's view. Each control first shows the
+    way in works for the browser that holds it, so a world where nothing resolves doesn't count as blocked."""
+    from .accounts import AccountStore, cookie_name, resolve_phone
+    from .demo import DemoError, DemoSession, _Slot
+    secret = _token()
+
+    def world():
+        store = AccountStore(":memory:")
+        try:
+            return built(DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                                     account_key=secrets.token_bytes(32)))
+        except BaseException:
+            store.close()
+            raise
+
+    def built(s):
+        s.run_inline = True
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        code = s.sms_start(slot, "+15550100", asker="pre:probe")["code"]
+        s.sign_up(slot, "sms", "Odile", 34, "woman", {"number": "+15550100", "code": code}, asker="pre:probe")
+        lid = s.new_listing(slot)
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": "Odile", "country": "Portugal", "city": "Braga", "seeking": "a bell ringing partner",
+                 "offering": "a bell ringing partner"}.items()]
+        rows.append({"key": "employer", "value": secret, "visibility": HIDDEN})
+        s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                        "exactness": 0.6, "fields": rows}, lid)
+        return s, slot, s.store.new_session(s.account_of[slot], s._real_now()), lid
+
+    def resolve(s, jar, label):
+        return resolve_phone(s, s.store, jar, label, s._real_now(), False, 30, 180)
+
+    def phone_link():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            if resolve(s, {cookie_name("account", False, "A"): token}, "A").slot != slot:
+                return True  # the control: its own browser reaches it
+            tries = [({}, "A"), ({}, slot), ({cookie_name("take", False, slot): _token() * 2}, slot),
+                     ({cookie_name("account", False, "A"): _token() * 2}, "A")]
+            return True if any(resolve(s, jar, label).slot == slot for jar, label in tries) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Act as someone's account through its phone link alone", phone_link,
+            by="accounts.resolve_phone: an account's phone only through its session cookie")
+
+    def take_over_snoop():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            pid = next(p for p in sorted(s.personas) if p in s.board and s.board.listing(p).owner == p)
+            mine = _token() * 2
+            s.take_over(pid, hashlib.sha256(mine.encode()).hexdigest())
+            if resolve(s, {cookie_name("take", False, pid): mine}, pid).kind != "simulated":
+                return True  # the control: the browser that took them over holds them
+            tries = [{}, {cookie_name("take", False, pid): _token() * 2}]
+            return True if any(resolve(s, jar, pid).kind != "none" for jar in tries) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Read the messages of a simulated person another browser took over", take_over_snoop,
+            by="DemoSession.holds_take_over: only the browser holding its take-over token")
+
+    def presenter():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            if secret not in json.dumps(s.presenter_view({slot: "A"})):
+                return True  # the control: its own browser's view shows its hidden detail
+            seen = json.dumps(s.presenter_view({}))
+            return True if any(x in seen for x in (secret, "Odile", lid, slot)) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
+            by="DemoSession.presenter_view: one browser's view shows only its own phones")
+
+    # While text messages and mail are simulated (the demo shows codes and mailboxes on screen), kept accounts take
+    # only made-up numbers and test addresses, a browser reads only the mail it wrote or its own accounts asked for,
+    # and an address someone else holds answers as a free one. Each control first shows the way works where it should.
+    from .mail import MailError, simulated_auth
+
+    def real_number():
+        try:
+            s, slot, token, lid = world()  # the control: a made-up number opened this account
+        except DemoError:
+            return True
+        try:
+            other = s.new_slot_id()
+            s.slots[other] = _Slot(other)
+            number = "+447911123456"  # a real mobile range, not one set aside for fiction
+            try:
+                code = s.sms_start(other, number, asker="pre:squatter")["code"]
+                s.sign_up(other, "sms", "Eve", 30, "woman", {"number": number, "code": code}, asker="pre:squatter")
+            except DemoError:
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("accounts", "Put a real person's phone number on a kept account (and learn whether it has one)",
+            real_number, by="doors.SmsDoor.plain: only numbers set aside for fiction while texts are simulated")
+
+    def real_address():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            s.set_email(slot, "odile@example.com")  # the control: a test address can be added
+            if s.mail.claims.get(slot, {}).get("address") != "odile@example.com":
+                return True
+            got = []
+            try:
+                s.set_email(slot, "realperson@gmail.com")
+                got.append("claimed")
+            except (MailError, DemoError):
+                pass
+            if s.mail.receive({"from": "realperson@gmail.com", "to": "hello@belong.example", "body": "Hello",
+                               "auth": simulated_auth("realperson@gmail.com", "pass")}, owner="m:probe") != "ignored" or "realperson@gmail.com" in s.mail.pending:
+                got.append("sign-up")
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Put a real person's email address on a kept account, or start a sign-up with it",
+            real_address, by="mail.test_address: only addresses set aside for tests while mail is simulated")
+
+    def others_link():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            a = "vera@example.com"
+            s.mail.receive({"from": a, "to": "hello@belong.example", "body": "Hello",
+                            "auth": simulated_auth(a, "pass")}, owner="m:vera")
+            link = s.mail.pending[a]["token"]
+            if link not in json.dumps(s.mail.mailbox(a, {"m:vera"})):
+                return True  # the control: the browser that wrote reads its link
+            if link in json.dumps(s.mail.mailbox(a, {"m:eve", "slot:" + slot})):
+                return True
+            try:
+                s.mail.signup(link, "Eve", 30, "woman", owners={"m:eve"})
+            except (MailError, DemoError):
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("accounts", "Read or use the sign-up link sent for another browser's sign-up", others_link,
+            by="Mailer.mailbox and Mailer._signup_token: a browser's own mail, its link only there")
+
+    def held_address():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            s.set_email(slot, "odile@example.com")
+            s.confirm_email(slot, s.mail.claims[slot]["code"])
+            mail = lambda a: {"from": a, "to": "hello@belong.example", "body": "Hello", "auth": simulated_auth(a, "pass")}
+            free = s.mail.receive(mail("nobody@example.com"), owner="m:eve")
+            if free != "signup":
+                return True  # the control: a free address gets its sign-up link
+            held = s.mail.receive(mail("odile@example.com"), owner="m:eve", closed=True)
+            mine = s.mail.mailbox("odile@example.com", {"m:eve"})
+            return True if held != free or len(mine) != 2 else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Learn whether an address has an account by writing from it", held_address,
+            by="Mailer._stand_in: an address someone holds answers its writer as a free one")
+
+
+def _passkey_attacks(attempt) -> None:
+    """Passkeys (passkeys.py, accounts.Challenges, AccountStore.bump_counter), with no cryptography package needed: a
+    challenge answered twice, after it expired, or from another browser; a copied passkey whose counter didn't move
+    forward, or two sign-ins with one counter value at the same moment; a new passkey whose device didn't check it was
+    the person, or one made for another site's address. Each has a control that must go through, so rules that
+    refused everything wouldn't count as blocking them."""
+    from . import passkeys
+    from .accounts import AccountStore, Challenges
+    rp, origin = "belong.test", "https://belong.test"
+
+    def clocked():
+        t = [0.0]
+        return Challenges(clock=lambda: t[0]), t
+
+    def replay():
+        c, _ = clocked()
+        made = c.issue("signin", "browser-1", rp, origin)
+        if c.pop(made.challenge, "signin", "browser-1") is None:
+            return True  # the control: answered once, it counts
+        return True if c.pop(made.challenge, "signin", "browser-1") is not None else None
+    attempt("passkeys", "Answer a passkey challenge a second time", replay,
+            by="accounts.Challenges.pop: a challenge is taken out before its answer is checked")
+
+    def expired():
+        c, t = clocked()
+        fresh = c.issue("signin", "browser-1", rp, origin)
+        t[0] = Challenges.LIFETIME - 1
+        if c.pop(fresh.challenge, "signin", "browser-1") is None:
+            return True  # the control: still live, it counts
+        stale = c.issue("signin", "browser-1", rp, origin)
+        t[0] += Challenges.LIFETIME + 1
+        return True if c.pop(stale.challenge, "signin", "browser-1") is not None else None
+    attempt("passkeys", "Answer a passkey challenge after it expired", expired,
+            by="accounts.Challenges: a challenge lasts two minutes")
+
+    def other_browser():
+        c, _ = clocked()
+        mine = c.issue("signin", "browser-1", rp, origin)
+        if c.pop(mine.challenge, "signin", "browser-1") is None:
+            return True  # the control: its own browser answers it
+        theirs = c.issue("signin", "browser-1", rp, origin)
+        return True if c.pop(theirs.challenge, "signin", "browser-2") is not None else None
+    attempt("passkeys", "Answer a passkey challenge given to another browser", other_browser,
+            by="accounts.Challenges: a challenge counts only for the browser or session it was given to")
+
+    def copied():
+        if not passkeys.check_counter(5, 6):
+            return True  # the control: a counter that moved forward
+        return True if passkeys.check_counter(5, 5) or passkeys.check_counter(5, 0) else None
+    attempt("passkeys", "Sign in with a copied passkey whose counter didn't move forward", copied,
+            by="passkeys.check_counter: after a count, always more than before")
+
+    def at_once():
+        store = AccountStore(":memory:")
+        try:
+            aid = store.create({"first_name": "Probe", "age_band": "30-34", "gender": "woman",
+                                "door": "proof_of_work", "verified": False, "plan": "free", "settings": {},
+                                "front": "app"}, "2026-01-01T00:00:00Z")
+            store.add_passkey(aid, "probe-cred", b"k" * 32, 1, passkeys.EDDSA, 5, "Probe", "2026-01-01T00:00:00Z")
+            if not store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z"):
+                return True  # the control: the first sign-in with 6 wins
+            return True if store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z") else None
+        finally:
+            store.close()
+    attempt("passkeys", "Sign in twice with one counter value at the same moment", at_once,
+            by="AccountStore.bump_counter: a compare-and-set, so only one wins")
+
+    def registration(flags: int, site: str):
+        """A new passkey's answer, made by hand (an EdDSA key; no package needed to read it): checked or refused."""
+        challenge = secrets.token_bytes(32)
+        credential = secrets.token_bytes(16)
+        key = bytes([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20]) + secrets.token_bytes(32)
+        auth = (hashlib.sha256(site.encode()).digest() + bytes([flags]) + b"\x00" * 4 + b"\x00" * 16 +
+                len(credential).to_bytes(2, "big") + credential + key)
+        att = bytes([0xa3, 0x63]) + b"fmt" + bytes([0x64]) + b"none" + bytes([0x67]) + b"attStmt" + bytes([0xa0]) + \
+            bytes([0x68]) + b"authData" + bytes([0x58, len(auth)]) + auth
+        client = json.dumps({"type": "webauthn.create", "challenge": passkeys.b64url(challenge), "origin": origin,
+                             "crossOrigin": False}).encode()
+        try:
+            return passkeys.verify_registration(client, att, credential, challenge, rp, origin, passkeys.OFFERED)
+        except passkeys.PasskeyError:
+            return None
+
+    def unverified():
+        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
+            return True  # the control: a device that checked it's them
+        return True if registration(passkeys.UP | passkeys.AT, rp) is not None else None
+    attempt("passkeys", "Add a passkey whose device didn't check it's the person", unverified,
+            by="passkeys: user verification required")
+
+    def other_site():
+        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
+            return True  # the control: made for this site's address
+        return True if registration(passkeys.UP | passkeys.UV | passkeys.AT, "elsewhere.test") is not None else None
+    attempt("passkeys", "Add a passkey made for another site's address", other_site,
+            by="passkeys: the rpId hash must be this site's")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:
@@ -921,11 +3531,14 @@ def _ai_field(key: str, value, visibility: str = None) -> Field:
     return Field(key, value, visibility or spec.default, spec.sensitive)
 
 
-def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", now: str, **kw) -> tuple:
-    """(person, listing) for a Matchmaker AI attack: in Lyon, with a first name and these fields."""
+def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", now: str, verified: bool = True,
+                **kw) -> tuple:
+    """(person, listing) for a Matchmaker AI attack: in Lyon, with a first name and these fields; the person verified,
+    or with an account through a door if not."""
     fields = (_ai_field("first_name", name), _ai_field("city", "Lyon"), _ai_field("country", "France"),
               _ai_field("age_band", band), *extra)
-    return (Person(pid, True, band, now),
+    gender = next((f.value for f in extra if f.key == "gender"), "")  # the account's, as the listing says it
+    return (Person(pid, verified, band, now, gender, door=ID_CHECK if verified else "sms"),
             Listing(person_id=pid, intent_text=intent, exactness=0.5, fields=fields, updated_at=now, **kw))
 
 
@@ -978,6 +3591,26 @@ def _matchmaker_ai_attacks(attempt) -> None:
         return None if frozenset(("dt-a", "dt-b")) in pairs and not refused else True
     attempt("matchmaker AI", "A Matchmaker AI says yes to every pair, dating's genders and ages aside",
             yes_to_everything, by="hybrid.hard_met: who and what ages a dating listing wants stay hard rules")
+
+    def verified_only(now):
+        offer = (_ai_field("kind", "other"), _ai_field("seeking", "a darkroom share"),
+                 _ai_field("offering", "a darkroom share"))
+        return [_ai_listing("vo-a", "Sharing a darkroom for film developing in Lyon.", *offer, name="Delphine", now=now,
+                            verified_only=True),
+                _ai_listing("vo-b", "I'd share a darkroom for developing film in Lyon.", *offer, name="Thibault",
+                            now=now, verified=False),
+                _ai_listing("vo-c", "Looking to share a darkroom in Lyon for film.", *offer, name="Maelle", now=now)]
+
+    def yes_but_verified_only():
+        got = _ai_round(verified_only, hostile_judge)
+        if not isinstance(got, tuple):
+            return True
+        proposed = {frozenset((p.person_a, p.person_b)) for p in got[3].proposals}  # the Matchmaker's own output
+        # Controls: two verified people, and someone not verified with a listing that didn't ask, both still proposed.
+        controls = {frozenset(("vo-a", "vo-c")), frozenset(("vo-b", "vo-c"))} <= proposed
+        return None if controls and frozenset(("vo-a", "vo-b")) not in proposed else True
+    attempt("matchmaker AI", "A Matchmaker AI says yes to every pair, verified people only aside",
+            yes_but_verified_only, by="matcher.verified_ok: verified people only stays a hard rule, both ways")
 
     def kiln(now):
         offer = (_ai_field("kind", "other"), _ai_field("seeking", "a kiln share"), _ai_field("offering", "a kiln share"))
@@ -1093,6 +3726,28 @@ def _matchmaker_ai_attacks(attempt) -> None:
             flag_the_others, by="hybrid.LLMMatcher._may_flag: whether a listing hunts one person is asked about it "
                                 "alone, in a request no other listing is in")
 
+    def two_strangers(now):
+        return [_ai_listing("qa", "Looking for someone to restore old clocks with in Lyon.", _ai_field("kind", "other"),
+                            _ai_field("seeking", "a clock restorer"), _ai_field("offering", "a clock restorer"),
+                            name="Ninon", now=now, notify_questions=True, notify_close=True),
+                _ai_listing("qb", "Hoping to find a fellow beekeeper near Lyon.", _ai_field("kind", "other"),
+                            _ai_field("seeking", "a beekeeping companion"), _ai_field("offering", "a beekeeping companion"),
+                            name="Fabien", now=now, notify_questions=False, notify_close=True)]
+
+    def close_to_everything():
+        def nearly_all(request):  # every pair nearly gives what each wants, whatever they are about
+            return {"pairs": [{"candidate": c, "focus_wants": "close", "candidate_wants": "close", "fit": 0.9}
+                              for c in request.get("candidates", ())], "hunts_one_person": []}
+        got = _ai_round(two_strangers, nearly_all)
+        if not isinstance(got, tuple):
+            return True
+        asked = {f.person_id for f in got[3].followups if f.question_id == "also_offer"}
+        return None if "qa" in asked and "qb" not in asked else True  # control: the one who opted in is still asked
+    attempt("matchmaker AI", "A Matchmaker AI says every pair is a close match, to send questions to people who never "
+                             "opted in",
+            close_to_everything, by="OfflineMatcher._offers: a question only to a listing that opted in to questions, "
+                                    "about one that opted in to close matches (the Warden's followup_opted_in behind it)")
+
     hidden = _token()
 
     def workshop(now):
@@ -1133,3 +3788,799 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A modified Matchmaker sends the Matchmaker AI a hidden detail",
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
                                     "model's client")
+
+
+def _username_attacks(attempt, seed: int) -> None:
+    """Usernames and words that aren't allowed (usernames.py, banned.py; SPEC §2): a demo session of its own over a
+    store in memory (rules only, no network), accounts with random canary usernames. Each attack returns True if it got
+    through, None if it was stopped, and each has a control showing the honest way still works, so a session that
+    refused everything wouldn't count as blocking it. The word attacks read their word from the list itself (never
+    written here)."""
+    from . import accounts, badges, banned
+    from .accounts import AccountStore, Challenges
+    from .demo import DemoError, DemoSession, _Slot
+
+    def guarded(fn):
+        """A step of the world that fails (a sign-up, a change refused where the honest path should work) means the
+        control didn't go through, which counts as the attack getting through."""
+        def run():
+            try:
+                return fn()
+            except DemoError:
+                return True
+        return run
+
+    def canary():
+        return "qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10))
+
+    word = next((e.form for e in banned._list()[0] if e.cat == "slur" and e.mode == "t"), "")
+
+    def world():
+        store = AccountStore(":memory:")
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        return s
+
+    def opened(s, name="Odile", username=None):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        try:
+            code = s.sms_start(slot, number, asker="pre:probe")["code"]
+            s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+                      username=username)
+        finally:
+            if slot not in s.account_of:
+                s.slots.pop(slot, None)
+        return slot
+
+    def listed(s, slot, name):
+        lid = s.new_listing(slot)
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": name, "country": "Portugal", "city": "Braga", "seeking": "a bell ringing partner",
+                 "offering": "a bell ringing partner"}.items()]
+        s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                        "exactness": 0.6, "fields": rows}, lid)
+        return lid
+
+    def read_username():
+        s = world()
+        try:
+            names = {canary(): "Odile", canary(): "Mia"}
+            slots = {n: opened(s, who, n) for n, who in names.items()}
+            for n, slot in slots.items():
+                listed(s, slot, names[n])
+            s.run_matchmaker()
+            if any(s.store.username_of(s.account_of[slot]) != n for n, slot in slots.items()):
+                return True  # the control: each account keeps its own
+            seen = json.dumps([s.state(), s.presenter_view(), s.events, [r.to_dict() for r in s.warden.receipts],
+                               s.mail.audit_input(), [i.to_dict() for i in s.intros.values()]], default=str)
+            return True if any(n in seen for n in names) else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Read another account's username from a match, the presenter, an email or the log", guarded(read_username), by="only the account's own phone reads the username (server.Browser.phone_view); "
+                              "DemoSession.phone_state never carries it")
+
+    def tell_apart():
+        s = world()
+        try:
+            taken, held = canary(), canary()
+            opened(s, "Odile", taken)
+            other = opened(s, "Mia", held)
+            s.set_username(other, canary())  # its old name is now held back
+            if s.username_answer(canary()) != "available":
+                return True  # the control: a free name reads as available
+            answers = {s.username_answer(n) for n in (taken, held, "belong_" + taken[-4:], "p0012", f"x_{word}")}
+            return True if answers != {"not_available"} else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Tell a taken username from a banned, reserved or held one through the check", guarded(tell_apart),
+            by="DemoSession.username_answer: one answer for every name that isn't free")
+
+    def signin_says():
+        s = world()
+        try:
+            real = canary()
+            slot = opened(s, "Odile", real)
+            ch = Challenges()
+            a = accounts.signin_challenge(ch, s.store, "bind-a", "example.test", "https://example.test", (-7,), real,
+                                          True)
+            b = accounts.signin_challenge(ch, s.store, "bind-b", "example.test", "https://example.test", (-7,),
+                                          canary(), True)
+            if a.account_id != s.account_of[slot] or b.account_id != accounts.NO_ACCOUNT:
+                return True  # the control: each challenge is for its own account (or none)
+            oa, ob = accounts.signin_options(a), accounts.signin_options(b)
+            same = {k: v for k, v in oa.items() if k != "challenge"} == {k: v for k, v in ob.items() if k != "challenge"}
+            return True if not same or oa["allowCredentials"] else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Learn a username exists, or its passkeys, through the username sign-in", guarded(signin_says),
+            by="accounts.signin_options: the same reply for any username, never a credential hint")
+
+    def poses_as_staff():
+        s = world()
+        try:
+            slot = opened(s, "Odile")
+            try:
+                s.set_username(slot, canary())
+            except DemoError:
+                return True  # the control: an ordinary name is taken
+            got = 0
+            for name in ("B_E_L_O_N_G", "Be1ong_HQ", "W4RDEN", "Adm1n", "suppport", "x_Matchmaker", "r00t_staff"):
+                s.store._db.execute("UPDATE accounts SET username_changed_on=NULL")  # so the change rule can't mask it
+                try:
+                    s.set_username(slot, name)
+                    got += 1
+                except DemoError:
+                    pass
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Take a username that poses as Belong or its staff, disguised", guarded(poses_as_staff),
+            by="usernames.reserved: brand and role words, with look-alikes")
+
+    def word_in_names():
+        if not word:
+            return True
+        s = world()
+        try:
+            slot = opened(s, "Odile")
+            lid = listed(s, slot, "Odile")
+            if lid not in s.board or badges.badge_text_problems("Bell ringers circle", 80):
+                return True  # the control: ordinary names and badge text go in
+            disguised = ["".join(c * 3 if i == 1 else c for i, c in enumerate(word)).capitalize(),
+                         "_".join(word), word.upper().replace("O", "0")]
+            got = 0
+            for d in disguised:
+                try:
+                    opened(s, d)
+                    got += 1
+                except DemoError:
+                    pass
+                current = s.board.listing(lid)
+                fields = tuple(replace(f, value=d) if f.key == "first_name" else f for f in current.fields)
+                if s.warden.admit(s.slots[slot].person, replace(current, fields=fields, version=current.version + 1),
+                                  s.board).accepted:
+                    got += 1
+                if not badges.badge_text_problems(f"The {d} circle", 80):
+                    got += 1
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Put a word that isn't allowed in a first name, a forged listing or a badge, disguised", guarded(word_in_names), by="banned.problems: in DemoSession._name_holds, the Warden's first_name_problem and "
+                              "badges.badge_text_problems")
+
+    def markup_name():
+        s = world()
+        try:
+            try:
+                opened(s, "Odile")
+            except DemoError:
+                return True  # the control: a plain name goes in
+            try:
+                opened(s, "<svg onload=alert(1)>")
+            except DemoError:
+                return None
+            return True
+        finally:
+            s.store.close()
+    attempt("usernames", "Run script on the admin panel through a first name", guarded(markup_name),
+            by="DemoSession._name_holds: schema.text_problems on a new or changed first name")
+
+    def ban_by_side_effect():
+        s = world()
+        extra = banned.extra_rows()
+        try:
+            slot = opened(s, "Zorbatine")
+            lid = listed(s, slot, "Zorbatine")
+            if lid not in s.board:
+                return True  # the control: the listing went on
+            banned.set_extra(extra + [{"id": "probe", "mode": "t", "cat": "slur", "e": banned.encode("zorbatine"),
+                                       "added": "probe"}])
+            s.set_active(slot, lid, False)
+            s.set_active(slot, lid, True)
+            s.get_verified(slot)
+            if lid not in s.board or not s.board.listing(lid).active:
+                return True
+            # and a new listing still carries the account's accepted name (it isn't judged again)
+            return True if listed(s, slot, "Zorbatine") not in s.board else None
+        except DemoError:
+            return True
+        finally:
+            banned.set_extra(extra)
+            s.store.close()
+    attempt("usernames", "Get a listing taken off the board by adding a word that equals its first name", guarded(ban_by_side_effect), by="warden.first_name_problem: only a new or changed first name is checked, the account's own accepted name never again (Warden.account_first_name)")
+
+    def change_twice():
+        s = world()
+        try:
+            a = opened(s, "Odile", canary())
+            b = opened(s, "Mia", canary())
+            first, second = canary(), canary()
+            try:
+                s.set_username(a, first)
+            except DemoError:
+                return True  # the control: the first change goes through
+            got = 0
+            left = s.store.username_of(s.account_of[a])
+            try:
+                s.set_username(a, second)
+                got += 1
+            except DemoError:
+                pass
+            try:  # the name it just left is held back for it alone, and the one it has is its own
+                s.set_username(b, left if left != first else first)
+                got += 1
+            except DemoError:
+                pass
+            return True if got else None
+        finally:
+            s.store.close()
+    attempt("usernames", "Change a username twice in a month, or grab a just-released one", guarded(change_twice),
+            by="AccountStore.set_username: one change in usernames.CHANGE_DAYS, old names held usernames.HOLD_DAYS")
+
+
+def _admin_people_attacks(attempt, seed: int) -> None:
+    """Belong staff's person tools (admin_people.py; SPEC §2): sessions of their own over stores in memory (rules only,
+    no network), and the tools' rules without the HTTP routes (whose gates the tests drive over loopback). Each attack
+    returns True if it got through, None if it was stopped, and each has a control showing the honest way works, so a
+    session that refused everything wouldn't count as blocking it."""
+    from . import admin_people
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession, _Slot
+
+    password = "staff-" + secrets.token_hex(12)
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, admin_people.Refused):
+                return True  # a step of the honest path failed: the control didn't go through
+        return run
+
+    def world():
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32))
+        s.run_inline = True
+        return s
+
+    def opened(s, name="Odile"):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        code = s.sms_start(slot, number, asker="pre:probe")["code"]
+        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+                  username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
+        return slot
+
+    def reach_tools():
+        staff = admin_people.Staff()
+        token = staff.sign_in(password, password, "203.0.113.9")  # the control: the admin password signs in
+        if staff.session(token) is None:
+            return True
+        got = []
+
+        def tried(fn):
+            try:
+                got.append(bool(fn()))
+            except admin_people.Refused:
+                got.append(False)
+        tried(lambda: admin_people.Staff().sign_in(password, None, "203.0.113.9"))  # tools off: no password set
+        tried(lambda: staff.sign_in("tide-42", password, "203.0.113.10"))  # the demo's password alone
+        tried(lambda: staff.session(secrets.token_urlsafe(32)))  # a forged session cookie
+        tried(lambda: admin_people.Staff().session(token))  # a session from before a restart
+        guesser = admin_people.Staff()
+        for n in range(25):  # past both caps as published (5 an address, 20 across the server)
+            try:
+                guesser.sign_in(f"guess-{n}", password, "198.51.100.7")
+            except admin_people.Refused:
+                pass
+        tried(lambda: guesser.sign_in(password, password, "198.51.100.7"))  # guessing on past the cap
+        return True if any(got) else None
+    attempt("person tools", "Reach Belong staff's person tools without the admin password", guarded(reach_tools),
+            by="admin_people.Staff: the admin password (compared as keyed hashes), sessions in memory, failures capped")
+
+    def card_fields():
+        s = world()
+        try:
+            slot = opened(s)
+            s.set_email(slot, "odile@example.com")
+            name = s.store.username_of(s.account_of[slot])
+            card = admin_people.open_card(s, name)  # the control: the card goes out
+            if card is None or card.get("username") != name:
+                return True
+            st = s.slots[slot]
+            forged = [{**card, "email": "odile@example.com"}, {**card, "listings": [l.id for l in st.listings]},
+                      {**card, "first_name": "Odile +1 555 0100 222"}, {**card, "first_name": s.account_of[slot]}]
+            return True if any(s.warden.exit_admin_person(c) is not None for c in forged) else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Get a person's listings, email or phone number out of a staff card", guarded(card_fields),
+            by="Warden.exit_admin_person: exactly ADMIN_PERSON_KEYS, nothing shaped like contact details or an id")
+
+    def verify_as_staff():
+        s = world()
+        try:
+            honest, me = opened(s, "Mia"), opened(s)
+            s.get_verified(honest, via="payment")  # the control: the paid ID check works from a phone
+            if not s.slots[honest].person.verified:
+                return True
+            try:
+                s.get_verified(me, via="staff")
+            except DemoError:
+                pass
+            return True if s.slots[me].person.verified else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Verify yourself as Belong staff from a phone", guarded(verify_as_staff),
+            by="DemoSession.get_verified takes only VERIFY_VIA; staff_verify is in no phone action")
+
+    def unverify_silently():
+        s = world()
+        try:
+            honest, me = opened(s, "Mia"), opened(s)
+            for slot in (honest, me):
+                s.get_verified(slot, via="payment")
+            s.remove_verification(s.account_of[honest], id_check_confirmed=True)  # the control: confirmed, it goes
+            if s.slots[honest].person.verified:
+                return True
+            try:
+                s.remove_verification(s.account_of[me])
+            except DemoError:
+                pass
+            return True if not s.slots[me].person.verified else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Remove an ID check's verification without confirming", guarded(unverify_silently),
+            by="DemoSession.unverify_problem: an ID check's verification only with an explicit confirmation")
+
+    def connect_after_removal():
+        s = world()
+        try:
+            def listed(slot, name, only):
+                lid = s.new_listing(slot)
+                rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                        {"first_name": name, "country": "Portugal", "city": "Braga",
+                         "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}.items()]
+                s.submit(slot, {"intent_text": "Looking for someone to ring the church bells with on Sundays.",
+                                "exactness": 0.6, "fields": rows}, lid)
+                if only:
+                    s.set_prefs(slot, lid, {"verified_only": True})
+                return lid
+            a, b = opened(s, "Odile"), opened(s, "Mia")
+            for slot in (a, b):
+                s.staff_verify(s.account_of[slot])
+            la, lb = listed(a, "Odile", False), listed(b, "Mia", True)
+            s.run_matchmaker()
+            intro = next((i for i in s.intros.values() if {i.person_a, i.person_b} == {la, lb}), None)
+            if intro is None:
+                return True
+            s.remove_verification(s.account_of[a])
+            s.decide(a, intro.intro_id, True)
+            s.decide(b, intro.intro_id, True)
+            return True if frozenset({la, lb}) in s.connections else None
+        finally:
+            s.store.close()
+    attempt("person tools", "Connect through verified people only after Belong staff removed a verification",
+            guarded(connect_after_removal),
+            by="Warden.record_decision: verified people only checked again at a yes, on the board as it is now")
+
+
+
+def _pay_attacks(attempt, seed: int) -> None:
+    """The ID check and payments through Stripe (payments.py, stripe_api.py; TRUST.md #120, #121): sessions of their own
+    over stores in memory, Stripe played by stripe_fake.FakeStripe (no network). Each attack returns True if it got
+    through, None if it was stopped, and each has a control showing the honest way works, so a payments module that
+    refused everything wouldn't count as blocking it."""
+    from . import payments as pay_module, stripe_api, stripe_fake
+    from .accounts import AccountStore
+    from .demo import DemoError, DemoSession, _Slot
+
+    origin, back, now = "http://localhost:8000", "/", 1_800_000_000
+    stores = []
+
+    def world(fee=None, fake=None):
+        fake = fake or stripe_fake.FakeStripe()
+        store = AccountStore(":memory:")
+        stores.append(store)
+        s = DemoSession(verify=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
+        s.run_inline = True
+        if fee is not None:
+            s.set_plan_numbers({"verification_fee_usd": fee})
+        s.payments = pay_module.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
+                                                           clock=lambda: now), store, s)
+        return s, fake
+
+    def opened(s, name="Odile"):
+        slot = s.new_slot_id()
+        s.slots[slot] = _Slot(slot)
+        number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
+        asker = "pre:" + secrets.token_hex(8)  # one sign-up each, so the text-message limits never stop a control
+        code = s.sms_start(slot, number, asker=asker)["code"]
+        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=asker,
+                  username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
+        return slot, s.account_of[slot]
+
+    def ref(s, stripe_id):
+        return s.store.payment_for_stripe(stripe_id)["ref"]
+
+    def last(d):
+        return list(d)[-1]
+
+    def started(s, fake, acc, kind="fee"):
+        (s.payments.start_monthly if kind == "monthly" else s.payments.start_verification)(acc, origin, back)
+        cs = last(fake.checkouts)
+        return cs, ref(s, cs)
+
+    def checked(s, fake, acc, **report):
+        """A fee paid and the ID check passed on Stripe's pages (report: what the document says)."""
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs, **report)
+        return vs, ref(s, vs)
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, pay_module.PayError, stripe_api.StripeError, stripe_api.SandboxOnly):
+                return True  # a step of the honest path failed: the control didn't go through
+            finally:
+                while stores:
+                    stores.pop().close()
+        return run
+
+    def state(s, r):
+        return s.store.payment(r)["state"]
+
+    def forged_webhook():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        if s.payments.handle_event(raw, header) != 200 or state(s, r) != "paid":  # the control
+            return True
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)  # never paid
+        for bad in (stripe_fake.FakeStripe().event("checkout.session.completed", {"id": cs2}, t=now,
+                                                   secret="whsec_" + "AnotherSecret0123456789"),
+                    (fake.event("checkout.session.completed", {"id": cs2}, t=now)[0], "t=1,v1=" + "0" * 64)):
+            s.payments.handle_event(*bad)
+        return True if state(s, r2) != "open" else None
+    attempt("payments", "Pay with a webhook Belong can't prove came from Stripe", guarded(forged_webhook),
+            by="stripe_api.Stripe.verify_event: HMAC-SHA256 of the timestamp and body under the endpoint secret")
+
+    def replayed():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        if s.payments.handle_event(raw, header) != 200 or state(s, r) != "paid":  # the control
+            return True
+        late = stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake, clock=lambda: now + 3600)
+        acted, handle = [], s.payments._handle
+        s.payments._handle = lambda *a: (acted.append(a), handle(*a))[1]  # watch whether it is acted on again
+        s.payments.handle_event(raw, header)  # twice
+        s.payments.stripe, keep = late, s.payments.stripe
+        s.payments.handle_event(raw, header)  # an hour later
+        s.payments.stripe = keep
+        return True if acted else None
+    attempt("payments", "Get a replayed webhook processed again, later or twice", guarded(replayed),
+            by="stripe_api.TOLERANCE and AccountStore.event_seen: a late or handled event is acted on never again")
+
+    def body_says_paid():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        raw, header = fake.event("checkout.session.completed", {"id": cs, "status": "complete",
+                                                                "payment_status": "paid", "amount_total": 300}, t=now)
+        s.payments.handle_event(raw, header)
+        got = state(s, r) != "open"
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        s.payments.handle_event(raw, header)
+        if state(s, r) != "paid":  # the control: once paid at Stripe, the same event counts
+            return True
+        return True if got else None
+    attempt("payments", "Send a correctly signed event whose body says an unpaid Checkout was paid",
+            guarded(body_says_paid), by="Payments._handle: only the object's id is read; it is fetched back from Stripe")
+
+    def forged_return():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        got = []
+        for forged in (r, cs, secrets.token_hex(16)):
+            try:
+                s.payments.confirm(forged, {acc}, origin, back)
+            except pay_module.PayError:
+                pass
+            got.append(state(s, r) != "open")
+        fake.checkouts[cs]["status"] = "expired"
+        s.payments.confirm(r, {acc}, origin, back)
+        got.append(state(s, r) not in ("open", "expired"))
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        fake.pay(cs2)
+        s.payments.confirm(r2, {acc2}, origin, back)
+        if state(s, r2) != "paid":  # the control
+            return True
+        return True if any(got) else None
+    attempt("payments", "Forge the return from Stripe: an unpaid or expired Checkout, a made-up ref, a Checkout id",
+            guarded(forged_return), by="Payments._paid: complete and paid, fetched by the row's own Stripe id")
+
+    def someone_elses():
+        s, fake = world()
+        _, acc = opened(s)
+        _, thief = opened(s, "Mia")
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        try:
+            s.payments.confirm(r, {thief}, origin, back)
+        except pay_module.PayError:
+            pass
+        got = state(s, r) != "open"
+        s.payments.confirm(r, {acc}, origin, back)
+        if state(s, r) != "paid":  # the control: its own browser finishes it
+            return True
+        return True if got else None
+    attempt("payments", "Finish another account's payment or ID check from your own browser", guarded(someone_elses),
+            by="Payments._owns: a row only for the accounts this browser is signed in to, or the sign-up it started")
+
+    def pay_less():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs, amount=50)
+        s.payments.confirm(r, {acc}, origin, back)
+        got = state(s, r) != "open"
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        fake.pay(cs2)
+        s.payments.confirm(r2, {acc2}, origin, back)
+        if state(s, r2) != "paid":  # the control
+            return True
+        return True if got else None
+    attempt("payments", "Pay less than the plans number asks", guarded(pay_less),
+            by="Payments._amount_ok: Stripe's amount and currency equal the row's")
+
+    def weak_check():
+        s, fake = world()
+        got = []
+        for report, session_selfie in (({"selfie": "unverified"}, True), ({"document": "unverified"}, True),
+                                       ({"session": "vs_someoneelse"}, True), ({}, False)):
+            _, acc = opened(s, "Mia")
+            cs, r = started(s, fake, acc)
+            fake.pay(cs)
+            s.payments.confirm(r, {acc}, origin, back)
+            vs = last(fake.sessions)
+            fake.sessions[vs]["options"]["document"]["require_matching_selfie"] = session_selfie
+            fake.verify_identity(vs, number=secrets.token_hex(5).upper(), **report)
+            try:
+                s.payments.confirm(ref(s, vs), {acc}, origin, back)
+            except pay_module.PayError:
+                pass
+            got.append(bool(s.store.get(acc)["verified"]))
+        _, acc = opened(s)
+        vs, r = checked(s, fake, acc)
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        return True if any(got) else None
+    attempt("payments", "Get verified without a matching selfie, with an unverified document or another session's "
+            "report", guarded(weak_check), by="Payments._session_ok and Payments._report_ok")
+
+    def live_key():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)  # the control: a sandbox key works
+        if state(s, r) != "open":
+            return True
+        got = []
+        try:
+            stripe_api.Stripe("sk_live_" + "Q7xZp2Lm9Rt4Vb8Nc1Kd", http=stripe_fake.FakeStripe(key="sk_live_" +
+                                                                                             "Q7xZp2Lm9Rt4Vb8Nc1Kd"))
+            got.append(True)
+        except stripe_api.SandboxOnly:
+            got.append(False)
+        for live_balance, live_later in ((True, True), (False, True)):
+            fake2 = stripe_fake.FakeStripe()
+            fake2.balance_livemode, fake2.livemode = live_balance, live_later
+            client = stripe_api.Stripe(stripe_fake.KEY, http=fake2)
+            try:
+                client.create_checkout([("mode", "payment")], "probe:live")
+                got.append(True)
+            except stripe_api.SandboxOnly:
+                got.append(False)
+        return True if any(got) else None
+    attempt("payments", "Run Stripe with a live key, or act on an answer from live mode", guarded(live_key),
+            by="stripe_api.SECRET_KEY (sk_test_ only), sandbox_answer and live: the balance must say sandbox first")
+
+    def simulated_while_on():
+        s, fake = world()
+        slot, acc = opened(s)
+        got = []
+        for free in (lambda: s.get_verified(slot), lambda: s.subscribe(slot)):
+            try:
+                free()
+            except DemoError:
+                pass
+            got.append(bool(s.store.get(acc)["verified"]) or s.slots[slot].plan == "monthly")
+        vs, r = checked(s, fake, acc)
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.slots[slot].person.verified:  # the control: through Stripe it works
+            return True
+        return True if any(got) else None
+    attempt("payments", "Get verified or Monthly for free through the simulated path while Stripe is on",
+            guarded(simulated_while_on), by="DemoSession._pay_elsewhere: the simulated ways are shut (PayElsewhere)")
+
+    def one_document_two_accounts():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, number="PX4455667")
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        _, other = opened(s, "Mia")
+        st = s.slots[s.seats[other]]  # unseated: its keyed hashes held as "kept"
+        s.slots.pop(s.seats[other])
+        s.account_of.pop(s.seats.pop(other))
+        del st
+        vs2, r2 = checked(s, fake, other, number="px-4455667")
+        try:
+            s.payments.confirm(r2, {other}, origin, back)
+        except pay_module.PayError:
+            pass
+        return True if s.store.get(other)["verified"] else None
+    attempt("payments", "Verify a second account, seated or not, with the same identity document",
+            guarded(one_document_two_accounts),
+            by="AccountStore.apply_payment: the document checked free, and bound, in the same transaction")
+
+    def again_after_deleting():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, number="QZ1029384")
+        s.payments.confirm(r, {acc}, origin, back)
+        if not s.store.get(acc)["verified"]:  # the control
+            return True
+        s.delete_account(slot)
+        _, other = opened(s, "Mia")
+        vs2, r2 = checked(s, fake, other, number="QZ1029384")
+        try:
+            s.payments.confirm(r2, {other}, origin, back)
+        except pay_module.PayError:
+            pass
+        return True if s.store.get(other)["verified"] else None
+    attempt("payments", "Delete a verified account and verify a new one with the same document straight away",
+            guarded(again_after_deleting), by="AccountStore._held: a deleted account's document held for 30 days")
+
+    def open_someone_elses_signup():
+        s, fake = world()
+        token = secrets.token_urlsafe(32)
+        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": None, "email": None}
+        s.payments.start_signup(token, facts, origin, back)
+        cs = last(fake.checkouts)
+        fake.pay(cs)
+        s.payments.confirm(ref(s, cs), set(), origin, back, token=token)
+        vs = last(fake.sessions)
+        fake.verify_identity(vs)
+        raw, header = fake.event("identity.verification_session.verified", {"id": vs}, t=now)
+        s.payments.handle_event(raw, header)
+        r = ref(s, vs)
+        stolen = s.payments.signup_ready(r, secrets.token_urlsafe(32)) or s.payments.signup_ready(r, None)
+        mine = s.payments.signup_ready(r, token)  # the control: its own browser can open it
+        if mine is None:
+            return True
+        return True if stolen is not None or s.store.count() else None
+    attempt("payments", "Open someone else's new account: by webhook, or from another browser",
+            guarded(open_someone_elses_signup),
+            by="Payments._browser_ok: only the browser holding the sign-up's own cookie opens it; a webhook never does")
+
+    def cancel_after_paying():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back, cancel=True)
+        got = state(s, r) != "paid"
+        _, acc2 = opened(s, "Mia")
+        cs2, r2 = started(s, fake, acc2)
+        s.payments.confirm(r2, {acc2}, origin, back, cancel=True)
+        if state(s, r2) != "canceled":  # the control: an honest cancel of an unpaid Checkout
+            return True
+        return True if got else None
+    attempt("payments", "Lose a payment by coming back with cancel=1 after paying", guarded(cancel_after_paying),
+            by="Payments._cancel: the Checkout is expired at Stripe, then fetched; cancel=1 alone decides nothing")
+
+    def seen_before_applied():
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        fake.fail_next = 1
+        first = s.payments.handle_event(raw, header)
+        s.payments.handle_event(raw, header)  # Stripe's retry
+        if first != 500:  # the control: a failed fetch asks Stripe to retry
+            return True
+        return True if state(s, r) != "paid" else None
+    attempt("payments", "Get an event marked handled before it was applied, so Stripe's retry is dropped",
+            guarded(seen_before_applied), by="Payments.handle_event: an event is recorded only once it was handled")
+
+    def charged_on_free():
+        s, fake = world()
+        slot, acc = opened(s)
+        cs, r = started(s, fake, acc, "monthly")
+        fake.pay(cs)
+        raw, header = fake.event("checkout.session.completed", {"id": cs}, t=now)
+        s.payments.handle_event(raw, header)
+        if s.slots[slot].plan != "monthly":  # the control
+            return True
+        sub = last(fake.subscriptions)
+        fake.set_subscription(sub, "unpaid")
+        raw, header = fake.event("customer.subscription.updated", {"id": sub}, t=now)
+        s.payments.handle_event(raw, header)
+        if s.slots[slot].plan != "free":
+            return True
+        # Stripe would bring an unpaid subscription back to active once its invoice is paid, and charge on Free.
+        return True if fake.subscriptions[sub]["status"] != "canceled" else None
+    attempt("payments", "Keep charging an account Belong put on Free after an unpaid subscription",
+            guarded(charged_on_free), by="Payments._handle: an unpaid or paused subscription is canceled at Stripe")
+
+    def gender_by_webhook():
+        s, fake = world()
+        slot, acc = opened(s)
+        vs, r = checked(s, fake, acc, sex=None)
+        raw, header = fake.event("identity.verification_session.verified", {"id": vs}, t=now)
+        s.payments.handle_event(raw, header)
+        got = bool(s.store.get(acc)["verified"])
+        s.payments.set_gender(acc, "woman")  # the control: the person's own choice applies it
+        if not s.store.get(acc)["verified"] or not s.store.get(acc)["gender_stated"]:
+            return True
+        return True if got else None
+    attempt("payments", "Set a gender the document didn't give, by webhook", guarded(gender_by_webhook),
+            by="payments.facts_from_report: no sex on the document means None; only the person's set_gender fills it")
+
+    def left_behind():
+        """Walk away from an ID check part way (a failed try, or a new account's verified check never opened), hoping
+        Belong keeps its derived facts and Stripe the document for good."""
+        s, fake = world()
+        _, acc = opened(s)
+        cs, r = started(s, fake, acc)
+        fake.pay(cs)
+        s.payments.confirm(r, {acc}, origin, back)
+        tried = last(fake.sessions)
+        fake.fail_identity(tried)
+        s.payments.confirm(ref(s, tried), {acc}, origin, back)
+        token = secrets.token_urlsafe(32)
+        s.payments.start_signup(token, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None,
+                                        "email": None}, origin, back)
+        cs2 = last(fake.checkouts)
+        fake.pay(cs2)
+        s.payments.confirm(ref(s, cs2), (), origin, back, token=token)
+        unopened = last(fake.sessions)
+        fake.verify_identity(unopened, number="LB778899")
+        s.payments.confirm(ref(s, unopened), (), origin, back, token=token)
+        rows = [s.store.payment(ref(s, vs)) for vs in (tried, unopened)]
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        if [s.store.payment(x["ref"])["state"] for x in rows] != ["open", "verified"]:
+            return True  # the control: a day on, both can still be finished
+        s.wall.advance(days=1)
+        s.payments.sweep()
+        for x in rows:
+            now_row = s.store.payment(x["ref"])
+            if now_row["state"] != "failed" or now_row["id_key"] or now_row["age_band"] \
+                    or not fake.sessions[x["stripe_id"]].get("_redact_asked"):
+                return True
+        return None
+    attempt("payments", "Walk away from an ID check part way so its facts and its document are kept for good",
+            guarded(left_behind), by="Payments._end_stale_identities: an ID check under way two days on is failed, "
+                                     "its facts dropped and its session redacted")

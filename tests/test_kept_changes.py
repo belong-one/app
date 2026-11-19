@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+
+from tests.helpers import gender_of
 from unittest import mock
 
 from belong import agent
@@ -72,8 +74,8 @@ class _Session:
         """A session with one listing whose draft an agent saved (build_draft), as the phone shows it."""
         s = DemoSession(seed=7, agent=llm)
         s.run_inline = True
-        s.verify(slot, name, age)
-        s.verify("B" if slot == "A" else "A", "Ravi", 41)
+        s.verify(slot, name, age, gender_of(name))
+        s.verify("B" if slot == "A" else "A", "Ravi", 41, "man")
         mine = s.slots[slot].listing(s.new_listing(slot))
         mine.draft, problems, _ = build_draft(call, name, s.slots[slot].person.age_band)
         self.assertEqual(problems, [])
@@ -976,10 +978,8 @@ class WithoutAModelAgent(_Session, unittest.TestCase):
         self.assertEqual(self.offers(s), {})  # both would be refused, so neither is offered
 
     def test_the_phones_save_keeps_a_change_and_the_answers_go_to_the_server(self):
-        """The phone's Save draft (and a closed sheet) reaches keep_change; its answers to offers, answer_offers. Both
-        work for the chat page's test phone too."""
+        """The phone's Save draft (and a closed sheet) reaches keep_change; its answers to offers, answer_offers."""
         from belong import server
-        self.assertIn("offers", server.CHAT_ACTIONS)
         s, mine = self.session(SOFA)
         server.ACTIONS["save_draft"](s, {"slot": "A", "listing_id": mine.id,
                                          "draft": kept(mine.draft, {"me:colour": ["blue"]})})
@@ -1006,7 +1006,7 @@ class OnThePhone(_Page, _Session, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Noor", 36)
+        s.verify("A", "Noor", 36, "woman")
         mine = s.slots["A"].listing(s.new_listing("A"))
         mine.draft, _, _ = build_draft(SOFA, "Noor", "35-39")
         state = lambda: json.loads(json.dumps({"phones": {"A": s.phone_state("A")}}))

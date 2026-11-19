@@ -20,12 +20,20 @@ How OfflineMatcher decides, in order:
   2. Narrow (narrow.py), top down: how they meet first (online only if both allow it, then
      place doesn't matter), then where (in person: cities within both people's travel
      distance), then what (dating with dating, anything else by a shared word in what one looks
-     for and the other is). Each listing gets a shortlist.
+     for and the other is; for the hybrid, with a judge to read meaning, every phrase listing in
+     reach, those sharing a word first). Each listing gets a shortlist.
   3. Both must be looking: keep a pair only if A's intent is met by B *and* B's by A,
      judged from shown fields only: dating by its own rules, anything else by its phrases, and
      always every wish A shows (its "them" and "both" details) met by B's own shown detail of
-     the same name (details_ok). There is no list of activities, details or values here: each
-     detail brings its own name, values and scale, written by the person's agent.
+     the same name (details_ok). There is no list of activities, roles, synonyms, details or values
+     here: a phrase's last word is its main noun by one rule in every domain, a word too common on
+     the board says nothing (common_words), and each detail brings its own name, values and scale,
+     written by the person's agent. What two different words mean is the judge's (hybrid.py).
+     And verified people only (Listing.verified_only, SPEC §5), a fixed hard rule both ways: a listing that asks for it
+     is paired only with listings whose person's account passed the ID check (board.person: plain Person data), so no
+     pair it rules out is decided, judged, asked about or proposed (verified_ok, read once per run). Holders only
+     (Listing.holders_only) the same way: a listing that asks for a badge meets only people who hold it, while its own
+     person does (held_ok, on opaque tokens, never a badge's name or number).
   4. Never the only reason: the pair needs at least one reason shown by both (where they can
      meet, the open details they have in common as schema.detail_reasons works them out, their
      phrases), and a shown-only score above the threshold.
@@ -37,7 +45,7 @@ How OfflineMatcher decides, in order:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, HIDDEN, K_CROWD, STRICT_EXACTNESS, Listing, canonical,
                       comparable, detail_reasons, satisfies, says_nothing, split_key)
@@ -53,29 +61,15 @@ _PHRASE_STOP = {"a", "an", "the", "my", "our", "your", "for", "to", "of", "and",
                 "help"}
 
 
-# Role words that mean the same thing (after the suffix-stripping below).
-_SYNONYMS = {
-    "mentor": "teach", "coach": "teach", "instructor": "teach", "tutor": "teach", "guide": "teach",
-    "learn": "student", "begin": "student", "apprentice": "student", "pupil": "student", "novice": "student",
-    "partn": "partner", "buddy": "partner", "friend": "partner", "companion": "partner", "pal": "partner",
-}
-
-
 # A close match is judged as if its person had cast a wide net.
 CLOSE_EXACTNESS = 0.2
-
-ROLE_WORDS = {"teach", "student", "partner"}
-# Purely social wording: someone who just wants company is open to any activity.
-SOCIAL_WORDS = {"social", "hangout", "hang", "out", "meet", "meetup", "company", "chat", "casual", "fun", "time"}
-# With a wide net, these roles may stand in for each other when the activity overlaps:
-# a learner happy to practice with a peer, a peer happy to help a learner.
-_ROLE_RELAX = {"teach": {"partner"}, "partner": {"student", "teach"}, "student": {"partner"}}
 
 
 def phrase_tokens(text: str) -> list:
     """Content words of a short phrase, in any script (text.letter_words: compared the way every value
     is, so "Café" and "cafe" agree, and a phrase in Japanese or Cyrillic has words too), crudely
-    normalized on Latin words so 'painter', 'painters' and 'paint' agree, as do 'planner' and 'plan'."""
+    normalized on Latin words so 'painter', 'painters' and 'paint' agree, as do 'planner' and 'plan'.
+    No word stands in for another: two words for one thing are the judge's to read (hybrid.py)."""
     found = _TOKENS.get(text)
     if found is None:  # the same few phrases come up for every pair they're in
         if len(_TOKENS) > 50_000:
@@ -99,7 +93,6 @@ def _phrase_tokens(text: str) -> list:
                     break
             if len(w) > 3 and w[-1] == w[-2]:
                 w = w[:-1]  # plann -> plan, beginn -> begin
-        w = _SYNONYMS.get(w, w)
         out.append(w)
     return out
 
@@ -108,10 +101,11 @@ _ALTERNATIVE = re.compile(r"\s+or\s+|\s*;\s*", re.I)
 
 
 def alternatives(text: str) -> list:
-    """Split "a pottery teacher or a pottery club partner" into the options the person is
-    open to, each as a token list. Short options borrow what they leave out from the others:
-    "a pottery or weaving teacher" -> [pottery ... teacher], [weaving ... teacher]; "a pottery
-    teacher or club partner" -> the second also gets "pottery"."""
+    """Split "a pottery teacher or a weaving partner" into the options the person is open to, each as
+    a token list. One rule, whatever the words: a one-word option borrows the main noun (_head) of the
+    last option ("a pottery or weaving teacher" -> [pottery, teacher], [weaving, teacher]), and an option
+    that is only that main noun borrows what the others are about ("a pottery teacher or partner" ->
+    the second is [pottery, partner])."""
     found = _OPTIONS.get(text)
     if found is None:
         if len(_OPTIONS) > 50_000:
@@ -126,39 +120,37 @@ _OPTIONS: dict = {}  # phrase -> its options
 def _alternatives(text: str) -> list:
     parts = [list(dict.fromkeys(phrase_tokens(p))) for p in _ALTERNATIVE.split(text or "")]
     parts = [p for p in parts if p]
-    if len(parts) < 2:
+    if len(parts) < 2 or all(len(p) == 1 for p in parts):
         return parts
-    roles = [t for p in parts for t in p if t in ROLE_WORDS] or [parts[-1][-1]]
-    activity = [t for p in parts for t in p if t not in ROLE_WORDS]
+    role = _head(parts[-1])
     out = []
-    for p in parts:
-        has_role = any(t in ROLE_WORDS for t in p) or p[-1] == roles[-1]
-        has_activity = any(t not in ROLE_WORDS for t in p)
-        if not has_activity:
-            p = activity + p
-        if not has_role and len(p) <= 2:
-            p = p + [roles[-1]]  # "a pottery" (or weaving teacher) -> "a pottery teacher"
+    for i, p in enumerate(parts):
+        if len(p) == 1 and p[0] == role:
+            p = [t for q in parts[:i] + parts[i + 1:] for t in q if t != _head(q)] + p
+        elif len(p) == 1:
+            p = p + [role]  # "a pottery" (or weaving teacher) -> "a pottery teacher"
         out.append(list(dict.fromkeys(p)))
     return out
 
 
-def _content(tokens) -> set:
-    """The words of a phrase that say what it is about: not a role word, not a purely social one."""
-    return {t for t in tokens if t not in ROLE_WORDS and t not in SOCIAL_WORDS}
+def _head(tokens) -> str:
+    """The main noun of an option: its last word ("teacher" in "a pottery teacher", "band" in "a brass
+    band", "keeper" in "a wicket keeper"), by one rule in every domain. It says what the person is (the
+    role); the rest of the option says what it is about."""
+    return tokens[-1]
 
 
 def _about(option, head: str) -> set:
-    """What an option is about besides its head (_head): its content words other than the head. The
-    head is the role ("partner" in "a kayaking partner", "keeper" in "a wicket keeper", and so in any
-    script, whatever the word), so two options with the same head are compared on these."""
-    return _content(option) - {head}
+    """What an option is about besides its head: its other words. Two options with the same head are
+    compared on these."""
+    return set(option) - {head}
 
 
 def _lacks(option: list, own_offer) -> set:
-    """What an option asks for that the person isn't themselves: its content words that aren't in
-    their own "you are" phrase. "a second violinist" from someone who is "a first violinist" lacks
-    "second"; "a kayaking partner" from a kayaking partner lacks nothing."""
-    return _content(option) - set(phrase_tokens(str(own_offer or "")))
+    """What an option asks for that the person isn't themselves: its words that aren't in their own
+    "you are" phrase. "a second violinist" from someone who is "a first violinist" lacks "second"; "a
+    kayaking partner" from a kayaking partner lacks nothing."""
+    return set(option) - set(phrase_tokens(str(own_offer or "")))
 
 
 def phrase_satisfies(wanted: str, offered: str, exactness: float, also_have=(), own_offer=None) -> bool:
@@ -177,120 +169,121 @@ def phrase_satisfies(wanted: str, offered: str, exactness: float, also_have=(), 
 
 
 def _satisfies(want: list, have_list: list, exactness: float, also_have=()) -> bool:
-    """One option against one option. The main noun, its head ('painter' in 'a portrait painter',
-    'partner' in 'a kayaking partner'), must be the same, and then the head is the role and what the
-    option is about is the rest (_about): more than half of those words must be in the other's phrase.
-    A wide net asks for at least half of them, in that phrase or in what the other shows about
-    themselves, and still for at least half of all the option's words in the phrase. At the default
-    exactness and above, two options that each have a content word the other lacks never meet, whatever
-    they share and wherever the head is (a role noun first, "compagno di ...", is read the same way): only
-    the same option, or one that narrows the other, meets. So a head in common alone ("partner",
-    "teacher", "keeper", or the same noun in any script) never meets an option that says what it is
-    about, and at the default exactness neither does one or more describing words in common when another
-    differs ("a winter birding partner" and "a winter stargazing partner"). An option that is only its
-    head (with role or social words: "a keeper", "a partner", "a hangout partner") is compared on the
-    head."""
+    """One option against one option. The main noun, its head (_head: 'painter' in 'a portrait painter',
+    'partner' in 'a kayaking partner'), must be the same word, and then what the option is about is the
+    rest (_about): more than half of those words must be in the other's phrase. A wide net asks for at
+    least half of them, in that phrase or in what the other shows about themselves, and still for at least
+    half of all the option's words in the phrase. At the default exactness and above, two options that each
+    have a word the other lacks never meet, whatever they share: only the same option, or one that narrows
+    the other, meets. So a head in common alone never meets an option that says what it is about, and at
+    the default exactness neither does one or more describing words in common when another differs ("a
+    winter birding partner" and "a winter stargazing partner"). An option that is only its head is compared
+    on the head. Two different words for one role ("a mentor", "a guide") never meet here, in any domain:
+    whether they mean the same is the judge's to read (hybrid.py), never a list of words."""
     if not want or not have_list:
         return False
     head, offered_head = _head(want), _head(have_list)
+    if head != offered_head:
+        return False
     # What the other person shows about themselves (their shown "me" details, about()) counts too.
     have = set(have_list) | {t for text in also_have for t in phrase_tokens(text)}
-    if head == offered_head or (head in have_list and head in ROLE_WORDS):
-        # Same role: the phrases themselves must agree. The wanted noun has to be what they are
-        # ("a CV reviewer"), not just a word describing something else ("a CV review client").
-        phrase = set(have_list)
-        share = sum(1 for w in want if w in phrase) / len(want)
-        about_it = _about(want, head)
-        if exactness < 0.5:
-            # A wide net: at least half of all its words in their phrase, as ever, and at least half of
-            # what it is about in their phrase or in what they show about themselves.
-            if share < 0.5:
-                return False
-            if about_it:
-                return len(about_it & have) / len(about_it) >= 0.5
-        elif about_it:
-            # Each saying something the other doesn't is two different things, whatever the word order or
-            # script (a role noun that comes first, as in "partenaire de ..."): only the same option, or one
-            # that narrows the other, meets.
-            if about_it - phrase and _content(have_list) - {head, offered_head} - set(want):
-                return False
-            return len(about_it & phrase) / len(about_it) > 0.5
-        elif share <= 0.5:
+    phrase = set(have_list)
+    share = sum(1 for w in want if w in phrase) / len(want)
+    about_it = _about(want, head)
+    if exactness < 0.5:
+        # A wide net: at least half of all its words in their phrase, as ever, and at least half of
+        # what it is about in their phrase or in what they show about themselves.
+        if share < 0.5:
             return False
-        content = _content(want)
-        return not content or bool(content & _content(have))
-    # Wide net: a partner can stand in for a teacher (and so on) if they share what it's about.
-    if exactness < 0.5 and offered_head in _ROLE_RELAX.get(head, ()):
-        activity = [w for w in want if w not in ROLE_WORDS]
-        if all(w in SOCIAL_WORDS for w in activity):
-            return True  # "a hangout partner": anyone up for company qualifies
-        return any(w in have for w in activity if w not in SOCIAL_WORDS)
-    return False
+        return not about_it or len(about_it & have) / len(about_it) >= 0.5
+    if about_it:
+        # Each saying something the other doesn't is two different things: only the same option, or one
+        # that narrows the other, meets.
+        if about_it - phrase and phrase - {head} - set(want):
+            return False
+        return len(about_it & phrase) / len(about_it) > 0.5
+    return share > 0.5
 
 
-def _head(tokens: list) -> str:
-    """The main noun of a phrase: its last role word if it has one ("a pottery teacher who can
-    also teach weaving" -> teacher), otherwise its last word ("a brass band" -> band)."""
-    roles = [t for t in tokens if t in ROLE_WORDS]
-    return roles[-1] if roles else tokens[-1]
+def common_words(views) -> frozenset:
+    """Words too common on the board to say what two listings share: a word in the phrases or topics of at
+    least COMMON_SHARE of the listings that show phrases, and of at least COMMON_FLOOR of them ("sports",
+    "lessons", "help", in whatever language the board uses). Read from the board itself, by one rule, never
+    from a list of words."""
+    seen, count = {}, 0
+    for v in views:
+        if not has_phrases(v):
+            continue
+        count += 1
+        words = set(phrase_tokens(str(v.get("seeking")))) | set(phrase_tokens(str(v.get("offering")))) | _topic_words(
+            v.get("topics"))
+        for w in words:
+            seen[w] = seen.get(w, 0) + 1
+    floor = max(COMMON_FLOOR, COMMON_SHARE * count)
+    return frozenset(w for w, n in seen.items() if n >= floor)
 
 
-# Umbrella words that say nothing about the activity itself ("winter sports", "music lessons").
-# They never count as something two listings share.
-_UMBRELLA = {"sport", "lesson", "class", "classe", "service", "job", "work", "activity", "activitie", "hobby",
-             "hobbie", "skill", "thing", "general", "other", "beginner", "basic", "advanced", "help"}
+COMMON_SHARE, COMMON_FLOOR = 0.1, 20  # (common_words)
 
 
-def _related(a: str, b: str) -> bool:
-    """The same word or stem: "repair" / "repairman", "snow" / "snowboard"."""
-    if a in _UMBRELLA or b in _UMBRELLA:
+def _related(a: str, b: str, common=frozenset()) -> bool:
+    """The same word or stem: "repair" / "repairman", "snow" / "snowboard"; never a word too common on the
+    board to say anything (common_words)."""
+    if a in common or b in common:
         return False
     short, long_ = sorted((a, b), key=len)
     return a == b or (len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5]) or (len(short) >= 4 and long_.startswith(short))
 
 
 def _topic_words(topics) -> set:
-    return {t for topic in (topics or ()) for t in phrase_tokens(str(topic))
-            if t not in ROLE_WORDS and t not in SOCIAL_WORDS}
+    return {t for topic in (topics or ()) for t in phrase_tokens(str(topic))}
 
 
-def nearly(wanted, offered, wanted_topics=(), offered_topics=(), own_offer=None) -> bool:
-    """Is `offered` nearly what `wanted` asks for? Roles must line up (a coach is never nearly a
-    student), and the two must share an activity: a word or stem in their phrases, or one of the
-    broader topics each person's agent wrote for the listing (someone wanting a watercolor
-    teacher and someone teaching oil painting might both list "painting"). With `own_offer` (the
-    wanting person's own "you are"), every word they lack (_lacks: what they look for and aren't)
-    besides its main noun, which is what may differ in a near match, must be the same word or stem
-    as something the other person is or lists, as for an exact match: someone looking for "a
-    second violinist" who is "a first violinist" is never nearly met by another first violinist.
-    There is no built-in list of activities; shown fields only."""
+def nearly(wanted, offered, wanted_topics=(), offered_topics=(), own_offer=None, common=frozenset()) -> bool:
+    """Is `offered` nearly what `wanted` asks for? The two must share what they are about: a word or stem in
+    their phrases (never the wanted option's main noun alone, _head), or one of the broader topics each
+    person's agent wrote for the listing (someone wanting a watercolor teacher and someone teaching oil
+    painting might both list "painting"). With `own_offer` (the wanting person's own "you are"), roles must
+    line up, by one rule: an offered option whose main noun is the wanting person's own and not the one they
+    look for is the same thing they are, never nearly what they want (someone coaching who looks for someone
+    to coach is never nearly met by another coach); and every word they lack (_lacks: what they look for and
+    aren't) besides its main noun, which is what may differ in a near match, must be the same word or stem as
+    something the other person is or lists, as for an exact match: someone looking for "a second violinist"
+    who is "a first violinist" is never nearly met by another first violinist. `common`: words too common on
+    the board to count (common_words). There is no built-in list of activities, roles or synonyms; shown
+    fields only."""
     if not wanted or not offered:
         return False
     tw, th = _topic_words(wanted_topics), _topic_words(offered_topics)
+    own_heads = {_head(o) for o in alternatives(str(own_offer or ""))}
     for w in alternatives(wanted):
-        lacks = set() if own_offer is None else _lacks(w, own_offer) - _UMBRELLA - {_head(w)}
+        hw = _head(w)
+        about_w = _about(w, hw) | tw
+        lacks = set() if own_offer is None else _lacks(w, own_offer) - common - {hw}
         for h in alternatives(offered):
-            if any(t in ROLE_WORDS for t in w) and any(t in ROLE_WORDS for t in h) and _head(w) != _head(h):
+            hh = _head(h)
+            if hh != hw and hh in own_heads:
+                continue  # the same thing they are themselves
+            theirs = set(h) | th
+            if not all(any(a == b or _related(a, b, common) for b in theirs) for a in lacks):
                 continue
-            act_w, act_h = _content(w), _content(h)
-            if not all(any(a == b or _related(a, b) for b in act_h | th) for a in lacks):
-                continue
-            if any(_related(a, b) for a in act_w | tw for b in act_h | th):
+            if any(_related(a, b, common) for a in about_w for b in theirs - {hw}):
                 return True
     return False
 
 
 def looking_for(view) -> bool:
-    """Is this person looking for something (a service, a thing) rather than offering it? Read from
-    the headline their agent wrote ("Looking for...", "Need..."), else from casting themselves as the
-    one being served (a student, a customer, a buyer)."""
+    """Does this listing's headline, as its agent wrote it, say it is looking for something ("Looking for...",
+    "Need...")? Read from how the headline opens (a stance, in whatever subject), never from what it is about."""
     headline = str(view.get("headline") or "").lower()
-    if headline.startswith(("looking for", "need", "searching for", "seeking", "wanting", "hoping")):
-        return True
-    if headline:
-        return False
-    offering = set(phrase_tokens(str(view.get("offering") or "")))
-    return bool(offering & {"student", "customer", "client", "buyer", "recipient", "patient", "tenant"})
+    return headline.startswith(("looking for", "need", "searching for", "seeking", "wanting", "hoping"))
+
+
+def asks_first(views: dict, a: str, b: str) -> list:
+    """Who of two listings is asked an "also offer" question first, by fixed rules whatever they are about: the one
+    whose headline says it is looking for something (looking_for), then the one that asked more exactly, then the
+    first in board order (a < b). No list of roles or subjects decides it."""
+    return sorted((a, b), key=lambda pid: (not looking_for(views[pid]), -views[pid].exactness, pid))
 
 
 def phrase_overlap(wanted: str, offered: str) -> float:
@@ -328,16 +321,15 @@ def index_words(view) -> tuple:
             the values of its shown "me" and "both" details).
     Two listings meet when one's want shares a key with the other's have.
 
-    Why that is enough: phrase_satisfies needs a word the option is about (not a role or social
-    word, and with the same head on both sides not the head either: _about) in the offered phrase or,
-    for a wide net, in what they show about themselves; an option that is only its head needs that
-    head in the offered phrase, unless the option is about nothing but its role; nearly() needs a word
-    or stem in common between want and topics on one side and offer and topics on the other. So role words (teacher, student, partner)
-    are left out of `want`: shared role words alone never meet an option that says what it is about.
-    An option with nothing but social words besides its role ("a hangout partner") can be met
-    without any shared word, so such a listing says so (`open`) and is compared with every phrase
-    listing in reach. Open details' wishes (details_ok) and what an option lacks (_lacks) are an AND
-    on top of these, so they only ever remove pairs: every pair a decision accepts still shares a key."""
+    Why that is enough: phrase_satisfies needs the same head on both sides and, unless the option is only
+    its head, a word the option is about (_about) in the offered phrase or, for a wide net, in what they show
+    about themselves; an option that is only its head needs that head in the offered phrase; nearly() needs
+    a word or stem in common between what one option is about (and its topics) and the other's phrase (and
+    its topics), or the offered head to be a word or stem of what the wanted option is about. So an option's
+    head is left out of `want` unless the option is only its head: a head in common alone never meets an
+    option that says what it is about. Open details' wishes (details_ok) and what an option lacks (_lacks)
+    are an AND on top of these, so they only ever remove pairs: every pair a decision accepts still shares a
+    key."""
     topics = view.get("topics")
     key = (view.get("seeking"), view.get("offering"), topics if isinstance(topics, (str, tuple)) else None,
            tuple(map(str, about(view))))
@@ -353,16 +345,12 @@ _INDEX_WORDS: dict = {}  # shown wording -> index_words(), so each wording is re
 
 
 def _index_words(view) -> tuple:
-    want, is_open = set(_topic_words(view.get("topics"))), False
+    want = set(_topic_words(view.get("topics")))
     for option in alternatives(str(view.get("seeking") or "")):
-        rest = [t for t in option if t not in ROLE_WORDS]
-        want.update(rest)
-        if len(rest) < len(option) and all(t in SOCIAL_WORDS for t in rest):
-            is_open = True  # a role and nothing it's about: shared role words alone may meet it
+        want.update(_about(option, _head(option)) or option)
     have = set(phrase_tokens(str(view.get("offering") or ""))) | _topic_words(view.get("topics"))
-    have |= {t for text in about(view) for t in phrase_tokens(str(text))
-             if t not in ROLE_WORDS and t not in SOCIAL_WORDS}
-    return _index_keys(want), _index_keys(have), is_open
+    have |= {t for text in about(view) for t in phrase_tokens(str(text))}
+    return _index_keys(want), _index_keys(have)
 
 
 def effective_kind(parsed: ParsedIntent, view: ShownView) -> ParsedIntent:
@@ -550,6 +538,31 @@ class Reading:
     index: object
     pairs: list
     crowd: object
+    common: frozenset = frozenset()  # words too common on the board to say what two listings share (common_words)
+    # Listing id -> whether its person's account passed the ID check (Person.verified), for verified_ok.
+    verified: dict = field(default_factory=dict)
+    # Listing id -> the tokens of the badges its person holds now (Person.held), for held_ok.
+    holds: dict = field(default_factory=dict)
+
+
+def held_ok(listings: dict, holds: dict, a: str, b: str) -> bool:
+    """Holders only (SPEC §5), both ways: a listing that asks for a badge (Listing.holders_only, an opaque token) pairs
+    only while its own person holds it and with a listing whose person holds it too (holds: listing id -> the tokens
+    its person holds, plain data from the board). Either side's requirement unmet, and the pair is never decided,
+    judged, asked about or proposed. A fixed rule; the Warden checks it again at every exit, with the crowd of settled
+    holders a holders-only listing needs before it meets anyone new."""
+    for x, y in ((a, b), (b, a)):
+        token = listings[x].holders_only
+        if token and not (token in holds.get(x, ()) and token in holds.get(y, ())):
+            return False
+    return True
+
+
+def verified_ok(listings: dict, verified: dict, a: str, b: str) -> bool:
+    """Verified people only (SPEC §5), both ways: a listing that asks for it pairs only with a listing whose person is
+    verified (verified: listing id -> Person.verified, plain data from the board). Either side's choice unmet, and the
+    pair is never decided, judged, asked about or proposed. A fixed rule; the Warden checks it again at every exit."""
+    return all(not listings[x].verified_only or verified.get(y) is True for x, y in ((a, b), (b, a)))
 
 
 class OfflineMatcher:
@@ -615,9 +628,13 @@ class OfflineMatcher:
                 also_offer.setdefault(pid, fu)  # one per person, the first pair's
         return self.finish(board, run, candidates, also_offer, focus, load)
 
-    def read(self, board: Marketboard, focus=None) -> "Reading":
+    def read(self, board: Marketboard, focus=None, widen: bool = False) -> "Reading":
         """Steps 1 and 2: what each active listing asks for, read from shown fields, its shortlist, and the pairs
-        to decide (never two listings of one person), with the age-range questions to ask."""
+        to decide (never two listings of one person), with the age-range questions to ask.
+
+        widen: every phrase listing in reach is a candidate, not only those sharing a word (narrow.shortlists),
+        those sharing a word ranked first: the hybrid Matchmaker reads with it, so whether the judge ever sees a
+        pair never depends on two agents having picked words with a stem in common."""
         listings = {l.person_id: l for l in board.listings() if l.active}  # paused listings aren't matched
         views = {pid: ShownView(l) for pid, l in listings.items()}
         # What each listing asks for: its shown kind and wants first, then its description and shown
@@ -634,11 +651,17 @@ class OfflineMatcher:
                 followups.append(FollowUp(pid, "age_range"))  # to narrow the default (one band either side)
 
         lists, index = shortlists(parsed, views, self.shortlist_size, focus,
-                                  words=index_words if self.word_index else None)
-        # A person's own listings are never paired with each other.
+                                  words=index_words if self.word_index else None, widen=widen)
+        # A person's own listings are never paired with each other, and a listing for verified people only is paired
+        # only with verified people (verified_ok, both ways).
+        verified = {pid: board.person(pid).verified is True for pid in listings}
+        # Holders only, both ways (held_ok): each listing's person's badge tokens, plain data from the board.
+        holds = {pid: board.person(pid).held_tokens() for pid in listings}
         pairs = {tuple(sorted((a, b))) for a, cands in lists.items() for b in cands
-                 if listings[a].owner != listings[b].owner}
-        return Reading(listings, views, parsed, followups, lists, index, sorted(pairs), board.value_counts())
+                 if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)
+                 and held_ok(listings, holds, a, b)}
+        return Reading(listings, views, parsed, followups, lists, index, sorted(pairs), board.value_counts(),
+                       common_words(views.values()), verified, holds)
 
     def decide(self, run: "Reading", a: str, b: str) -> tuple:
         """Steps 3 to 5 for one shortlisted pair (a < b): (its Proposal or None, the "also offer" questions it
@@ -664,7 +687,7 @@ class OfflineMatcher:
                         # them (below) is better, since a yes makes a match that fits both
                         not listings[far].notify_questions
                         and nearly(nv.get("seeking"), fv.get("offering"), nv.get("topics"), fv.get("topics"),
-                                   nv.get("offering"))
+                                   nv.get("offering"), run.common)
                         and details_ok(wide, fv)):
                     close = near
             if not close:
@@ -688,36 +711,39 @@ class OfflineMatcher:
         used = self.hidden_overlap(run.listings[a], run.listings[b], run.crowd)
         return used, min(self.hidden_cap, self.hidden_bonus * len(used))
 
-    def _offers(self, run: "Reading", a: str, b: str) -> list:
-        """Nearly: what one offers is close to what the other wants. One person is asked at a time, whoever is
-        looking for something first ("Someone is offering oil painting lessons. Would that work for you?"); the
-        other only if they say no. A yes makes the match."""
+    def _offers(self, run: "Reading", a: str, b: str, near=None) -> list:
+        """Nearly: what one offers is close to what the other wants. One person is asked at a time ("Someone is
+        offering oil painting lessons. Would that work for you?"); the other only if they say no. A yes makes the
+        match. `near`: the listings whose wants are nearly met, as a judge read them (hybrid.py), in the order to ask
+        them; without it, the rules' own reading (nearly()) and asks_first's fixed order."""
         listings, views, parsed = run.listings, run.views, run.parsed
         av_, bv_ = views[a], views[b]
         la, lb = listings[a], listings[b]
         # Cheap checks first: someone must be open to a question about the other.
         possible = (la.notify_questions and lb.notify_close) or (lb.notify_questions and la.notify_close)
-        near = possible and has_phrases(av_) and has_phrases(bv_) and how_they_meet(
-            parsed[a], av_, parsed[b], bv_) and (
-            nearly(av_.get("seeking"), bv_.get("offering"), av_.get("topics"), bv_.get("topics"),
-                   av_.get("offering"))
-            or nearly(bv_.get("seeking"), av_.get("offering"), bv_.get("topics"), av_.get("topics"),
-                      bv_.get("offering")))
+        if not (possible and has_phrases(av_) and has_phrases(bv_) and how_they_meet(parsed[a], av_, parsed[b], bv_)):
+            return []
+        if near is None:
+            near = [pid for pid in asks_first(views, a, b) if nearly(
+                views[pid].get("seeking"), views[b if pid == a else a].get("offering"), views[pid].get("topics"),
+                views[b if pid == a else a].get("topics"), views[pid].get("offering"), run.common)]
+            if near:  # either one may be asked, as ever, the fixed order deciding who first
+                near = asks_first(views, a, b)
         if not near:
             return []
-        order = sorted((a, b), key=lambda pid: not looking_for(views[pid]))
+        order = list(near)
         # Each question needs the asked person's opt-in to questions and the other's to
         # close matches (their headline is quoted, never who they are), and is asked only
         # if a yes would make a match both ways: a yes only widens the asked person's
         # phrases, so a wish either of them shows must already hold.
-        other_of = {order[0]: order[1], order[1]: order[0]}
+        other_of = {a: b, b: a}
         allowed = [p for p in order if listings[p].notify_questions
                    and listings[other_of[p]].notify_close
                    and self._yes_would_match(p, other_of[p], listings, views, parsed)]
         if not allowed:
             return []
         first = allowed[0]
-        other = b if first == a else a
+        other = other_of[first]
         offers = [(first, FollowUp(first, "also_offer", about=other))]
         if len(allowed) > 1:
             offers.append((other, FollowUp(other, "also_offer", about=first, after=first)))

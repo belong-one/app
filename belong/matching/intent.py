@@ -236,12 +236,19 @@ _CONTEXT = 120  # characters before a run of decades in which what makes it an a
 _ONE_DECADE = re.compile(r"\b(?:(early|mid|late)[\s-]*)?(?:([2-9])0(?:['’]?s|[\s-]*something)"
                          r"|(twent|thirt|fort|fift|sixt)(?:ies|y[\s-]*something))\b")
 _SENTENCE_BREAK = re.compile(r"[.!?;](?:\s|$)")
-# Numbers that aren't ages: a measured or counted thing after them ("30 km", "20 minutes", "10 years
-# of experience", "2 kids", "25 people"), or money ("$30"). "30 years old" is still an age.
+# Numbers that aren't ages: a measure after them ("30 km", "20 minutes", "10 years of experience"), money ("$30"),
+# or, by one rule for anything counted, a plural noun right after a number that stands alone ("2 kids", "25 people",
+# "30 songs", "4 floors"): no list of the things that may be counted. "30 years old" is still an age, and so is a
+# number followed by a little grammar word that ends in "s" ("30 plus", "40 tops", "30 to 40, thanks"). A range ("30
+# to 40", "30-40") is an age range whatever word follows it, unless it is a measure: a word in "s" after one is as
+# often a verb as a noun ("a man 35 to 45 enjoys travel", "a woman 30-40 lives nearby").
+_GRAMMAR_S = r"(?:plus|tops|thanks|is|was|has|as|us|yes|this|its|perhaps|always|unless)\b"
 _UNITS = (r"(?:years?|yrs?)\b(?!\s*(?:old|of age|young))|km\b|kilomet\w*|miles?\b|mi\b|minutes?\b|mins?\b|hours?\b|"
-          r"hrs?\b|days?\b|weeks?\b|months?\b|cm\b|kg\b|lbs?\b|%|percent\b|kids?\b|children\b|people\b|persons?\b|"
-          r"times\b|euros?\b|dollars?\b|yen\b|pounds?\b|k\b|floors?\b|stops?\b|stations?\b|members?\b|games?\b")
-_NOT_AGES = re.compile(rf"[£€$¥]\s?\d[\d,.]*|\b\d+(?:\s*(?:-|–|to|and)\s*\d+)?\s*(?:{_UNITS})")
+          r"hrs?\b|days?\b|weeks?\b|months?\b|cm\b|kg\b|lbs?\b|%|percent\b|children\b|people\b|"
+          r"euros?\b|dollars?\b|yen\b|pounds?\b|k\b")
+_COUNTED = rf"(?!{_GRAMMAR_S})(?!(?:years|yrs)\b)[^\W\d_]{{2,}}s\b"  # a plural noun, by its form alone
+_NOT_AGES = re.compile(rf"[£€$¥]\s?\d[\d,.]*|\b\d+(?:\s*(?:-|–|to|and)\s*\d+)?\s*(?:{_UNITS})"
+                       rf"|(?<![-–\d])(?<![-–] )(?<!\bto )(?<!\band )\b\d+\s+(?:{_COUNTED})")
 _AROUND = re.compile(rf"\b{_ROUGHLY}\s+{_N}\b|\b{_N}\s*-?\s*ish\b")
 _DECADE_WORDS = {"twent": 2, "thirt": 3, "fort": 4, "fift": 5, "sixt": 6}
 _PART_OF_DECADE = {"early": (0, 3), "mid": (4, 6), "late": (7, 9), None: (0, 9)}

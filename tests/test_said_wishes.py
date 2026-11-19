@@ -16,6 +16,8 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+
+from tests.helpers import gender_of
 from unittest import mock
 
 from belong import agent, agent_llm, server
@@ -58,7 +60,7 @@ HIKER = args(intent="Looking for a hiking buddy around Innsbruck on Saturdays.",
                      ("offering", "a hiking buddy", SHOWN), ("headline", "Hiking around Innsbruck", SHOWN)],
              details=[must("transport", "has a car", "have a car")])
 PORTO = "Looking for a flatmate in Porto."
-BERGEN = "Looking for a choir to sing with in Bergen."
+BERGEN = "Looking for a choir to sing with in Bergen, Norway."  # the person says the country: Bergen is in two
 FLAT = args(intent=PORTO,
             fields=[("city", "Porto", SHOWN), ("country", "Portugal", SHOWN), ("seeking", "a flatmate", SHOWN),
                     ("offering", "a room", SHOWN), ("headline", "Sharing a flat in Porto", SHOWN)])
@@ -386,7 +388,7 @@ class WithAModelAgent(unittest.TestCase):
     def session(self, llm, name="Noor", age=36):
         s = DemoSession(seed=7, agent=llm)
         s.run_inline = True
-        s.verify("A", name, age)
+        s.verify("A", name, age, gender_of(name))
         return s
 
     def test_a_must_they_didnt_say_is_saved_as_ideally_and_the_agent_is_told(self):
@@ -419,9 +421,8 @@ class WithAModelAgent(unittest.TestCase):
         self.assertFalse(rows_of(s.slots["A"].listing().draft)["them:oven type"]["required"])
         self.assertIn(WISH_IDEALLY.format(name="oven type (about them)"), post.requests[1]["messages"][-1]["content"])
 
-    def test_the_connector_holds_to_it_too(self):
-        """The connector's messages go through the same route as the phone's."""
-        self.assertIn("agent", server.CHAT_ACTIONS)
+    def test_the_phones_agent_action_holds_to_it_too(self):
+        """A message through the phone's own action goes through the same route."""
         client = ScriptedClient(reply(tool(BAKER)), reply(text("Saved.")))
         s = self.session(ClaudeAgent(client=client))
         server.ACTIONS["agent"](s, {"slot": "A", "text": GHENT})
@@ -640,7 +641,7 @@ class WithAModelAgent(unittest.TestCase):
                      details=[must("voice part", "alto")])
         client = ScriptedClient(reply(tool({**choir, "exactness": 0.9})), reply(text("Saved.")))
         s = self.session(ClaudeAgent(client=client))
-        s.verify("B", "Ilse", 41)
+        s.verify("B", "Ilse", 41, "woman")
         s.agent_message("A", BERGEN)
         mine = s.slots["A"].listing()
         notes = [WISH_IDEALLY.format(name="voice part (about them)"),
@@ -1081,7 +1082,7 @@ class EndToEnd(unittest.TestCase):
         s.run_inline = True
         for slot, name, age, said in (("A", "Priya", 34, self.BAND["intent_text"]),
                                       ("B", "Callum", 29, self.BASSIST["intent_text"])):
-            s.verify(slot, name, age)
+            s.verify(slot, name, age, gender_of(name))
             s.agent_message(slot, said)
             s.submit(slot, fill(s.slots[slot].draft))
             self.assertTrue(s.slots[slot].listing().entry["accepted"], s.slots[slot].listing().entry)
@@ -1119,7 +1120,7 @@ class EndToEnd(unittest.TestCase):
             s.run_inline = True
             for slot, name, age, texts in (("A", "Priya", 34, (said, "Yes, that's a must.")),
                                            ("B", "Callum", 29, (bassist["intent_text"],))):
-                s.verify(slot, name, age)
+                s.verify(slot, name, age, gender_of(name))
                 for text_ in texts:
                     s.agent_message(slot, text_)
                 s.submit(slot, fill(s.slots[slot].draft))
@@ -1184,7 +1185,7 @@ class WithoutEachPart(unittest.TestCase):
         client = ScriptedClient(*responses)
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
         s.run_inline = True
-        s.verify("A", "Noor", 36)
+        s.verify("A", "Noor", 36, "woman")
         return s, client
 
     def yes_flow(self):
@@ -1288,7 +1289,7 @@ class OnThePhone(_Node, unittest.TestCase):
                      details=[must("voice part", "alto"), must("rehearsal night", "thursday", about="both")])
         s = DemoSession(seed=7, agent=ClaudeAgent(client=ScriptedClient(reply(tool(choir)), reply(text("Saved.")))))
         s.run_inline = True
-        s.verify("A", "Noor", 36)
+        s.verify("A", "Noor", 36, "woman")
         s.agent_message("A", BERGEN)
         rows = [f for f in s.phone_state("A")["listings"][0]["draft"]["fields"] if is_detail_key(f["key"])]
         self.assertEqual({f["key"]: f["required"] for f in rows}, {"them:voice part": False, "both:rehearsal night": False})

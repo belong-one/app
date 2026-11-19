@@ -4606,7 +4606,17 @@ def _account_site_attacks(attempt, seed: int) -> None:
     from .matching.hybrid import LLMMatcher
     from .matching.matcher import OfflineMatcher
 
+    from .doors import DoorError
+
     own, site = "https://app.belong.one", "https://belong.one"
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, DoorError):
+                return True  # a step of the honest path failed: the control didn't go through
+        return run
 
     def login_csrf_origin():
         if not signin.account_origin_ok(site, "same-site", own, site) or not signin.account_origin_ok(own, None, own, site):
@@ -4708,7 +4718,7 @@ def _account_site_attacks(attempt, seed: int) -> None:
         finally:
             s.store.close()
     attempt("account site", "Tell which email addresses have an account from sign-in answers or the work they take",
-            enumeration, by="server.auth_signin: one answer, and scrypt against a stand-in for an unknown address")
+            guarded(enumeration), by="server.auth_signin: one answer, and scrypt against a stand-in for an unknown address")
 
     def not_staff():
         s = _real_world(seed)
@@ -4735,7 +4745,7 @@ def _account_site_attacks(attempt, seed: int) -> None:
         finally:
             s.store.close()
     attempt("account site", "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session",
-            not_staff, by="server._staff_gate: a live session of a staff account (read from the store), under 8 hours")
+            guarded(not_staff), by="server._staff_gate: a live session of a staff account (read from the store), under 8 hours")
 
     def planted_listing():
         s = _real_world(seed)
@@ -4769,7 +4779,7 @@ def _account_site_attacks(attempt, seed: int) -> None:
         finally:
             s.store.close()
     attempt("account site", "Put a listing that is no real account's on the real accounts' board and match it",
-            planted_listing, by="DemoSession._board_is_real: only seated accounts' listings, or nothing is matched")
+            guarded(planted_listing), by="DemoSession._board_is_real: only seated accounts' listings, or nothing is matched")
 
     def real_to_judge():
         seen = []

@@ -886,7 +886,7 @@ class Passkeys(Served):
         status, out = b.post("/api/passkey/register/options", {"slot": "A"})
         self.assertEqual((status, out["error"]), (400, server.PASSKEYS_NEED))
         self.assertFalse(out["phones"]["A"]["signin"]["rp_ok"])
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.test"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.test", "BELONG_DEMO_HOSTS": "belong.test"}):
             plain = self.browser(host="belong.test")  # a name, but plain http: not a secure context
             self.assertEqual(plain.post("/api/passkey/signin/options", {"slot": "A"})[1]["error"], server.PASSKEYS_NEED)
             with mock.patch.dict(os.environ, {"BELONG_BEHIND_PROXY": "1"}):

@@ -245,6 +245,7 @@ function placeLegend() {
 // it, unscaled, and follow what they point at on screen. Never on the phone's layout or while catching up.
 let cam = { s: 1, x: 0, y: 0 };
 const CAM_MS = 600;
+const GAP_STEP = 900, GAP_PART = 1600;   // the pause after a step, and after the last step of a part of the list
 function setCam(c) {
   const app = $("app"); if (!app || !app.style) return;
   cam = c;
@@ -262,8 +263,12 @@ function setCam(c) {
 function zoomOut() { if (cam.s !== 1 || cam.x || cam.y) setCam({ s: 1, x: 0, y: 0 }); }
 // Zoom so el fills at most `share` of the window (never past `most`), centered on it, never showing past the page's edge.
 async function zoomOn(el, most = 1.5, share = 0.6) {
-  if (fast || onPhone() || !el || !el.getBoundingClientRect) { zoomOut(); return; }
+  if (fast || onPhone()) { zoomOut(); return; }
+  if (!el || !el.getBoundingClientRect) return;  // nothing to show yet: the camera stays where it is
   const r = el.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+  // Already zoomed in and it's wholly in view (a detail on the profile it is showing, the next step's part of the same
+  // screen): the camera holds still. It moves only for something out of view, so there are no small movements.
+  if (cam.s > 1 && r.left >= 8 && r.top >= 8 && r.right <= W - 8 && r.bottom <= H - 8) return;
   // where it is on the unzoomed page
   const x0 = (r.left - cam.x) / cam.s, y0 = (r.top - cam.y) / cam.s, w0 = r.width / cam.s, h0 = r.height / cam.s;
   if (!(w0 > 0 && h0 > 0)) return;
@@ -281,7 +286,11 @@ function bringIn(el, where) { try { if (el && el.scrollIntoView) el.scrollIntoVi
 async function pointAt(el) {
   if (fast || !el || !el.getBoundingClientRect) return;
   bringIn(el, "center");
-  await zoomOn(el, 1.6, 0.35);
+  // Something inside the part a step is about (a detail on the profile, the Concierge's box): the camera frames that part
+  // once and holds; anything else (the menu button, New listing) it zooms in on itself.
+  const area = current >= 0 ? findRing(ringOf(steps()[current])) : null;
+  if (area && area !== el && area.contains && area.contains(el)) await zoomOn(area, 1.6, 0.9);
+  else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect(), c = cursor();
   c.style.opacity = "1";
@@ -367,12 +376,12 @@ function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapsh
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();
-  if (!App().rests(c.ui) || seq !== c.seq) setCam({ s: 1, x: 0, y: 0 });
   // Already as the checkpoint has it (the step before just finished, nothing changed since: the story's view, the page's
   // places, and nothing open or typed that a redraw would close): the screen stays as it is, with no redraw. Otherwise it
   // is put back at once, without fading the page.
   const same = seq === c.seq && JSON.stringify(state) === JSON.stringify(c.state) && App().rests(c.ui);
   if (same) return true;
+  setCam({ s: 1, x: 0, y: 0 });
   state = clone(c.state); seq = c.seq;
   App().restore(c.ui, view());
   return true;
@@ -397,12 +406,23 @@ async function playStep(i, my) {
   current = i; drawLegend(); placeRing();
   const s = steps()[i];
   const voice = playAudio(s.audio);
-  const focus = async () => { const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing(); if (alive(my)) await zoomOn(el, 1.35); };
-  if (!doOf(s).length) await focus();
-  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); await focus(); }
+  // After the step's presses: the camera stays while what the step is about is still partly in view; otherwise it frames it.
+  const focus = async () => {
+    const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing();
+    if (!alive(my) || !el || !el.getBoundingClientRect) return;
+    const r = el.getBoundingClientRect(), seen = r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
+    if (!(cam.s > 1 && seen)) await zoomOn(el, 1.35, 0.9);
+  };
+  for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); }
+  await focus();
   await voice;
   if (!alive(my)) return;
   played.add(i); save(i + 1);
+  // A breath before the next step, a longer one before the next part of the list.
+  if (i < steps().length - 1 && !fast) {
+    const nextGroup = groupOf(i + 1) !== groupOf(i);
+    await sleep(nextGroup ? GAP_PART : GAP_STEP);
+  }
   if (i === steps().length - 1) { zoomOut(); lastDone = true; card("done"); }
 }
 // One entry of the legend: its steps in order (the profile's three, a new listing's five). However it starts (a button of

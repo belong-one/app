@@ -8,7 +8,7 @@
     {"title": "Found", "steps": ["5a", "6a", "6b", "7"]}
   ],
   "steps": [
-    {"id": "1a", "audio": "1a", "line": "Your profile is what's true about you everywhere. Each listing starts from it and gets its own profile you can tailor.", "ring": ".main-profile",
+    {"id": "1a", "audio": "1a", "line": "Your profile is your basic information. Every listing you make can pull from it, and each gets its own profile you can tweak without touching this one.", "ring": ".main-profile",
      "do": [{"click": "user-chip"}, {"click": "mi-profile"}, {"wait": 1200}, {"click": "fact-me-me:pets|shown"}, {"type": "edit-input", "text": "Two cats", "replace": true}, {"click": "edit-done"}],
      "phone_do": [{"click": "menu-btn"}, {"click": "mi-profile"}, {"wait": 1200}, {"click": "fact-me-me:pets|shown"}, {"type": "edit-input", "text": "Two cats", "replace": true}, {"click": "edit-done"}]},
     {"id": "1b", "audio": "1b", "line": "Each detail is shown or hidden. Hidden details help matching but are never shown to anyone.", "ring": ".main-profile .hidden-band", "do": [{"wait": 1500}]},

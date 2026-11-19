@@ -1,54 +1,60 @@
-/* Belong — OPT-IN dark treatment ("Belong at night").
-   Not part of tokens.json on purpose: Belong's default ground is white, with cream as
-   an accent. Link this file in the rare deliverable that needs dark (decks,
-   the private-matching explainer panel, video), then scope with data-theme="dark". */
+/* Belong, the dark theme: generated from tokens.json (its "dark" theme). Do not edit by hand.
+   Dark is now a full theme in tokens.json, for the web app (light and dark switch, follows the system).
+   This file stays for pages that already link it: it re-declares every colour token's dark value under
+   [data-theme="dark"], exactly as tokens.css does, so an element with data-theme="dark" turns dark and
+   nothing else changes. A page that follows the system adds the same values under
+   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ... } }. */
 [data-theme="dark"] {
-  --surface-app: #13131c;
-  --surface-raised: #1b1a26;
-  --surface-card: #1f1f2c;
-  --surface-sunken: #0c0c15;
-  --surface-overlay: rgba(4, 4, 10, 0.6);
-  --surface-inverse: var(--sf-white);
-  --surface-nav-blur: rgba(19, 19, 28, 0.82);
-
-  --gradient-app: linear-gradient(160deg, #1B1A26 0%, #13131C 45%, #0C0C15 100%); /* @kind other */
-
-  --border-subtle: rgba(251, 246, 238, 0.08);
-  --border-default: rgba(251, 246, 238, 0.14);
-  --border-strong: rgba(251, 246, 238, 0.28);
+  --surface-app: #121212;
+  --surface-raised: #262626;
+  --surface-card: #1d1d1d;
+  --surface-sunken: #333333;
+  --surface-overlay: rgba(0, 0, 0, 0.6);
+  --surface-inverse: var(--accent-navy);
+  --surface-nav-blur: rgba(18, 18, 18, 0.86);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.24);
   --border-accent: var(--sf-ember-400);
-
-  --text-primary: var(--sf-white);
-  --text-secondary: rgba(251, 246, 238, 0.72);
-  --text-tertiary: rgba(251, 246, 238, 0.54);
-  --text-disabled: rgba(251, 246, 238, 0.28);
+  --text-primary: #f2f2f2;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #a0a0a0;
+  --text-disabled: rgba(255, 255, 255, 0.32);
   --text-accent: var(--sf-ember-300);
   --text-on-accent: var(--sf-ink-900);
-  --text-inverse: var(--sf-ink-900);
-
+  --text-inverse: #f2f2f2;
   --accent-default: var(--sf-ember-400);
   --accent-hover: var(--sf-ember-300);
   --accent-active: var(--sf-ember-500);
   --accent-muted: rgba(250, 118, 82, 0.18);
-
   --accent-ai: var(--sf-azure-400);
   --accent-ai-hover: var(--sf-azure-300);
   --accent-ai-active: var(--sf-azure-500);
-  --accent-ai-muted: rgba(120, 127, 232, 0.18);
+  --accent-ai-muted: #333333;
   --text-ai: var(--sf-azure-300);
   --border-ai: var(--sf-azure-400);
-
   --accent-olive: var(--sf-olive-400);
   --accent-olive-muted: rgba(83, 209, 171, 0.16);
   --text-olive: var(--sf-olive-300);
   --border-olive: var(--sf-olive-400);
-
   --text-success: #8aca8b;
   --text-warning: #eabc6e;
   --text-error: #f28885;
   --accent-success-muted: rgba(71, 148, 76, 0.20);
   --accent-warning-muted: rgba(237, 179, 69, 0.18);
-  --accent-error-muted: rgba(164, 40, 58, 0.24);
-
+  --accent-error-muted: rgba(164, 40, 58, 0.20);
   --focus-ring: var(--sf-ember-400);
+  --surface-rail: #0b0b0b;
+  --surface-sidebar: #171717;
+  --surface-ground: #121212;
+  --surface-frame: #1d1d1d;
+  --surface-profile: #1a1a1a;
+  --accent-navy: #1e1f47;
+  --surface-selected: var(--accent-navy);
+  --surface-bubble-me: var(--accent-navy);
+  --surface-bubble-agent: #333333;
+  --surface-bubble-them: #333333;
+
+  --gradient-app: linear-gradient(180deg, #121212 0%, #121212 100%); /* @kind other: flat, as in light */
+  color-scheme: dark;
 }

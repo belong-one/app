@@ -190,7 +190,7 @@ function makeEnv(cfg) {
       return { matches: ok, addEventListener() {} }; },
     addEventListener(t, f) { (winListeners[t] ||= []).push(f); },
     requestAnimationFrame: f => setTimeout(f, 16), cancelAnimationFrame: clearTimeout,
-    location: { replace: u => replaced.push(u), assign: u => replaced.push(u), pathname: "/" },
+    location: { replace: u => replaced.push(u), assign: u => replaced.push(u), pathname: "/", search: "", hash: cfg.hash || "" },
     confirm: () => true,
   };
   Object.defineProperty(win, "localStorage", { get() { if (cfg.storage === "throws") throw new Error("blocked"); return storage; } });
@@ -198,6 +198,7 @@ function makeEnv(cfg) {
     console, document: doc, window: win, fetch: fetchStub, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
     performance: { now: () => now }, Event, Audio, JSON, Promise, Date, Math, Map, Set, Proxy, Number, String, Array, Object, RegExp, Error,
     requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame, location: win.location,
+    history: { replaceState: (st, t, u) => { win.location.hash = String(u).includes("#") ? String(u).slice(String(u).indexOf("#")) : ""; } },
     navigator: {}, URL, encodeURIComponent, isNaN, isFinite, parseInt,
   });
   Object.defineProperty(ctx, "localStorage", { get() { return win.localStorage; } });

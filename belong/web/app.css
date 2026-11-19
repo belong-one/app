@@ -423,20 +423,24 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 @media (min-width: 1024px) { #toast { bottom: auto; top: 16px; } }
 
 /* ---------- the tour ---------- */
-.tour-legend { position: fixed; z-index: 45; top: 16px; right: 16px; width: 300px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
-               background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.tour-legend { position: fixed; z-index: 45; top: 16px; right: 16px; width: 228px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
+               /* Frosted, by the owner's choice: about a quarter of the card's color, the page blurred through the rest. */
+               background: color-mix(in srgb, var(--surface-card) 25%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+               backdrop-filter: blur(14px) saturate(1.2); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }
+/* What the step says is spoken; written out only for screen readers. */
+.tour-legend .t-said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tour-legend .t-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-subtle); cursor: grab; touch-action: none; }
 .tour-legend .t-head:active { cursor: grabbing; }
-.tour-legend .t-steps { list-style: none; margin: 0; padding: var(--space-2); overflow-y: auto; min-height: 0; }
-.tour-legend .t-step { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 6px var(--space-2); border-radius: var(--radius-md); cursor: pointer; font: var(--text-body-s); color: var(--text-secondary); }
-.tour-legend .t-step:hover { background: var(--surface-raised); }
+.tour-legend .t-steps { list-style: none; margin: 0; padding: var(--space-1) var(--space-2); overflow-y: auto; min-height: 0; }
+.tour-legend .t-step { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 3px var(--space-2); border-radius: var(--radius-md); cursor: pointer; font: var(--text-body-s); color: var(--text-secondary); }
+.tour-legend .t-step:hover { background: color-mix(in srgb, var(--surface-raised) 60%, transparent); }
 .tour-legend .t-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .tour-legend .t-step[aria-current="step"] { color: var(--text-primary); font-weight: 600; background: var(--accent-ai-muted); }
 .tour-legend .t-mark { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; color: var(--text-ai); }
 .tour-legend .t-step.done .t-mark { border-color: var(--accent-ai); background: var(--accent-ai-muted); }
 .tour-legend .t-step[aria-current="step"] .t-mark { border-color: var(--accent-ai); }
 .tour-legend .t-line { margin: 2px var(--space-2) var(--space-2) 30px; font: var(--text-body-s); color: var(--text-primary); }
-.tour-legend .t-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--border-subtle); }
+.tour-legend .t-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2); border-top: 1px solid var(--border-subtle); }
 .tour-legend.min, .tour-legend.fit2 { width: auto; }
 .tour-legend.min .t-steps, .tour-legend.min .t-actions, .tour-legend.fit2 .t-steps, .tour-legend.fit2 .t-actions { display: none; }
 .tour-legend.min .t-head, .tour-legend.fit2 .t-head { border-bottom: 0; }

@@ -170,12 +170,12 @@ function legendHtml() {
   const rows = data.legend.map((g, n) => {
     const done = g.steps.every(id => played.has(steps().findIndex(s => s.id === id)));
     return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
-      ${n === cur && line ? `<p class="t-line" role="status">${esc(line)}</p>` : ""}</li>`;
+</li>`;
   }).join("");
   const nextLabel = running ? "Playing" : "Play next step";
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
-    <ol class="t-steps">${rows}</ol>
+    <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
     <div class="t-actions"><button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${running || current === last ? "disabled" : ""}>${nextLabel}</button>
       <button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>
       <button class="btn ghost sm" id="tour-mute" aria-pressed="${muted}" data-tour="mute">${muted ? "Unmute" : "Mute"}</button>

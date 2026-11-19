@@ -55,11 +55,11 @@ def world():
 
 class _Page:
     def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
-                 tour: bool = True, extra: str = "", tour_json: str | None = None) -> dict:
+                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "") -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
-        cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage,
+        cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash,
                "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
         code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
 const env = makeEnv({json.dumps(cfg)});
@@ -619,6 +619,32 @@ class TheTour(_Page, unittest.TestCase):
   out.after = env.audios.slice();""", self.empty, seen=False)
         self.assertEqual(out["before"], 0)
         self.assertEqual(out["after"], ["/tour/voice/0.mp3"])
+
+    def test_the_tour_link_starts_the_tour_for_anyone_signed_in_and_leaves_the_address(self):
+        for phone in (self.empty,):
+            out = self.run_page("""await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.maya = env.page().includes("Maya"); out.hash = env.ctx.location.hash;
+  out.sent = env.writes().filter(c => !(c.method === "GET" && c.url.startsWith("/me/phone")) && c.url !== "/me/state");""",
+                                phone, seen=True, hash="#tour")
+            self.assertTrue(out["legend"])
+            self.assertTrue(out["maya"])
+            self.assertEqual(out["hash"], "")
+            self.assertEqual(out["sent"], [])
+        out = self.run_page("""out.legend = !!env.el("tour-legend");""", self.empty, seen=True, hash="#other")
+        self.assertFalse(out["legend"])
+        # followed on a page already open: the address changes without a reload
+        out = self.run_page("""out.before = !!env.el("tour-legend");
+  env.ctx.location.hash = "#tour"; env.fire("hashchange"); await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.hash = env.ctx.location.hash;""", self.empty, seen=True)
+        self.assertEqual((out["before"], out["legend"], out["hash"]), (False, True, ""))
+
+    def test_the_legend_lists_only_step_names_and_says_the_line_to_screen_readers(self):
+        out = self.run_page("""env.click("tour-start"); await env.advance(4000);
+  const lg = env.el("tour-legend"); out.html = lg ? lg.innerHTML : "";""", self.empty, seen=False)
+        self.assertNotIn('class="t-line"', out["html"])
+        self.assertIn('class="t-said" role="status"', out["html"])
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        self.assertIn("backdrop-filter: blur(", css)
 
     def test_not_offered_once_seen_or_with_listings(self):
         out = self.run_page("""out.card = !!env.el("tour-card"); out.opened = env.calls.some(c => c.url === "/me/do/app_opened");""",

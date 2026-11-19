@@ -1411,6 +1411,12 @@ async function mount() {
   const fresh = !listings().length && !((P.main_chat || []).some(m => m.from === "me"));
   let seen = false;
   try { seen = !!(JSON.parse(store.get("belong.tour") || "{}") || {}).seen; } catch (e) { seen = false; }
+  // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
+  // opens their own Belong.
+  if (location.hash === "#tour" && window.BelongTour) {
+    history.replaceState(null, "", location.pathname + location.search);
+    window.BelongTour.start(); return;
+  }
   if (fresh && !seen && window.BelongTour) { window.BelongTour.offer(); return; }
   await startReal(true, data);
 }
@@ -1431,4 +1437,10 @@ window.BelongApp = {
 };
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount); else mount();
+// The tour link followed on a page already open (the address changes without a reload): the same start.
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#tour" || !window.BelongTour) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!tourOn) window.BelongTour.start();
+});
 })();

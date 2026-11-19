@@ -4720,6 +4720,44 @@ def _account_site_attacks(attempt, seed: int) -> None:
     attempt("account site", "Tell which email addresses have an account from sign-in answers or the work they take",
             guarded(enumeration), by="server.auth_signin: one answer, and scrypt against a stand-in for an unknown address")
 
+    def signup_enumeration():
+        s = _real_world(seed)
+        try:
+            key = s._account_key
+            with s.lock:
+                acct = s.account_of[_real_account(s, "Odile")]
+                s.store.set_login(acct, "odile@example.org", signin.login_key(key, "odile@example.org"))
+            limits = signin.SigninLimits()
+
+            def sign_up(email, age, proof, name="Mira"):
+                who = server.AccountBrowser(s, "", False, "198.51.100.21")
+                body = {"email": email, "password": "tidewater lanterns 7", "password_again": "tidewater lanterns 7",
+                        "name": name, "age": age, "gender": "woman", "proof": proof}
+                try:
+                    return 200, server.auth_signup(s, who, body)
+                except server.Refused as e:
+                    return e.code, str(e)
+
+            def puzzle():
+                with s.lock:
+                    p = s.signup_puzzle()
+                return {"challenge": p["challenge"], "counter": _solve_puzzle(p)}
+            with mock.patch.object(server, "SIGNIN_LIMITS", limits), \
+                    mock.patch.object(server, "LIMITS", server.accounts.Limits()), \
+                    mock.patch.object(server.signin, "hash_password", lambda pw, k: "scrypt$probe"):
+                if sign_up("mira@example.org", 34, puzzle())[0] != 200:
+                    return True  # the control: a new address with every field right opens an account
+                one = puzzle()
+                answers = [sign_up(e, 12, one, "Nell") for e in ("odile@example.org", "nell@example.org")]
+                reused = [sign_up("odile@example.org", 34, one, "Nell") for _ in range(3)]
+            said_taken = sum(1 for code, text in reused if text == signin.EMAIL_TAKEN)
+            return True if answers[0] != answers[1] or said_taken > 1 else None
+        finally:
+            s.store.close()
+    attempt("account site", "Tell which email addresses have an account from sign-up answers, with one solved puzzle",
+            guarded(signup_enumeration),
+            by="server.auth_signup: every other field checked first, and an address in use spends the puzzle")
+
     def not_staff():
         s = _real_world(seed)
         try:

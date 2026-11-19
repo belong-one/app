@@ -2787,8 +2787,8 @@ class DemoSession:
 
     def badge_issuer(self, account_id: str) -> None:
         """Can this kept account issue badges: Verified (the ID check), or on Monthly while the ID check is off
-        (switches.py), and reachable by a passkey or a confirmed email address, so its badges can't end because nobody
-        can sign back into it (DemoError with what to do, else)."""
+        (switches.py), and reachable by a passkey, a confirmed email address, a password or Google, so its badges can't
+        end because nobody can sign back into it (DemoError with what to do, else)."""
         row = self.store.get(account_id) if self.store is not None else None
         if row is None:
             raise DemoError("Sign in on your phone first.")
@@ -2798,7 +2798,10 @@ class DemoSession:
             # While the ID check is off (switches.py), a paid plan stands in for it: a card on file with Stripe is the
             # accountable person behind a badge (one an earlier ID check verified still counts).
             raise DemoError(ISSUER_PLAN)
-        if not (row["email"] or self.store.passkeys_of(account_id)):
+        facts = self.store.login_facts(account_id) or {}
+        if not (row["email"] or self.store.passkeys_of(account_id) or facts.get("password_set") or facts.get("google")):
+            # The ways back in that keep an account from being deleted as one nobody can sign back into
+            # (AccountStore.purge): a confirmed address, a passkey, a password or Google.
             raise DemoError("Add a passkey or confirm your email first, so your badges can't end by accident.")
 
     def badges_keep_reach(self, account_id, passkeys_after: int, email_after: bool) -> None:
@@ -2807,6 +2810,9 @@ class DemoSession:
         badges end with it). DemoError when this change would leave it with neither."""
         if account_id is None or self.store is None or passkeys_after > 0 or email_after:
             return
+        facts = self.store.login_facts(account_id) or {}
+        if facts.get("password_set") or facts.get("google"):
+            return  # a password or Google still signs it in
         if self.badges.issues_live(account_id):
             raise DemoError(ISSUER_REACH)
 

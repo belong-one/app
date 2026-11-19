@@ -8,6 +8,8 @@ sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_H
   /                         the account page (belong/web/account.html, /account.js) for a signed-in account, else 303 to
                             the website's sign-in page (site_origin() + "/signin.html")
   /pay/return               the same page, back from Stripe
+  /badges, /me/badges       the badge dashboard (belong/web/badges.html, /badges.js) for the signed-in account's own
+                            badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
   /auth/whoami, /auth/puzzle, /auth/signin, /auth/signup, /auth/username, /auth/pending, /auth/sms_start (texts on
   only), /auth/passkey/options, /auth/passkey/finish
                             signing up and in (signin.py: email and password, a puzzle, the limits, one answer),
@@ -145,6 +147,7 @@ Trust API (for people and their agents; see the trust page for examples):
 """
 from __future__ import annotations
 
+import collections
 import hashlib
 import hmac
 import html
@@ -183,6 +186,7 @@ DEMO_FILES = {
     "/demo/admin": (WEB / "admin.html", _HTML),
     "/demo/admin.js": (WEB / "admin.js", _JS),
     "/demo/badges": (WEB / "badges.html", _HTML),
+    "/demo/badges.js": (WEB / "badges.js", _JS),
     "/demo/nav.js": (WEB / "nav.js", _JS),
     "/demo/run.json": (ROOT / "out" / "run.json", "application/json"),
 }
@@ -190,6 +194,7 @@ DEMO_FILES = {
 # own AI and the puzzle page, on APP, real accounts only. Open without the demo's password: each has its own sign-in.
 PRODUCT_FILES = {
     "/account.js": (WEB / "account.js", _JS),
+    "/badges.js": (WEB / "badges.js", _JS),
     "/staff": (WEB / "admin.html", _HTML),
     "/staff.js": (WEB / "admin.js", _JS),
     "/authorize.js": (WEB / "authorize.js", _JS),
@@ -804,7 +809,7 @@ def product_here(host) -> bool:
     return host not in demo_hosts()
 
 
-PRODUCT_PATHS = {"/", "/pay/return"}
+PRODUCT_PATHS = {"/", "/pay/return", "/badges"}
 
 
 def route_kind(path: str):
@@ -1003,18 +1008,31 @@ def auth_signin(session: DemoSession, who: AccountBrowser, body: dict) -> dict:
 def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=None, front: str = "app",
                 asker: str = None) -> dict:
     """POST /auth/signup: a new account. The puzzle (or, with text messages on, the text code) first, so nothing about
-    the address is looked at without it; then the address and password rules; then whether the address is free (said
-    only TAKEN_PER_DAY times a day to one connection); then DemoSession.sign_up on APP (age 18+, gender, username, the
-    caps on new accounts) and the sign-in name and password kept with it. pending: a Google identity to finish
-    ({google_key, email}), which takes the place of the email and password."""
+    the address is looked at without it; then every rule that doesn't depend on whose address it is (its shape, the
+    password's rules, the first name, age 18+, gender and username), so a wrong field gets the same answer whether or
+    not the address has an account; then whether the address is free (said only TAKEN_PER_DAY times a day to one
+    connection, and spending the puzzle, so one solved puzzle asks about one address at most); then the password hashed
+    and DemoSession.sign_up on APP (the caps on new accounts), with the sign-in name and password kept with it. A
+    sign-up refused after the hash spends its puzzle too, so no puzzle runs scrypt twice. pending: a Google identity
+    to finish ({google_key, email}), which takes the place of the email and password."""
     via_google = pending is not None
     challenge, counter = _proof(body)
+    sms = session.verify_on
+
+    def spend():  # the compute puzzle used up (text codes are used up by their own door)
+        if not sms:
+            with session.lock:
+                try:
+                    session.doors.pow.check(challenge, counter, session._real_now())
+                except DoorError:
+                    pass
+
     with session.lock:
         try:
             who.may_open_account(ai=front == "ai")
         except DemoError as e:
             raise Refused(400, str(e))
-        if session.verify_on:
+        if sms:
             door, proof = "sms", {"number": body.get("number"), "code": body.get("code")}
         else:
             door, proof = "proof_of_work", {"challenge": challenge, "counter": counter}
@@ -1023,9 +1041,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             except DoorError as e:
                 raise Refused(400, str(e))
     key = session._account_key or b""
-    if via_google:
-        address, stored, lk = pending.get("email"), None, None
-    else:
+    if not via_google:
         address = signin.normal_email(body.get("email"))
         problem = signin.email_problems(address)
         if problem:
@@ -1035,10 +1051,20 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         problems = signin.password_problems(body.get("password"), address, body.get("username") or "")
         if problems:
             raise Refused(400, problems[0])
+    with session.lock:  # the same checks sign_up makes, here before anything about the address is looked at
+        try:
+            session._stated(body.get("name"), body.get("age"), body.get("gender"))
+            session._username_ok(body.get("username"))
+        except DemoError as e:
+            raise Refused(400, str(e))
+    if via_google:
+        address, stored, lk = pending.get("email"), None, None
+    else:
         lk = signin.login_key(key, address)
         with session.lock:
             taken = session.store.find_by_login_key(lk) is not None
         if taken:
+            spend()
             if not SIGNIN_LIMITS.taken_answer(who.peer):
                 raise Refused(429, signin.PAUSED)
             raise Refused(400, signin.EMAIL_TAKEN)
@@ -1068,6 +1094,11 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         except (DemoError, MailError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)
+            if not sms and not via_google:
+                try:
+                    session.doors.pow.check(challenge, counter, session._real_now())  # its scrypt ran: used up
+                except DoorError:
+                    pass
             raise Refused(400, str(e))
         finally:
             if slot not in session.account_of:
@@ -1093,7 +1124,8 @@ def _staff_gate(session: DemoSession, who: AccountBrowser) -> str | None:
 
 def google_start(peer: str, to: str, flow=None) -> tuple:
     """A new Google sign-in: (the address to send the browser to, the flow cookie's value), or None past the limits.
-    Only a SHA-256 of the cookie is kept, with the state, PKCE verifier and nonce, for GOOGLE_FLOW_SECONDS."""
+    Only a SHA-256 of the cookie is kept, with the state, PKCE verifier and nonce, for GOOGLE_FLOW_SECONDS; a full table
+    (GOOGLE_FLOWS_MAX) drops its oldest flow rather than refuse everyone."""
     if GOOGLE is None or not SIGNIN_LIMITS.google_start(peer):
         return None
     cookie, state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -1102,8 +1134,8 @@ def google_start(peer: str, to: str, flow=None) -> tuple:
     with _google_lock:
         for k in [k for k, v in _google_flows.items() if now - v["made"] >= GOOGLE_FLOW_SECONDS]:
             del _google_flows[k]
-        if len(_google_flows) >= GOOGLE_FLOWS_MAX:
-            return None
+        while len(_google_flows) >= GOOGLE_FLOWS_MAX:  # full: the oldest goes, so nobody can hold the table shut
+            _google_flows.pop(next(iter(_google_flows)))
         _google_flows[hashlib.sha256(cookie.encode()).hexdigest()] = {
             "state": state, "verifier": verifier, "nonce": nonce, "made": now, "to": to, "flow": flow}
     return state, nonce, challenge, cookie
@@ -1557,7 +1589,8 @@ def admin_state(session: DemoSession = None) -> dict:
         if SESSION_.payments is not None:  # Stripe's part, counts only: fees paid and live Monthly subscriptions
             state["payments"] = floored(store.payment_counts())
         state["simulated"] = len(SESSION_.personas)
-    state["banned_extra"] = banned_rows_shown()  # Belong staff's added words, masked
+    if SESSION_.real:  # Belong staff's added words, masked: on staff's own page alone, never the demo's panel
+        state["banned_extra"] = banned_rows_shown()
     return state if SESSION_.verify_on else without_verify(state)
 
 
@@ -1720,11 +1753,12 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/demo/admin", "/staff", "/oauth/authorize", "/puzzle", "/", "/pay/return"}
+STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/pay/return",
+                       "/badges"}
 # The account site's pages (the account page, Belong staff's page) and Belong's sign-in and consent page for an AI: no
 # inline script and never framed by anyone, themselves included (a click on Delete, Disconnect or Connect must be the
 # person's own, on Belong's page).
-FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/pay/return", "/staff"}
+FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/pay/return", "/staff", "/badges"}
 FRAMELESS_CSP = ADMIN_CSP.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
 
 
@@ -2378,14 +2412,19 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, route[0].read_bytes(), route[1])
         if self._no_store():
             return
-        if path in ("/", "/pay/return"):
+        if path in ("/", "/pay/return", "/badges"):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
                 signed = who.resolve("me").kind == "account"
             if not signed:
                 return self._redirect(site_origin() + "/signin.html")
-            return self._send(200, self._page("account.html"), _HTML)
+            if path == "/badges":  # the badge dashboard for this account (DemoSession.badge_issuer decides who may issue)
+                page = self._page("badges.html").replace(b'<script src="/demo/nav.js"></script>\n', b"").replace(
+                    b'src="/demo/badges.js"', b'src="/badges.js"')
+                return self._send(200, page, _HTML)
+            return self._send(200, self._page("account.html").replace(b'href="https://belong.one/"',
+                                                                      f'href="{site_origin()}/"'.encode()), _HTML)
         if path == "/auth/whoami":
             with APP.lock:
                 who = self._browser(APP)
@@ -2409,6 +2448,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if phone.kind != "account":
                     return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
                 return self._json(200, {"account": account_page(APP, who, phone)})
+        if path == "/me/badges":
+            fetch_site = self.headers.get("Sec-Fetch-Site")
+            if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
+                return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._my_badges(None)
         if path == "/staff" or path.startswith("/staff/api/"):
             with APP.lock:
                 staff = _staff_gate(APP, self._browser(APP))
@@ -2571,6 +2615,8 @@ class _Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         session = APP
+        if name == "badges":
+            return self._my_badges(body)
         if name in ("plan/subscribe", "plan/end", "plan/return", "plan/verify"):
             if session.payments is None:
                 return self._json(400, {"error": payments.NOTHING})
@@ -2663,10 +2709,15 @@ class _Handler(BaseHTTPRequestHandler):
             raise Refused(400, signin.TWICE)
         address = facts.get("login_email")
         if stored is not None:
+            # The same limits as signing in (auth_signin), read before the guess is checked: a session held by someone
+            # else can't try passwords without end, and the sign-in page's count and this one are one count.
+            lk = signin.login_key(key, address or "")
+            if SIGNIN_LIMITS.paused(lk, who.peer):
+                raise Refused(429, signin.PAUSED)
             if not signin.check_password(body.get("current"), stored, key):
-                lk = signin.login_key(key, address or "")
                 SIGNIN_LIMITS.failed(lk, who.peer)
                 raise Refused(401, "That isn't your current password.")
+            SIGNIN_LIMITS.succeeded(lk, who.peer)
         elif not address:
             address = signin.normal_email(body.get("email"))
             problem = signin.email_problems(address)
@@ -3074,6 +3125,34 @@ class _Handler(BaseHTTPRequestHandler):
                     current = {}
                 return self._json(400, {"error": str(e), **current})
             session.changes += 1
+            return self._json(200, out)
+
+    def _my_badges(self, body) -> None:
+        """The account site's badge dashboard (GET with body None, else one action), for this browser's own signed-in
+        account on APP, the same as the demo's (_badges): its account able to issue (DemoSession.badge_issuer), what the
+        Warden lets out (exit_badge_counts), never a holder, never another issuer's badge."""
+        session = APP
+        with session.lock:
+            who = self._browser(session)
+            found = who.resolve("me")
+            if found.kind != "account":
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            try:
+                session.badge_issuer(found.account)
+            except DemoError as e:
+                return self._json(403, {"error": str(e)})
+            try:
+                if body is None:
+                    return self._json(200, session.badge_dashboard(found.account))
+                out = session.badge_issue(found.account, body, self._origin())
+            except DemoError as e:
+                try:
+                    current = session.badge_dashboard(found.account)
+                except DemoError:
+                    current = {}
+                return self._json(400, {"error": str(e), **current})
+            session.changes += 1
+            session.persist_accounts()
             return self._json(200, out)
 
     def _read_json(self):
@@ -3505,6 +3584,8 @@ def _match_if_due(session: DemoSession) -> None:
     except DemoError:
         more = False  # no demo listings yet
     _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": more}
+    if session.real:
+        _audit_if_due(session, now)
     if session.store is not None:
         session.persist_accounts()  # what an agent's turn changed off the lock (a setting, say)
         if now - _last_purge.get(id(session), now - PURGE_EVERY) >= PURGE_EVERY:
@@ -3513,6 +3594,29 @@ def _match_if_due(session: DemoSession) -> None:
         if session.payments is not None and now - _last_sweep.get(id(session), now - SWEEP_EVERY) >= SWEEP_EVERY:
             _last_sweep[id(session)] = now
             sweep_soon(session)  # Stripe work owed (redactions, cancellations), off the lock
+
+
+AUDIT_EVERY = 60  # seconds: the real accounts' independent audit, at most this often, and only after a change
+_last_audit: dict = {}  # id(session) -> {"at": when it last ran, "seen": what it had seen}
+
+
+def _audit_if_due(session: DemoSession, now: float) -> dict | None:
+    """The independent audit (leaks.leak_report, through DemoSession._leak_report: A23 to A25 among the rest) over the
+    real accounts' live outputs, as the demo's presenter view runs it over the demo's: at most every AUDIT_EVERY
+    seconds, and only once something changed since it last ran. Any finding is said on the server's error output as
+    counts by audit alone (never what was found: a finding can quote what leaked). Lock held. The report, or None when
+    it didn't run."""
+    seen = (_activity(session), len(session.account_pages), len(session.intros), len(session.warden.receipts))
+    last = _last_audit.get(id(session))
+    if last is not None and (last["seen"] == seen or now - last["at"] < AUDIT_EVERY):
+        return None
+    _last_audit[id(session)] = {"at": now, "seen": seen}
+    report = session._leak_report()
+    if not report["ok"]:
+        counts = collections.Counter(str(f.get("audit", "?")) for f in report["findings"])
+        print("The audit of real accounts found problems: "
+              + ", ".join(f"{a} x{n}" for a, n in sorted(counts.items())), file=sys.stderr, flush=True)
+    return report
 
 
 PURGE_EVERY = 24 * 3600  # seconds

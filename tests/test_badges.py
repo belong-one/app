@@ -1033,7 +1033,7 @@ class PhonePage(unittest.TestCase):
 
 
 class DashboardPage(unittest.TestCase):
-    """badges.html (run with node): a badge's controls and label from its status and end date."""
+    """badges.js (run with node): a badge's controls and label from its status and end date."""
 
     def test_a_future_end_date_leaves_a_badge_live(self):
         from tests.test_demo import _Node
@@ -1044,7 +1044,7 @@ class DashboardPage(unittest.TestCase):
           console.log(JSON.stringify([badgeState({status: "live", ends_on: null}, t),
             badgeState({status: "live", ends_on: "2027-06-30"}, t), badgeState({status: "live", ends_on: t}, t),
             badgeState({status: "ended", ends_on: "2026-11-10"}, t), badgeState({status: "revoked"}, t)]));""",
-                          page="badges.html")
+                          page="badges.js")
         self.assertEqual(out, [{"live": True, "state": "Live"}, {"live": True, "state": "Live until 2027-06-30"},
                                {"live": False, "state": "Ends 2026-11-17"}, {"live": False, "state": "Ended"},
                                {"live": False, "state": "Revoked"}])
@@ -1240,8 +1240,13 @@ class Dashboard(Served):
         status, page = b.get("/demo/badges")
         self.assertEqual(status, 200)
         self.assertIn("Badge dashboard", page)
-        self.assertIn("Memo (optional)", page)
-        self.assertEqual(page.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
+        self.assertIn("script-src 'self';", b.last_headers["Content-Security-Policy"])  # its script is a file
+        self.assertIn('<script src="/demo/badges.js"></script>', page)
+        status, script = b.get("/demo/badges.js")
+        self.assertEqual(status, 200)
+        self.assertIn("Memo (optional)", script)
+        self.assertEqual(script.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
+        self.assertNotRegex(script, r"\son[a-z]+=")  # no inline handlers, which that policy wouldn't run
 
     def test_without_kept_accounts_it_says_so(self):
         with mock.patch.object(server, "SESSION", DemoSession(seed=7, agent=None, people=30)):

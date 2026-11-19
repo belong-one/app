@@ -211,6 +211,15 @@ class TheSignInPageUsesTheAccountSite(unittest.TestCase):
         self.assertIn('/auth/google/start?to=dashboard', page)
         self.assertNotRegex(page, r"[Ff]orgot")  # no reset by email: nothing about one
 
+    def test_what_the_server_turns_off_stays_hidden(self):
+        """Google and passkeys start hidden and show only when /auth/whoami says they're on; a component's own display
+        (.btn's inline-flex) must not undo hidden, and with neither on, no empty box or lone "or" sits above the form."""
+        own = (SITE / "signin.html").read_text(encoding="utf-8")
+        self.assertRegex(own, r"\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}")
+        self.assertIn('id="in-others" hidden', own)
+        self.assertIn('id="in-or" hidden', own)
+        self.assertIn('$("in-others").hidden = $("in-or").hidden = !(me.google || !$("in-passkey").hidden);', own)
+
     def test_no_page_links_an_account_page_here(self):
         for page in pages():
             self.assertNotRegex(page.read_text(encoding="utf-8"), r'href="[^"]*account\.html', page.name)

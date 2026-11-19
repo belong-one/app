@@ -280,10 +280,12 @@ apply at once; deleting a holder's account deletes its holdings. The board never
 opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
 by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #97.
 
-**The badge dashboard** (`/badges`, `belong/web/badges.html`; `GET`/`POST /api/badges`; `DemoSession.badge_dashboard`,
-`badge_issue`): for one of the browser's own signed-in accounts, which must be Verified and reachable by a passkey or a
-confirmed email address (`badge_issuer`; else it says what to do first), and which can't take off its last one while it
-issues a live badge (`badges_keep_reach`). Create badges (name, issuer name, description,
+**The badge dashboard** (`/badges` on the account site with `GET`/`POST /me/badges`, and `/demo/badges` in the demo
+with `GET`/`POST /api/badges`; `belong/web/badges.html` and `badges.js`; `DemoSession.badge_dashboard`, `badge_issue`;
+the account page's "Issue badges" opens it): for one of the browser's own signed-in accounts, which must be Verified
+(on Monthly while the ID check is off) and reachable by a passkey, a confirmed email address, a password or Google
+(`badge_issuer`; else it says what to do first), and which can't take off its last one while it issues a live badge
+(`badges_keep_reach`). Create badges (name, issuer name, description,
 an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
 one, and per badge make invites (a label of the issuer's own, single use or a use limit or neither, an optional expiry
 day), switch them off and on, replace their code, and remove whoever holds the badge through one. A new code is in the

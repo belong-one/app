@@ -82,8 +82,11 @@
     // Back from Google with an account still to make: its details only (no email or password), on New user?.
     viaGoogle = !!state.pending_google;
     for (const r of document.querySelectorAll(".with-email")) r.hidden = viaGoogle;
-    show("up-others", !viaGoogle);
-    show("up-or", !viaGoogle);
+    // No empty box of other ways, and no "or" with nothing before it, when email is the only way.
+    show("in-others", passkeys || !!state.google);
+    show("in-or", passkeys || !!state.google);
+    show("up-others", !viaGoogle && !!state.google);
+    show("up-or", !viaGoogle && !!state.google);
     if (viaGoogle) pickTab($("tab-up"));
     if (texts()) $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
     show("signin", true);

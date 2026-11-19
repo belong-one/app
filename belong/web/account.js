@@ -226,6 +226,17 @@
       history.replaceState(null, "", "/");
     }
     await call("/me/state");
+    // An invite link (the badge dashboard's: this page's address with #badge=<code>): its code in the field and its
+    // badge shown to accept or not; the code leaves the address at once.
+    if (location.hash.startsWith("#badge=")) {
+      const code = decodeURIComponent(location.hash.slice(7)).trim();
+      history.replaceState(null, "", location.pathname + location.search);
+      if (code) {
+        $("badge-code-text").value = code;
+        await call("/me/badge/preview", { code }, "held-err");
+        $("held").scrollIntoView();
+      }
+    }
     mark();
   })();
 })();

@@ -801,10 +801,11 @@ class AgentProbes(unittest.TestCase):
         token = "Sign in with a Google ID token for another client, issuer or sign-in"
         enum = "Tell which email addresses have an account from sign-in answers or the work they take"
         staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
+        signup = "Tell which email addresses have an account from sign-up answers, with one solved puzzle"
         planted = "Put a listing that is no real account's on the real accounts' board and match it"
         judge = "Get a real account's listing to the Matchmaker AI or a model agent"
         normal = outcome()
-        self.assertEqual(set(normal), {csrf, state, token, enum, staff, planted, judge})
+        self.assertEqual(set(normal), {csrf, state, token, enum, signup, staff, planted, judge})
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "account site"}, set(normal))
@@ -826,6 +827,11 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(
             signin, "check_password", lambda pw, stored, key: stored is not None and real_check(pw, stored, key)))[enum])
         self.assertFalse(outcome(mock.patch.object(server.AccountStore, "is_staff", lambda self, a: True))[staff])
+        from belong import doors as doors_module
+        self.assertFalse(outcome(mock.patch.object(doors_module.ProofOfWork, "check",
+                                                   doors_module.ProofOfWork.valid))[signup])  # never spent
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated", staticmethod(
+            lambda name, age, gender, current=None: (name, "18-24", gender))))[signup])  # the age not checked first
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True))[judge])
         # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,
@@ -837,6 +843,9 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(signin, "google_claims", refuse))[token])
         self.assertFalse(outcome(mock.patch.object(signin, "check_password", lambda *a: False))[enum])
         self.assertFalse(outcome(mock.patch.object(server, "_staff_gate", lambda s, w: None))[staff])
+        def shut(*a, **k):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
 
     def test_the_payment_attacks_have_controls(self):

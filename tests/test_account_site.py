@@ -192,11 +192,11 @@ class Routes(Site):
             self.assertIn(kinds[path], ("product", "static"), path)
         for path in ("/", "/pay/return", "/auth/signin", "/me/state", "/staff", "/staff/api/people/search", "/mcp",
                      "/oauth/authorize", "/oauth/flow/start", "/.well-known/oauth-authorization-server",
-                     server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve"):
+                     server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve", "/badges", "/me/badges"):
             self.assertEqual(server.route_kind(path), "product", path)
         for path in ("/demo", "/demo/login", "/api/state", "/api/sign_up", "/api/admin", "/api/trust/receipts"):
             self.assertEqual(server.route_kind(path), "demo", path)
-        for path in server.CONNECTOR_OFF | {"/nothing", "/badges"}:
+        for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x"}:
             self.assertIsNone(server.route_kind(path), path)
 
     def test_the_demo_password_covers_the_demo_alone(self):
@@ -336,6 +336,138 @@ class ThePage(Site):
         second = self.store._db.execute("SELECT id FROM accounts WHERE id<>?", (account,)).fetchone()[0]
         two.jar["belong_a_B"] = self.store.new_session(second, self.app._real_now())
         self.assertEqual(two.get("/")[0], 303)  # two accounts: never guessed
+
+
+class Abuse(Site):
+    """Ways to use the account site's routes against people who aren't asking (TRUST.md #125)."""
+
+    def test_signing_up_says_nothing_about_an_address_while_another_field_is_wrong(self):
+        self.sign_up(email="ada@example.org", username="ada_one")
+        b = self.site()
+        hashed = []
+        real_hash = signin.hash_password
+        with mock.patch.object(signin, "hash_password", lambda *a: hashed.append(1) or real_hash(*a)):
+            answers = []
+            for email in ("ada@example.org", "free@example.org"):
+                status, out = b.post("/auth/puzzle", {"for": "signup"})
+                answers.append(b.post("/auth/signup", {"email": email, "password": PASSWORD, "password_again": PASSWORD,
+                                                       "name": "Bo", "age": 12, "gender": "man", "username": "bo_q7",
+                                                       "proof": solve(out["puzzle"])}))
+        self.assertEqual(answers[0], answers[1])  # the same answer for an address in use and a free one
+        self.assertEqual(answers[0][1]["error"], "You must be 18 or older.")
+        self.assertEqual(hashed, [])  # and no password hashed for a sign-up that can't open
+        self.assertEqual(self.store.count(), 1)
+
+    def test_an_address_in_use_spends_the_puzzle(self):
+        self.sign_up(email="ada@example.org", username="ada_one")
+        b = self.site()
+        status, out = b.post("/auth/puzzle", {"for": "signup"})
+        proof = solve(out["puzzle"])
+        body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD, "name": "Bo",
+                "age": 31, "gender": "man", "username": "bo_q7", "proof": proof}
+        self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.EMAIL_TAKEN}))
+        status, out = b.post("/auth/signup", {**body, "email": "other@example.org"})
+        self.assertEqual((status, out["error"]), (400, "That compute puzzle was already used."))
+        status, out = b.post("/auth/signup", body)
+        self.assertEqual((status, out["error"]), (400, "That compute puzzle was already used."))
+
+    def test_guesses_at_the_current_password_are_limited(self):
+        b, *_ = self.sign_up()
+        me = self.page(b.jar)
+        wrong = {"current": "wrong guess here", "new": "new harbour 77", "again": "new harbour 77"}
+        for _ in range(signin.SigninLimits.PER_PAIR):
+            self.assertEqual(me.post("/me/password", wrong)[0], 401)
+        status, out = me.post("/me/password", {**wrong, "current": PASSWORD})
+        self.assertEqual((status, out["error"]), (429, signin.PAUSED))  # even the right one, from here
+        self.assertEqual(self.sign_in(password=PASSWORD)[1], 429)
+
+    def test_a_full_table_of_google_sign_ins_drops_its_oldest(self):
+        with mock.patch.object(server, "GOOGLE", object()), mock.patch.object(server, "_google_flows", {}), \
+                mock.patch.object(server, "GOOGLE_FLOWS_MAX", 5), \
+                mock.patch.object(server.SIGNIN_LIMITS, "google_start", lambda peer: True):
+            first = server.google_start("192.0.2.1", "dashboard")
+            for _ in range(10):
+                self.assertIsNotNone(server.google_start("192.0.2.1", "dashboard"))
+            self.assertEqual(len(server._google_flows), 5)
+            self.assertIsNone(server.google_take(first[3], first[0]))  # the oldest went first
+            last = server.google_start("198.51.100.7", "dashboard")
+            self.assertIsNotNone(server.google_take(last[3], last[0]))
+
+    def test_the_demo_admin_panel_never_shows_staffs_words(self):
+        with mock.patch.object(server, "banned_rows_shown", lambda: [{"id": "x", "first": "Z", "letters": 9}]):
+            self.assertNotIn("banned_extra", server.admin_state())
+            self.assertEqual(server.admin_state(self.app)["banned_extra"][0]["first"], "Z")
+
+
+class LiveAudit(Site):
+    def test_the_audit_runs_on_real_accounts_and_says_only_counts(self):
+        import contextlib
+        import io
+        with mock.patch.object(server, "_last_audit", {}):
+            b, *_ = self.sign_up()
+            self.page(b.jar).get("/me/state")  # the page's check-in runs it (_match_if_due)
+            last = server._last_audit.get(id(self.app))
+            self.assertIsNotNone(last)
+            with self.app.lock:
+                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # nothing changed
+                self.app.changes += 1
+                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # changed, but too soon
+                report = server._audit_if_due(self.app, last["at"] + server.AUDIT_EVERY + 1)
+            self.assertTrue(report["ok"], report["findings"])
+            bad = {"ok": False, "findings": [{"audit": "A23", "detail": "ada@example.org shown"}] * 2, "checked": {}}
+            err = io.StringIO()
+            with mock.patch.object(self.app, "_leak_report", lambda: bad), contextlib.redirect_stderr(err), \
+                    self.app.lock:
+                self.app.changes += 1
+                server._audit_if_due(self.app, last["at"] + 3 * server.AUDIT_EVERY)
+            self.assertIn("A23 x2", err.getvalue())
+            self.assertNotIn("ada@", err.getvalue())
+
+
+class IssuingBadges(Site):
+    def test_the_account_site_has_its_own_badge_dashboard(self):
+        b, *_ = self.sign_up()
+        me = self.page(b.jar)
+        page = me.get("/")[1]
+        self.assertIn('href="#issued"', page)
+        self.assertIn('href="/badges"', page)
+        self.assertIn(f'href="{server.site_origin()}/"', page)  # the logo goes to this run's website
+        status, html = me.get("/badges")
+        self.assertEqual(status, 200)
+        csp = me.last_headers["Content-Security-Policy"]
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("script-src 'self';", csp)
+        self.assertNotRegex(html, r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
+        self.assertIn('<script src="/badges.js"></script>', html)
+        self.assertNotIn("/demo/", html)
+        self.assertEqual(me.get("/badges.js")[0], 200)
+        self.assertEqual(self.page().get("/badges")[0], 303)  # signed out: the website's sign-in page
+        self.assertEqual(self.page().get("/me/badges")[0], 401)
+        status, out = me.get("/me/badges")
+        self.assertEqual((status, out["error"]), (403, "Badges can be issued from an account on Monthly."))
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        self.store._write("UPDATE accounts SET plan='monthly' WHERE id=?", (account,))
+        self.assertEqual(me.get("/me/badges"), (200, {"badges": []}))
+        status, out = me.post("/me/badges", {"action": "create", "name": "Oakwood Member",
+                                              "issuer_name": "Oakwood Community Center",
+                                              "description": "Members of the center."})
+        self.assertEqual(status, 200, out)
+        number = out["number"]
+        status, out = me.post("/me/badges", {"action": "invite_new", "number": number})
+        self.assertEqual(status, 200, out)
+        self.assertTrue(out["link"].startswith(f"http://localhost:{self.port}/#badge="))
+        site = self.site()  # the website can't make the account's changes
+        site.jar = dict(b.jar)
+        self.assertEqual(site.post("/me/badges", {"action": "create", "name": "X", "issuer_name": "Y",
+                                                  "description": "Z"})[0], 403)
+        # Another account taking the invite holds it; its holder is never on the issuer's dashboard.
+        other, *_ = self.sign_up(email="bea@example.org", name="Bea", username="bea_q7")
+        them = self.page(other.jar)
+        code = out["code"]
+        status, got = them.post("/me/badge/preview", {"code": code})
+        self.assertEqual(status, 200, got)
+        self.assertEqual(got["badge"]["name"], "Oakwood Member")
+        self.assertNotIn("bea", json.dumps(me.get("/me/badges")[1]).lower())
 
 
 if __name__ == "__main__":

@@ -707,8 +707,8 @@ class Admin(Served):
         plain = DemoSession(seed=7, agent=None)
         with mock.patch.object(server, "SESSION", plain):
             out = server.admin_state()
-        # Belong staff's added words, masked, are the panel's own settings (never counts of anyone).
-        self.assertEqual(set(out), {"numbers", "ranges", "counts", "banned_extra"})
+        # Belong staff's added words are on staff's own page alone, never the demo's panel.
+        self.assertEqual(set(out), {"numbers", "ranges", "counts"})
 
 
 try:

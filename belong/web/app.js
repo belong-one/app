@@ -50,7 +50,9 @@ const UNPIN = svg('<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0
 const UP = svg('<path d="m18 15-6-6-6 6"/>', 16), DOWN = svg('<path d="m6 9 6 6 6-6"/>', 16);
 const SUN = svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 18);
 const MOON = svg('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', 18);
-const WORDMARK = '<img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">';
+// The wordmark for each theme: ink on the light ground, cream on the dark one (belong.css swaps them).
+const WORDMARK = '<img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">' +
+  '<img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">';
 const BICON = '<img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="32" height="32">';
 
 // ---------- what the person's agent drafted, read as their phone reads it (demo.html's profile rules) ----------

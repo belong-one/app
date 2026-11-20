@@ -245,6 +245,7 @@
     --surface-bubble-me: var(--accent-navy);
     --surface-bubble-agent: #333333;
     --surface-bubble-them: #333333;
+    --gradient-app: linear-gradient(180deg, #121212 0%, #121212 100%);
     color-scheme: dark;
   }
 }
@@ -299,5 +300,6 @@
   --surface-bubble-me: var(--accent-navy);
   --surface-bubble-agent: #333333;
   --surface-bubble-them: #333333;
+  --gradient-app: linear-gradient(180deg, #121212 0%, #121212 100%);
   color-scheme: dark;
 }

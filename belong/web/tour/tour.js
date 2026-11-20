@@ -339,7 +339,7 @@ function card(kind) {
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
   const first = kind === "welcome";
   // The end: the wordmark, a thank-you, and either their own Belong or more time with Maya's.
-  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t">${first ? "" : `<img class="wordmark tour-end-mark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">`}
+  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t">${first ? "" : `<img class="wordmark tour-end-mark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark tour-end-mark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">`}
     <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : data.end.line).replace(/\n/g, "<br>")}</p>
     <div class="row">${first ? `<button class="btn" id="tour-start" data-tour="start">Start tour</button><button class="btn ghost" id="tour-skip" data-tour="leave">Skip</button>`
       : `<button class="btn" id="tour-use" data-tour="leave">Start using Belong</button><button class="btn ghost" id="tour-explore" data-tour="explore">Keep exploring</button>`}</div></div>`;

@@ -723,6 +723,27 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
         self.assertEqual(out["missed"], [])
 
+    def test_each_part_of_the_list_ends_zoomed_back_out_before_the_next_begins(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, app = env.el("app");
+  env.click("tour-start"); env.click("tour-play");
+  let prev = null, prevT = ""; out.zoomed = false; out.atSwitch = [];
+  for (let n = 0; n < 3000 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(100);
+    const t = app.style.transform || "", at = T.steps[T.current];
+    if (t) out.zoomed = true;
+    if (prev && at !== prev) out.atSwitch.push([prev, at, prevT]);   // the camera just before the next step began
+    prev = at; prevT = t;
+  }
+  out.end = app.style.transform || "";""", self.empty, seen=False)
+        self.assertTrue(out["zoomed"])  # the camera does zoom in during the parts
+        groups = {sid: g for g, entry in enumerate(self.data["legend"]) for sid in entry["steps"]}
+        crossings = [s for s in out["atSwitch"] if groups[s[0]] != groups[s[1]]]
+        self.assertEqual(len(crossings), len(self.data["legend"]) - 1, out["atSwitch"])
+        for before, after, t in crossings:
+            self.assertEqual(t, "", (before, after))
+        self.assertEqual(out["end"], "")
+
     def test_the_active_entry_has_a_line_showing_how_far_the_tour_is_through_it(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };

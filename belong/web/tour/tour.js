@@ -438,9 +438,10 @@ async function playStep(i, my) {
   await voice;
   if (!alive(my)) return;
   played.add(i); save(i + 1);
-  // A breath before the next step, a longer one before the next part of the list.
+  // A breath before the next step; at the end of a part of the list the camera first zooms back out, then a longer one.
   if (i < steps().length - 1 && !fast) {
     const nextGroup = groupOf(i + 1) !== groupOf(i);
+    if (nextGroup) zoomOut();
     await sleep(nextGroup ? GAP_PART : GAP_STEP);
   }
   if (i === steps().length - 1) { zoomOut(); lastDone = true; card("done"); }

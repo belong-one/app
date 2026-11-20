@@ -1,19 +1,13 @@
 /* The Belong web app (app.html, app.js; the approved mockup of 2026-11-19). Styled only from the design system's tokens
    (tokens.css: light and dark themes, and the dashboard surfaces surface-rail, -sidebar, -ground, -frame, -profile,
    -selected, -bubble-me, -bubble-agent, -bubble-them, accent-navy) and its components (belong.css). Two page-level
-   values, each noted where it is set: the notification red (CLAUDE.md's exception) and --phone-bg, the phone's own
-   off-white, a step off the panels in each theme. The tour's look is here too (its files are a fixed list). */
+   values, each noted where it is set: the notification red (CLAUDE.md's exception), and --phone-bg (belong.css), the
+   phone's own off-white, a step off the panels in each theme. The tour's look is here too (its files are a fixed list). */
 
 #app { --notify: #ff0000; }
-/* The phone's own off-white (CLAUDE.md: the profile's lower part is the phone's off-white): paper in light, a step up
-   from the panels in dark. Built from tokens only. */
-/* And the gray behind a profile's parts and monograms (the mockup's char-100 in light, the sunken gray in dark). */
-:root { --phone-bg: var(--sf-paper-100); --part-bg: var(--sf-char-100); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --phone-bg: var(--surface-raised); --part-bg: var(--surface-sunken); } }
-:root[data-theme="dark"] { --phone-bg: var(--surface-raised); --part-bg: var(--surface-sunken); }
-/* The ink wordmark reads light on the dark theme. */
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) img.wordmark { filter: invert(1) hue-rotate(180deg); } }
-:root[data-theme="dark"] img.wordmark { filter: invert(1) hue-rotate(180deg); }
+/* The phone's own off-white (--phone-bg; CLAUDE.md: the profile's lower part is the phone's off-white), the gray behind
+   a profile's parts and monograms (--part-bg) and the wordmark for each theme (.on-light, .on-dark) are the design
+   system's page-level values in belong.css, shared with the other pages. */
 
 html, body { height: 100%; }
 body { overflow: hidden; background: var(--surface-ground); }
@@ -278,7 +272,7 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .rail-count { display: inline-block; margin: 0 0 auto; font: 700 13px/1 var(--font-display); color: var(--notify); writing-mode: vertical-rl; transform: rotate(180deg); }
 .app-rail .theme-btn { height: 32px; }
 
-/* The listings column (and Found's "Your matches"): white, a header, one row of controls, rows of one shape. */
+/* The listings column (and Found's "Your matches"): the card's ground, a header, one row of controls, rows of one shape. */
 .pane-listings { background: var(--surface-frame); border-right: 1px solid var(--border-default); }
 .pane-listings .pane-head { min-height: 56px; background: var(--surface-frame); border-bottom-color: transparent; }
 .pane-listings .pane-tools { height: 48px; padding: 0 var(--space-3); align-items: center; flex-shrink: 0; }

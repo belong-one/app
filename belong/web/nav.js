@@ -48,7 +48,7 @@
   nav.className = "site-nav";
   nav.setAttribute("aria-label", "Site");
   nav.innerHTML = `<div class="site-nav-inner">
-      <a class="site-nav-home" href="/demo"><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"></a>
+      <a class="site-nav-home" href="/demo"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"></a>
       <button class="site-nav-menu" type="button" aria-expanded="false">Menu</button>
       <div class="site-nav-links">${LINKS.map(l => {
         const on = l.href === here || (l.also || []).includes(here);

@@ -8,7 +8,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Belong">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Belong</title>
 <meta name="robots" content="noindex">
@@ -18,7 +19,7 @@
 <style>
   /* The hosted demo's sign-in: one password, nothing else. The server fills in the marked spots. */
   body { min-height: 100vh; margin: 0; display: flex; align-items: center; justify-content: center;
-         background: var(--sf-paper-100); padding: var(--space-6); box-sizing: border-box; }
+         background: var(--paper-ground); padding: var(--space-6); box-sizing: border-box; }
   form { width: min(360px, 100%); }
   .name { font-family: var(--font-display); font-weight: 700; letter-spacing: var(--tracking-tight);
           font-size: 56px; line-height: 1; margin: 0 0 var(--space-6); color: var(--text-primary); text-align: center; }

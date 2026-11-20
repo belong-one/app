@@ -8,6 +8,16 @@
   --sb-ink: var(--sf-ink-900); --sb-serif: Georgia, 'Times New Roman', serif;
   margin-top: auto; background: var(--surface-sunken); border-radius: var(--radius-md); height: 380px; padding: var(--space-6);
   display: flex; align-items: center; justify-content: center; overflow: hidden; }
+/* The association's product is its own, and it is light in either theme: inside its screens and cards the text and
+   the hidden well keep the light theme's values (the same tokens' light values, so nothing changes on the light theme). */
+.sb-phone, .lp-screen, .sb-card, .sb-stats { --text-primary: var(--sf-ink-900); --text-secondary: var(--sf-ink-700);
+  --text-tertiary: var(--sf-ink-500); --text-accent: var(--sf-ember-650); --text-ai: var(--sf-azure-550);
+  --surface-sunken: var(--sf-paper-500); --accent-ai-muted: color-mix(in srgb, var(--sf-azure-400) 14%, transparent);
+  color-scheme: light; }
+/* Belong's own dashboard follows the theme: its browser bar is the parts' gray, its three dots a strong line. */
+.stage { --chrome: var(--part-bg); --chrome-dot: var(--sf-char-200); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .stage { --chrome-dot: var(--border-strong); } }
+:root[data-theme="dark"] .stage { --chrome-dot: var(--border-strong); }
 .stage small { display: block; font: var(--text-caption); font-size: 11px; color: var(--text-tertiary); }
 .sb-mark { width: 22px; height: 22px; flex: none; }
 .sb-mark rect { fill: var(--sb); }
@@ -16,8 +26,8 @@
 /* 1. Belong's own dashboard, where an organization makes its badges: Belong's look, not the association's. */
 .bd-admin { width: 100%; max-width: 380px; background: var(--surface-card); border-radius: 10px; box-shadow: var(--shadow-md);
   overflow: hidden; font: var(--text-caption); color: var(--text-primary); }
-.sb-chrome { display: flex; align-items: center; gap: 5px; padding: 8px 10px; background: var(--sf-char-100); }
-.sb-chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--sf-char-200); }
+.sb-chrome { display: flex; align-items: center; gap: 5px; padding: 8px 10px; background: var(--chrome); }
+.sb-chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--chrome-dot); }
 .sb-chrome span { margin-left: 8px; flex: 1; background: var(--surface-card); border-radius: 4px; padding: 2px 8px; font-size: 10px;
   color: var(--text-tertiary); }
 .bd-body { display: grid; grid-template-columns: 96px 1fr; min-height: 210px; }
@@ -100,7 +110,7 @@
 .sb-found { position: relative; width: 460px; height: 440px; flex: none; zoom: 0.8; }
 .sb-devices { position: absolute; left: 0; bottom: 34px; z-index: 1; width: 420px; height: 290px; }
 .sb-devices::before { content: ""; position: absolute; left: -10px; right: -16px; bottom: -14px; height: 34px;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent); }
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--sf-ink-900) 22%, transparent), transparent); }  /* a shadow, dark in either theme */
 .sb-laptop .lp-screen { box-shadow: var(--shadow-lg); }
 .sb-laptop { position: absolute; left: 0; bottom: 0; width: 350px; }
 /* Belong, further back and off to the right: a cloud of people joined by connections, like the landing page's
@@ -235,7 +245,7 @@
 
 /* The step list: the steps on the left, the one playing open with a bar filling until the next; its picture on the right. */
 .flow { display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); gap: var(--space-10); align-items: center; }
-/* On this page the steps and their picture sit on a white, frosted panel that blurs the moving web behind the page. */
+/* On this page the steps and their picture sit on a frosted panel of the ground that blurs the moving web behind the page. */
 #build .flow { padding: var(--space-8); border-radius: var(--radius-lg); border: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--surface-app) 70%, transparent); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
   box-shadow: var(--shadow-sm); }

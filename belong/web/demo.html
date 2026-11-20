@@ -8,7 +8,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Belong">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Belong demo</title>
 <link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
@@ -22,8 +23,9 @@
   .phone-wrap > .eyebrow { margin: 0 0 var(--space-3) var(--space-2); color: var(--text-tertiary); }
 
   /* ---------- phone ---------- */
-  /* Every phone screen is the same slight off-white (the palest paper); cards stay white on it. */
-  .phone { --phone-bg: var(--sf-paper-100); background: var(--phone-bg); border: 10px solid var(--surface-inverse); border-radius: 44px; height: 800px;
+  /* Every phone screen is the same slight off-white (the phone's own, --phone-bg in belong.css); cards stay the card's
+     color on it. */
+  .phone { background: var(--phone-bg); border: 10px solid var(--surface-inverse); border-radius: 44px; height: 800px;
            display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--shadow-lg); }
   .phone .top { padding: var(--space-4) var(--space-5) var(--space-3); border-bottom: 1px solid var(--border-subtle);
                 display: flex; align-items: center; gap: var(--space-2); background: var(--phone-bg); }
@@ -124,7 +126,7 @@
   .chat-sheet.min .chevron { transform: rotate(-135deg); margin-top: 4px; }
   .chat-sheet.min .chat-pane, .chat-sheet.min .composer-bar { display: none; }
   .chat-sheet.min .sheet-head { border-bottom: 0; }
-  /* The profile in two tones: on white, hello in the person's own words, each detail a part to tap
+  /* The profile in two tones: on the card's color, hello in the person's own words, each detail a part to tap
      and change; below, on the phone's own off-white (by the user's choice, as on Belong, not cream), the
      other details, the hidden well, what's left to add and the editor. */
   .profile-pane { background: var(--phone-bg); }
@@ -157,7 +159,7 @@
           min-height: calc(5 * var(--space-16) + var(--space-6));
           background: var(--surface-raised); border-top: 1px solid var(--border-subtle); box-sizing: border-box; }
   /* Off it is greyer still, so it reads as not active; on, the cream accent surface (the user's choice). */
-  .opps.off { background: color-mix(in srgb, var(--sf-ink-900) 7%, var(--phone-bg)); min-height: 0; }
+  .opps.off { background: color-mix(in srgb, var(--text-primary) 7%, var(--phone-bg)); min-height: 0; }
   /* Opportunities first (a display preference the person set through their agent): at the top, the listings after. */
   .opps.first { margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-6); min-height: 0;
                 border-top: 0; border-bottom: 1px solid var(--border-subtle); }
@@ -217,7 +219,7 @@
               letter-spacing: var(--tracking-tight); overflow-wrap: anywhere; }
   /* A part flows like the words around it: it wraps mid-part, its highlight carried onto each line. */
   .word { display: inline; -webkit-box-decoration-break: clone; box-decoration-break: clone; color: var(--text-primary);
-          background: var(--sf-char-100); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm);
+          background: var(--part-bg); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm);
           padding: 1px 5px; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-standard); }
   .word:hover, .word.on { border-bottom-color: var(--border-accent); }
   .word:focus-visible, .fact:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
@@ -259,8 +261,8 @@
   /* A change the person made on their profile, as their agent was told it: a short line in the agent's color. */
   .change-line { margin: var(--space-2) 0; text-align: center; font: var(--text-caption); color: var(--text-ai); }
   /* Without a model agent: the other parts that still say what the person changed, each offered with one tap, in a
-     cream highlight panel under the hello, on its white. */
-  .offers-band { padding-bottom: var(--space-4); }  /* white below the panel, inside the profile's top */
+     cream highlight panel under the hello, on its card. */
+  .offers-band { padding-bottom: var(--space-4); }  /* the card below the panel, inside the profile's top */
   .offers { padding: var(--space-3) var(--space-4); background: var(--surface-raised); border-radius: var(--radius-md); }
   .offers .offer { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--border-subtle); }
   .offers .offer:first-of-type { border-top: 0; }
@@ -269,7 +271,7 @@
   @media (prefers-reduced-motion: reduce) { .scrim.rise, .detail-sheet.rise { animation: none; } .chat-sheet { transition: none; }
     .typing span { animation: none; opacity: .6; } .assembling .lines span { animation: none; opacity: .7; } }
   .monogram { width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-              border-radius: var(--radius-md); background: var(--sf-char-100); color: var(--text-secondary);
+              border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
               font-family: var(--font-display); font-weight: 700; font-size: 18px; }
   .profile-line { display: grid; grid-template-columns: 84px 1fr; gap: var(--space-2); margin-top: var(--space-3); align-items: baseline; }
   .progress-row { margin-top: var(--space-4); }
@@ -400,9 +402,13 @@
   .listing-card .heading-m { margin: 0; }
   details.matches { margin-top: var(--space-4); border-top: 1px solid var(--border-subtle); padding-top: var(--space-3); }
   details.matches > summary { cursor: pointer; font: var(--text-label); font-weight: 600; color: var(--text-accent); }
-  /* The listings page in shades of paper: off-white screen, white listing cards, cream matches,
-     deeper cream questions, with coral for status and the matches heading. */
-  .card.intro.question { background: var(--sf-paper-400) !important; }
+  /* The listings page in shades of paper: off-white screen, listing cards in the card's color, cream matches,
+     deeper cream questions (the sunken gray, a step past cream, in the dark theme), with coral for status and the
+     matches heading. */
+  .phone { --question-bg: var(--sf-paper-400); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .phone { --question-bg: var(--surface-sunken); } }
+  :root[data-theme="dark"] .phone { --question-bg: var(--surface-sunken); }
+  .card.intro.question { background: var(--question-bg) !important; }
   .card.intro { box-shadow: none; background: var(--surface-raised); border-color: transparent; }
   .suggest .tag { cursor: pointer; }
   .suggest .tag:hover { border-color: var(--border-accent); color: var(--text-primary); }
@@ -942,7 +948,7 @@ function renderPhone(slot) {
   const sheet = split ? detailSheet(slot, curListing(slot), cur(slot)) : screen === "info" ? infoSheet(slot) : "", inert = sheet ? " inert" : "";
   $("phone-" + slot).innerHTML = screen === "thread" ? SCREENS.thread(slot, p, L)
     : screen === "verify" || screen === "username" || screen === "gender" ? `<div class="screen" id="screen-${slot}">${SCREENS[screen](slot, p, L)}</div>`
-    : `<div class="top"${inert}><img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
+    : `<div class="top"${inert}><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">${status}${home}${screen === "agent" ? "" : `<button class="home-btn" onclick="openView('${slot}','agent')" aria-label="Your agent" title="Your agent">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>`}${screen === "info" ? "" : `<button class="home-btn" onclick="openView('${slot}','info')" aria-label="Your info" title="Your info">${PERSON}</button>`}${menu}</div>
     <div class="screen${split || screen === "info" || screen === "agent" ? " split" : ""}" id="screen-${slot}"${inert}>${SCREENS[screen](slot, p, L)}</div>${tabs}${sheet}`;
   const newSheet = document.querySelector(`#phone-${slot} .detail-sheet`);
   if (newSheet) {
@@ -1143,7 +1149,7 @@ const SCREENS = {
   verify(slot, p, L) {
     const sc = SCENARIOS[scenario]?.[slot] || {};
     if (!L.signin) {
-      return `<div class="start"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong">
+      return `<div class="start"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
     // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
@@ -1446,7 +1452,7 @@ const SCREENS = {
   },
 
   signedout(slot, p, L) {
-    return `<div class="welcome"><img class="wordmark" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
+    return `<div class="welcome"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"><p>You're logged out. Your listings stay live, and matches wait for you.</p></div>
       <button class="btn block" onclick="local['${slot}'].signedOut=false; go('${slot}','belong')">Log in as ${esc(p.name)}</button>`;
   },
 
@@ -2143,7 +2149,7 @@ function profileWords(c, l) {
 }
 
 // Before anything is known (nothing told to the agent, no detail filled in), the profile is just who you
-// are, all on white: no sentence of blanks and no details, because what to add depends on the request.
+// are, all on the card: no sentence of blanks and no details, because what to add depends on the request.
 // With the full editor open it has started, so the way out (Done editing) is always there.
 const started = c => !!(c.draft && (c.editing || c.draft.intent_text
   || Object.keys(draftValues(c).shown).some(k => !["first_name", "age_band"].includes(k))));
@@ -2155,7 +2161,7 @@ function progressOf(items) {
   return { done: need.filter(i => i.done).length, total: need.length };
 }
 
-// top: what goes above the hello on the white (the way back, a notice of unsaved changes).
+// top: what goes above the hello on the card (the way back, a notice of unsaved changes).
 function profileCard(slot, p, l, c, top = "") {
   const d = c.draft, { hidden } = draftValues(c), items = checklist(c, l);
   const { done, total } = progressOf(items);

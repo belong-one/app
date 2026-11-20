@@ -105,12 +105,14 @@ class TheDashboard(_Page, unittest.TestCase):
   out.again = (log().match(/How can I assist[?]/g) || []).length - before;
   { const v = JSON.parse(JSON.stringify(env.view())); v.phone.main_chat.push({ from: "me", text: "Someone to cook with" }); v.version = "v9"; v.phone.chat_seq = Object.assign({}, v.phone.chat_seq, { main: [...v.phone.chat_seq.main, 9e15] }); env.onAct = () => { env.view = () => v; return { body: v }; }; }
   env.type("comp-main", "Someone to cook with"); env.click("send-main"); await env.advance(50);
-  const h = log(); out.order = h.includes("Someone to cook with") && h.indexOf("How can I assist?") < h.indexOf("Someone to cook with");""", self.ada)
+  const h = log(); out.order = h.includes("Someone to cook with") && h.indexOf("How can I assist?") < h.indexOf("Someone to cook with");
+  out.lined = h.lastIndexOf('class="topic-break"', h.indexOf("How can I assist?")) > -1;   // a new subject, under a line""", self.ada)
         self.assertTrue(out["writing"])
         self.assertFalse(out["early"])
         self.assertEqual(out["asked"], 1)
         self.assertEqual(out["again"], 1)
         self.assertTrue(out["order"])
+        self.assertTrue(out["lined"])
 
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)

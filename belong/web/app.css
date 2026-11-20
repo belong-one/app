@@ -525,3 +525,5 @@ html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
                 background: color-mix(in srgb, var(--sf-black) 78%, transparent); color: var(--sf-white);
                 font: var(--text-body-l); text-align: center; pointer-events: none; text-wrap: balance; }
 @media (max-width: 599px) { .tour-caption { bottom: 68px; max-width: calc(100vw - 32px); font: var(--text-body-m); } }
+/* Between subjects in the Concierge's chat. */
+.topic-break { border: 0; border-top: 1px solid var(--border-subtle); margin: var(--space-5) 0 var(--space-3); }

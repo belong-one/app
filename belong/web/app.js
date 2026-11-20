@@ -667,19 +667,25 @@ function greetingHtml(g) {
   return now() - g.t < GREET_MS ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>`
     : `<div class="bubble agent">${esc(GREETING)}</div>`;
 }
+// A new subject in the Concierge's chat (another listing, your own profile, a new listing) starts under a thin line, so
+// the topics read apart.
+const TOPIC_BREAK = `<hr class="topic-break">`;
 function conciergeBubbles() {
   const log = conciergeLog();
   let lastLid = null;
-  const out = log.map(m => {
-    if (m.from === "change") { lastLid = m.lid || null; return `<p class="change-line">${esc(m.text)}</p>`; }
+  const out = log.map((m, n) => {
+    const subject = m.lid || null, brk = n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
+    if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>`; }
     const about = m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
-    lastLid = m.lid || null;
-    return `${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>`;
+    lastLid = subject;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>`;
   });
-  // each sits right after the message that was last when New listing was pressed (by that message, not by count)
+  // each sits right after the message that was last when New listing was pressed (by that message, not by count), under
+  // a line of its own: a new listing is a new subject
   for (const g of ui.greets.slice().reverse()) {
     const i = g.after === null ? 0 : log.findIndex(m => logKey(m) === g.after);
-    out.splice(i < 0 ? out.length : g.after === null ? 0 : i + 1, 0, greetingHtml(g));
+    const at = i < 0 ? out.length : g.after === null ? 0 : i + 1;
+    out.splice(at, 0, (at > 0 ? TOPIC_BREAK : "") + greetingHtml(g));
   }
   const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`

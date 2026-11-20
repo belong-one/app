@@ -72,8 +72,7 @@
         {"key": "city", "label": "City", "value": "Valencia", "visibility": "shown", "enabled": true},
         {"key": "me:level", "label": "Level", "value": ["Casual"], "visibility": "shown", "enabled": true, "about": "me", "name": "level", "compare": "same"},
         {"key": "me:languages", "label": "Languages", "value": ["Spanish", "English"], "visibility": "shown", "enabled": true, "about": "me", "name": "languages", "compare": "same"},
-        {"key": "when", "label": "When", "value": "weekday evenings", "visibility": "shown", "enabled": true},
-        {"key": "religion", "label": "Religion", "value": "Not religious", "visibility": "hidden", "enabled": true, "sensitive": true}
+        {"key": "when", "label": "When", "value": "weekday evenings", "visibility": "shown", "enabled": true}
       ],
       "chat": [], "intros": [], "followups": [], "prefs": {"notify_close": false, "notify_questions": false}, "offers": [], "show_requests": [],
       "entry": null, "unsaved": false, "agent_busy": false, "wants": null

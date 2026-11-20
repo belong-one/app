@@ -39,13 +39,15 @@ const groupOf = i => data.legend.findIndex(g => g.steps.includes(steps()[i].id))
 const onPhone = () => !App().isDesk();
 const doOf = s => (onPhone() && s.phone_do) || s.do;
 const ringOf = s => (onPhone() && s.phone_ring !== undefined ? s.phone_ring : s.ring);
-// A ring is a selector, {in: an id, up: the nearest enclosing selector}, or a list of those (the first one on screen).
+// A ring is a selector, {in: an id, up: the nearest enclosing selector}, {last: a selector's last match}, or a list of
+// those (the first one on screen).
 function findRing(spec) {
   for (const o of [].concat(spec || [])) {
     let el = null;
     try {
       if (typeof o === "string") el = document.querySelector(o);
       else if (o && o.in) { const b = $(o.in); el = b && (o.up ? b.closest(o.up) : b); }
+      else if (o && o.last) { const all = document.querySelectorAll(o.last); el = all.length ? all[all.length - 1] : null; }   // the newest one
     } catch (e) { el = null; }
     if (el && el.getBoundingClientRect) return el;
   }
@@ -314,7 +316,16 @@ function placeLegend() {
 // The camera: on the dashboard the page zooms in on what a step is pressing or showing (the menu button, the Concierge's
 // box, the profile), then back out. It scales the page itself (#app); the tour's own pointer, ring and legend sit above
 // it, unscaled, and follow what they point at on screen. Never on the phone's layout or while catching up.
-let cam = { s: 1, x: 0, y: 0 }, camLock = null;   // camLock: the part (and part of the list) the camera has framed
+let cam = { s: 1, x: 0, y: 0 }, camLock = null;   // camLock: { g: the part of the list, spec: the ring the camera has framed }
+// The camera holds on what it framed for the rest of that part of the list while each step is about something inside it
+// (the hidden details inside the profile it framed); a step about another area (the listing's profile after the
+// Concierge) is framed in its turn.
+// (looked up afresh each time: the page redraws its elements)
+const holds = (i, el) => {
+  if (!camLock || camLock.g !== groupOf(i) || !el) return false;
+  const area = findRing(camLock.spec);
+  return !!area && (area === el || (typeof area.contains === "function" && area.contains(el)));
+};
 const CAM_MS = 600;
 const GAP_STEP = 900, GAP_PART = 1600;   // the pause after a step, and after the last step of a part of the list
 let camGen = 0;
@@ -351,21 +362,23 @@ function setCam(c) {
   } else rideTo(c);
 }
 function zoomOut() { if (cam.s !== 1 || cam.x || cam.y) setCam({ s: 1, x: 0, y: 0 }); }
-// Zoom so el fills at most `share` of the window (never past `most`), centered on it, never showing past the page's edge.
-async function zoomOn(el, most = 1.5, share = 0.6) {
+// Zoom so el fills at most `share` of the window (never past `most`), centered on it.
+async function zoomOn(el, most = 1.5, share = 0.6, recenter = false) {
   if (fast || onPhone()) { zoomOut(); return; }
   if (!el || !el.getBoundingClientRect) return;  // nothing to show yet: the camera stays where it is
   const r = el.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
   // Already zoomed in and it's wholly in view (a detail on the profile it is showing, the next step's part of the same
   // screen): the camera holds still. It moves only for something out of view, so there are no small movements.
-  if (cam.s > 1 && r.left >= 8 && r.top >= 8 && r.right <= W - 8 && r.bottom <= H - 8) return;
+  // (Framing a new area recenters on it even so.)
+  if (!recenter && cam.s > 1 && r.left >= 8 && r.top >= 8 && r.right <= W - 8 && r.bottom <= H - 8) return;
   // where it is on the unzoomed page
   const x0 = (r.left - cam.x) / cam.s, y0 = (r.top - cam.y) / cam.s, w0 = r.width / cam.s, h0 = r.height / cam.s;
   if (!(w0 > 0 && h0 > 0)) return;
   const sc = Math.max(1, Math.min(most, (W * share) / w0, (H * share) / h0));
-  const clampTo = (v, lo) => Math.round(Math.min(0, Math.max(lo, v)));
+  // centered on what it shows, even against the page's edge: the space past the edge is the page's own ground
+  const center = v => Math.round(v);
   const next = sc === 1 ? { s: 1, x: 0, y: 0 }
-    : { s: +sc.toFixed(3), x: clampTo(W / 2 - sc * (x0 + w0 / 2), W - sc * W), y: clampTo(H / 2 - sc * (y0 + h0 / 2), H - sc * H) };
+    : { s: +sc.toFixed(3), x: center(W / 2 - sc * (x0 + w0 / 2)), y: center(H / 2 - sc * (y0 + h0 / 2)) };
   if (Math.abs(next.s - cam.s) < 0.02 && Math.abs(next.x - cam.x) < 4 && Math.abs(next.y - cam.y) < 4) return;
   setCam(next);
   await sleep(CAM_MS);
@@ -384,7 +397,7 @@ async function pointAt(el, press = true) {
   // in view, it doesn't move (only something out of view brings it along).
   const r0 = el.getBoundingClientRect();
   const inView = r0.left >= 0 && r0.top >= 0 && r0.right <= window.innerWidth && r0.bottom <= window.innerHeight;
-  if (camLock && camLock.endsWith("|" + groupOf(current)) && inView) { /* fixed */ }
+  if (camLock && camLock.g === groupOf(current) && inView) { /* fixed */ }
   else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect();
@@ -570,15 +583,18 @@ async function playStep(i, my) {
     const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing();
     if (!alive(my) || !el || !el.getBoundingClientRect) return;
     const r = el.getBoundingClientRect(), seen = r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
-    if (!(cam.s > 1 && seen) && !(camLock && camLock.endsWith("|" + groupOf(i)))) await zoomOn(el, 1.35, 0.9);
+    if (!(cam.s > 1 && seen) && !holds(i, el)) await zoomOn(el, 1.35, 0.9);
   };
   // The moment what the step is about is on screen (the profile, as soon as Profile is pressed), the camera frames it, and
-  // then holds for the rest of this part of the list.
+  // then holds while the steps after are about something inside it.
   const frame = async () => {
-    const el = findRing(ringOf(s)), key = JSON.stringify(ringOf(s)) + "|" + groupOf(i);
-    if (!alive(my) || !el || !el.getBoundingClientRect || (camLock && camLock.endsWith("|" + groupOf(i)))) return;
-    await zoomOn(el, 1.6, 0.9); if (cam.s > 1) camLock = key;
+    const el = findRing(ringOf(s));
+    if (!alive(my) || !el || !el.getBoundingClientRect || holds(i, el)) return;
+    camLock = null;   // a new area: the camera moves on from the old one
+    await zoomOn(el, 1.6, 0.9, true); if (cam.s > 1) camLock = { g: groupOf(i), spec: ringOf(s) };
   };
+  // Already zoomed in on this part's earlier area and this step is about another one that's on screen now: frame it first.
+  if (cam.s > 1) await frame();
   stepT0 = clock();
   for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); if (a.click) await frame(); }
   await focus();

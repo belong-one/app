@@ -483,7 +483,7 @@ function introCard(l, i, ctx) {
   const said = i.status === "waiting" || i.status === "connected";
   const cls = (said ? " said-yes" : "") + (i.status === "connected" ? " both-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
   const delay = d ? ` style="animation-delay: -${Math.round(now() - d.at)}ms"` : "";
-  return `<div class="card sm intro${cls}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
+  return `<div class="card sm intro${cls}" data-intro="${esc(i.intro_id)}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${m.wants ? "Interested in: " : "Looking for "}${esc(wants)}</p>` : ""}
     <div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>
@@ -1040,7 +1040,36 @@ function decide(id, yes) {
   render();
   const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
   if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
-  else setTimeout(async () => { if (ui.deciding[id] !== mine) return; await act("decide", { intro_id: id, yes: false }); clear(); }, DECLINE_MS);
+  else setTimeout(async () => {
+    if (ui.deciding[id] !== mine) return;
+    const before = cardTops();
+    await act("decide", { intro_id: id, yes: false }); clear();
+    slideUp(before);
+  }, DECLINE_MS);
+}
+// Where each match card is on screen, so that when one leaves, the ones below it slide up into its place instead of
+// jumping there.
+function cardTops() {
+  const out = {};
+  for (const el of document.querySelectorAll(".intro[data-intro]")) {
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    if (r) out[el.getAttribute("data-intro") + "|" + (el.closest && el.closest("[data-pane]") ? el.closest("[data-pane]").getAttribute("data-pane") : "")] = r.top;
+  }
+  return out;
+}
+function slideUp(before) {
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const el of document.querySelectorAll(".intro[data-intro]")) {
+    const key = el.getAttribute("data-intro") + "|" + (el.closest && el.closest("[data-pane]") ? el.closest("[data-pane]").getAttribute("data-pane") : "");
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    if (!r || !(key in before)) continue;
+    const dy = before[key] - r.top;
+    if (Math.abs(dy) < 1) continue;
+    el.style.transition = "none"; el.style.transform = `translateY(${dy}px)`;
+    void el.offsetHeight;   // start from there
+    el.style.transition = "transform 320ms var(--ease-standard)"; el.style.transform = "";
+    el.addEventListener("transitionend", () => { el.style.transition = ""; }, { once: true });
+  }
 }
 function newListing() {
   closeAll();

@@ -1010,6 +1010,10 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(out["full"], [100.0, 100.0, 100.0, 100.0])   # every entry stays filled once done
         self.assertFalse(out["marks"])   # no check marks: the fill says it
 
+    def test_captions_have_no_em_dashes(self):
+        for item in [self.data["intro"], *self.data["steps"]]:
+            self.assertNotIn("\u2014", item.get("said", ""), item.get("id", "intro"))
+
     def test_each_steps_length_is_its_voices(self):
         # The fill's pace comes from each step's "dur": it must be its voice's length (128 kbps clips: bytes * 8 / 128000).
         for step in self.data["steps"]:

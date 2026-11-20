@@ -44,6 +44,7 @@ const CHEV_L = svg('<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', 16);
 const CHEV_R = svg('<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>', 16);
 const TRASH = svg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>', 16);
 const PLUS = svg('<path d="M5 12h14"/><path d="M12 5v14"/>', 18);
+const HISTORY = svg('<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5v4.5l3 2"/>', 18);
 const PIN = svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', 16);
 const UNPIN = svg('<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>', 16);
 const UP = svg('<path d="m18 15-6-6-6 6"/>', 16), DOWN = svg('<path d="m6 9 6 6 6-6"/>', 16);
@@ -232,7 +233,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
 };
 let pending = 0;       // this page's own requests on their way
@@ -323,15 +324,15 @@ const msgTime = at => {
 function conciergeLog() {
   if (!P) return [];
   const seq = P.chat_seq || {}, out = [];
-  (P.main_chat || []).forEach((m, i) => out.push({ ...m, seq: (seq.main || [])[i] != null ? seq.main[i] : i, at: i }));
+  (P.main_chat || []).forEach((m, i) => out.push({ ...m, seq: (seq.main || [])[i] != null ? seq.main[i] : i, ord: i }));
   for (const l of listings()) {
     const s = (seq.listings || {})[l.id] || [];
     (l.chat || []).forEach((m, i) => {
       if ((i === 0 && m.from === "agent") || m.from === "main" || m.via === "main") return;
-      out.push({ ...m, seq: s[i] != null ? s[i] : Number.MAX_SAFE_INTEGER, lid: l.id, at: 1e6 + i });
+      out.push({ ...m, seq: s[i] != null ? s[i] : Number.MAX_SAFE_INTEGER, lid: l.id, ord: 1e6 + i });
     });
   }
-  return out.sort((a, b) => a.seq - b.seq || a.at - b.at);
+  return out.sort((a, b) => a.seq - b.seq || a.ord - b.ord);   // (ord: their order; "at" is when, where a message has it)
 }
 const agentLines = () => conciergeLog().filter(m => m.from !== "me" && m.from !== "change").length;
 const conciergeBusy = () => !!(P && (P.main_busy || ui.cSending || listings().some(l => l.agent_busy)));
@@ -662,30 +663,42 @@ function gearPop(l) {
 // A new listing opens with the Concierge offering its help: a moment of its writing, then the
 // question, in the chat where the listing was started (it stays there for the rest of the visit).
 const GREET_MS = 700, GREETING = "How can I assist?";
-const logKey = m => m.seq + ":" + m.at + ":" + (m.lid || "");
+const logKey = m => m.seq + ":" + m.ord + ":" + (m.lid || "");
 function greetingHtml(g) {
   return now() - g.t < GREET_MS ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>`
     : `<div class="bubble agent">${esc(GREETING)}</div>`;
 }
-// A new subject in the Concierge's chat (another listing, your own profile, a new listing) starts under a thin line, so
-// the topics read apart.
+// A new subject in the Concierge's chat (another listing, your own profile, a new listing, a suggestion) starts under a
+// thin line, so the topics read apart. With "Show relevant chat history only" on, the chat shows only what was about
+// the subject the Concierge is looking at now (that listing, your profile, the new listing), and needs no lines.
 const TOPIC_BREAK = `<hr class="topic-break">`;
+const subjectOf = m => m.lid || m.about || null;
+function aboutNow(m, ctx) {
+  if (!ctx) return true;
+  const s = subjectOf(m);
+  if (ctx.isNew) return s === "new" || s === "suggest" || (!!ui.drafting && !!ui.drafting.lid && s === ui.drafting.lid);
+  return s === ctx.id;
+}
 function conciergeBubbles() {
-  const log = conciergeLog();
+  const ctx = cContext(), only = ui.cRelevant && !!ctx;
+  const log = conciergeLog().filter(m => !only || aboutNow(m, ctx));
   let lastLid = null;
   const out = log.map((m, n) => {
-    const subject = m.lid || null, brk = n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
+    const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
+    const next = log[n + 1], runEnds = !next || (next.from === "me") !== (m.from === "me") || subjectOf(next) !== subject;
+    const time = runEnds && m.at ? `<span class="msg-time ${m.from === "me" ? "me" : ""}">${esc(msgTime(m.at))}</span>` : "";
     if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>`; }
-    const about = m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
+    const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
-    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>`;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}`;
   });
   // each sits right after the message that was last when New listing was pressed (by that message, not by count), under
   // a line of its own: a new listing is a new subject
   for (const g of ui.greets.slice().reverse()) {
+    if (only && !(ctx && ctx.isNew)) continue;
     const i = g.after === null ? 0 : log.findIndex(m => logKey(m) === g.after);
     const at = i < 0 ? out.length : g.after === null ? 0 : i + 1;
-    out.splice(at, 0, (at > 0 ? TOPIC_BREAK : "") + greetingHtml(g));
+    out.splice(at, 0, (at > 0 && !only ? TOPIC_BREAK : "") + greetingHtml(g));
   }
   const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
@@ -694,9 +707,12 @@ function conciergeBubbles() {
   return out.join("") + sending + status;
 }
 function composerHtml(id, label, disabled) {
+  // The Concierge's composer has the "Show relevant chat history only" toggle above its Send button.
+  const send = `<button class="btn secondary" data-primary id="send-${esc(id)}" data-act="send" data-id="${esc(id)}" ${disabled ? "disabled" : ""}>Send</button>`;
+  const side = id === "main" ? `<div class="composer-side"><button class="icon-sq c-history" id="c-history" aria-pressed="${!!ui.cRelevant}" aria-label="Show relevant chat history only" title="Show relevant chat history only" data-act="c-history">${HISTORY}</button>${send}</div>` : send;
   return `<div class="composer-bar"><textarea class="textarea" id="comp-${esc(id)}" rows="1" aria-label="${esc(label)}" placeholder="${esc(label)}"
       data-on-input="draft" data-on-key="comp-key" data-id="${esc(id)}">${esc(ui.drafts[id] || "")}</textarea>
-    <button class="btn secondary" data-primary id="send-${esc(id)}" data-act="send" data-id="${esc(id)}" ${disabled ? "disabled" : ""}>Send</button></div>`;
+    ${side}</div>`;
 }
 function messageRows(i) {
   const t = threadOf(i), name = nameOf(i);
@@ -1295,6 +1311,7 @@ const ACTS = {
   "c-pin": () => { const C = ui.concierge; C.pinned = !C.pinned; C.open = true; C.x = C.y = null; saveLayout(); ui.focusNext = "c-pin"; render(); },
   "c-min": () => { const C = ui.concierge; C.open = !C.open; saveLayout(); ui.focusNext = C.open ? "comp-main" : "c-min"; render(); },
   "collapse": el => toggleCollapse(el.dataset.k),
+  "c-history": () => { ui.cRelevant = !ui.cRelevant; render(); },
   "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
   "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = "h-listing"; render(); },
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),

@@ -25,6 +25,21 @@ def people(agent=None) -> DemoSession:
 
 
 class Context(unittest.TestCase):
+    def test_each_turn_keeps_what_it_was_about_and_when_on_their_own_phone(self):
+        # Their phone sets subjects apart and can show one subject's history alone: each message and its reply keep
+        # what was open (their profile, a new listing, one of their listings, nothing) and the time.
+        s = people(MainStub())
+        lid = s.new_listing("A")
+        for ctx in ("me", "new", lid, None):
+            s.main_message("A", "hello", ctx)
+        chat = s.phone_state("A")["main_chat"]
+        turns = [m for m in chat if m.get("from") == "me"]
+        self.assertEqual([m["about"] for m in turns], ["me", "new", lid, None])
+        for m in turns:
+            reply = chat[chat.index(m) + 1]
+            self.assertEqual((reply["from"], reply["about"]), ("agent", m["about"]))
+            self.assertTrue(m["at"].endswith("+00:00") and reply["at"] >= m["at"])
+
     def test_the_context_reaches_the_model(self):
         stub = MainStub()
         s = people(stub)
@@ -152,7 +167,10 @@ class SuggestionAsksFirst(unittest.TestCase):
         s = self.ready()
         s.suggest_ask("A")
         view = s.phone_state("A")
-        self.assertEqual(view["main_chat"][-1], {"from": "agent", "text": f"Would you like a listing for {WANTED} in {CITY}?"})
+        last = view["main_chat"][-1]
+        self.assertEqual({k: last[k] for k in ("from", "text")}, {"from": "agent", "text": f"Would you like a listing for {WANTED} in {CITY}?"})
+        self.assertEqual(last["about"], "suggest")   # kept with its subject (the phone sets subjects apart)
+        self.assertEqual(set(last) - {"from", "text"}, {"about", "at"})
         self.assertEqual(view["offered_suggestion"], {"seeking": WANTED, "city": CITY})
         self.assertEqual(len(s.slots["A"].listings), 1)  # nothing started by asking
 

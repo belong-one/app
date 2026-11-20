@@ -518,6 +518,50 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue(out["closed"] and out["playing"])
         self.assertTrue(out["left"])
 
+    def test_the_concierge_sets_subjects_apart_and_can_show_one_subjects_history_alone(self):
+        out = self.run_page("""
+  const A = env.ctx.window.BelongApp, log = () => { const el = env.ctx.document.querySelector("[data-log]"); return el ? el.innerHTML : ""; };
+  env.click("row-t-movies"); await env.advance(50);   // one of their listings open
+  env.type("comp-main", "Could it say evenings only"); env.click("send-main"); await env.advance(2000);
+  const h = log(), at = h.indexOf("Could it say evenings only");
+  out.lined = h.lastIndexOf('class="topic-break"', at) > h.lastIndexOf("bubble", at - 40);   // a line before the new subject
+  out.timed = h.slice(at).includes('class="msg-time');
+  out.before = (h.match(/class="bubble /g) || []).length;
+  env.click("c-history"); await env.advance(50);
+  const k = log();
+  out.pressed = env.el("c-history").getAttribute("aria-pressed"); out.title = env.el("c-history").getAttribute("title");
+  out.after = (k.match(/class="bubble /g) || []).length; out.kept = k.includes("Could it say evenings only");
+  out.noLines = !k.includes("topic-break");
+  out.aboutOthers = k.includes("dinner");   // a message about another listing is left out""", self.empty, seen=False)
+        self.assertTrue(out["lined"])
+        self.assertTrue(out["timed"])
+        self.assertEqual(out["pressed"], "true")
+        self.assertEqual(out["title"], "Show relevant chat history only")
+        self.assertTrue(out["kept"])
+        self.assertLess(out["after"], out["before"])
+        self.assertTrue(out["noLines"])
+        self.assertFalse(out["aboutOthers"])
+
+    def test_the_end_card_thanks_them_and_keep_exploring_stays_and_the_minimized_list_is_one_row(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-min"); await env.advance(50);
+  const lg = env.el("tour-legend");
+  out.mini = [lg.textContent.includes("Belong Tour"), !!lg.querySelector(".t-mini"), lg.querySelector(".t-name").textContent,
+              !!lg.querySelector(".t-mini .icon-sq svg"), lg.querySelector(".t-mini .icon-sq").textContent.trim()];
+  env.click("tour-min"); await env.advance(50);
+  const p = T.playGroup(3); await env.settle(p);
+  out.end = env.el("tour-card") ? env.el("tour-card").textContent : null;
+  out.mark = env.el("tour-card").innerHTML.includes("belong-wordmark");
+  env.click("tour-explore"); await env.advance(100);
+  out.explored = [!env.el("tour-card"), !!env.el("tour-legend"), env.page().includes("Maya")];""", self.empty, seen=False)
+        self.assertEqual(out["mini"], [False, True, "Your profile", True, ""])   # the step, its fill, a play icon only
+        self.assertIn("Thanks for taking the tour!", out["end"])
+        self.assertIn("Keep exploring", out["end"])
+        self.assertIn("Start using Belong", out["end"])
+        self.assertTrue(out["mark"])
+        self.assertEqual(out["explored"], [True, True, True])   # Maya's Belong stays, to click around in
+
     def test_starting_at_a_later_entry_fills_the_ones_before_it(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour;

@@ -56,7 +56,8 @@ class FilledFromTheMainProfile(unittest.TestCase):
         lid = s.new_listing("A")
         s.agent_message("A", "A fencing partner, please", lid)
         self.assertTrue(seen)
-        for words in ("start from it", "tallinn", "kiteboard", "twin tip", "kalamaja", "hidden"):
+        for words in ("start from it", "tallinn", "kiteboard", "twin tip", "kalamaja", "hidden",
+                      "be strict with what they keep hidden", "never carry one just because it is in their main profile"):
             self.assertIn(words, seen[0].lower())
         self.assertNotIn("never save one without their yes", seen[0])
         mine = next(l for l in s.phone_state("A")["listings"] if l["id"] == lid)

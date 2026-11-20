@@ -483,7 +483,11 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-legend .t-step[aria-current="step"] { font-weight: 600; background: transparent; }   /* only the fill: the rest of the row stays clear */
 .tour-legend .t-line { margin: 2px var(--space-2) var(--space-2) 30px; font: var(--text-body-s); color: var(--text-primary); }
 .tour-legend .t-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2); border-top: 1px solid var(--border-subtle); }
-.tour-legend.min, .tour-legend.fit2 { width: auto; }
+/* Minimized, at the same width: the entry it is on with its fill, a play or pause icon, and the button that opens it. */
+.tour-legend .t-mini { display: flex; align-items: center; gap: 2px; padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2); cursor: grab; }
+.tour-legend .t-mini-step { flex: 1; min-width: 0; cursor: default; }
+.tour-legend .t-mini-step .t-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-end-mark { display: block; height: 26px; width: auto; margin: 0 auto var(--space-4); }
 .tour-legend.min .t-steps, .tour-legend.min .t-actions, .tour-legend.fit2 .t-steps, .tour-legend.fit2 .t-actions { display: none; }
 .tour-legend.min .t-head, .tour-legend.fit2 .t-head { border-bottom: 0; }
 /* Squeezed out of the way of what a step shows: only the step it is on, its line and its buttons. */
@@ -527,3 +531,7 @@ html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
 @media (max-width: 599px) { .tour-caption { bottom: 68px; max-width: calc(100vw - 32px); font: var(--text-body-m); } }
 /* Between subjects in the Concierge's chat. */
 .topic-break { border: 0; border-top: 1px solid var(--border-subtle); margin: var(--space-5) 0 var(--space-3); }
+/* The Concierge's composer: the history toggle stacked above Send; each run of its chat with its time, as in Found. */
+.composer-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
+.chat-pane .msg-time { display: block; margin: 2px 0 var(--space-2); font: var(--text-caption); color: var(--text-tertiary); }
+.chat-pane .msg-time.me { text-align: right; }

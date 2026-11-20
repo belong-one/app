@@ -4828,7 +4828,11 @@ class DemoSession:
             # Before their message: the question they answer is in it, and what they have open.
             ctx = main_agent.context(self.phone_state(slot), context)
             offered = st.offered_suggestion
-            st.main_chat.append({"from": "me", "text": text})
+            # Each turn keeps what it was about (a listing of theirs, their profile, a new listing, the suggestion it
+            # answers) and when, so their phone can set subjects apart and show one subject's history on its own.
+            about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
             st.main_busy = True
             generation, llm = self.generation, self.llm
             name, conversation = st.name, st.main_conversation
@@ -4890,7 +4894,8 @@ class DemoSession:
                         st.offered_suggestion = None
                     if reply is None:
                         reply = main_agent.reply(None, done, refused)
-                    entry = {"from": "agent", "text": reply}
+                    entry = {"from": "agent", "text": reply, "about": about,
+                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     if opened:
                         entry["listings"] = list(dict.fromkeys(opened))
                     st.main_chat.append(entry)
@@ -4947,7 +4952,8 @@ class DemoSession:
         if shown is None:
             raise DemoError("There's no suggestion to start from.")
         st.offered_suggestion = {"seeking": shown["seeking"], "city": shown["city"]}
-        st.main_chat.append({"from": "agent", "text": main_agent.suggest_text(shown["seeking"], shown["city"])})
+        st.main_chat.append({"from": "agent", "text": main_agent.suggest_text(shown["seeking"], shown["city"]), "about": "suggest",
+                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
     def _main_offer_answer(self, slot: str, generation: int, yes: bool, opened: list) -> str:
         with self.lock:

@@ -16,6 +16,7 @@ const prefs = () => { try { return JSON.parse(window.localStorage.getItem(PREF) 
 const setPref = (k, v) => { const p = prefs(); p[k] = v; try { window.localStorage.setItem(PREF, JSON.stringify({ seen: !!p.seen, muted: !!p.muted, ...(p.captions !== undefined ? { captions: !!p.captions } : {}) })); } catch (e) { /* fine without */ } };
 const svg = (d, s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const MIN = svg('<path d="M5 12h14"/>', 14), MAX = svg('<path d="m18 15-6-6-6 6"/>', 14);
+const PLAY_I = svg('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', 14), PAUSE_I = svg('<path d="M9 5.5v13M15 5.5v13"/>', 14);
 const SPEAKER = '<path d="M11 5 6 9H3v6h3l5 4z"/>';
 const CC = svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M17 10.2a2.2 2.2 0 1 0 0 3.6"/>', 16);
 const SOUND = svg(SPEAKER + '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>', 16), SILENT = svg(SPEAKER + '<path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>', 16);
@@ -73,19 +74,21 @@ const reply = (text, extra) => say(state.main_chat, Object.assign({ from: "agent
 const DELAY = 900;
 const ACTIONS = {
   main_message(b) {
-    say(state.main_chat, { from: "me", text: b.text });
+    // what it's about and when, as the real Concierge keeps them (subjects apart, one subject's history on its own)
+    const about = typeof b.context === "string" ? b.context : state.offered_suggestion ? "suggest" : null, stamp = () => new Date().toISOString();
+    say(state.main_chat, { from: "me", text: b.text, about, at: stamp() });
     const turn = data.concierge.turns.find(t => t.text === b.text);
     return new Promise(resolve => { const done = () => { waits.delete(done); resolve(); }; waits.add(done); later(DELAY, () => {
       if (turn && turn.listing && !L(turn.listing)) {
         const l = clone(data.new_listings[turn.listing]); delete l.profile_fields;
         state.listings.push(l); state.current = l.id;
-        reply(turn.reply, { listings: [l.id] });
+        reply(turn.reply, { listings: [l.id], about, at: stamp() });
       } else if (turn && turn.profile && L(turn.profile)) {
         const l = L(turn.profile);
         l.draft.fields = clone(data.new_listings[turn.profile].profile_fields); l.has_profile = true;
-        reply(turn.reply, { listings: [l.id] });
+        reply(turn.reply, { listings: [l.id], about, at: stamp() });
       } else {
-        const c = data.concierge.canned; reply(c[(seq + c.length) % c.length]);
+        const c = data.concierge.canned; reply(c[(seq + c.length) % c.length], { about, at: stamp() });
       }
       done();
     }); });
@@ -154,7 +157,7 @@ const ACTIONS = {
   settings(b) { Object.assign(state.settings, b.settings || {}); return true; },
   tab_settings(b) { Object.assign(state.tab, b.settings || {}); return true; },
   suggest_ask() {
-    if (state.suggestion) { state.offered_suggestion = clone(state.suggestion); reply(fill(data.concierge.suggest, state.suggestion)); }
+    if (state.suggestion) { state.offered_suggestion = clone(state.suggestion); reply(fill(data.concierge.suggest, state.suggestion), { about: "suggest", at: new Date().toISOString() }); }
     return true;
   },
 };
@@ -180,6 +183,18 @@ function legendHtml() {
     const fill = done ? 1 : n === cur ? (shownOf === cur ? shownFrac : progress()) : 0;
     return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-fill" ${n === cur ? 'id="tour-seek"' : ""} aria-hidden="true" data-fill="${(fill * 100).toFixed(1)}"></span><span class="t-name">${esc(g.title)}</span>${done ? '<span class="t-said">, done</span>' : ""}</button></li>`;
   }).join("");
+  // Minimized: only the entry it is on (or about to start), its fill, a play or pause icon and the button that opens it,
+  // at the legend's own width.
+  if (minimized) {
+    const n = cur >= 0 ? cur : 0, g = data.legend[n], done = g.steps.every(id => played.has(steps().findIndex(s => s.id === id)));
+    const fill = done ? 1 : n === cur ? (shownOf === cur ? shownFrac : progress()) : 0;
+    const toggle = running ? `<button class="icon-sq" id="tour-pause" aria-label="Pause" data-tour="pause">${PAUSE_I}</button>`
+      : paused ? `<button class="icon-sq" id="tour-resume" aria-label="Resume" data-tour="resume">${PLAY_I}</button>`
+      : current < 0 && !$("tour-card") ? `<button class="icon-sq" id="tour-play" aria-label="Play" data-tour="play">${PLAY_I}</button>`
+      : `<button class="icon-sq" id="tour-next" aria-label="Play" data-tour="next" ${current === last ? "disabled" : ""}>${PLAY_I}</button>`;
+    return `<div class="t-mini" data-tour-drag="1"><span class="t-step t-mini-step"${n === cur ? ' aria-current="step"' : ""}><span class="t-fill" ${n === cur ? 'id="tour-seek"' : ""} aria-hidden="true" data-fill="${(fill * 100).toFixed(1)}"></span><span class="t-name">${esc(g.title)}</span></span>
+      ${toggle}<button class="icon-sq" id="tour-min" aria-label="Show the tour" data-tour="min">${MAX}</button></div>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}`;
+  }
   // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Belong Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
@@ -271,10 +286,11 @@ function card(kind) {
   closeCard();
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
   const first = kind === "welcome";
-  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t">${first ? "" : `<img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="40" height="40" style="margin: 0 auto var(--space-4)">`}
-    <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : steps()[steps().length - 1].line).replace(/\n/g, "<br>")}</p>
+  // The end: the wordmark, a thank-you, and either their own Belong or more time with Maya's.
+  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t">${first ? "" : `<img class="wordmark tour-end-mark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">`}
+    <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : data.end.line).replace(/\n/g, "<br>")}</p>
     <div class="row">${first ? `<button class="btn" id="tour-start" data-tour="start">Start tour</button><button class="btn ghost" id="tour-skip" data-tour="leave">Skip</button>`
-      : `<button class="btn" id="tour-use" data-tour="leave">Start using Belong</button>`}</div></div>`;
+      : `<button class="btn" id="tour-use" data-tour="leave">Start using Belong</button><button class="btn ghost" id="tour-explore" data-tour="explore">Keep exploring</button>`}</div></div>`;
   document.body.appendChild(el);
   const b = el.querySelector(".btn"); if (b && b.focus) b.focus();
   if ($("tour-legend")) drawLegend();
@@ -796,6 +812,7 @@ function onClick(e) {
   else if (what === "cc") { setPref("captions", !captionsOn()); drawMedia(); }
   else if (what === "min") { minimized = !minimized; drawLegend(); }
   else if (what === "skip") askSkip();
+  else if (what === "explore") closeCard();   // Maya's Belong stays, to click around in; Finish leaves it
   else if (what === "stay") stay();
   else if (what === "leave") leave();
 }

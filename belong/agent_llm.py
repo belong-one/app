@@ -1683,8 +1683,11 @@ def profile_so_far(draft) -> str:
         kept += ("\n\nTheir main profile, what is true about them everywhere (their own info, only theirs to see):\n"
                  + told + "\nStart from it: put each item that fits this listing on it as it is (where they are, a "
                  "language, a skill), with its shown or hidden choice, so one they keep hidden stays hidden here too; "
-                 "leave out what doesn't fit this listing. The person can change it on this listing, and a change here "
-                 "never changes their main profile.")
+                 "leave out what doesn't fit this listing. Be strict with what they keep hidden: a hidden item goes on "
+                 "only if this listing's request needs it to find the right person, or they ask for it here; never "
+                 "carry one just because it is in their main profile, and never a personal belief, health, money or "
+                 "family detail onto a listing that isn't about it. When unsure, leave it out (they can add it). The "
+                 "person can change it on this listing, and a change here never changes their main profile.")
     if not draft or not (draft.get("fields") or draft.get("intent_text")):
         return "The profile is empty so far." + kept
     kind_field = next((f for f in draft.get("fields", []) if f.get("key") == "kind" and f.get("value")), None)

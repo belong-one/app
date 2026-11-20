@@ -1,6 +1,7 @@
 {
   "about": "The web app's tour: fixed sample content only (TRUST.md #135). Every person here is made up, and none of it is on any board. Only tour.js reads this file, in the browser; no product code does.",
   "mutual_ms": 2300,
+  "end": {"line": "Thanks for taking the tour!"},
   "intro": {"audio": "0", "dur": 12.5, "said": "Hi! I'm Maya, welcome to Belong! This here is my account... Nothing here is saved, so go ahead, click around. Whenever you're ready for me to show you around, hit play.", "line": "This is Maya's Belong.\nFeel free to click around; nothing here is saved."},
   "legend": [
     {"title": "Your profile", "steps": ["1a", "1b"]},

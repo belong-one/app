@@ -476,11 +476,12 @@ function introCard(l, i, ctx) {
     status = badge("success", "Introduced");
     action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" id="${ctx}open-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">Open chat</button>`;
   }
-  // Saying yes turns the card green (and it stays green while waiting and once introduced); Not now blinks it red, then
-  // it fades away before it goes. The moment's animation keeps its place through a redraw (a negative delay).
+  // Saying yes gives the card a green outline (kept while waiting for them); once they say yes too, the card turns green.
+  // Not now blinks it red, then it fades away before it goes. The moment's animation keeps its place through a redraw
+  // (a negative delay).
   const d = ui.deciding[i.intro_id] || null;
   const said = i.status === "waiting" || i.status === "connected";
-  const cls = (said ? " said-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
+  const cls = (said ? " said-yes" : "") + (i.status === "connected" ? " both-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
   const delay = d ? ` style="animation-delay: -${Math.round(now() - d.at)}ms"` : "";
   return `<div class="card sm intro${cls}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>

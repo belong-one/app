@@ -322,9 +322,10 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .listing-group .sep:hover, .listing-group .sep.drag { background: var(--accent-muted); }
 .pane-listing .card.intro { background: var(--phone-bg); border: 1px solid var(--border-subtle); }
 .card.intro.selected { border-color: var(--border-accent); }
-/* A match card answers back: green once the person says yes (and while it waits and once introduced), a red blink and a
-   fade when they choose Not now. */
-.card.intro.said-yes, .card.intro.yes-now { border-color: var(--text-success); background-image: linear-gradient(var(--accent-success-muted), var(--accent-success-muted)); }
+/* A match card answers back: a green outline once the person says yes (kept while it waits for the other person), the
+   whole card green once they say yes too, and a red blink and a fade when they choose Not now. */
+.card.intro.said-yes, .card.intro.yes-now { border-color: var(--text-success); box-shadow: inset 0 0 0 1px var(--text-success); }
+.card.intro.both-yes { background-image: linear-gradient(var(--accent-success-muted), var(--accent-success-muted)); transition: background-color var(--duration-base); }
 .card.intro.yes-now { animation: intro-yes 700ms var(--ease-standard) both; }
 @keyframes intro-yes { 0% { box-shadow: 0 0 0 0 var(--accent-success-muted); } 40% { box-shadow: 0 0 0 6px var(--accent-success-muted); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .card.intro.deciding-no { animation: intro-no 1000ms var(--ease-standard) both; pointer-events: none; }

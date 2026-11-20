@@ -354,13 +354,13 @@ class TheTour(_Page, unittest.TestCase):
         for step in self.data["steps"]:
             self.assertNotIn("[", step["line"])
             self.assertTrue((WEB / "tour" / "voice" / f"{step['audio']}.mp3").is_file(), step["audio"])
-        self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong. Feel free to click around; nothing here is saved.")
+        self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong.\nFeel free to click around; nothing here is saved.")
         self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
         self.assertEqual(self.data["steps"][-1]["line"], "That's Belong. Your own is empty and ready.")
 
     def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
         out = self.run_page("""
-  out.offered = !!env.el("tour-card") && env.page().includes("Start the tour");
+  out.offered = !!env.el("tour-card") && env.page().includes("Start tour");
   out.appOpenedBefore = env.calls.some(c => c.url === "/me/do/app_opened");
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   out.bars = [];
@@ -431,13 +431,19 @@ class TheTour(_Page, unittest.TestCase):
   out.gone = !lena() && !env.el("dno-i-lena");
   env.click("dyes-i-lucia"); await env.advance(100);
   out.yesClass = (env.app().match(/class="card sm intro[^"]*"/g) || []).join(" ");
+  await env.advance(1000);
+  const classes = () => (env.app().match(/class="card sm intro[^"]*"/g) || []).join(" ");
+  out.waiting = classes();   // she hasn't answered yet: the outline only
   await env.advance(3000);
+  out.both = classes();      // she said yes too: the whole card green
   const c = env.ctx.document.querySelector(".intro.said-yes"); out.stays = !!c;""", self.empty, seen=False)
         self.assertIn("deciding-no", out["noClass"])
         self.assertTrue(out["stillThere"])   # the red blink and fade play before the choice goes
         self.assertTrue(out["gone"])
         self.assertIn("yes-now", out["yesClass"])
         self.assertTrue(out["stays"])         # green while waiting and once introduced
+        self.assertIn("said-yes", out["waiting"]); self.assertNotIn("both-yes", out["waiting"])
+        self.assertIn("both-yes", out["both"])
 
     def test_captions_show_the_line_being_said_and_mute_is_a_real_mute(self):
         # Sound and captions sit at the right of the legend's row of buttons; captions (on by default, and muting keeps
@@ -709,8 +715,6 @@ class TheTour(_Page, unittest.TestCase):
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
 
     def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
-        ringed = [s["id"] for s in self.data["steps"] if (s.get("ring") or s.get("phone_ring")) and s.get("outline") is not False]
-        bare = [s["id"] for s in self.data["steps"] if s.get("outline") is False]
         for width in (1440, 375):
             with self.subTest(width=width):
                 out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
@@ -725,10 +729,8 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched."],
                                                  [False, self.data["replies"]["i-lucia"]]])
                 self.assertEqual(out["sent"], [])
-                # Every step with something to point at had its ring on screen while it played.
-                self.assertEqual(sorted(set(ringed) - set(out["rings"])), [], out["rings"])
-                # and a step that frames its part without the outline never draws one
-                self.assertEqual(sorted(set(bare) & set(out["rings"])), [], out["rings"])
+                # No step draws an outline around what it is about (the owner's choice); the camera still frames it.
+                self.assertEqual(out["rings"], [])
         # Turned from the dashboard to a phone in the middle of a step (at several moments): the step starts again from
         # its checkpoint in the phone's layout, and the story still ends as written.
         for turn in (12, 30, 55, 70, 90, 120, 140):

@@ -106,7 +106,7 @@ const ACTIONS = {
     const [l, i] = intro(b.intro_id); if (!i || i.status !== "pending") return true;
     if (!b.yes) { l.intros = l.intros.filter(x => x !== i); return true; }
     i.status = "waiting";
-    if (i.mutual) later(1200, () => {
+    if (i.mutual) later(data.mutual_ms || 1200, () => {   // they say yes too, a moment later (timed to the narration)
       if (i.status !== "waiting") return;
       i.status = "connected"; i.thread = i.thread || [];
       reply(fill(data.concierge.both_yes, { name: i.view.fields.first_name }));
@@ -271,9 +271,9 @@ function card(kind) {
   closeCard();
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
   const first = kind === "welcome";
-  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t"><img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="40" height="40" style="margin: 0 auto var(--space-4)">
-    <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : steps()[steps().length - 1].line)}</p>
-    <div class="row">${first ? `<button class="btn" id="tour-start" data-tour="start">Start the tour</button><button class="btn ghost" id="tour-skip" data-tour="leave">Skip to your own Belong</button>`
+  el.innerHTML = `<div class="card md" role="dialog" aria-modal="true" aria-labelledby="tour-card-t">${first ? "" : `<img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="40" height="40" style="margin: 0 auto var(--space-4)">`}
+    <p class="body-l" id="tour-card-t" style="margin:0">${esc(first ? data.intro.line : steps()[steps().length - 1].line).replace(/\n/g, "<br>")}</p>
+    <div class="row">${first ? `<button class="btn" id="tour-start" data-tour="start">Start tour</button><button class="btn ghost" id="tour-skip" data-tour="leave">Skip</button>`
       : `<button class="btn" id="tour-use" data-tour="leave">Start using Belong</button>`}</div></div>`;
   document.body.appendChild(el);
   const b = el.querySelector(".btn"); if (b && b.focus) b.focus();
@@ -488,8 +488,9 @@ async function pointAt(el, press = true) {
   await sleep(200);
 }
 function placeRing() {
-  // A step may frame what it is about without the outline around it ("outline": false): the camera still uses its ring.
-  const el = current >= 0 && !fast && steps()[current].outline !== false ? findRing(ringOf(steps()[current])) : null;
+  // No step draws an outline around what it is about (the owner's choice; a step can ask for one with "outline": true):
+  // the camera still frames its ring.
+  const el = current >= 0 && !fast && steps()[current].outline === true ? findRing(ringOf(steps()[current])) : null;
   let ring = $("tour-ring");
   if (!el) { if (ring) ring.remove(); placeLegend(); return; }
   if (!ring) { ring = document.createElement("div"); ring.id = "tour-ring"; ring.className = "tour-ring"; ring.setAttribute("aria-hidden", "true"); document.body.appendChild(ring); }

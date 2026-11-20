@@ -569,7 +569,8 @@ class TheTour(_Page, unittest.TestCase):
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
 
     def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
-        ringed = [s["id"] for s in self.data["steps"] if s.get("ring") or s.get("phone_ring")]
+        ringed = [s["id"] for s in self.data["steps"] if (s.get("ring") or s.get("phone_ring")) and s.get("outline") is not False]
+        bare = [s["id"] for s in self.data["steps"] if s.get("outline") is False]
         for width in (1440, 375):
             with self.subTest(width=width):
                 out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
@@ -586,6 +587,8 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["sent"], [])
                 # Every step with something to point at had its ring on screen while it played.
                 self.assertEqual(sorted(set(ringed) - set(out["rings"])), [], out["rings"])
+                # and a step that frames its part without the outline never draws one
+                self.assertEqual(sorted(set(bare) & set(out["rings"])), [], out["rings"])
         # Turned from the dashboard to a phone in the middle of a step (at several moments): the step starts again from
         # its checkpoint in the phone's layout, and the story still ends as written.
         for turn in (12, 30, 55, 70, 90, 120, 140):
@@ -722,6 +725,23 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue(out["quiet"])  # nothing more happens while paused
         self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
         self.assertEqual(out["missed"], [])
+
+    def test_the_pointer_is_off_the_hidden_details_until_the_narration_comes_to_them(self):
+        # 1b: the pointer fades out as the step begins and comes to rest on the hidden details later, without pressing.
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); env.click("tour-play");
+  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) await env.advance(50);
+  const c = () => env.el("tour-cursor"), t0 = Date.now(); out.early = []; out.late = null; out.clicked = 0;
+  env.ctx.document.addEventListener("click", () => out.clicked++, true);
+  for (let n = 0; n < 120 && T.steps[T.current] === "1b"; n++) {
+    await env.advance(50);
+    const op = c() ? c().style.opacity : "0";
+    if (n * 50 < 3000) out.early.push(op); else if (op === "1") out.late = op;
+  }""", self.empty, seen=False)
+        self.assertTrue(out["early"] and all(op == "0" for op in out["early"]), out["early"])
+        self.assertEqual(out["late"], "1")
+        self.assertEqual(out["clicked"], 0)
 
     def test_each_part_of_the_list_ends_zoomed_back_out_before_the_next_begins(self):
         out = self.run_page("""

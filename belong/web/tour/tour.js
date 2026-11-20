@@ -307,7 +307,8 @@ async function pointAt(el) {
   await sleep(200);
 }
 function placeRing() {
-  const el = current >= 0 && !fast ? findRing(ringOf(steps()[current])) : null;
+  // A step may frame what it is about without the outline around it ("outline": false): the camera still uses its ring.
+  const el = current >= 0 && !fast && steps()[current].outline !== false ? findRing(ringOf(steps()[current])) : null;
   let ring = $("tour-ring");
   if (!el) { if (ring) ring.remove(); placeLegend(); return; }
   if (!ring) { ring = document.createElement("div"); ring.id = "tour-ring"; ring.className = "tour-ring"; ring.setAttribute("aria-hidden", "true"); document.body.appendChild(ring); }
@@ -353,6 +354,16 @@ async function run(a, g0) {
     stopIfOld(g0, a.reply);
     i.typing = false; (i.thread = i.thread || []).push({ mine: false, text, at: new Date().toISOString(), reactions: [] }); push();
     await sleep(fast ? 0 : 600);
+    return;
+  }
+  // The pointer leaves the screen for a while (fades out where it is) until a step points it at something again.
+  if (a.cursor === "hide") { const c = $("tour-cursor"); if (c) c.style.opacity = "0"; return; }
+  // The pointer goes to something and rests there without pressing it (what the narration has just come to).
+  if (a.point) {
+    let el = findRing(a.point);
+    for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, "point"); el = findRing(a.point); }
+    if (!el) return miss(JSON.stringify(a.point));
+    await pointAt(el); pointed = null; stopIfOld(g0, "point");
     return;
   }
   const id = a.click || a.type;

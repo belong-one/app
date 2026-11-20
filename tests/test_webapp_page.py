@@ -772,27 +772,34 @@ class TheTour(_Page, unittest.TestCase):
   const pos = () => { const c = env.el("tour-cursor"); if (!c) return null;
     const m = (c.style.transform || "").match(/-?[0-9.]+/g); return [c.style.opacity, m ? +m[0] : null, m ? +m[1] : null]; };
   env.click("tour-start"); env.click("tour-play");
-  out.leaps = []; out.vanished = 0; out.zoomed = false; let prev = null, seen = false, rest = [], at2a = null;
+  out.leaps = []; out.vanished = 0; out.zoomed = false; out.track = []; let prev = null, seen = false;
   for (let n = 0; n < 9000 && !env.page().includes("Start using Belong"); n++) {
     await env.advance(20);
     if (env.el("app").style.transform) out.zoomed = true;
     const p = pos(); if (!p) continue;
     if (p[0] === "1") seen = true; else if (seen) out.vanished++;
     if (prev && seen && Math.hypot(p[1] - prev[1], p[2] - prev[2]) > 150) out.leaps.push([T.steps[T.current], prev, p]);
-    // 2a opens with a wait before its first move: the hand only rests there, so any movement is its drift
-    if (T.steps[T.current] === "2a" && at2a === null) at2a = n;
-    if (at2a !== null && n - at2a >= 50 && n - at2a < 110) rest.push([p[1], p[2]]);
+    if (seen) out.track.push([p[1], p[2]]);
     prev = p;
   }
-  out.done = env.page().includes("Start using Belong");
-  out.restSpots = new Set(rest.map(r => r.join(","))).size;
-  out.restSpread = rest.length ? Math.max(...rest.map(r => r[0])) - Math.min(...rest.map(r => r[0])) + Math.max(...rest.map(r => r[1])) - Math.min(...rest.map(r => r[1])) : -1;""", self.empty, seen=False)
+  out.done = env.page().includes("Start using Belong");""", self.empty, seen=False)
         self.assertTrue(out["done"])
         self.assertTrue(out["zoomed"])
         self.assertEqual(out["vanished"], 0)
         self.assertEqual(out["leaps"], [])
-        self.assertGreater(out["restSpots"], 10)        # alive, not frozen
-        self.assertTrue(0 < out["restSpread"] <= 24, out["restSpread"])   # but only a few pixels: a resting hand
+        # The longest stretch where the hand only rests (it never moves more than a slow drift between two frames): it
+        # keeps moving, alive rather than frozen, but stays within a few pixels.
+        track, best, start = out["track"], (0, 0), 0
+        for i in range(1, len(track) + 1):
+            if i == len(track) or abs(track[i][0] - track[i - 1][0]) + abs(track[i][1] - track[i - 1][1]) > 3:
+                if i - start > best[1] - best[0]: best = (start, i)
+                start = i
+        rest = track[best[0]:best[1]]
+        self.assertGreater(len(rest), 50, best)   # a second or more of resting
+        spots = {tuple(p) for p in rest}
+        spread = max(p[0] for p in rest) - min(p[0] for p in rest) + max(p[1] for p in rest) - min(p[1] for p in rest)
+        self.assertGreater(len(spots), 10)        # alive, not frozen
+        self.assertTrue(0 < spread <= 24, spread)  # but only a few pixels
 
     def test_the_pointer_starts_over_with_the_tour_and_stays_inside_a_resized_window(self):
         out = self.run_page(self.LAYOUT + """

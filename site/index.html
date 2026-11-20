@@ -237,9 +237,6 @@
      edge. In the dark theme the band is the raised surface screened over the web instead, like light on a dark page. */
   .band { position: relative; background: none; --band-tint: var(--sf-paper-200); --band-blend: multiply;
     --diff-tint: color-mix(in srgb, var(--text-primary) 55%, var(--surface-app)); }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
-  }
   :root[data-theme="dark"] .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
   .band::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--band-tint);
     mix-blend-mode: var(--band-blend); opacity: 0.4;
@@ -366,7 +363,6 @@
     };
     size();
     addEventListener("resize", () => { size(); if (still) draw(0); });
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { colors(); if (still) draw(0); });
     if (still) { draw(0); return; }
     // The cloud turns by how far the page has scrolled, either way, so scrolling back up keeps it turning onward.
     let last = scrollY;

@@ -285,7 +285,6 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
         cursor: pointer; border: 1px solid transparent; }
 .lrow:hover { background: var(--surface-sidebar); }
 .lrow[aria-current="true"] { background: var(--surface-selected); border-color: var(--border-subtle); box-shadow: inset 2px 0 0 var(--border-accent); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .lrow[aria-current="true"] { border-color: transparent; } }
 :root[data-theme="dark"] .lrow[aria-current="true"] { border-color: transparent; }
 .lrow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .lrow-top { display: flex; align-items: center; gap: var(--space-2); min-height: 22px; }
@@ -465,7 +464,6 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
    done. A deep orange behind light text on the light theme's dark legend; a light one behind dark text on the dark
    theme's bright legend. */
 .tour-legend { --t-fill: var(--sf-ember-700); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tour-legend { --t-fill: var(--sf-ember-300); } }
 :root[data-theme="dark"] .tour-legend { --t-fill: var(--sf-ember-300); }
 .tour-legend .t-steps li + li { margin-top: 3px; }   /* rows apart, so finished ones never run together */
 .tour-legend .t-step { position: relative; overflow: hidden; }

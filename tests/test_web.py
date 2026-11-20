@@ -236,10 +236,11 @@ if __name__ == "__main__":
 
 class DarkTheme(unittest.TestCase):
     """tokens.css carries the design system's dark theme (tools/make_tokens_css.py from tools/ds/tokens.json): every
-    token with a dark value again under prefers-color-scheme, guarded by :root:not([data-theme="light"]), and under
-    :root[data-theme="dark"]; and it is exactly what the generator writes from the checked-in sources (no hand edits)."""
+    token with a dark value again under :root[data-theme="dark"] only (never the system's setting: every page is light
+    unless the dashboard's button says dark); and it is exactly what the generator writes from the checked-in sources
+    (no hand edits)."""
 
-    def test_both_dark_blocks_hold_every_dark_token(self):
+    def test_the_dark_block_holds_every_dark_token(self):
         import json
         css = (PAGE_DIR / "ds" / "tokens.css").read_text()
         tokens = json.loads((PAGE_DIR.parent.parent / "tools" / "ds" / "tokens.json").read_text())
@@ -250,13 +251,11 @@ class DarkTheme(unittest.TestCase):
                      "surface-selected", "surface-bubble-me", "surface-bubble-agent", "surface-bubble-them",
                      "accent-navy"):
             self.assertIn(name, dark)
-            self.assertIn(f"--{name}:", css[:css.index("@media")])  # in the light theme too
-        media = re.search(r'@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \{(.*?)\}\s*\}',
-                          css, re.S)
+            self.assertIn(f"--{name}:", css[:css.index(':root[data-theme="dark"]')])  # in the light theme too
+        self.assertNotIn("prefers-color-scheme", css)
         switch = re.search(r':root\[data-theme="dark"\] \{(.*?)\}', css, re.S)
-        self.assertIsNotNone(media)
         self.assertIsNotNone(switch)
-        for block in (media.group(1), switch.group(1)):
+        for block in (switch.group(1),):
             self.assertEqual(sorted(re.findall(r"--([\w-]+):", block)), sorted(dark))
             self.assertIn("color-scheme: dark;", block)
 

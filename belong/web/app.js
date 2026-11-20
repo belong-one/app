@@ -804,7 +804,8 @@ const suggestionLine = cls => P && P.suggestion && (P.tab || {}).suggestions !==
 
 // ---------- the dashboard ----------
 const railCount = (n, what) => n ? `<span class="rail-count" aria-label="${n} ${what}">${n > 9 ? "9+" : n}</span>` : "";
-function isDark() { const t = document.documentElement.dataset.theme; return t ? t === "dark" : mm("(prefers-color-scheme: dark)"); }
+// Light unless the person chose dark with the button (the owner's choice: the system's setting is never followed).
+function isDark() { return document.documentElement.dataset.theme === "dark"; }
 function deskHtml() {
   const showConcierge = (ui.nav === "belong" && !ui.page) || ui.page === "profile";
   return `<div class="desk-shell"><nav class="app-rail" aria-label="Main">${BICON}
@@ -1465,8 +1466,7 @@ function hideToast() { const el = $("toast"); if (el) el.innerHTML = ""; toastFn
 
 // ---------- start ----------
 const theme = store.get("belong.theme");
-if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
-if (window.matchMedia) { try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render()); } catch (e) { /* older browsers */ } }
+document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
 let lastDesk = isDesk(), raf = 0;
 window.addEventListener("resize", () => {
   cancelAnimationFrame(raf);

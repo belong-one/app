@@ -261,7 +261,7 @@ function startDrift() {
     if (!hand.shown || !active || !$("tour-cursor")) { drifting = false; return; }
     if (!hand.moving && running) {   // paused, between plays: the hand holds still where it is
       const t = clock(), amp = Math.min(1, (t - hand.rest) / 1200);   // eases in after each move, so nothing jumps
-      const ox = 4 * Math.sin(t / 560) + 2.5 * Math.sin(t / 870 + 1.3), oy = 3.5 * Math.sin(t / 640 + 2.1) + 2 * Math.sin(t / 410 + 0.4);
+      const ox = 2 * Math.sin(t / 560) + 1.25 * Math.sin(t / 870 + 1.3), oy = 1.75 * Math.sin(t / 640 + 2.1) + 1 * Math.sin(t / 410 + 0.4);
       drawHand(hand.x + amp * ox, hand.y + amp * oy);
     }
     requestAnimationFrame(tick);

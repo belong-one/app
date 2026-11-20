@@ -83,14 +83,14 @@
   .ways .typing { display: inline-flex; gap: 4px; padding: var(--space-3); }
   .ways .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ai); }
   .phone .making { align-self: flex-start; font: var(--text-caption); color: var(--text-ai); }
-  .phone .profile { inset: 0; background: var(--sf-paper-100); }
+  .phone .profile { inset: 0; background: var(--phone-bg); }
   .phone .hello { background: var(--surface-card); padding: var(--space-4); }
   .phone .hello-head { display: flex; align-items: center; gap: var(--space-3); }
-  .phone .mono { width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--sf-char-100); color: var(--text-secondary);
+  .phone .mono { width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
     display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; font-size: 18px; }
   .phone .name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.15; }
   .phone .words { margin: var(--space-3) 0 0; font-family: var(--font-display); font-weight: 500; font-size: 15px; line-height: 1.7; }
-  .phone .word { background: var(--sf-char-100); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm); padding: 1px 4px;
+  .phone .word { background: var(--part-bg); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm); padding: 1px 4px;
     -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .ways .facts { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
   .ways .fact { display: grid; grid-template-columns: 76px 1fr; gap: var(--space-2); font: var(--text-body-s); }
@@ -109,7 +109,7 @@
   .phone .peek .slot { display: grid; }
   .phone .peek .msg { grid-area: 1 / 1; max-width: none; }
   /* The app's matches: a screen that slides in over the profile, with the phone's tab bar. */
-  .phone .matches { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--sf-paper-100);
+  .phone .matches { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--phone-bg);
     transform: translateX(100%); }
   .phone .list { flex: 1; min-height: 0; overflow: hidden; padding: var(--space-3) var(--space-4); }
   .phone .list .eyebrow { color: var(--text-tertiary); margin-bottom: var(--space-1); }
@@ -126,7 +126,7 @@
   .phone .mcard .note { margin: 0; font: var(--text-caption); }
   .phone .btn { position: relative; }
   .phone .ring { position: absolute; inset: -3px; border: 2px solid var(--border-accent); border-radius: inherit; opacity: 0; }
-  .phone .tabbar { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border-subtle); background: var(--sf-paper-100); }
+  .phone .tabbar { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border-subtle); background: var(--phone-bg); }
   .phone .tabbar span { padding: var(--space-3) 0 var(--space-4); text-align: center; font-family: var(--font-display); font-weight: 700;
     font-size: 15px; color: var(--text-tertiary); }
   .phone .tabbar span + span { border-left: 1px solid var(--border-subtle); }
@@ -137,7 +137,7 @@
   .ways .chrome { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-3);
     border-bottom: 1px solid var(--border-subtle); font: var(--text-body-s); font-weight: 600; }
   .ways .chrome .lights { position: absolute; left: var(--space-3); display: flex; gap: 6px; }
-  .ways .chrome .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--sf-char-100); }
+  .ways .chrome .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--part-bg); }
   .ways .chrome .spark { width: 10px; height: 10px; border-radius: 50%; background: var(--text-primary); }
   .ways .convo { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 var(--space-4) var(--space-2); overflow: hidden; }
   .ways .convo .grow > div { padding-top: var(--space-3); display: flex; flex-direction: column; }
@@ -232,17 +232,24 @@
 
 
   /* On this page the cream band, a lighter cream at 40% strength, multiplies over the web, like ink on paper: the
-     web stays fully visible through it, only tinted. The cream sits on a layer of its own behind the band's content, so the cards stay white, and it
-     fades in and out over the band's top and bottom padding, so it has no hard edge. */
-  .band { position: relative; background: none; }
-  .band::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sf-paper-200);
-    mix-blend-mode: multiply; opacity: 0.4;
+     web stays fully visible through it, only tinted. The cream sits on a layer of its own behind the band's content, so
+     the cards keep their own color, and it fades in and out over the band's top and bottom padding, so it has no hard
+     edge. In the dark theme the band is the raised surface screened over the web instead, like light on a dark page. */
+  .band { position: relative; background: none; --band-tint: var(--sf-paper-200); --band-blend: multiply;
+    --diff-tint: color-mix(in srgb, var(--text-primary) 55%, var(--surface-app)); }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
+  }
+  :root[data-theme="dark"] .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
+  .band::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--band-tint);
+    mix-blend-mode: var(--band-blend); opacity: 0.4;
     -webkit-mask-image: linear-gradient(transparent, black 30px, black calc(100% - var(--space-24)), transparent);
     mask-image: linear-gradient(transparent, black 30px, black calc(100% - var(--space-24)), transparent); }
-  /* What makes Belong different sits on a mid gray instead: ink thinned with white, multiplied over the web so it
-     shows as darker lines, with hard edges and a white heading. A filled band reads tighter, so its padding is smaller. */
-  #different.band::before { background: color-mix(in srgb, var(--text-primary) 55%, var(--surface-app));
-    mix-blend-mode: multiply; opacity: 1; -webkit-mask-image: none; mask-image: none; }
+  /* What makes Belong different sits on a mid gray instead: ink thinned with the ground, multiplied over the web so it
+     shows as darker lines, with hard edges and a heading in the inverse text color (in the dark theme, the raised
+     surface screened over the web, lighter than the ground). A filled band reads tighter, so its padding is smaller. */
+  #different.band::before { background: var(--diff-tint);
+    mix-blend-mode: var(--band-blend); opacity: 1; -webkit-mask-image: none; mask-image: none; }
   #different #diff-title { color: var(--text-inverse); }
   #different { padding: var(--space-16) 0; }
   @media (max-width: 640px) { #different { padding: var(--space-12) 0; } }
@@ -282,13 +289,16 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     const between = (a, b) => a + rand() * (b - a);
-    const css = getComputedStyle(document.documentElement), token = n => css.getPropertyValue(n).trim();
-    const INK = token("--text-primary"), COLORS = ["--accent-default", "--accent-ai", "--accent-olive"].map(token);
+    // The colors come from the tokens, read again whenever the system's theme changes (the ink is light on the dark theme).
+    const token = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    let INK, COLORS;
+    const colors = () => { INK = token("--text-primary"); COLORS = ["--accent-default", "--accent-ai", "--accent-olive"].map(token); };
+    colors();
 
     // The cloud, in units of half the screen's longer side: a wide, deep box around the middle.
     const X = 1.7, Y = 1.15, Z = 1.7, GAP = 0.3, pts = [];
     for (let i = 0; i < 20000 && pts.length < 900; i++) {
-      const p = { x: between(-X, X), y: between(-Y, Y), z: between(-Z, Z), c: COLORS[Math.floor(rand() * 3)], r: between(0.8, 1.2) };
+      const p = { x: between(-X, X), y: between(-Y, Y), z: between(-Z, Z), c: Math.floor(rand() * 3), r: between(0.8, 1.2) };
       if (pts.every(q => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > GAP)) pts.push(p);
     }
     const edges = [], seen = new Set();
@@ -349,13 +359,14 @@
         const q = at[i];
         if (!q.ok) return;
         ctx.globalAlpha = 0.25 + 0.75 * q.k;
-        ctx.fillStyle = p.c;
+        ctx.fillStyle = COLORS[p.c];
         ctx.beginPath(); ctx.arc(q.x, q.y, Math.min(9, (1 + 2.6 * q.k) * p.r * q.s), 0, 2 * Math.PI); ctx.fill();
       });
       ctx.globalAlpha = 1;
     };
     size();
     addEventListener("resize", () => { size(); if (still) draw(0); });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { colors(); if (still) draw(0); });
     if (still) { draw(0); return; }
     // The cloud turns by how far the page has scrolled, either way, so scrolling back up keeps it turning onward.
     let last = scrollY;
@@ -374,7 +385,7 @@
 </script>
 <header class="site-top">
   <div class="wrap">
-    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" class="on-light" width="90" height="26"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" class="on-dark" width="90" height="26"></a>
     <nav aria-label="Site">
       <a href="use.html">Usage</a>
       <a href="signin.html" id="nav-signin">Sign in</a>
@@ -430,7 +441,7 @@
         <div class="slide s-phone" aria-hidden="true"><p class="eyebrow way">Belong App</p><div class="phone">
         <div class="bar"><span>9:41</span><span class="notch"></span><span>100%</span></div>
         <div class="top">
-          <img src="ds/logo/belong-wordmark-small-ink.svg" alt="" width="59" height="17">
+          <img src="ds/logo/belong-wordmark-small-ink.svg" alt="" class="on-light" width="59" height="17"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" class="on-dark" width="59" height="17">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
         </div>

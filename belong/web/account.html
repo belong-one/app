@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   /* The account page on the account site (server.account_page; TRUST.md #130): the website's account design, with
-     real data. A list of its parts on the left (a row of links across the top on phones) and each part as a white card:
+     real data. A list of its parts on the left (a row of links across the top on phones) and each part as a card:
      the account itself, the AIs connected to it, the plan and the badges the person holds. Each row is a label, what
      it holds and one quiet action; a change opens in place. Removing, disconnecting, leaving, logging out everywhere and
      deleting ask first. The one coral button is the plan's (or, for an account with no password yet, Add a password).
@@ -89,7 +89,10 @@
   dialog { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-6);
     max-width: min(420px, calc(100vw - 2 * var(--page-margin))); box-shadow: var(--shadow-lg); color: var(--text-primary);
     background: var(--surface-card); }
-  dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 40%, transparent); }
+  /* The veil behind a question: ink at 40% on the light theme, the system's overlay on the dark one. */
+  dialog::backdrop { background: color-mix(in srgb, var(--sf-ink-900) 40%, transparent); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) dialog::backdrop { background: var(--surface-overlay); } }
+  :root[data-theme="dark"] dialog::backdrop { background: var(--surface-overlay); }
   dialog h2 { font: var(--text-heading-s); margin: 0 0 var(--space-2); }
   dialog p { margin: 0 0 var(--space-5); font: var(--text-body-s); color: var(--text-secondary); }
   dialog .actions { display: flex; gap: var(--space-3); justify-content: flex-end; }
@@ -110,7 +113,7 @@
 <body>
 <header class="site-top">
   <div class="wrap">
-    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
+    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong" class="on-light" width="90" height="26"><img src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong" class="on-dark" width="90" height="26"></a>
     <a class="to-app" href="/">Back to Belong</a>
   </div>
 </header>

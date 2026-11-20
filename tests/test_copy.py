@@ -217,10 +217,15 @@ class TheName(unittest.TestCase):
         self.assertGreaterEqual(len(marks), 6, marks)
         self.assertLessEqual({"nav.js", "demo.html", "trust.html"}, {page for page, _, _ in marks}, marks)
         logos = {"/ds/logo/belong-wordmark-ink.svg", "/ds/logo/belong-wordmark-small-ink.svg"}
+        cream = "/ds/logo/belong-wordmark-small-cream.svg"  # only as the dark theme's twin (tests/test_dark_mode.py)
         for page, tag, attrs in marks:
             self.assertEqual(tag, "img", page)
-            self.assertIn(_attr(attrs, "src"), logos, page)
+            if "on-dark" in _attr(attrs, "class").split():
+                self.assertEqual(_attr(attrs, "src"), cream, page)
+            else:
+                self.assertIn(_attr(attrs, "src"), logos, page)
             self.assertEqual(_attr(attrs, "alt"), "Belong", page)
+        logos.add(cream)
         for src in logos | {"/ds/logo/belong-icon.svg"}:
             self.assertTrue((WEB / src.removeprefix("/")).is_file(), src)
         for page in sorted(WEB.glob("*.html")):

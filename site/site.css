@@ -1,6 +1,6 @@
 /* The public website's shared layout: the landing page and the Use page. Built on the Belong design system
    (ds/tokens.css, ds/belong.css and the logo files, copied in by tools/build_site.py) and styled only with its
-   tokens: white ground, cream bands as accents, coral for the one action, periwinkle for the agents and every
+   tokens: a white ground (near black in the dark theme), cream bands as accents, coral for the one action, periwinkle for the agents and every
    hidden detail, mint for live status at most once per page. Open whitespace, not rules, separates things. */
 
 :root { --page-margin: 24px; }
@@ -12,7 +12,7 @@
 h1, h2, h3, .lead, .intro { text-wrap: balance; }
 p, li { text-wrap: pretty; }
 
-/* The Belong app in the two stores: white badges, the stores' marks in one color. */
+/* The Belong app in the two stores: badges in the card's color, the stores' marks in one color. */
 .stores { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .store { display: flex; align-items: center; justify-content: center; gap: var(--space-2); padding: 8px 12px;
   border-radius: var(--radius-md); background: var(--surface-card); color: var(--text-primary); text-decoration: none;
@@ -38,7 +38,7 @@ p, li { text-wrap: pretty; }
 
 /* ---------- Sections ---------- */
 .section { padding: var(--space-24) 0; }
-.section:not(.band) + .section:not(.band) { padding-top: 0; }  /* two white sections share one gap */
+.section:not(.band) + .section:not(.band) { padding-top: 0; }  /* two plain sections share one gap */
 /* Cream is the accent surface: a full-bleed band, never two touching. */
 .band { background: var(--surface-raised); }
 .section .eyebrow { margin-bottom: var(--space-3); }
@@ -70,7 +70,7 @@ p, li { text-wrap: pretty; }
 .status b { color: var(--text-primary); }
 @media (max-width: 640px) { .status { flex-direction: column; gap: var(--space-3); } }
 
-/* ---------- Footer: a thin black bar with the cream logo on the left, nothing else ---------- */
+/* ---------- Footer: a thin inverse bar with the cream logo on the left, nothing else ---------- */
 .site-foot { background: var(--surface-inverse); }
 .site-foot .wrap { padding-top: 6px; padding-bottom: 6px; display: flex; align-items: center; }
 .site-foot .logo img { height: 14px; }

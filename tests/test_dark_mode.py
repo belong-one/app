@@ -1,0 +1,284 @@
+"""Every page reads in the dark theme (CLAUDE.md, Design): the pages follow the system's dark setting (unless a page
+says light) and a page's own switch, through the design system's tokens and their dark values. A color that doesn't
+switch is a page that turns unreadable: light text on a white ground, a white band under light text, the ink wordmark
+on a near black ground. So:
+
+- every token for a surface, a line or text in tools/ds/tokens.json, and every gradient token, has a dark value (the
+  palette's own colors, sf-..., are the raw steps the themes are built from, and have none);
+- no page, stylesheet or page script under site/ and belong/web/ writes a literal color, outside the exceptions
+  CLAUDE.md lists (the notification red, Google's G in Google's colors) and a browser's theme-color, which can't take a
+  token and must be the ground's own color for each theme;
+- a neutral of the palette (paper, char, ink, black, white: they don't switch) is used only in a page-level value that
+  is given again for the dark theme, or in one of the few things drawn in one theme on purpose, each named below with
+  its reason;
+- the ink wordmark always has its cream twin, and belong.css shows each on its own theme only.
+
+The files are read as they are, comments taken out."""
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "belong" / "web"
+SITE = ROOT / "site"
+TOKENS = json.loads((ROOT / "tools" / "ds" / "tokens.json").read_text(encoding="utf-8"))
+BELONG_CSS = WEB / "ds" / "belong.css"
+
+
+def page_files() -> list[Path]:
+    """Every page, stylesheet and page script (the generated tokens.css and theme-dark.css are the tokens themselves)."""
+    files = [*SITE.glob("*.html"), *SITE.glob("*.css"), *WEB.glob("*.html"), *WEB.glob("*.css"), *WEB.glob("*.js"),
+             *(WEB / "tour").glob("*.js"), BELONG_CSS]
+    return sorted(set(files))
+
+
+def without_comments(text: str) -> str:
+    """The text without CSS and JavaScript block comments, HTML comments and // line comments (a // after a colon is
+    a URL, not a comment)."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    return re.sub(r"(?m)(^|[\s;,)}])//[^\n]*", r"\1", text)
+
+
+def light_value(name: str) -> str:
+    for fam in ("color",):
+        for t in TOKENS[fam]["tokens"]:
+            if t["name"] == name:
+                v = t["value"]["light"] if isinstance(t["value"], dict) else t["value"]
+                ref = re.fullmatch(r"\{([\w.-]+)\}", v)
+                return light_value(ref.group(1)) if ref else v
+    raise KeyError(name)
+
+
+def dark_value(name: str) -> str:
+    t = next(t for t in TOKENS["color"]["tokens"] if t["name"] == name)
+    return t["value"]["dark"]
+
+
+# Google's G, in Google's own colors (CLAUDE.md: the site's "Continue with Google" buttons), inside its own svg.
+GOOGLE_G = re.compile(r'<svg class="g"[^>]*>.*?</svg>', re.S)
+GOOGLE_COLORS = {"#EA4335", "#4285F4", "#FBBC05", "#34A853"}
+# The notification dots' pure red (CLAUDE.md), set once as a page-level value.
+NOTIFY = "--notify: #ff0000"
+HEX = re.compile(r"(?<![&\w])#[0-9a-fA-F]{3,8}(?![\w-])")
+FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(", re.I)
+NAMED = re.compile(r"(?<![\w.#$-])(?:white|black|gray|grey|silver|red|green|blue|yellow|orange|purple|pink|brown|navy)"
+                   r"(?![\w-])", re.I)
+# The properties that paint a color (a mask's black is coverage, not a color anyone sees).
+PAINTS = re.compile(r"(?<![\w-])((?:background(?:-color|-image)?|color|fill|stroke|stop-color|caret-color|accent-color|"
+                    r"outline(?:-color)?|border(?:-(?:top|right|bottom|left|block|inline))?(?:-color)?|box-shadow|"
+                    r"text-shadow|text-decoration(?:-color)?|column-rule(?:-color)?|--[\w-]+)\s*:\s*)([^;{}<>\"'`]*)")
+SVG_PAINT = re.compile(r'\b(fill|stroke|stop-color|color)="([^"]*)"')
+
+
+def literal_colors(path: Path) -> list[str]:
+    """What in the file is a literal color (after the allowed exceptions are taken out)."""
+    text = path.read_text(encoding="utf-8")
+    for svg in GOOGLE_G.findall(text):
+        assert set(re.findall(r'fill="([^"]*)"', svg)) <= GOOGLE_COLORS, (path.name, svg[:80])
+    text = GOOGLE_G.sub(" ", text)
+    themes = re.findall(r'<meta name="theme-color" content="([^"]*)"(?: media="\(prefers-color-scheme: (light|dark)\)")?>',
+                        text)
+    for color, scheme in themes:
+        assert scheme, (path.name, "a theme-color for each theme")
+        want = light_value("surface-app") if scheme == "light" else dark_value("surface-app")
+        assert color.lower() == want.lower(), (path.name, scheme, color, want)
+    text = re.sub(r'<meta name="theme-color"[^>]*>', " ", text)
+    text = without_comments(text).replace(NOTIFY, " ")
+    found = [m.group(0) for m in HEX.finditer(text)] + [m.group(0) for m in FUNCTION.finditer(text)]
+    for _, value in PAINTS.findall(text):
+        found += NAMED.findall(value)
+    for _, value in SVG_PAINT.findall(text):
+        if not (re.fullmatch(r"none|currentColor|transparent|url\(#[\w-]+\)|\$\{[^}]*\}|", value)
+                or HEX.fullmatch(value) or FUNCTION.match(value)):  # (a hex or a function is counted above)
+            found.append(value)
+    return found
+
+
+# The neutrals of the palette: they look the same in both themes.
+NEUTRAL = re.compile(r"var\(--sf-(?:paper|char|ink|white|black)[\w-]*\)")
+# What is drawn in one theme on purpose, by file and rule, and why. Anything else that uses a neutral must be a
+# page-level value given again for the dark theme.
+ONE_THEME = {
+    "site/badges.css": {
+        # The association's product in the private badges story wears its own brand, light in either theme (its sand,
+        # paper and ink, and the light theme's text inside its screens and cards).
+        ".stage": "the association's brand colors",
+        ".sb-phone, .lp-screen, .sb-card, .sb-stats": "the association's product keeps the light theme's text",
+        ".sb-phone": "the association's app",
+        ".sb-hero": "the association's app",
+        ".sb-hero .house": "the association's picture",
+        ".lp-screen": "the association's site",
+        ".lp-hero": "the association's site",
+        ".lp-scene .house": "the association's picture",
+        ".stage .lp-runs": "the association's site",
+        ".sb-card, .sb-stats": "the association's app",
+        ".lp-base": "a laptop's metal base",
+        ".sb-devices::before": "a shadow, dark in either theme",
+        # The developer's code editor is dark in either theme, as editors are.
+        ".sb-editor": "a code editor", ".sb-tab": "a code editor", ".sb-tab span": "a code editor",
+        ".sb-editor pre": "a code editor", ".sb-editor .c": "a code editor", ".caret": "a code editor's caret",
+    },
+    "belong/web/app.css": {
+        ".tour-caption": "a film's caption: light text on a dark veil in either theme",
+    },
+    "belong/web/ds/belong.css": {
+        ".btn.destructive": "light text on the error red in either theme",
+        ".switch .track::after": "the off switch's thumb, a mid gray in either theme",
+    },
+    "belong/web/account.html": {
+        "dialog::backdrop": "the light theme's veil (the dark theme's is given again, the system's overlay)",
+    },
+}
+
+
+def rules(text: str) -> list[tuple[str, str]]:
+    """Each innermost CSS rule as (selector, body), whitespace collapsed."""
+    return [(" ".join(s.split()), b) for s, b in re.findall(r"([^{};]+)\{([^{}]*)\}", text)]
+
+
+def given_for_dark(name: str, texts: list[str]) -> bool:
+    """Whether a page-level value is given again for the dark theme (on the page's own switch; the same rules give it
+    for the system's setting, which test_both_switches_say_the_same checks)."""
+    return any('[data-theme="dark"]' in sel and re.search(rf"(?<![\w-]){re.escape(name)}\s*:", body)
+               for text in texts for sel, body in rules(text))
+
+
+class TheTokensHaveADarkTheme(unittest.TestCase):
+    def test_every_surface_line_text_and_gradient_token_has_a_dark_value(self):
+        """The palette's raw steps (sf-...) stay as they are; every token a page paints a surface, a line or text
+        with switches, and so does every gradient (the page ground's gradient-app once stayed white in the dark
+        theme, under light text)."""
+        missing, checked = [], 0
+        for fam in ("color", "other", "shadow"):
+            for t in TOKENS[fam]["tokens"]:
+                value = t["value"]
+                text = json.dumps(value)
+                if fam == "color" and t["name"].startswith("sf-"):
+                    continue
+                if fam != "color" and "gradient" not in text:
+                    continue
+                checked += 1
+                if not (isinstance(value, dict) and "dark" in value):
+                    missing.append(t["name"])
+        self.assertGreater(checked, 40)
+        self.assertEqual(missing, [])
+        css = (WEB / "ds" / "tokens.css").read_text(encoding="utf-8")
+        dark = css[css.index("@media (prefers-color-scheme: dark)"):]
+        self.assertIn("--gradient-app: linear-gradient(180deg, #121212 0%, #121212 100%);", dark)
+        self.assertIn(f"#{dark_value('surface-app').lstrip('#')} 0%", dark)  # the ground's own dark color
+
+
+class ThePagesFollowTheTheme(unittest.TestCase):
+    def test_no_literal_colors(self):
+        files = page_files()
+        self.assertGreater(len(files), 25)
+        for path in files:
+            self.assertEqual(literal_colors(path), [], str(path.relative_to(ROOT)))
+
+    def test_the_check_finds_a_literal_color(self):
+        """The check itself: each kind of literal color is found, and the exceptions are only what they say."""
+        import tempfile
+        cases = {
+            "a { color: #fff; }": 1, "a { background: rgba(0, 0, 0, .5); }": 1, "a { background: white; }": 1,
+            "a { border: 1px solid black; }": 1, '<path fill="#123456"/>': 1, '<path fill="red"/>': 1,
+            "ctx.fillStyle = '#abcdef';": 1, "a { --x: hsl(0 0% 50%); }": 1,
+            "a { white-space: nowrap; }": 0, "a { mask-image: linear-gradient(transparent, black); }": 0,
+            "/* on white */ a { color: var(--text-primary); }": 0, "a { --notify: #ff0000; }": 0,
+            '<a href="#top">x</a> TRUST.md &#130;': 0, '<path fill="currentColor"/>': 0,
+            '<svg class="g" viewBox="0 0 48 48"><path fill="#EA4335" d=""/></svg>': 0,
+            '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">': 0,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for text, want in cases.items():
+                path = Path(tmp) / "page.html"
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(len(literal_colors(path)), want, text)
+            path.write_text('<meta name="theme-color" content="#ffffff">', encoding="utf-8")
+            with self.assertRaises(AssertionError):  # one for each theme, never one for both
+                literal_colors(path)
+            path.write_text('<svg class="g"><path fill="#000000"/></svg>', encoding="utf-8")
+            with self.assertRaises(AssertionError):  # only Google's own colors inside its G
+                literal_colors(path)
+
+    def test_the_palettes_neutrals_switch_or_are_drawn_in_one_theme_on_purpose(self):
+        belong_css = without_comments(BELONG_CSS.read_text(encoding="utf-8"))
+        seen = set()
+        for path in page_files():
+            name = str(path.relative_to(ROOT))
+            text = without_comments(path.read_text(encoding="utf-8"))
+            allowed = ONE_THEME.get(name, {})
+            for m in NEUTRAL.finditer(text):
+                open_at = text.rfind("{", 0, m.start())
+                style = text.rfind("<style>", 0, open_at)
+                start = max([text.rfind(c, 0, open_at) for c in "{};"] + ([style + len("<style>") - 1] if style >= 0 else []))
+                selector = " ".join(text[start + 1:open_at].split())
+                decl_start = max(text.rfind(c, 0, m.start()) for c in "{;")
+                prop = text[decl_start + 1:m.start()].split(":")[0].strip()
+                if prop.startswith("--") and given_for_dark(prop, [text, belong_css]):
+                    continue
+                self.assertIn(selector, allowed, f"{name}: {prop} in {selector!r} uses {m.group(0)}, which doesn't "
+                                                 "switch: give the value again for the dark theme, or say why it is "
+                                                 "drawn in one theme")
+                seen.add((name, selector))
+        unused = {(f, s) for f, sels in ONE_THEME.items() for s in sels} - seen
+        self.assertEqual(unused, set())  # the list says only what is so
+
+    def test_both_switches_say_the_same(self):
+        """A value given again for the dark theme is given under both rules the tokens switch by: the system's dark
+        setting (unless the page says light) and the page's own switch, with the same value."""
+        system_prefix, switch_prefix = ':root:not([data-theme="light"])', ':root[data-theme="dark"]'
+        for path in page_files():
+            text = without_comments(path.read_text(encoding="utf-8"))
+            system, switch, inside = [], [], []
+            for m in re.finditer(r"@media \(prefers-color-scheme: dark\) \{", text):
+                depth, at = 1, m.end()
+                while depth:
+                    depth += {"{": 1, "}": -1}.get(text[at], 0)
+                    at += 1
+                inside.append((m.start(), at))
+                system += [(sel, body) for sel, body in rules(text[m.end():at - 1]) if sel.startswith(system_prefix)]
+            outside = "".join(text[a:b] for a, b in zip([0] + [e for _, e in inside], [s for s, _ in inside] + [len(text)]))
+            switch = [(sel, body) for sel, body in rules(outside) if sel.startswith(switch_prefix)]
+            norm = lambda found, prefix: sorted((sel[len(prefix):].strip(), " ".join(body.split()))  # noqa: E731
+                                                for sel, body in found)
+            self.assertEqual(norm(system, system_prefix), norm(switch, switch_prefix), path.name)
+            if path == BELONG_CSS:
+                self.assertGreaterEqual(len(switch), 2)  # its page-level values and the wordmark swap
+
+
+class TheWordmarkHasATwin(unittest.TestCase):
+    INK = re.compile(r'<img\b[^<>]*belong-wordmark(?:-small)?-ink\.svg[^<>]*>')
+
+    def test_every_ink_wordmark_is_followed_by_its_cream_twin(self):
+        count = 0
+        for path in page_files():
+            if path.name == "_gate.html":  # the pre-launch gate swaps its own pair (tests/test_site.py)
+                continue
+            text = path.read_text(encoding="utf-8")
+            for m in self.INK.finditer(text):
+                count += 1
+                ink = m.group(0)
+                self.assertRegex(ink, r'class="[^"]*\bon-light\b', (path.name, ink))
+                twin = re.match(r"""(?:['"`]\s*\+\s*['"`])?(<img\b[^<>]*>)""", text[m.end():])  # (a script may join two strings)
+                self.assertIsNotNone(twin, (path.name, ink))
+                self.assertIn("belong-wordmark-small-cream.svg", twin.group(1), path.name)
+                self.assertRegex(twin.group(1), r'class="[^"]*\bon-dark\b', path.name)
+                strip = lambda tag: re.sub(r'\s(?:src|class)="[^"]*"', "", tag)  # noqa: E731
+                self.assertEqual(strip(ink), strip(twin.group(1)), path.name)  # the same size, alt and the rest
+        self.assertGreaterEqual(count, 15)
+
+    def test_belong_css_shows_each_on_its_own_theme(self):
+        css = " ".join(BELONG_CSS.read_text(encoding="utf-8").split())
+        for rule in ('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .on-dark { display: none !important; } }',
+                     ':root[data-theme="light"] .on-dark { display: none !important; }',
+                     '@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .on-light { display: none !important; } }',
+                     ':root[data-theme="dark"] .on-light { display: none !important; }'):
+            self.assertIn(rule, css)
+
+
+if __name__ == "__main__":
+    unittest.main()

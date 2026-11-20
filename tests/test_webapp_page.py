@@ -394,10 +394,10 @@ class TheTour(_Page, unittest.TestCase):
 
     def test_every_way_of_playing_a_step_closes_the_welcome_or_last_card(self):
         # The welcome card and the last step's card are what the tour shows between steps: however a step starts
-        # (Start the tour, the legend's Play next step or Play all, a step in its list, or BelongTour's own calls), the
+        # (Start the tour, the legend's Play, a step in its list, or BelongTour's own calls), the
         # card goes first, so no step plays underneath it.
         for width in (1440, 375):
-            for how in ("tour-next", "tour-all", "jump", "playGroup", "playAll"):
+            for how in ("tour-next", "jump", "playGroup", "playAll"):
                 with self.subTest(width=width, how=how):
                     out = self.run_page("""
   const T = env.ctx.window.BelongTour, how = %s;
@@ -419,6 +419,23 @@ class TheTour(_Page, unittest.TestCase):
                     if how == "playGroup":
                         self.assertTrue(out["done"])
                         self.assertFalse(out["replay"])
+
+    def test_play_and_a_step_in_the_list_play_on_to_the_end_and_there_is_no_play_all(self):
+        # The owner's choice: Play is Play all. After one entry, Play goes on through the rest; so does a step chosen in
+        # the list, and Resume after a pause.
+        for how in ("tour-next", "jump"):
+            with self.subTest(how=how):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, how = %s;
+  out.allButton = !!env.el("tour-all");
+  const p = T.playGroup(0); await env.settle(p);
+  out.allAfter = !!env.el("tour-all"); out.label = env.el("tour-next").textContent.trim();
+  if (how === "jump") env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click(); else env.click(how);
+  for (let n = 0; n < 3000 && !env.el("tour-use"); n++) await env.advance(100);
+  out.done = !!env.el("tour-use");""" % json.dumps(how), self.empty, seen=False)
+                self.assertFalse(out["allButton"] or out["allAfter"])
+                self.assertEqual(out["label"], "Play")
+                self.assertTrue(out["done"])
 
     def test_leaving_while_a_tour_reply_is_on_its_way_leaves_the_real_page_idle_and_its_own(self):
         out = self.run_page("""
@@ -535,7 +552,7 @@ class TheTour(_Page, unittest.TestCase):
   jump(jumps[0]);
   if (jumps.length > 1) { await env.advance(500); out.replaying = T.steps[T.current]; jump(jumps[1]); }
   const n = jumps[jumps.length - 1];
-  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4b", 3: "7" }[n];
+  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = "7";   // every play goes on to the end of the tour
   // Until the newest play's own first step is under way, nothing it hasn't done yet may happen: the menu stays shut
   // (the profile's first press opens it), no new listing starts matching.
   out.early = []; const t0 = env.now;
@@ -546,7 +563,7 @@ class TheTour(_Page, unittest.TestCase):
   }
   out.took = env.now - t0;   // the replay to its first step runs fast: no pointer, no waiting
   if (n !== 0) for (let k = 0; k < 30; k++) { await env.advance(100); if (A.ui.menu) out.early.push([T.steps[T.current], "menu"]); }
-  for (let k = 0; k < 1500 && !(T.steps[T.current] === last && !env.el("tour-pause")) && !env.el("tour-use"); k++) await env.advance(100);
+  for (let k = 0; k < 4000 && !(T.steps[T.current] === last && !env.el("tour-pause")) && !env.el("tour-use"); k++) await env.advance(100);
   await env.advance(5000);
   out.missed = T.missed; out.current = T.steps[T.current];
   out.pets = A.view.info.find(i => i.key === "me:pets").values;
@@ -559,13 +576,9 @@ class TheTour(_Page, unittest.TestCase):
                     self.assertEqual(out["early"], [], out)
                     self.assertLess(out["took"], 15000, out)
                     self.assertEqual(out["pets"], ["Two cats"])
-                    self.assertEqual(out["current"], {0: "1b", 1: "4b", 3: "7"}[jumps[-1]])
-                    if jumps[-1] == 0:
-                        self.assertIsNone(out["tennis"])
-                    else:
-                        self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
-                    if jumps[-1] == 3:
-                        self.assertEqual(out["thread"], 2)
+                    self.assertEqual(out["current"], "7")   # on to the end, whichever entry it was taken over by
+                    self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
+                    self.assertEqual(out["thread"], 2)
                     self.assertEqual(out["open"], [False, None, False], out)
 
     # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and

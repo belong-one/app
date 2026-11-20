@@ -187,8 +187,7 @@ function legendHtml() {
     <div class="t-actions">${running ? `<button class="btn sm" id="tour-pause" data-tour="pause">Pause</button>`
       : paused ? `<button class="btn sm" id="tour-resume" data-tour="resume">Resume</button>`
       : current < 0 && !$("tour-card") ? `<button class="btn sm" id="tour-play" data-tour="play">Play</button>`
-      : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play next step</button>`}
-      ${current < 0 && !running && !$("tour-card") ? "" : `<button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>`}
+      : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play</button>`}
       <button class="btn ghost sm" id="tour-leave" data-tour="leave">${lastDone ? "Finish" : "Skip tour"}</button></div>`;
 }
 function drawLegend() {
@@ -695,10 +694,10 @@ function onClick(e) {
   if (what === "start") playIntro();
   else if (what === "play") { stopAudio(); playAll = true; playGroup(0); }  // Play from the start plays it all
   else if (what === "pause") pause();
-  else if (what === "resume" && paused) { const p = paused; playAll = p.all; playGroup(groupOf(p.step), p.step); }
-  else if (what === "next") playGroup(nextGroup());
-  else if (what === "all") { playAll = true; playGroup(nextGroup()); }
-  else if (what === "jump") { stopAudio(); playAll = false; playGroup(+el.dataset.n); }
+  // Every way of playing plays on to the end of the tour (the owner's choice: there is no separate Play all).
+  else if (what === "resume" && paused) { const p = paused; playAll = true; playGroup(groupOf(p.step), p.step); }
+  else if (what === "next") { playAll = true; playGroup(nextGroup()); }
+  else if (what === "jump") { stopAudio(); playAll = true; playGroup(+el.dataset.n); }
   else if (what === "mute") { setPref("muted", !prefs().muted); if (prefs().muted) stopAudio(); drawLegend(); }
   else if (what === "min") { minimized = !minimized; drawLegend(); }
   else if (what === "leave") leave();

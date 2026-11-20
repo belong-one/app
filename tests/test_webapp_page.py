@@ -22,7 +22,7 @@ WEB = ROOT / "belong" / "web"
 DOM = Path(__file__).resolve().parent / "webapp_dom.js"
 # One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
-TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
 
 
 def app_view(s, slot) -> dict:
@@ -368,7 +368,7 @@ class TheTour(_Page, unittest.TestCase):
     // clicking around between steps: pressing things the person may press
     if (env.el("nav-found")) { env.click("nav-found"); await env.advance(50); env.click("nav-belong"); await env.advance(50); }
     const p = env.ctx.window.BelongTour.playGroup(g);
-    await env.advance(60000); await p;
+    await env.settle(p);
     out.bars.push(!!env.el("tour-legend"));
   }
   out.done = env.page().includes("Start using Belong");
@@ -408,7 +408,7 @@ class TheTour(_Page, unittest.TestCase):
   await env.advance(200);
   out.during = !!env.el("tour-card"); out.current = T.current;
   if (how === "playGroup") {
-    for (let g = 1; g < 4; g++) { const p = T.playGroup(g); await env.advance(60000); await p; }
+    for (let g = 1; g < 4; g++) { const p = T.playGroup(g); await env.settle(p); }
     out.done = !!env.el("tour-use");
     T.playGroup(3); await env.advance(200);
     out.replay = !!env.el("tour-card");
@@ -438,7 +438,7 @@ class TheTour(_Page, unittest.TestCase):
         out = self.run_page("""
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
-  let p = T.playGroup(1); await env.advance(60000); await p;   // a new listing, to the end of its steps (taking over)
+  let p = T.playGroup(1); await env.settle(p);   // a new listing, to the end of its steps (taking over)
   out.tennis = A.view.listings.some(l => l.id === "t-tennis" && l.listed);
   out.change = A.view.listings.find(l => l.id === "t-tennis").chat.filter(m => m.from === "change").map(m => m.text);
   // meddle: delete the new listing, say no to everyone on another, wander off to Found
@@ -454,7 +454,7 @@ class TheTour(_Page, unittest.TestCase):
   await env.advance(300);
   out.settings = [A.view.listings.some(l => l.id === "t-tennis"), A.ui.selected, T.current];   // its checkpoint has it back
   await env.advance(60000);
-  p = T.playGroup(2); await env.advance(60000); await p;   // matches, to say yes: Lucía is there again, and says yes too
+  p = T.playGroup(2); await env.settle(p);   // matches, to say yes: Lucía is there again, and says yes too
   const movies = A.view.listings.find(l => l.id === "t-movies");
   out.lucia = movies.intros.find(i => i.intro_id === "i-lucia").status;
   out.lena = movies.intros.some(i => i.intro_id === "i-lena");
@@ -495,8 +495,8 @@ class TheTour(_Page, unittest.TestCase):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   let redraws = 0; const orig = A.restore; A.restore = function (s, v) { redraws++; return orig.call(this, s, v); };
-  let p = T.playGroup(0); await env.advance(60000); await p;         // 0, 1a, 1b: each from where the last left off
-  p = T.playGroup(1); await env.advance(60000); await p;             // nothing changed since: the same
+  let p = T.playGroup(0); await env.settle(p);         // 0, 1a, 1b: each from where the last left off
+  p = T.playGroup(1); await env.settle(p);             // nothing changed since: the same
   out.untouched = redraws;
   // Changed between steps, though nothing in the story's view or the page's places: the menu open, words typed.
   env.click(A.isDesk() ? "user-chip" : "menu-btn"); await env.advance(50);
@@ -505,12 +505,12 @@ class TheTour(_Page, unittest.TestCase):
   out.typed = Object.values(A.ui.drafts).some(Boolean);
   p = T.playGroup(2); await env.advance(10);
   out.changed = [redraws, A.ui.menu, Object.values(A.ui.drafts).some(Boolean)];
-  await env.advance(60000); await p;
+  await env.settle(p);
   // Another page: put back too.
   env.click(A.isDesk() ? "nav-found" : env.el("home-btn") ? "home-btn" : "tab-found"); await env.advance(50);
   const before = redraws; p = T.playGroup(3); await env.advance(10);
   out.moved = redraws - before;
-  await env.advance(60000); await p;
+  await env.settle(p);
   out.missed = T.missed;""", self.empty, width=width, seen=False)
                 self.assertEqual(out["untouched"], 0, out)
                 self.assertTrue(out["menuOpen"])
@@ -535,7 +535,7 @@ class TheTour(_Page, unittest.TestCase):
   jump(jumps[0]);
   if (jumps.length > 1) { await env.advance(500); out.replaying = T.steps[T.current]; jump(jumps[1]); }
   const n = jumps[jumps.length - 1];
-  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4", 3: "7" }[n];
+  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = { 0: "1b", 1: "4b", 3: "7" }[n];
   // Until the newest play's own first step is under way, nothing it hasn't done yet may happen: the menu stays shut
   // (the profile's first press opens it), no new listing starts matching.
   out.early = []; const t0 = env.now;
@@ -559,7 +559,7 @@ class TheTour(_Page, unittest.TestCase):
                     self.assertEqual(out["early"], [], out)
                     self.assertLess(out["took"], 15000, out)
                     self.assertEqual(out["pets"], ["Two cats"])
-                    self.assertEqual(out["current"], {0: "1b", 1: "4", 3: "7"}[jumps[-1]])
+                    self.assertEqual(out["current"], {0: "1b", 1: "4b", 3: "7"}[jumps[-1]])
                     if jumps[-1] == 0:
                         self.assertIsNone(out["tennis"])
                     else:
@@ -715,7 +715,7 @@ class TheTour(_Page, unittest.TestCase):
   for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
   await p; p = T.playGroup(1);
   for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
-  await env.advance(60000); await p;
+  await env.settle(p);
   out.seen = [...out.seen];
   env.resize(375, 812); await env.advance(500);
   out.small = inside(legend());""", self.empty, seen=False)
@@ -764,16 +764,16 @@ class TheTour(_Page, unittest.TestCase):
         track = out["track"]
         hidden_box = (300, 400, 900, 520)
         on = lambda p, b: p and b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3]
-        self.assertFalse(any(on(p, hidden_box) for t, p in track if t < 1000), track[:60])   # not on the hidden ones yet
-        self.assertTrue(on([p for t, p in track if 600 <= t < 1000][-1], (300, 200, 900, 360)))   # but on the shown ones
+        self.assertFalse(any(on(p, hidden_box) for t, p in track if t < 500), track[:30])   # not on the hidden ones yet
+        self.assertTrue(on([p for t, p in track if 300 <= t < 500][-1], (300, 200, 900, 360)))   # but on the shown ones
         def loop(t0, t1, box):
             pts = [p for t, p in track if t0 <= t < t1 and p]
             self.assertTrue(len(pts) > 10, (t0, t1))
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]
             # it goes all the way around the box: past each of its edges
             self.assertTrue(min(xs) < box[0] and max(xs) > box[2] and min(ys) < box[1] and max(ys) > box[3], (box, pts))
-        loop(900, 2450, (300, 200, 900, 360))
-        loop(2450, 4300, (300, 400, 900, 520))
+        loop(400, 1950, (300, 200, 900, 360))
+        loop(1950, 3800, (300, 400, 900, 520))
         # then it rests on the hidden details (a resting hand drifts a few pixels) until the part ends and it rides out
         # with the page's zoom
         rest = [p for t, p in track if 4400 <= t < 5000 and p and abs(p[0] - 600) <= 8 and abs(p[1] - 460) <= 8]
@@ -863,15 +863,18 @@ class TheTour(_Page, unittest.TestCase):
             self.assertEqual(t, "", (before, after))
         self.assertEqual(out["end"], "")
 
-    def test_the_active_entry_has_a_line_showing_how_far_the_tour_is_through_it(self):
+    def test_the_active_entry_fills_steadily_from_empty_to_full_and_stays_full_once_done(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
   env.click("tour-start"); env.click("tour-play"); out.widths = [];
   for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
     await env.advance(100);
     const g = env.el("tour-legend").querySelector('[aria-current="step"]');
-    out.widths.push([g ? g.textContent.trim() : null, w()]);
-  }""", self.empty, seen=False)
+    out.widths.push([g ? g.querySelector(".t-name").textContent.trim() : null, w()]);
+  }
+  for (let n = 0; n < 10; n++) { await env.advance(100); out.widths.push(["Found", w()]); }   // a moment after the end
+  out.full = [...env.el("tour-legend").querySelectorAll(".t-fill")].map(el => parseFloat(el.style.width));
+  out.marks = !!env.el("tour-legend").querySelector(".t-mark");""", self.empty, seen=False)
         by = {}
         for name, width in out["widths"]:
             if name is not None:
@@ -880,7 +883,17 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(list(by), ["Your profile", "New listing", "Matches", "Found"])
         for name, ws in by.items():
             self.assertEqual(ws, sorted(ws), name)  # it only ever moves forward within an entry
-            self.assertGreater(ws[-1], ws[0], name)
+            self.assertLess(ws[0], 10, name)        # from empty
+            self.assertGreater(ws[-1], 90, name)    # to full
+            self.assertLessEqual(max(b - a for a, b in zip(ws, ws[1:])), 25, (name, ws))   # gliding, never leaping
+        self.assertEqual(out["full"], [100.0, 100.0, 100.0, 100.0])   # every entry stays filled once done
+        self.assertFalse(out["marks"])   # no check marks: the fill says it
+
+    def test_each_steps_length_is_its_voices(self):
+        # The fill's pace comes from each step's "dur": it must be its voice's length (128 kbps clips: bytes * 8 / 128000).
+        for step in self.data["steps"]:
+            size = (WEB / "tour" / "voice" / f"{step['audio']}.mp3").stat().st_size
+            self.assertAlmostEqual(step["dur"], size * 8 / 128000, delta=0.3, msg=step["id"])
 
     def test_mute_is_remembered_and_works_without_storage(self):
         for storage in ("ok", "throws"):

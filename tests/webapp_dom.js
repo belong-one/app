@@ -225,6 +225,13 @@ function makeEnv(cfg) {
       }
       now = until; await env.flush();
     },
+    // Time passes for at least ms, then on until the play p has finished (a long entry outlasting ms), at most 10 minutes.
+    async settle(p, ms = 60000) {
+      let done = false; p.then(() => { done = true; }, () => { done = true; });
+      await env.advance(ms);
+      for (let t = 0; t < 600000 && !done; t += 500) await env.advance(500);
+      return p;
+    },
     get now() { return now; },
     el: id => doc.getElementById(id),
     app: () => doc.getElementById("app").innerHTML,

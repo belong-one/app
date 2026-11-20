@@ -15,7 +15,6 @@ const PREF = "belong.tour";
 const prefs = () => { try { return JSON.parse(window.localStorage.getItem(PREF) || "{}") || {}; } catch (e) { return {}; } };
 const setPref = (k, v) => { const p = prefs(); p[k] = v; try { window.localStorage.setItem(PREF, JSON.stringify({ seen: !!p.seen, muted: !!p.muted })); } catch (e) { /* fine without */ } };
 const svg = (d, s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const CHECK = svg('<path d="M20 6 9 17l-5-5"/>', 12);
 const MIN = svg('<path d="M5 12h14"/>', 14), MAX = svg('<path d="m18 15-6-6-6 6"/>', 14);
 const SPEAKER = '<path d="M11 5 6 9H3v6h3l5 4z"/>';
 const SOUND = svg(SPEAKER + '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>', 16), SILENT = svg(SPEAKER + '<path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>', 16);
@@ -176,11 +175,12 @@ function legendHtml() {
   const line = current >= 0 ? steps()[current].line : "";
   const rows = data.legend.map((g, n) => {
     const done = g.steps.every(id => played.has(steps().findIndex(s => s.id === id)));
-    return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-mark">${done || doneGroups.has(n) && done ? CHECK : ""}</span>${esc(g.title)}</button>
-${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></span></span>` : ""}</li>`;
+    // Each entry fills with orange from left to right as the tour goes through it, and stays filled once done.
+    const fill = done ? 1 : n === cur ? (shownOf === cur ? shownFrac : progress()) : 0;
+    return `<li${n === cur ? ' class="cur"' : ""}><button class="t-step${done ? " done" : ""}" ${n === cur ? 'aria-current="step"' : ""} data-tour="jump" data-n="${n}"><span class="t-fill" ${n === cur ? 'id="tour-seek"' : ""} aria-hidden="true" data-fill="${(fill * 100).toFixed(1)}"></span><span class="t-name">${esc(g.title)}</span>${done ? '<span class="t-said">, done</span>' : ""}</button></li>`;
   }).join("");
   // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
-  return `<div class="t-head" data-tour-drag="1"><span class="label grow">Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
+  return `<div class="t-head" data-tour-drag="1"><span class="label grow">Belong Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
       <button class="icon-sq" id="tour-mute" aria-label="Mute" aria-pressed="${muted}" data-tour="mute">${muted ? SILENT : SOUND}</button>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
     <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
@@ -193,22 +193,53 @@ ${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></sp
 }
 function drawLegend() {
   let el = $("tour-legend");
-  if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Tour"); document.body.appendChild(el); }
+  if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Belong Tour"); document.body.appendChild(el); }
   el.classList.toggle("min", minimized);
   el.innerHTML = legendHtml();
+  for (const f of el.querySelectorAll(".t-fill")) f.style.width = f.getAttribute("data-fill") + "%";
   showProgress();
   placeLegend();
 }
 // The orange line under the active entry: how far the tour is through it, step by step and, while a step speaks, through
 // its narration.
+// How far the tour is through the entry it is on, 0 to 1, by time: each step counts for as long as its voice lasts (its
+// "dur" in tour.json), and within a step the voice's own clock moves it (or the time since the step began, with no
+// voice). It only ever moves forward within an entry, and holds while a step finishes what it does after its line.
+let stepFrac = 0, stepFracOf = -1;
 function progress() {
   if (current < 0) return 0;
   const ids = data.legend[groupOf(current)].steps, k = ids.indexOf(steps()[current].id);
-  let f = played.has(current) ? 1 : 0;
-  if (!f && audio && audio.duration > 0 && isFinite(audio.duration)) f = Math.min(1, audio.currentTime / audio.duration);
-  return Math.max(0, Math.min(1, (k + f) / ids.length));
+  const dur = id => { const st = steps().find(x => x.id === id); return (st && st.dur) || 5; };
+  const total = ids.reduce((t, id) => t + dur(id), 0), before = ids.slice(0, k).reduce((t, id) => t + dur(id), 0);
+  if (ids.every(id => played.has(steps().findIndex(x => x.id === id)))) return 1;   // a finished entry is full
+  if (stepFracOf !== current) { stepFracOf = current; stepFrac = 0; }
+  let f = 0;
+  if (played.has(current)) f = 1;
+  else if (audio && audio.duration > 0 && isFinite(audio.duration)) f = audio.currentTime / audio.duration;
+  else if (running) f = (clock() - stepT0) / (dur(ids[k]) * 1000);
+  stepFrac = Math.max(stepFrac, Math.min(1, f));
+  return Math.max(0, Math.min(1, (before + stepFrac * dur(ids[k])) / total));
 }
-function showProgress() { const el = $("tour-seek"); if (el && el.style) el.style.width = (progress() * 100).toFixed(1) + "%"; }
+// Drawn every frame while the tour plays, so it moves steadily; a redrawn legend starts its fill where it was.
+// A step that ends sooner than its voice's length (muted, the voice cut short) doesn't snap the fill forward: it glides
+// there over a moment.
+let shownFrac = 0, shownOf = -1, shownAt = 0;
+function showProgress() {
+  const el = $("tour-seek"), target = progress(), g = current >= 0 ? groupOf(current) : -1, t = clock();
+  if (g !== shownOf || target < shownFrac) { shownOf = g; shownFrac = target; }
+  else shownFrac += (target - shownFrac) * Math.min(1, (t - shownAt) / 300);
+  if (Math.abs(target - shownFrac) < 0.005) shownFrac = target;   // the glide's last hair, so a finished entry reads full
+  shownAt = t;
+  if (el && el.style) el.style.width = (shownFrac * 100).toFixed(2) + "%";
+}
+// (it keeps going after the play stops until the fill has caught up, so a finished entry ends full)
+function seekLoop() {
+  showProgress();
+  const behind = current >= 0 && Math.abs(progress() - shownFrac) > 0.001;
+  if (active && typeof requestAnimationFrame === "function" && (running || behind)) requestAnimationFrame(seekLoop); else seeking = false;
+}
+let seeking = false;
+const startSeek = () => { if (!seeking && typeof requestAnimationFrame === "function") { seeking = true; requestAnimationFrame(seekLoop); } };
 function card(kind) {
   closeCard();
   const el = document.createElement("div"); el.id = "tour-card"; el.className = "tour-welcome";
@@ -375,10 +406,12 @@ async function zoomOn(el, most = 1.5, share = 0.6, recenter = false) {
   const x0 = (r.left - cam.x) / cam.s, y0 = (r.top - cam.y) / cam.s, w0 = r.width / cam.s, h0 = r.height / cam.s;
   if (!(w0 > 0 && h0 > 0)) return;
   const sc = Math.max(1, Math.min(most, (W * share) / w0, (H * share) / h0));
-  // centered on what it shows, even against the page's edge: the space past the edge is the page's own ground
-  const center = v => Math.round(v);
+  // Centered on what it shows, even against the page's edge (the space past the edge is the page's own ground), unless
+  // the step keeps the camera inside the page ("keep_edge": the profile in step 1).
+  const keep = current >= 0 && steps()[current].keep_edge;
+  const center = (v, lo) => Math.round(keep ? Math.min(0, Math.max(lo, v)) : v);
   const next = sc === 1 ? { s: 1, x: 0, y: 0 }
-    : { s: +sc.toFixed(3), x: center(W / 2 - sc * (x0 + w0 / 2)), y: center(H / 2 - sc * (y0 + h0 / 2)) };
+    : { s: +sc.toFixed(3), x: center(W / 2 - sc * (x0 + w0 / 2), W - sc * W), y: center(H / 2 - sc * (y0 + h0 / 2), H - sc * H) };
   if (Math.abs(next.s - cam.s) < 0.02 && Math.abs(next.x - cam.x) < 4 && Math.abs(next.y - cam.y) < 4) return;
   setCam(next);
   await sleep(CAM_MS);
@@ -575,8 +608,9 @@ const alive = my => my === gen;
 async function playStep(i, my) {
   await reach(i, my);
   if (!alive(my)) return;
-  current = i; drawLegend(); placeRing();
+  current = i; stepT0 = clock(); drawLegend(); placeRing();
   const s = steps()[i];
+  if (s.wide) zoomOut();   // a step said over the whole screen (the closing line of an entry): the camera zooms out first
   const voice = playAudio(s.audio);
   // After the step's presses: the camera stays while what the step is about is still partly in view; otherwise it frames it.
   const focus = async () => {
@@ -616,7 +650,7 @@ async function playStep(i, my) {
 async function playGroup(g, from = -1) {
   const my = ++gen;
   closeCard();
-  restHand(); paused = null; running = true; drawLegend();
+  restHand(); paused = null; running = true; drawLegend(); startSeek();
   if (hand.shown) startDrift();
   try {
     for (;;) {

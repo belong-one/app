@@ -391,7 +391,7 @@ function renderInbox() {
 }
 
 // The sign-up link's page: the same sign-up as the app's. A code by text message opens an account that isn't verified
-// (their age and gender as they give them), or the ID check opens a verified one, for its fee as on the phone
+// (their birthday and gender as they give them), or the ID check opens a verified one, for its fee as on the phone
 // (simulated: nothing is charged and no document is read). Every button here is secondary: the page's one coral button
 // is Send.
 // While text messages and the ID check are off (the inbox's "verify": false), neither: Create account has this page
@@ -402,9 +402,9 @@ function idcheckHtml() {
   const fee = Number.isInteger(usd) && usd > 0 ? `$${usd}` : "";
   return `<form class="link-card" id="idcheck-form" style="margin: var(--space-4) var(--space-5) 0">
       <div><p class="heading-s" style="margin: 0">Sign up for Belong</p>
-        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${off ? "You give your age and gender yourself." : sms
-          ? "You give your age and gender yourself, and matches see that you're not verified. You can get verified later."
-          : `An independent ID provider checks your document${fee ? `, for ${fee}` : ""}. Belong gets only that you're verified, your age band and your gender. Simulated: nothing is charged and no document is read.`}</p></div>
+        <p class="note" style="margin-top: var(--space-1)">The sign-up link's page, simulated: the same sign-up as the app's. ${off ? "You give your birthday and gender yourself." : sms
+          ? "You give your birthday and gender yourself, and matches see that you're not verified. You can get verified later."
+          : `An independent ID provider checks your document${fee ? `, for ${fee}` : ""}. Belong gets only that you're verified, your birthday and your gender. Simulated: nothing is charged and no document is read.`}</p></div>
       ${off ? "" : `<div class="segmented" role="radiogroup" aria-label="How to sign up">
         <button type="button" role="radio" aria-checked="${sms}" class="${sms ? "on" : ""}" data-way="sms">Text message</button>
         <button type="button" role="radio" aria-checked="${!sms}" class="${sms ? "" : "on"}" data-way="verified">Get verified</button></div>`}
@@ -412,7 +412,7 @@ function idcheckHtml() {
         <p class="note" id="id-username-status" role="status" style="margin-top: var(--space-1)">Only you see it, in the app. 3 to 20 letters, digits or _.</p></div>
       <div><label class="field-label" for="id-name">First name</label><input class="input" id="id-name" autocomplete="off" maxlength="30" value="${esc(t.name || "")}" required></div>
       <div class="row">
-        <div style="flex: 1 1 100px"><label class="field-label" for="id-age">Age</label><input class="input" id="id-age" type="number" min="18" max="99" value="${esc(t.age || "")}" required></div>
+        <div style="flex: 1 1 140px"><label class="field-label" for="id-birthday">Birthday</label><input class="input" id="id-birthday" type="date" autocomplete="bday" value="${esc(t.birthday || "")}" required></div>
         <div style="flex: 1 1 140px"><label class="field-label" for="id-gender">Gender</label><select class="select" id="id-gender" required>
           <option value="">Choose</option>${GENDER_CHOICES.map(([v, label]) => `<option value="${v}"${t.gender === v ? " selected" : ""}>${label}</option>`).join("")}</select></div>
       </div>
@@ -444,7 +444,7 @@ async function solvePuzzle(c) {
 }
 // What's typed on the sign-up page so far, kept across its redraws.
 function keepSignup() {
-  for (const [k, id] of [["username", "id-username"], ["name", "id-name"], ["age", "id-age"], ["gender", "id-gender"], ["number", "id-number"]]) {
+  for (const [k, id] of [["username", "id-username"], ["name", "id-name"], ["birthday", "id-birthday"], ["gender", "id-gender"], ["number", "id-number"]]) {
     const el = $(id); if (el) signupTyped[k] = el.value;
   }
 }
@@ -598,7 +598,7 @@ document.addEventListener("submit", async ev => {
           proof = { proof: { challenge: c.challenge, counter: await solvePuzzle(c) } };
         } finally { solving = false; }
       }
-      const d = await call("/api/channel/signup", { token: idcheck, username: (signupTyped.username || "").trim(), name: signupTyped.name, age: signupTyped.age,
+      const d = await call("/api/channel/signup", { token: idcheck, username: (signupTyped.username || "").trim(), name: signupTyped.name, birthday: signupTyped.birthday,
                                                  gender: signupTyped.gender, ...proof,
                                                  ...(verifyOn() && signupWay === "sms" ? { number: signupTyped.number || "", code: ($("id-code") || {}).value || "" } : {}) });
       box = d; idcheck = null; paneErr = "";

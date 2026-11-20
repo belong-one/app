@@ -23,6 +23,7 @@ from tests.test_agent_llm import ScriptedClient, reply, text, tool
 from tests.test_demo import _Page, climbers, fill
 from tests.test_main_agent import MainStub, two_people
 from tests.test_dating import PAGE
+from tests.helpers import born
 
 DATING = "Looking to meet a man in Osaka, early 30s, who's into jazz. I like jazz too."
 
@@ -45,13 +46,13 @@ class SignUp(unittest.TestCase):
         s = DemoSession(seed=7, agent=None)
         for given in (None, "", "female", "Woman", "other", ["woman"]):
             with self.assertRaises(DemoError, msg=given):
-                s.verify("A", "Ines", 34, given)
+                s.verify("A", "Ines", born(34), given)
             self.assertIsNone(s.slots["A"].person, given)
 
     def test_belong_receives_three_facts_and_the_phone_shows_its_own(self):
         s = DemoSession(seed=7, agent=None)
         for slot, g in (("A", "woman"), ("B", "nonbinary")):
-            s.verify(slot, "Sam", 33, g)
+            s.verify(slot, "Sam", born(33), g)
             self.assertEqual(s.slots[slot].person.gender, g)
             self.assertEqual(s.phone_state(slot)["gender"], g)
         event = next(e for e in s.room_state()["events"] if e["title"] == "Identity check for phone A")
@@ -62,13 +63,13 @@ class SignUp(unittest.TestCase):
         """The ID check's age band and gender are the account's from the first sign-up: a later check that gives another
         one is refused and changes nothing, not the account, not the live listing, not the draft."""
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", DATING)
         s.submit("A", fill(s.slots["A"].listing().draft))
         self.assertTrue(s.slots["A"].listing().entry["accepted"])
         for age, gender in ((52, "man"), (31, "man"), (52, "woman"), (31, "nonbinary")):
             with self.assertRaises(DemoError, msg=(age, gender)):
-                s.verify("A", "Mika", age, gender)
+                s.verify("A", "Mika", born(age), gender)
             p = s.slots["A"].person
             self.assertEqual((p.age_band, p.gender), ("30-34", "woman"))
             live = s.board.listing("demoA-1")
@@ -76,9 +77,9 @@ class SignUp(unittest.TestCase):
             self.assertEqual(gender_row(s.phone_state("A")["listings"][0]["draft"])["value"], "woman")
         # The same facts sign them in again: no second greeting, and a first name typed differently is an update the
         # Warden re-checks on the live listing (update_profile).
-        s.verify("A", "Mika", 33, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         self.assertEqual(len(s.phone_state("A")["main_chat"]), 1)
-        s.verify("A", "Mikaela", 31, "woman")
+        s.verify("A", "Mikaela", born(31), "woman")
         self.assertEqual(s.board.listing("demoA-1").get("first_name").value, "Mikaela")
 
     def test_the_form_asks_male_female_or_other_and_says_three_facts(self):
@@ -195,7 +196,7 @@ class TheWardenHoldsItToTheIdCheck(unittest.TestCase):
 class FilledInNeverAsked(unittest.TestCase):
     def test_the_rule_based_agent_fills_it_in_and_never_asks(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", "I'm a man looking to meet a man in Osaka, early 30s.")  # what they type never changes it
         row = gender_row(s.phone_state("A")["listings"][0]["draft"])
         self.assertEqual((row["value"], row["fixed"], row["visibility"]), ("woman", True, SHOWN))
@@ -204,7 +205,7 @@ class FilledInNeverAsked(unittest.TestCase):
 
     def test_a_dating_listing_goes_live_with_the_id_checks_gender_whatever_the_phone_sends(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", DATING)
         body = fill(s.slots["A"].listing().draft)
         body["fields"] = [{**f, "value": "man", "visibility": HIDDEN} if f["key"] == "gender" else f
@@ -220,7 +221,7 @@ class FilledInNeverAsked(unittest.TestCase):
 
     def test_the_profile_changes_only_shown_or_hidden(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", DATING)
         draft = s.slots["A"].listing().draft
         body = {"intent_text": draft["intent_text"], "exactness": draft["exactness"],
@@ -237,7 +238,7 @@ class FilledInNeverAsked(unittest.TestCase):
         client = ScriptedClient(reply(tool(dating_save({"key": "gender", "values": ["man"], "visibility": SHOWN}))),
                                 reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", "Looking to meet a man in Osaka, early 30s.")
         system = client.requests[0]["system"]
         system = system if isinstance(system, str) else " ".join(b.get("text", "") for b in system)

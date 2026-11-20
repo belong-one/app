@@ -110,3 +110,10 @@ def profile_from_listings(s, slot: str, *listing_ids) -> None:
 # what waits for the nightly run is the check that each attack would catch its own rule's removal, and the tour's
 # longest replays (its single steps run on every pull request).
 full_only = unittest.skipIf(os.environ.get("BELONG_QUICK") == "1", "full suite only: nightly and before a public launch")
+
+
+def born(age: int) -> str:
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date and was on 1 January,
+    the day the age band is read as of (schema.age_band_on), so the band it gives holds all year."""
+    from datetime import datetime, timezone
+    return f"{datetime.now(timezone.utc).year - age:04d}-01-01"

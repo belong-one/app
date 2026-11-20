@@ -23,6 +23,7 @@ from belong import server, switches
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import K_CROWD
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -65,16 +66,16 @@ class TheSwitch(unittest.TestCase):
 class NothingWhileOff(unittest.TestCase):
     def test_nothing_is_sent_read_or_offered(self):
         s = session(channel=False)
-        s.verify("A", "Odile", 40, "woman")
+        s.verify("A", "Odile", born(40), "woman")
         for step in (lambda: s.set_channel_address("A", ADDRESS), lambda: s.confirm_channel("A", "123456"),
                      lambda: s.set_channel_prefs("A", {"on": True, "updates": True})):
             with self.assertRaises(DemoError):
                 step()
         with self.assertRaises(DemoError):  # an address typed at sign-up is refused, and nothing is opened
-            s.verify("B", "Maud", 31, "woman", "maud@post.example")
+            s.verify("B", "Maud", born(31), "woman", "maud@post.example")
         self.assertIsNone(s.slots["B"].person)
         with self.assertRaises(M.ChannelError):
-            s.channel.signup("0" * 32, "Eve", 30, "woman")
+            s.channel.signup("0" * 32, "Eve", born(30), "woman")
         msg = {"from": "eve@post.example", "to": M.BELONG_ADDRESS, "subject": "", "body": "Sign me up",
                "auth": M.simulated_auth("eve@post.example", "pass")}
         self.assertEqual(s.channel.receive(msg), "ignored")
@@ -91,7 +92,7 @@ class NothingWhileOff(unittest.TestCase):
     def test_with_it_on_the_same_steps_reach_the_address(self):
         """The control: the same steps work with the switch on."""
         s = session(channel=True)
-        s.verify("A", "Odile", 40, "woman")
+        s.verify("A", "Odile", born(40), "woman")
         s.set_channel_address("A", ADDRESS)
         self.assertIn("channel", s.phone_state("A"))
         self.assertTrue(s.channel.sent)

@@ -17,6 +17,7 @@ from belong.matching.matcher import OfflineMatcher
 from belong.schema import BADGE, K_CROWD, SHOWN, Field, shown_claim_problems, vouching_problems
 from belong.warden import only_turns_off
 from tests.helpers import ROOMMATE_REFS, detail, fld, listing, person, warden
+from tests.helpers import born
 
 REASONS = ("city", "seeking", "offering") + ROOMMATE_REFS
 
@@ -227,13 +228,13 @@ class Vouching(unittest.TestCase):
         s.run_inline = True
         for name in ("Verified", "Kyc", "Sam ID checked"):
             with self.assertRaisesRegex(DemoError, "vouches for", msg=name):
-                s.verify("A", name, 34, "woman")
+                s.verify("A", name, born(34), "woman")
             code = s.sms_start("B", f"+4477009001{len(name):02d}")["code"]
             with self.assertRaisesRegex(DemoError, "vouches for", msg=name):
-                s.sign_up("B", "sms", name, 34, "woman", {"number": f"+4477009001{len(name):02d}", "code": code})
+                s.sign_up("B", "sms", name, born(34), "woman", {"number": f"+4477009001{len(name):02d}", "code": code})
         self.assertIsNone(s.slots["A"].person)
         self.assertIsNone(s.slots["B"].person)
-        s.verify("A", "Sam", 34, "woman")
+        s.verify("A", "Sam", born(34), "woman")
         with self.assertRaisesRegex(DemoError, "vouches for"):
             s.update_profile("A", "Verified")
         self.assertEqual(s.slots["A"].name, "Sam")
@@ -300,11 +301,11 @@ class Demo(unittest.TestCase):
     def go_live(self, slot, name, verified=True):
         s = self.s
         if verified:
-            s.verify(slot, name, 34, "woman")
+            s.verify(slot, name, born(34), "woman")
         else:
             number = "+44 7700 900123" if slot == "A" else "+44 7700 900456"
             code = s.sms_start(slot, number)["code"]
-            s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code})
+            s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code})
         lid = s.new_listing(slot)
         fields = {"first_name": name, "country": "Iceland", "city": "Akureyri", "age_band": "30-34", "kind": "other",
                   "seeking": "a sea kayak partner", "offering": "a sea kayak partner"}
@@ -318,7 +319,7 @@ class Demo(unittest.TestCase):
 
     def test_off_until_turned_on_and_the_setting_starts_new_listings_with_it(self):
         s = self.s
-        s.verify("A", "Ines", 44, "woman")
+        s.verify("A", "Ines", born(44), "woman")
         self.assertFalse(s.phone_state("A")["settings"]["always_verified"])
         self.assertFalse(s.slots["A"].listing(s.new_listing("A")).prefs["verified_only"])
         s.set_settings("A", {"always_verified": True})
@@ -342,7 +343,7 @@ class Demo(unittest.TestCase):
 
     def test_a_listing_for_verified_people_only_never_meets_an_unverified_one(self):
         s = self.s
-        s.verify("A", "Ines", 44, "woman")
+        s.verify("A", "Ines", born(44), "woman")
         s.set_settings("A", {"always_verified": True})
         lid = s.new_listing("A")
         fields = {"first_name": "Ines", "country": "Iceland", "city": "Akureyri", "age_band": "40-49", "kind": "other",

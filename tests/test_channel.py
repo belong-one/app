@@ -26,6 +26,7 @@ from belong.schema import BADGE, HIDDEN, K_CROWD, SHOWN
 from tests.helpers import gender_of
 from tests.test_demo import fill, repair_people
 from tests.test_main_agent import MainStub
+from tests.helpers import born
 
 REN, YUKI, EVE = "ren@post.example", "yuki@post.example", "eve@elsewhere.example"
 REN_SAYS = ("Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber and I also like "
@@ -72,12 +73,12 @@ def reply_address(s, a, prefix, containing=""):
 def signed_up(s, a=REN, says=REN_SAYS, name="Ren", age=29) -> str:
     """Someone who writes to Belong, opens the sign-up link and passes the ID check."""
     assert send(s, M.BELONG_ADDRESS, says, frm=a) == "signup"
-    return s.channel.signup(link_in(s, a), name, age, gender_of(name))
+    return s.channel.signup(link_in(s, a), name, born(age), gender_of(name))
 
 
 def yuki_in_app(s, hidden=True):
     """Yuki uses the app: a live listing, with a hidden built-in and a hidden open detail."""
-    s.verify("A", "Yuki", 27, "woman")
+    s.verify("A", "Yuki", born(27), "woman")
     s.agent_message("A", YUKI_SAYS)
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}
                        if hidden else {}))
@@ -162,16 +163,16 @@ class SignUpByChannel(unittest.TestCase):
         send(s, M.BELONG_ADDRESS, REN_SAYS)
         token = link_in(s)
         with self.assertRaises(DemoError):
-            s.channel.signup(token, "Ren", 15, "man")  # the same ID check as the app's: 18 or older
+            s.channel.signup(token, "Ren", born(15), "man")  # the same ID check as the app's: 18 or older
         self.assertNotIn("C1", s.slots)
-        slot = s.channel.signup(token, "Ren", 29, "man")
+        slot = s.channel.signup(token, "Ren", born(29), "man")
         st = s.slots[slot]
         self.assertEqual((st.person.verified, st.person.age_band, st.person.gender), (True, "25-29", "man"))
         self.assertEqual(len(st.listings), 1)  # their main agent started the listing from what they wrote
         self.assertTrue(st.listings[0].draft)
         self.assertEqual(s.phone_state(slot)["channel"], {"address": REN, "confirmed": True, "on": True, "updates": True})
         with self.assertRaises(M.ChannelError):
-            s.channel.signup(token, "Ren", 29, "man")  # the link works once
+            s.channel.signup(token, "Ren", born(29), "man")  # the link works once
         draft = inbox(s)[-1]
         self.assertTrue(draft["from"].startswith("l-"))
         self.assertIn("It isn't live yet. Reply start", draft["body"])
@@ -179,7 +180,7 @@ class SignUpByChannel(unittest.TestCase):
     def test_without_anything_held_the_welcome_is_their_agents_greeting(self):
         s = session()
         send(s, M.BELONG_ADDRESS, "")
-        slot = s.channel.signup(link_in(s), "Ren", 29, "man")
+        slot = s.channel.signup(link_in(s), "Ren", born(29), "man")
         self.assertEqual(inbox(s)[-1]["subject"], "Welcome to Belong")
         self.assertIn(s.slots[slot].main_chat[0]["text"], inbox(s)[-1]["body"])
 
@@ -187,7 +188,7 @@ class SignUpByChannel(unittest.TestCase):
 class AppAccounts(unittest.TestCase):
     def test_an_app_account_adds_its_address_and_uses_it_once_confirmed(self):
         s = session()
-        s.verify("A", "Yuki", 27, "woman", "Yuki@Post.example ")
+        s.verify("A", "Yuki", born(27), "woman", "Yuki@Post.example ")
         self.assertEqual(s.phone_state("A")["channel"], {"address": YUKI, "confirmed": False, "on": True,
                                                       "updates": False})
         self.assertEqual([m["kind"] for m in s.channel.sent], ["confirm"])
@@ -199,16 +200,16 @@ class AppAccounts(unittest.TestCase):
         self.assertEqual(send(s, M.BELONG_ADDRESS, "I'd like a chess partner in Ghent", frm=YUKI), "done")
         self.assertEqual(s.slots["A"].main_chat[-2]["text"], "I'd like a chess partner in Ghent")
         with self.assertRaises(DemoError):
-            s.verify("B", "Ren", 29, "man", "not an address")
+            s.verify("B", "Ren", born(29), "man", "not an address")
 
     def test_only_the_code_typed_on_the_phone_that_added_it_confirms_an_address(self):
         s = session()
-        s.verify("A", "Yuki", 27, "woman", YUKI)
+        s.verify("A", "Yuki", born(27), "woman", YUKI)
         messages = inbox(s, YUKI)[-1]
         self.assertEqual(messages["from"], M.BELONG_ADDRESS)  # nothing to reply to: a reply confirms nothing
         code = code_in(s, YUKI)
         self.assertEqual(send(s, M.BELONG_ADDRESS, code, frm=YUKI), "signup")  # the code by message does nothing
-        s.verify("B", "Ren", 29, "man")
+        s.verify("B", "Ren", born(29), "man")
         with self.assertRaises(DemoError):
             s.confirm_channel("B", code)  # another phone, the right code
         for _ in range(M.CONFIRM_TRIES - 1):
@@ -220,7 +221,7 @@ class AppAccounts(unittest.TestCase):
 
     def test_too_many_wrong_codes_drop_the_claim(self):
         s = session()
-        s.verify("A", "Yuki", 27, "woman", YUKI)
+        s.verify("A", "Yuki", born(27), "woman", YUKI)
         code = code_in(s, YUKI)
         for _ in range(M.CONFIRM_TRIES):
             with self.assertRaises(DemoError):
@@ -232,7 +233,7 @@ class AppAccounts(unittest.TestCase):
     def test_an_address_belongs_to_one_account_and_nobody_learns_whose(self):
         s = session()
         slot = signed_up(s)
-        s.verify("A", "Yuki", 27, "woman")
+        s.verify("A", "Yuki", born(27), "woman")
         sent = len(s.channel.sent)
         s.set_channel_address("A", REN)  # Ren's address: nothing is sent, and the phone shows what it shows for any address
         self.assertEqual(len(s.channel.sent), sent)
@@ -242,14 +243,14 @@ class AppAccounts(unittest.TestCase):
         # And a sign-up link for an address an app account confirmed meanwhile doesn't make a second account.
         send(s, M.BELONG_ADDRESS, "hi", frm=YUKI)
         token = link_in(s, YUKI)
-        s.verify("B", "Tomas", 36, "man", YUKI)
+        s.verify("B", "Tomas", born(36), "man", YUKI)
         s.confirm_channel("B", code_in(s, YUKI))
         with self.assertRaises(M.ChannelError):
-            s.channel.signup(token, "Tomas", 36, "man")
+            s.channel.signup(token, "Tomas", born(36), "man")
 
     def test_an_account_can_ask_to_link_an_address_only_a_few_times_a_day(self):
         s = session()
-        s.verify("A", "Yuki", 27, "woman")
+        s.verify("A", "Yuki", born(27), "woman")
         for n in range(M.ADDRESS_CHANGES_PER_DAY):
             s.set_channel_address("A", f"someone{n}@post.example")
         with self.assertRaises(DemoError):
@@ -267,7 +268,7 @@ class AppAccounts(unittest.TestCase):
         s.clock.advance(days=M.TOKEN_DAYS + 1)  # the demo's clock: a week of Matchmaker runs
         send(s, M.BELONG_ADDRESS, "Hello again")
         self.assertEqual(len(inbox(s)), M.UNVERIFIED_PER_DAY)  # still today's limit
-        s.verify("B", "Mallory", 30, "man")
+        s.verify("B", "Mallory", born(30), "man")
         s.set_channel_address("B", EVE)
         code = code_in(s, EVE)
         for i in range(M.ADDRESS_CHANGES_PER_DAY - 1):
@@ -330,7 +331,7 @@ class TalkingByChannel(unittest.TestCase):
     def test_the_draft_message_shows_hidden_details_to_their_owner_only(self):
         s = session()
         yuki_in_app(s)
-        s.verify("B", "Tomas", 36, "man", REN)  # an app account, by message too
+        s.verify("B", "Tomas", born(36), "man", REN)  # an app account, by message too
         s.confirm_channel("B", code_in(s, REN))
         send(s, M.BELONG_ADDRESS, "I live in Osaka.")  # their first message answers their agent's greeting
         send(s, M.BELONG_ADDRESS, YUKI_SAYS)
@@ -477,7 +478,7 @@ class UpdatesFollowTheListingsOwnChoices(unittest.TestCase):
     def test_close_matches_through_the_channel_only_for_a_listing_that_opted_in(self):
         for close in (False, True):
             s = session()
-            s.verify("A", "Mia", 30, "woman", REN)
+            s.verify("A", "Mia", born(30), "woman", REN)
             s.confirm_channel("A", code_in(s, REN))
             s.set_channel_prefs("A", {"updates": True})
             repair_people(s, close=close)
@@ -615,7 +616,7 @@ class ReviewedCases(unittest.TestCase):
 
     def test_a_strangers_unconfirmed_claim_changes_nothing_for_that_address(self):
         s = session()
-        s.verify("B", "Mallory", 30, "man")
+        s.verify("B", "Mallory", born(30), "man")
         s.set_channel_address("B", EVE)  # never confirmed: Eve's address, claimed by someone else
         self.assertEqual(send(s, M.BELONG_ADDRESS, "I'd like a chess partner. Privately: I'm a nurse.", frm=EVE),
                          "signup")  # the normal sign-up, never "confirm someone's claim"
@@ -628,7 +629,7 @@ class ReviewedCases(unittest.TestCase):
                         "auth": M.simulated_auth(EVE, "pass"), "headers": {"Auto-Submitted": "auto-replied"}})
         self.assertNotIn(EVE, s.channel.accounts)
         self.assertFalse(any("nurse" in m["text"] for m in s.phone_state("B")["main_chat"]))
-        slot = s.channel.signup(link_in(s, EVE), "Eve", 33, "woman")
+        slot = s.channel.signup(link_in(s, EVE), "Eve", born(33), "woman")
         self.assertEqual(s.channel.accounts, {EVE: slot})
         with self.assertRaises(DemoError):
             s.confirm_channel("B", code)  # the address has an account now: the old claim can't take it
@@ -637,7 +638,7 @@ class ReviewedCases(unittest.TestCase):
     def test_claims_on_an_address_never_use_up_its_own_sign_up_messages(self):
         s = session()
         for n, slot in enumerate(("A", "B")):
-            s.verify(slot, ["Mallory", "Oscar"][n], 30, "man")
+            s.verify(slot, ["Mallory", "Oscar"][n], born(30), "man")
             s.set_channel_address(slot, EVE)
         for _ in range(M.ADDRESS_CHANGES_PER_DAY - 1):
             s.set_channel_address("A", "")
@@ -647,7 +648,7 @@ class ReviewedCases(unittest.TestCase):
 
     def test_an_unconfirmed_claim_lapses_with_its_code(self):
         s = session()
-        s.verify("B", "Mallory", 30, "man")
+        s.verify("B", "Mallory", born(30), "man")
         s.set_channel_address("B", EVE)
         code = code_in(s, EVE)
         s.wall.advance(days=M.TOKEN_DAYS, minutes=1)
@@ -707,11 +708,11 @@ class ReviewedCases(unittest.TestCase):
     def test_an_address_that_moves_to_another_account_keeps_the_audit_true(self):
         s = session()
         shared = "shared@family.example"
-        s.verify("A", "Yuki", 27, "woman")
+        s.verify("A", "Yuki", born(27), "woman")
         confirmed(s, "A", shared)
         send(s, M.BELONG_ADDRESS, "Hi", frm=shared)
         s.set_channel_address("A", YUKI)
-        s.verify("B", "Ren", 29, "man")
+        s.verify("B", "Ren", born(29), "man")
         s.wall.advance(days=1, minutes=1)  # one confirmation code a day to an address, whoever asks
         confirmed(s, "B", shared)
         send(s, M.BELONG_ADDRESS, "Hello", frm=shared)
@@ -857,7 +858,7 @@ class InboxEndpoints(unittest.TestCase):
         self.assertEqual(out["prices"], {"verification_usd": server.SESSION.plan_numbers["verification_fee_usd"]})
         self.assertEqual(sorted(out["messages"][0]), ["at", "body", "direction", "from", "n", "subject", "to"])
         token = re.search(r"/signup/(\w+)", out["messages"][-1]["body"]).group(1)
-        code, out = self.call("/api/channel/signup", {"token": token, "name": "Ren", "age": 29, "gender": "man"})
+        code, out = self.call("/api/channel/signup", {"token": token, "name": "Ren", "birthday": born(29), "gender": "man"})
         self.assertEqual((code, out["slot"]), (200, "C1"))
         code, out = self.call("/api/channel/send", {"from": EVE, "to": M.BELONG_ADDRESS, "body": "x", "auth": "forged"})
         self.assertEqual((code, out["result"], out["messages"]), (200, "ignored", []))

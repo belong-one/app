@@ -13,6 +13,7 @@ from belong.demo import DemoSession
 from belong.server import ACTIONS
 from tests.mcp_helpers import Client, new_session
 from tests.test_connected import kiln
+from tests.helpers import born
 
 
 def lines(s, slot, text):
@@ -34,7 +35,7 @@ class TheWebAppSaysItOnce(unittest.TestCase):
 
     def test_a_new_accounts_concierge_opens_on_the_first_question_alone(self):
         s = DemoSession(seed=7, agent=None, people=30)
-        s.verify("A", "Rae", 36, "woman")
+        s.verify("A", "Rae", born(36), "woman")
         self.assertEqual(lines(s, "A", main_agent.greeting("Rae")), 1)
         s.app_opened("A")
         self.assertEqual([m["text"] for m in s.phone_state("A")["main_chat"]], [main_agent.web_start("Rae")])

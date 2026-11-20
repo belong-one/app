@@ -16,6 +16,7 @@ from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from belong.warden import Clock
 from tests.test_signin import Browser
+from tests.helpers import born
 
 
 class Served(unittest.TestCase):
@@ -91,7 +92,7 @@ class Served(unittest.TestCase):
 
     def test_a_new_account_through_the_id_check(self):
         b = Browser(self.port)
-        status, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "age": 34, "gender": "nonbinary",
+        status, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "nonbinary",
                                              "username": "odile_zq12"})
         self.assertEqual(status, 200, out)
         self.assertIn("checkout.stripe.com", out["payment"]["redirect"])
@@ -121,7 +122,7 @@ class Served(unittest.TestCase):
         """Each start writes a payments row, a Checkout and a hold before any account opens, so they count against the
         address: one caller looping can't fill the holds for everyone or flood Stripe."""
         b = Browser(self.port)
-        form = {"slot": "A", "name": "Odile", "age": 34, "gender": "woman", "username": "odile_zq12"}
+        form = {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "woman", "username": "odile_zq12"}
         for _ in range(accounts.SIGNUP_STARTS_PER_HOUR):
             status, out = b.post("/api/verify", form)
             self.assertEqual(status, 200, out)
@@ -144,7 +145,7 @@ class Served(unittest.TestCase):
                          {"fees_paid": "fewer than 20", "monthly_live": "fewer than 20"})
 
     def signup_paid(self, b, gender="woman"):
-        form = {"slot": "A", "name": "Odile", "age": 34, "gender": gender, "username": "odile_zq" + str(len(gender))}
+        form = {"slot": "A", "name": "Odile", "birthday": born(34), "gender": gender, "username": "odile_zq" + str(len(gender))}
         b.post("/api/verify", form)
         cs = list(self.fake.checkouts)[-1]
         self.fake.pay(cs)

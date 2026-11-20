@@ -608,6 +608,11 @@ const SCENARIOS = {
 };
 
 let S = null;               // last state from the server
+// A preset's birthday for its example age, as a date input holds it (YYYY-MM-DD): that age today and on 1 January, the
+// day its age band is read as of.
+const birthdayAt = age => `${new Date().getFullYear() - age}-01-01`;
+// Their own birthday as the browser writes dates (only their own phone is ever sent it).
+const birthdayText = v => { const [y, m, d] = String(v || "").split("-").map(Number); return y ? new Date(y, m - 1, d).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : ""; };
 let scenario = "blank";
 // The phones on this page: A and B beside the presenter panel, or one phone on its own
 // (?phone=A, ?phone=B, or ?phone=<id> for a synthetic person taken over from the inspector).
@@ -1148,7 +1153,7 @@ const SCREENS = {
         <button class="start-link" onclick="local['${slot}'].signin=true; renderPhone('${slot}')">Sign in / Register</button></div>`;
     }
     // Belong's own app opens an account with a code by text message (doors.SmsDoor; simulated, so the code is shown
-    // here, labeled so), their age and gender as they say them. Or straight through the ID check, verified at once
+    // here, labeled so), their birthday and gender as they say them. Or straight through the ID check, verified at once
     // (simulated: nothing is charged and no document is read). One coral button at each step.
     // While text messages and the ID check are off (verifyOn), neither: Create account has the browser solve the
     // server's compute puzzle (puzzleSignUp) and opens an account with it.
@@ -1176,7 +1181,7 @@ const SCREENS = {
         <h2 class="heading-l">Create your account</h2>
         ${keptAccount(p) ? usernameRow(slot, L.form.username ?? "", "Only you see it. You can use it to sign in with your passkey.") : ""}
         <div class="form-row"><label class="field-label" for="name-${slot}">First name</label><input class="input" id="name-${slot}" value="${esc(L.form.name ?? sc.name ?? "")}" oninput="local['${slot}'].form.name=this.value"></div>
-        <div class="form-row"><label class="field-label" for="age-${slot}">Age</label><input class="input" id="age-${slot}" type="number" min="18" max="99" value="${esc(L.form.age ?? sc.age ?? "")}" oninput="local['${slot}'].form.age=this.value"></div>
+        <div class="form-row"><label class="field-label" for="birthday-${slot}">Birthday</label><input class="input" id="birthday-${slot}" type="date" autocomplete="bday" value="${esc(L.form.birthday ?? (sc.age ? birthdayAt(sc.age) : ""))}" oninput="local['${slot}'].form.birthday=this.value"></div>
         <div class="form-row"><span class="field-label" id="gender-label-${slot}">Gender</span>
           <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label-${slot}" onkeydown="genderKey(event,'${slot}')">${GENDER_CHOICES.map(([v, label], n) => {
             const chosen = L.form.gender ?? sc.gender, on = chosen === v;
@@ -1266,6 +1271,7 @@ const SCREENS = {
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
+          ${p.birthday ? `<div class="profile-line"><span class="label tertiary">Birthday</span><span class="body-s">${esc(birthdayText(p.birthday))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
@@ -2699,7 +2705,7 @@ const addressOf = F => String(F.address || "").trim() ? { channel_address: Strin
 function readSignin(slot) {
   const F = local[slot].form, sc = SCENARIOS[scenario]?.[slot] || {}, typed = id => { const el = $(`${id}-${slot}`); return el ? el.value : undefined; };
   // (Each field keeps the phone's copy as it's typed; this picks up what a field shows that was never typed, a preset's.)
-  for (const k of ["name", "age", "address", "number", "code"]) { const v = typed(k); if (v) F[k] = v; }
+  for (const k of ["name", "birthday", "address", "number", "code"]) { const v = typed(k); if (v) F[k] = v; }
   const u = typed("uname"); if (u) F.username = u;
   F.gender = F.gender ?? sc.gender;
   return F;
@@ -2735,7 +2741,7 @@ function signupWay(slot, way) {
 // with the server's "Demo only" note). Asked only once the rest of the form is filled in.
 async function sendCode(slot) {
   const F = readSignin(slot);
-  if (!String(F.name || "").trim() || !F.age || !F.gender) return toast("Enter your first name and age, and choose your gender.");
+  if (!String(F.name || "").trim() || !F.birthday || !F.gender) return toast("Enter your first name and birthday, and choose your gender.");
   if (await api("sms_start", { slot, number: F.number || "" }) && lastReply && lastReply.door) {
     local[slot].signup = { way: "sms", sent: { code: String(lastReply.door.code), note: String(lastReply.door.note) } };
     F.code = "";
@@ -2744,7 +2750,7 @@ async function sendCode(slot) {
 }
 // While text messages are off: the server's compute puzzle (DemoSession.signup_puzzle), solved here in short chunks so
 // the page stays responsive, then the account through it (DemoSession.sign_up, "proof_of_work"): not verified, their
-// age and gender as stated. Nothing but the puzzle's answer is sent with the form.
+// birthday and gender as stated. Nothing but the puzzle's answer is sent with the form.
 function zeroBits(bytes) {
   let n = 0;
   for (const b of bytes) { if (b === 0) { n += 8; continue; } return n + Math.clz32(b) - 24; }
@@ -2760,27 +2766,27 @@ async function solvePuzzle(c) {
 }
 async function puzzleSignUp(slot, F) {
   if (local[slot].solving) return false;
-  if (!String(F.name || "").trim() || !F.age || !F.gender) { toast("Enter your first name and age, and choose your gender."); return false; }
+  if (!String(F.name || "").trim() || !F.birthday || !F.gender) { toast("Enter your first name and birthday, and choose your gender."); return false; }
   local[slot].solving = true; renderPhone(slot);
   try {
     if (!await api("signup_puzzle", { slot }) || !lastReply || !lastReply.puzzle) return false;
     const c = lastReply.puzzle, counter = await solvePuzzle(c);
-    return await api("sign_up", { slot, door: "proof_of_work", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
+    return await api("sign_up", { slot, door: "proof_of_work", name: F.name, birthday: F.birthday, gender: F.gender, ...usernameOf(slot),
                                   proof: { challenge: c.challenge, counter }, ...addressOf(F) });
   } finally { local[slot].solving = false; renderPhone(slot); }
 }
-// An account through the text message door (DemoSession.sign_up, "sms"): not verified, their age and gender as stated.
+// An account through the text message door (DemoSession.sign_up, "sms"): not verified, their birthday and gender as stated.
 async function createAccount(slot) {
   const F = readSignin(slot);
   if (!verifyOn(S.phones[slot])) { if (await puzzleSignUp(slot, F)) signedIn(slot); return; }
-  if (await api("sign_up", { slot, door: "sms", name: F.name, age: F.age, gender: F.gender, ...usernameOf(slot),
+  if (await api("sign_up", { slot, door: "sms", name: F.name, birthday: F.birthday, gender: F.gender, ...usernameOf(slot),
                              proof: { number: F.number || "", code: (F.code || "").trim() }, ...addressOf(F) })) signedIn(slot);
 }
 // Straight through the ID check (DemoSession.verify): verified at once, simulated.
 async function verify(slot) {
   const F = readSignin(slot);
   const payRef = local[slot].payRef ? { pay_ref: local[slot].payRef } : {};
-  if (await api("verify", { slot, name: local[slot].form.name, age: local[slot].form.age, gender: local[slot].form.gender,
+  if (await api("verify", { slot, name: local[slot].form.name, birthday: local[slot].form.birthday, gender: local[slot].form.gender,
                             ...addressOf(F), ...usernameOf(slot), ...payRef })
       && !(lastReply && lastReply.payment && !lastReply.payment.done) && S.phones[slot] && S.phones[slot].account) signedIn(slot);
 }
@@ -3206,8 +3212,8 @@ async function fastForward() {
     for (const slot of ["A", "B"]) {
       const sc = SCENARIOS[scenario][slot];
       toast(`Setting up phone ${slot}…`);
-      if (!S.phones[slot].account && !await (verifyOn(S.phones[slot]) ? api("verify", { slot, name: sc.name, age: sc.age, gender: sc.gender })
-                                                                      : puzzleSignUp(slot, { name: sc.name, age: sc.age, gender: sc.gender }))) return;
+      if (!S.phones[slot].account && !await (verifyOn(S.phones[slot]) ? api("verify", { slot, name: sc.name, birthday: birthdayAt(sc.age), gender: sc.gender })
+                                                                      : puzzleSignUp(slot, { name: sc.name, birthday: birthdayAt(sc.age), gender: sc.gender }))) return;
       let l = S.phones[slot].listings.find(x => x.chat.some(m => m.from === "me" && m.text === sc.message));
       if (!l) {
         if (!await api("new_listing", { slot })) return;

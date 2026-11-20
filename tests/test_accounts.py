@@ -18,6 +18,7 @@ from belong.matching.marketboard import Marketboard
 from belong.schema import DOORS, ID_CHECK, SHOWN, SIGN_UP_DOORS
 from belong.warden import EntryResult, Warden, account_problem
 from tests.helpers import fld, listing, person, warden
+from tests.helpers import born
 
 NOW = "2026-10-12T09:00:00Z"
 
@@ -42,7 +43,7 @@ def puzzle(s, slot="A") -> dict:
 
 def by_text(s, slot, number="+44 7700 900123", name="Odile", age=34, gender="woman"):
     code = s.sms_start(slot, number)["code"]
-    s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code})
+    s.sign_up(slot, "sms", name, born(age), gender, {"number": number, "code": code})
 
 
 def live_listing(s, slot, name="Odile", band="30-34", gender=None):
@@ -299,7 +300,7 @@ class SigningUp(unittest.TestCase):
                             ("known_client", {"client_id": "openai-chatgpt", "token": "x",
                                               "redirect_uri": "https://chatgpt.com/connector_platform_oauth_redirect"})):
             with self.assertRaisesRegex(DemoError, "Choose a way"):
-                s.sign_up("A", door, "Ines", 22, "nonbinary", proof)
+                s.sign_up("A", door, "Ines", born(22), "nonbinary", proof)
         self.assertIsNone(s.slots["A"].person)
         self.assertFalse(hasattr(s, "client_sign_in") or hasattr(s, "door_challenge"))
         with self.assertRaises(DoorError):
@@ -322,25 +323,27 @@ class SigningUp(unittest.TestCase):
         s = session()
         code = s.sms_start("A", "+447700900123")["code"]
         proof = {"number": "+447700900123", "code": code}
-        for name, age, gender in (("Odile", 17, "woman"), ("", 30, "woman"), ("Odile", "old", "woman"),
-                                  ("Odile", 30, "female"), ("Odile", 100, "woman")):
+        for name, birthday, gender in (("Odile", born(17), "woman"), ("", born(30), "woman"), ("Odile", "old", "woman"),
+                                       ("Odile", born(30), "female"), ("Odile", born(100), "woman"),
+                                       ("Odile", 30, "woman"), ("Odile", "1990-02-30", "woman"),
+                                       ("Odile", "2999-01-01", "woman"), ("Odile", None, "woman")):
             with self.assertRaises(DemoError):
-                s.sign_up("A", "sms", name, age, gender, proof)
-        s.sign_up("A", "sms", "Odile", 30, "woman", proof)  # the code wasn't used up
+                s.sign_up("A", "sms", name, birthday, gender, proof)
+        s.sign_up("A", "sms", "Odile", born(30), "woman", proof)  # the code wasn't used up
         self.assertIsNotNone(s.slots["A"].person)
 
     def test_one_account_a_phone_and_only_through_a_door(self):
         s = session()
         for door in ("", "id_check", ID_CHECK.upper(), None, "invite", "proof_of_work", "known_client"):
             with self.assertRaisesRegex(DemoError, "Choose a way"):
-                s.sign_up("A", door, "Odile", 30, "woman", puzzle(s))
+                s.sign_up("A", door, "Odile", born(30), "woman", puzzle(s))
         by_text(s, "A")
         with self.assertRaisesRegex(DemoError, "already has an account"):
-            s.sign_up("A", "sms", "Odile", 30, "woman", {"number": "+447700900123", "code": "000000"})
+            s.sign_up("A", "sms", "Odile", born(30), "woman", {"number": "+447700900123", "code": "000000"})
         with self.assertRaisesRegex(DemoError, "already has an account"):
             s.sms_start("A", "+447700900124")
         with self.assertRaises(DemoError):
-            s.sign_up("B", "sms", "Ken", 40, "man", {"number": "+447700900125", "code": "123456"})
+            s.sign_up("B", "sms", "Ken", born(40), "man", {"number": "+447700900125", "code": "123456"})
         self.assertIsNone(s.slots["B"].person)
         with self.assertRaisesRegex(DemoError, "Sign up first"):
             s.new_listing("B")
@@ -349,14 +352,14 @@ class SigningUp(unittest.TestCase):
         """Codes and puzzles run out in real time, never on the demo's clock, which every Matchmaker run moves on (the
         automatic one included, a few seconds after anyone does anything)."""
         s = session()
-        s.verify("B", "Mads", 51, "man")
+        s.verify("B", "Mads", born(51), "man")
         live_listing(s, "B", name="Mads", band="50+")
         code = s.sms_start("A", "+447700900123")["code"]
         solved, later = puzzle(s), puzzle(s)
         for _ in range(3):
             s.run_matchmaker(quiet=True)  # ten minutes of demo time each
         s.run_matchmaker()  # and an hour
-        s.sign_up("A", "sms", "Odile", 34, "woman", {"number": "+447700900123", "code": code})
+        s.sign_up("A", "sms", "Odile", born(34), "woman", {"number": "+447700900123", "code": code})
         self.assertIsNotNone(s.slots["A"].person)
         s.doors.pow.check(solved["challenge"], solved["counter"], s._real_now())  # still good to use
         # ...and they do run out in real time.
@@ -371,12 +374,12 @@ class SigningUp(unittest.TestCase):
         self.assertEqual(SMS_NOTE, "Demo only: no text message is sent")
         self.assertRegex(sent["code"], r"^\d{6}$")
         with self.assertRaisesRegex(DemoError, "isn't right"):
-            s.sign_up("A", "sms", "Odile", 30, "woman", {"number": "+447700900123",
+            s.sign_up("A", "sms", "Odile", born(30), "woman", {"number": "+447700900123",
                                                          "code": "000000" if sent["code"] != "000000" else "1"})
 
     def test_the_demo_form_is_the_id_check_and_verified_at_once(self):
         s = session()
-        s.verify("A", "Odile", 34, "woman")
+        s.verify("A", "Odile", born(34), "woman")
         p = s.slots["A"].person
         self.assertEqual((p.verified, p.door), (True, ID_CHECK))
         self.assertEqual(s.phone_state("A")["id_verified"], True)
@@ -395,7 +398,7 @@ class GettingVerified(unittest.TestCase):
         self.assertFalse(s.warden.admit(s.slots["A"].person, replace(live, version=live.version + 1), s.board).accepted)
         before = s.board.changes
         listing_before = s.board.listing(lid)
-        s.get_verified("A", document="FR-123", age=41, gender="nonbinary")
+        s.get_verified("A", document="FR-123", birthday=born(41), gender="nonbinary")
         p = s.slots["A"].person
         self.assertEqual((p.verified, p.age_band, p.gender, p.door), (True, "40-49", "nonbinary", "sms"))
         now = s.board.listing(lid)
@@ -537,7 +540,7 @@ class Endpoints(unittest.TestCase):
     def test_the_actions_open_an_account_through_the_door(self):
         s = session()
         sent = server.ACTIONS["sms_start"](s, {"slot": "B", "number": "+447700900123"})
-        server.ACTIONS["sign_up"](s, {"slot": "B", "door": "sms", "name": "Ken", "age": 40, "gender": "man",
+        server.ACTIONS["sign_up"](s, {"slot": "B", "door": "sms", "name": "Ken", "birthday": born(40), "gender": "man",
                                       "proof": {"number": "+447700900123", "code": sent["code"]}})
         server.ACTIONS["get_verified"](s, {"slot": "B"})
         self.assertTrue(s.slots["B"].person.verified)
@@ -554,9 +557,9 @@ class ByChannel(unittest.TestCase):
             s.channel.sms_start("f" * 32, "+447700900123")  # only for a link Belong gave out
         code = s.channel.sms_start(token, "+447700900123")["code"]
         with self.assertRaises(DemoError):
-            s.channel.signup(token, "Ren", 29, "man", "+447700900123", "000000" if code != "000000" else "1")
+            s.channel.signup(token, "Ren", born(29), "man", "+447700900123", "000000" if code != "000000" else "1")
         self.assertEqual(set(s.slots), {"A", "B"})  # nothing made
-        slot = s.channel.signup(token, "Ren", 29, "man", "+447700900123", code)
+        slot = s.channel.signup(token, "Ren", born(29), "man", "+447700900123", code)
         p = s.slots[slot].person
         self.assertEqual((p.verified, p.door, p.age_band, p.gender), (False, "sms", "25-29", "man"))
         self.assertEqual(s.channel.accounts["ren@post.example"], slot)

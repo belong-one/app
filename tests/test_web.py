@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from tests.helpers import born
 
 PAGE_DIR = Path(__file__).resolve().parent.parent / "belong" / "web"
 PAGE = (PAGE_DIR / "demo.html").read_text()
@@ -198,7 +199,7 @@ class ChannelPage(unittest.TestCase):
         from tests.test_channel import REN, YUKI_SAYS, code_in, inbox, reply_address, send, session, yuki_in_app
         s = session()
         yuki_in_app(s)
-        s.verify("B", "Tomas", 36, "man", REN)
+        s.verify("B", "Tomas", born(36), "man", REN)
         confirm_body = inbox(s)[-1]["body"]
         s.confirm_channel("B", code_in(s, REN))
         send(s, M.BELONG_ADDRESS, "I live in Osaka.")

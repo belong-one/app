@@ -17,6 +17,7 @@ from belong import accounts, doors, leaks, server, signin
 from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from tests.test_signin import Browser
+from tests.helpers import born
 
 SITE = "http://localhost:8100"
 PASSWORD = "harbour lights 42"
@@ -73,7 +74,7 @@ class Site(unittest.TestCase):
         b = b or self.site()
         status, out = b.post("/auth/puzzle", {"for": "signup"})
         self.assertEqual(status, 200, out)
-        body = {"email": email, "password": password, "password_again": password, "name": name, "age": 31,
+        body = {"email": email, "password": password, "password_again": password, "name": name, "birthday": born(31),
                 "gender": "woman", "username": username, "proof": solve(out["puzzle"])}
         return b, *b.post("/auth/signup", body)
 
@@ -120,7 +121,7 @@ class SigningUpAndIn(Site):
         status, out = b.post("/auth/signin", {"email": "ada@example.org", "password": PASSWORD})
         self.assertEqual((status, out["error"]), (400, "Confirm you're a person first."))
         status, out = b.post("/auth/signup", {"email": "ada@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD, "name": "X", "age": 30, "gender": "man"})
+                                              "password_again": PASSWORD, "name": "X", "birthday": born(30), "gender": "man"})
         self.assertEqual(status, 400)  # nothing about the address is said without a solved puzzle
         self.assertNotEqual(out["error"], signin.EMAIL_TAKEN)
         for _ in range(signin.SigninLimits.PER_PAIR):
@@ -138,12 +139,12 @@ class SigningUpAndIn(Site):
         b = self.site()
         status, p = b.post("/auth/puzzle", {"for": "signup"})
         status, out = b.post("/auth/signup", {"email": "ada@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD + "x", "name": "Ada", "age": 31,
+                                              "password_again": PASSWORD + "x", "name": "Ada", "birthday": born(31),
                                               "gender": "woman", "proof": solve(p["puzzle"])})
         self.assertEqual((status, out["error"]), (400, signin.TWICE))
         status, p = b.post("/auth/puzzle", {"for": "signup"})
         status, out = b.post("/auth/signup", {"email": "kid@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD, "name": "Kid", "age": 16,
+                                              "password_again": PASSWORD, "name": "Kid", "birthday": born(16),
                                               "gender": "woman", "proof": solve(p["puzzle"])})
         self.assertEqual(status, 400)  # 18 and over
         self.assertEqual(self.store.count(), 0)
@@ -351,7 +352,7 @@ class Abuse(Site):
             for email in ("ada@example.org", "free@example.org"):
                 status, out = b.post("/auth/puzzle", {"for": "signup"})
                 answers.append(b.post("/auth/signup", {"email": email, "password": PASSWORD, "password_again": PASSWORD,
-                                                       "name": "Bo", "age": 12, "gender": "man", "username": "bo_q7",
+                                                       "name": "Bo", "birthday": born(12), "gender": "man", "username": "bo_q7",
                                                        "proof": solve(out["puzzle"])}))
         self.assertEqual(answers[0], answers[1])  # the same answer for an address in use and a free one
         self.assertEqual(answers[0][1]["error"], "You must be 18 or older.")
@@ -364,7 +365,7 @@ class Abuse(Site):
         status, out = b.post("/auth/puzzle", {"for": "signup"})
         proof = solve(out["puzzle"])
         body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD, "name": "Bo",
-                "age": 31, "gender": "man", "username": "bo_q7", "proof": proof}
+                "birthday": born(31), "gender": "man", "username": "bo_q7", "proof": proof}
         self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.EMAIL_TAKEN}))
         status, out = b.post("/auth/signup", {**body, "email": "other@example.org"})
         self.assertEqual((status, out["error"]), (400, "That compute puzzle was already used."))

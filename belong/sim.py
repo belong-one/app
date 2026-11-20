@@ -541,7 +541,11 @@ def payments_pass(seed: int = 7) -> dict:
         number = f"+1{200 + rng.randrange(800)}55501{rng.randrange(100):02d}"
         asker = f"pre:{rng.getrandbits(64):016x}"
         code = s.sms_start(slot, number, asker=asker)["code"]
-        s.sign_up(slot, "sms", name, 20 + rng.randrange(40), rng.choice(("woman", "man", "nonbinary")),
+        # A synthetic birthday, 19 to 59 years before the pass's real date (the day of the year from the name, so the
+        # draws stay as they were): the birthday audit (leaks A28) then has real ones to watch for.
+        birthday = (f"{int(s._real_now()[:4]) - 20 - rng.randrange(40)}-{1 + len(name) % 12:02d}-"
+                    f"{1 + sum(map(ord, name)) % 28:02d}")
+        s.sign_up(slot, "sms", name, birthday, rng.choice(("woman", "man", "nonbinary")),
                   {"number": number, "code": code}, asker=asker,
                   username="qz7_" + "".join(rng.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
         return slot, s.account_of[slot]

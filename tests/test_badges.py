@@ -28,6 +28,7 @@ from belong import server
 from belong import demo as server_demo
 from tests.helpers import detail, fld, person
 from tests.test_signin import Served
+from tests.helpers import born
 
 NOW = "2026-11-17T10:00:00Z"
 KEY = bytes(range(32))
@@ -509,7 +510,7 @@ class Audit(unittest.TestCase):
     def test_the_audit_compares_the_board_with_the_store(self):
         s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
-        s.verify("A", "Ana", 30, "woman")
+        s.verify("A", "Ana", born(30), "woman")
         Phones.listed(None, s, "A", "Ana")
         number = s.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd", s._real_now())
         _, code = s.badges.invite_new("s|issuer", number, "Spring", s._real_now())
@@ -546,7 +547,7 @@ class Phones(unittest.TestCase):
 
     def test_holders_only_on_a_listing_needs_a_badge_that_counts(self):
         s = self.session()
-        s.verify("A", "Ana", 30, "woman")
+        s.verify("A", "Ana", born(30), "woman")
         lid = self.listed(s, "A", "Ana")
         number, code = self.issued(s)
         with self.assertRaisesRegex(DemoError, "don't hold"):
@@ -577,8 +578,8 @@ class Phones(unittest.TestCase):
         def run(lose: bool, answers=("A", "B")):
             s = self.session()
             s.warden.k_crowd = 0  # this is about the yes, not the holder floor
-            s.verify("A", "Ana", 30, "woman")
-            s.verify("B", "Bo", 30, "man")
+            s.verify("A", "Ana", born(30), "woman")
+            s.verify("B", "Bo", born(30), "man")
             for slot, address in (("A", "ana@example.com"), ("B", "bo@example.com")):
                 confirmed(s, slot, address)
                 s.set_channel_prefs(slot, {"updates": True})
@@ -630,8 +631,8 @@ class Phones(unittest.TestCase):
 
     def test_a_revoke_and_an_issuers_deletion_reach_the_board_at_once(self):
         s = self.session()
-        s.verify("A", "Ana", 30, "woman")
-        s.verify("B", "Bo", 30, "man")
+        s.verify("A", "Ana", born(30), "woman")
+        s.verify("B", "Bo", born(30), "man")
         self.listed(s, "A", "Ana")
         number, code = self.issued(s)
         s.badge_accept("A", code)
@@ -652,7 +653,7 @@ class Phones(unittest.TestCase):
 
     def test_deleting_a_holders_account_forgets_its_holdings(self):
         s = self.session()
-        s.verify("A", "Ana", 30, "woman")
+        s.verify("A", "Ana", born(30), "woman")
         number, code = self.issued(s)
         s.badge_accept("A", code)
         s.badge_batches(force=True)
@@ -666,7 +667,7 @@ class Phones(unittest.TestCase):
             from belong.demo import _Slot
             slot = s.new_slot_id()
             s.slots[slot] = _Slot(slot)
-            s.verify(slot, "Ana", 30, "woman")
+            s.verify(slot, "Ana", born(30), "woman")
             account = s.account_of[slot]
             number, code = self.issued(s)
             s.badge_accept(slot, code)
@@ -688,7 +689,7 @@ class Phones(unittest.TestCase):
             from belong.demo import _Slot
             slot = s.new_slot_id()
             s.slots[slot] = _Slot(slot)
-            s.verify(slot, "Ana", 30, "woman")
+            s.verify(slot, "Ana", born(30), "woman")
             account = s.account_of[slot]
             number, code = self.issued(s)
             n2 = s.badges.create("s|issuer", "Glaze circle", "Members.", "Glaze Circle", s._real_now())
@@ -749,7 +750,7 @@ class Phones(unittest.TestCase):
             from belong.demo import _Slot
             slot = s.new_slot_id()
             s.slots[slot] = _Slot(slot)
-            s.verify(slot, "Ana", 30, "woman")
+            s.verify(slot, "Ana", born(30), "woman")
             number, code = self.issued(s)
             s.badge_accept(slot, code)
             s.store.close()
@@ -853,7 +854,7 @@ class PhoneOwn(unittest.TestCase):
     def session(self):
         s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules")
         s.run_inline = True
-        s.verify("A", "Ana", 30, "woman")
+        s.verify("A", "Ana", born(30), "woman")
         return s
 
     def test_the_accept_sheet_names_the_issuer_and_the_limits(self):
@@ -1068,7 +1069,7 @@ class Seeded(unittest.TestCase):
         self.assertNotIn("demo_badge", repr(s.phone_state("A")))
         self.assertNotIn(token_, json.dumps(s.presenter_view(), default=str))
         # A phone holds it with the presenter's code; Belong revokes it: the simulated holders lose it too.
-        s.verify("A", "Ana", 30, "woman")
+        s.verify("A", "Ana", born(30), "woman")
         self.assertEqual(s.badge_preview("A", badge["code"])["name"], "Demo members")
         s.badge_accept("A", badge["code"])
         s.badge_batches(force=True)

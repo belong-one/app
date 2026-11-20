@@ -9,6 +9,7 @@ import unittest
 
 from belong.demo import DemoSession
 from tests.test_demo import _Page
+from tests.helpers import born
 
 ON = {"available": True, "rp_ok": True}
 KEY = {"id": "AAECAwQFBgcICQoLDA0ODw", "label": "Work laptop", "added": "2026-11-02", "last_used": "2026-11-14"}
@@ -16,7 +17,7 @@ KEY = {"id": "AAECAwQFBgcICQoLDA0ODw", "label": "Work laptop", "added": "2026-11
 
 def states():
     s = DemoSession(seed=7, agent=None)
-    s.verify("A", "Ines", 44, "woman")
+    s.verify("A", "Ines", born(44), "woman")
     out = json.loads(json.dumps(s.state()))
     return out["phones"]["A"], out["phones"]["B"]
 
@@ -165,7 +166,7 @@ class UsernamePages(_PhonePage, unittest.TestCase):
         self.assertNotIn("Username", self.page({"B": self.blank}, then)["out"])
 
     def test_the_username_goes_with_the_sign_up(self):
-        then = 'local.B.signin = true; local.B.form = {name: "Mia", age: "30", gender: "woman", username: "Mia_30"}; verify("B");'
+        then = 'local.B.signin = true; local.B.form = {name: "Mia", birthday: "1996-04-07", gender: "woman", username: "Mia_30"}; verify("B");'
         calls = self.page({"B": {**self.blank, "signin": ON}}, then)["calls"]
         self.assertEqual(calls[0][0], "/api/verify")
         self.assertEqual(calls[0][1]["username"], "Mia_30")

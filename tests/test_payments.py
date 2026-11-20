@@ -10,6 +10,7 @@ from belong.accounts import AccountStore
 from belong.demo import DemoError, DemoSession, PayElsewhere, _Slot
 from belong.leaks import stripe_kept_problems, stripe_sent_problems
 from belong.warden import Clock
+from tests.helpers import born
 
 ORIGIN, BACK = "http://localhost:8000", "/"
 STRIPE_MARKS = ("cs_test_", "vs_", "vr_", "sub_", "cus_", "checkout.stripe.com", "verify.stripe.com", "whsec_")
@@ -44,7 +45,7 @@ def opened(s, name="Odile", gender="woman", age=34):
     number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
     asker = "pre:" + secrets.token_hex(8)
     code = s.sms_start(slot, number, asker=asker)["code"]
-    s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code}, asker=asker,
+    s.sign_up(slot, "sms", name, born(age), gender, {"number": number, "code": code}, asker=asker,
               username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
     return slot, s.account_of[slot]
 
@@ -752,7 +753,7 @@ class PhoneAndGates(unittest.TestCase):
         fresh = s.new_slot_id()
         s.slots[fresh] = _Slot(fresh)
         with self.assertRaises(PayElsewhere):
-            s.verify(fresh, "Mia", 30, "woman")
+            s.verify(fresh, "Mia", born(30), "woman")
         self.assertFalse(s.store.get(acc)["verified"])
 
     def test_a_refused_listing_still_counts_as_verified(self):

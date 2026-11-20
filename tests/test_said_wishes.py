@@ -31,6 +31,7 @@ from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, is_detail_key,
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, det, oa_text, oa_tool, reply, text, tool
 from tests.test_demo import _Node, box_people, fill
 from tests.test_kept_changes import args, kept
+from tests.helpers import born
 
 GHENT = "Looking for a sourdough baking partner in Ghent on Sundays."
 BAKER = args(intent=GHENT,
@@ -388,7 +389,7 @@ class WithAModelAgent(unittest.TestCase):
     def session(self, llm, name="Noor", age=36):
         s = DemoSession(seed=7, agent=llm)
         s.run_inline = True
-        s.verify("A", name, age, gender_of(name))
+        s.verify("A", name, born(age), gender_of(name))
         return s
 
     def test_a_must_they_didnt_say_is_saved_as_ideally_and_the_agent_is_told(self):
@@ -641,7 +642,7 @@ class WithAModelAgent(unittest.TestCase):
                      details=[must("voice part", "alto")])
         client = ScriptedClient(reply(tool({**choir, "exactness": 0.9})), reply(text("Saved.")))
         s = self.session(ClaudeAgent(client=client))
-        s.verify("B", "Ilse", 41, "woman")
+        s.verify("B", "Ilse", born(41), "woman")
         s.agent_message("A", BERGEN)
         mine = s.slots["A"].listing()
         notes = [WISH_IDEALLY.format(name="voice part (about them)"),
@@ -1082,7 +1083,7 @@ class EndToEnd(unittest.TestCase):
         s.run_inline = True
         for slot, name, age, said in (("A", "Priya", 34, self.BAND["intent_text"]),
                                       ("B", "Callum", 29, self.BASSIST["intent_text"])):
-            s.verify(slot, name, age, gender_of(name))
+            s.verify(slot, name, born(age), gender_of(name))
             s.agent_message(slot, said)
             s.submit(slot, fill(s.slots[slot].draft))
             self.assertTrue(s.slots[slot].listing().entry["accepted"], s.slots[slot].listing().entry)
@@ -1120,7 +1121,7 @@ class EndToEnd(unittest.TestCase):
             s.run_inline = True
             for slot, name, age, texts in (("A", "Priya", 34, (said, "Yes, that's a must.")),
                                            ("B", "Callum", 29, (bassist["intent_text"],))):
-                s.verify(slot, name, age, gender_of(name))
+                s.verify(slot, name, born(age), gender_of(name))
                 for text_ in texts:
                     s.agent_message(slot, text_)
                 s.submit(slot, fill(s.slots[slot].draft))
@@ -1185,7 +1186,7 @@ class WithoutEachPart(unittest.TestCase):
         client = ScriptedClient(*responses)
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
         s.run_inline = True
-        s.verify("A", "Noor", 36, "woman")
+        s.verify("A", "Noor", born(36), "woman")
         return s, client
 
     def yes_flow(self):
@@ -1289,7 +1290,7 @@ class OnThePhone(_Node, unittest.TestCase):
                      details=[must("voice part", "alto"), must("rehearsal night", "thursday", about="both")])
         s = DemoSession(seed=7, agent=ClaudeAgent(client=ScriptedClient(reply(tool(choir)), reply(text("Saved.")))))
         s.run_inline = True
-        s.verify("A", "Noor", 36, "woman")
+        s.verify("A", "Noor", born(36), "woman")
         s.agent_message("A", BERGEN)
         rows = [f for f in s.phone_state("A")["listings"][0]["draft"]["fields"] if is_detail_key(f["key"])]
         self.assertEqual({f["key"]: f["required"] for f in rows}, {"them:voice part": False, "both:rehearsal night": False})

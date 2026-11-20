@@ -2,7 +2,7 @@
 SOURCE.
 
 A person adds Belong to their AI (Claude, ChatGPT or any other) as a connector. The AI sends them to Belong's own page,
-where they sign in (a passkey, or this browser's session) or sign up (first name, age, gender, username, and a
+where they sign in (a passkey, or this browser's session) or sign up (first name, birthday, gender, username, and a
 made-up phone number confirmed once by a code), see what the AI may do, and press Connect. The AI gets a code it
 swaps for tokens. It never sees a password, code, passkey or number. Fixed rules, as OAuth 2.1 and the MCP
 authorization specification ask:

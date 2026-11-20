@@ -22,6 +22,7 @@ from belong.schema import HIDDEN, SHOWN
 from belong.schema import canonical as schema_canonical
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, SavesThenFails, det, oa_text, oa_tool, reply, text, tool
 from tests.test_demo import _Page
+from tests.helpers import born
 
 
 def args(kind="other", intent="", fields=(), details=()):
@@ -74,8 +75,8 @@ class _Session:
         """A session with one listing whose draft an agent saved (build_draft), as the phone shows it."""
         s = DemoSession(seed=7, agent=llm)
         s.run_inline = True
-        s.verify(slot, name, age, gender_of(name))
-        s.verify("B" if slot == "A" else "A", "Ravi", 41, "man")
+        s.verify(slot, name, born(age), gender_of(name))
+        s.verify("B" if slot == "A" else "A", "Ravi", born(41), "man")
         mine = s.slots[slot].listing(s.new_listing(slot))
         mine.draft, problems, _ = build_draft(call, name, s.slots[slot].person.age_band)
         self.assertEqual(problems, [])
@@ -1006,7 +1007,7 @@ class OnThePhone(_Page, _Session, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Noor", 36, "woman")
+        s.verify("A", "Noor", born(36), "woman")
         mine = s.slots["A"].listing(s.new_listing("A"))
         mine.draft, _, _ = build_draft(SOFA, "Noor", "35-39")
         state = lambda: json.loads(json.dumps({"phones": {"A": s.phone_state("A")}}))

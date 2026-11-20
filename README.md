@@ -15,7 +15,7 @@ their region, and plain Python.
   runs with `BELONG_VERIFY=on` (below, "Run it"); off, accounts open with a compute puzzle instead and
   nothing about verification is offered or shown. It is a weak gate that limits how many accounts one
   actor can make, and the door is never shown to anyone. You
-  state your age and gender at sign-up. Getting verified (a third-party ID check, $3, included with
+  state your birthday (only your age band, worked out from it, is ever used or shown) and gender at sign-up. Getting verified (a third-party ID check, $3, included with
   Monthly) replaces them with the checked ones. Every match shows "Verified" or "Not verified", in
   the Warden's words only, and each listing can ask for **verified people only** (off unless you turn
   it on, private: nobody learns a listing asks for it). Free gives your agents a daily allowance:

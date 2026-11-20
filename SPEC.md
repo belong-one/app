@@ -25,11 +25,16 @@ When two goals conflict, the higher one wins.
 ## 2. The system in one paragraph
 
 Each person has an account, verified or not (below). Every account has three facts: whether it is verified, its
-age band and its gender (sign-up asks the first name, an age from 18 to 99 and Male, Female or Other, kept as
+age band and its gender (sign-up asks the first name, a birthday of someone 18 to 99 and Male, Female or Other, kept as
 `man`, `woman` or `nonbinary`; every page, phone, message and agent shows them as Female, Male and Other, and a dating
 listing's "Interested in" the same, with Anyone for all three: `schema.GENDER_LABELS`). These are account facts: no agent ever asks for them, and a listing that
 carries the gender detail takes it from the account; no open detail may state a gender, and signing in again
-never changes them. Each person has an AI
+never changes them. The birthday is a private account fact: only the age band worked out from it as of today's real
+date (`schema.age_band_on`: the band of their age on 1 January, so bands move for everyone on that one day and never on
+a birthday, whose month and day the change would give away) is ever used (`DemoSession.refresh_age_bands`, once a real
+day, through the Warden's re-check of every live listing; an account kept from before birthdays adds its own once,
+`DemoSession.set_birthday`); the birthday itself is never on a listing, never
+sent to an agent or the Matchmaker, and only its own person's phone shows it (TRUST.md #137). Each person has an AI
 agent (their own if Belong-certified, or one Belong provides). The agent helps the
 person write an **intent** in plain text and a **listing** of details, each marked
 hidden or shown. The listing enters the locked room through the **Warden agent's**
@@ -57,8 +62,9 @@ still enter; neither opens an account now. The compute puzzle (`doors.ProofOfWor
 a counter so that sha256(challenge + ":" + counter) starts with that many zero bits, each solved challenge taken once,
 difficulty `pow_bits`) stays for the check an AI that isn't a known one will pay before each new listing.
 
-Through a door the age and gender are **stated**, not checked: account facts exactly as the ID check's would be
-(held to every listing by the Warden, never asked again), only unverified. Signing up with an age outside 18 to 99
+Through a door the birthday and gender are **stated**, not checked: account facts exactly as the ID check's would be
+(held to every listing by the Warden, never asked again), only unverified. Signing up with a birthday that isn't a
+real date, is in the future, or makes someone under 18 or over 99 today
 or without one of the three genders is refused before the door's proof is used up. The demo's sign-up form can
 also open an account straight through the ID check (`schema.ID_CHECK`), which only a verified person has passed.
 
@@ -72,7 +78,7 @@ authorization server, one issuer per name the server answers to (`BELONG_HOSTS`;
 protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
 a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
 addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
-passkey or this browser's session, or sign up (first name, age, gender, username, and a phone number confirmed once by
+passkey or this browser's session, or sign up (first name, birthday, gender, username, and a phone number confirmed once by
 a code; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
 do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
 connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
@@ -91,9 +97,10 @@ on Stripe's own page) when the server runs with Stripe keys, in Stripe's sandbox
 `belong/stripe_api.py`); simulated without them. It costs the check's price, $3 on Free (`plans`
 "verification_fee_usd", through Stripe Checkout, card only, in US dollars), and is included with Monthly. One paid fee
 (or one Monthly) covers one Stripe Identity session, reused across tries (`id_check_tries` failed tries, 3 by default;
-at most 5 sessions an account a day). The check gives Belong only three facts: verified, age band and gender. Belong
-reads only the date of birth (to an age band, 18 or over), the sex on the document and its number, country and type
-(`payments.facts_from_report`), keeps the age band, the gender and a keyed hash of the document, and has Stripe redact
+at most 5 sessions an account a day). The check gives Belong only three facts: verified, birthday and gender. Belong
+reads only the date of birth (kept as the account's birthday, which only ever gives its age band; 18 or over), the sex
+on the document and its number, country and type (`payments.facts_from_report`), keeps the birthday, the age band, the
+gender and a keyed hash of the document, and has Stripe redact
 the session. When the document gives no sex, the person chooses their gender at that moment, and it is kept as stated
 (`gender_stated`), never filled in by a webhook. A new account can sign up straight through the ID check: what it typed
 waits in memory, bound to its browser's own cookie, and only that browser opens the account once the check passes. Its age band and
@@ -171,7 +178,7 @@ synthetic people and the rules Matchmaker only (each person's own agent is OpenA
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
 routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
 twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,
-username, age (18+) and gender, and a compute puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number
+username, birthday (18+) and gender, and a compute puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number
 confirmed once by a code instead), or **Continue with Google** (OpenID Connect with PKCE, state and nonce; only a keyed
 hash of Google's id is kept). They sign in later with their email and password (after a small puzzle: "Confirm you're a
 person"), Google or a passkey (relying party belong.one, so the website and the app share it). A password is kept only
@@ -182,7 +189,7 @@ out never deletes an account. Belong staff are accounts marked on the server alo
 phone-label sessions below are the demo's.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
-`out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, age band, gender, door,
+`out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, birthday, age band, gender, door,
 verified or not, plan, settings and confirmed channel address, with the number and identity document as
 keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
 matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own

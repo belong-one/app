@@ -18,6 +18,7 @@ from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from tests.oauth_helpers import verifier
 from tests.test_signin import Browser, Served
+from tests.helpers import born
 
 
 class Http:
@@ -90,7 +91,7 @@ class Flow(Served):
     def sign_up(self, b, key, number="+447700900123", name="Ines", email=None):
         status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": number})
         self.assertEqual(status, 200, out)
-        status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": name, "age": 30, "gender": "woman",
+        status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": name, "birthday": born(30), "gender": "woman",
                                                      "number": number, "code": out["code"],
                                                      "email": email or f"{name.lower()}.{number[-4:]}@example.org",
                                                      "password": self.PASSWORD, "password_again": self.PASSWORD})
@@ -271,7 +272,7 @@ class ThePage(Flow):
         b2 = self.page()
         key2, _ = self.start(b2, self.register())
         status, out = b2.post("/oauth/flow/sms_start", {"request": key2, "number": "+447700900155"})
-        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "age": 30, "gender": "woman",
+        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "birthday": born(30), "gender": "woman",
                                                       "number": "+447700900155", "code": out["code"],
                                                       "email": "other@example.org", "password": self.PASSWORD,
                                                       "password_again": self.PASSWORD})
@@ -286,7 +287,7 @@ class ThePage(Flow):
             b = self.page()
             key, _ = self.start(b, self.register())
             status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": "+447700900124"})
-            status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": "Ines", "age": 30,
+            status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": "Ines", "birthday": born(30),
                                                          "gender": "woman", "number": "+447700900124",
                                                          "code": out["code"], "email": "third@example.org",
                                                          "password": self.PASSWORD, "password_again": self.PASSWORD})

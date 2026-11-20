@@ -842,8 +842,8 @@ class AgentProbes(unittest.TestCase):
         from belong import doors as doors_module
         self.assertFalse(outcome(mock.patch.object(doors_module.ProofOfWork, "check",
                                                    doors_module.ProofOfWork.valid))[signup])  # never spent
-        self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated", staticmethod(
-            lambda name, age, gender, current=None: (name, "18-24", gender))))[signup])  # the age not checked first
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated",
+            lambda self, name, birthday, gender, current=None: (name, "18-24", gender, birthday)))[signup])  # the birthday not checked first
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True))[judge])
         # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,
@@ -1031,7 +1031,7 @@ class AgentProbes(unittest.TestCase):
             ("seen", [mock.patch.object(A, "event_seen", marked_on_arrival)]),
             ("unpaid", [mock.patch.object(S, "cancel_subscription", lambda self, sub: {})]),
             ("gender", [mock.patch.object(payments, "facts_from_report", lambda report, today: (
-                lambda f: (f[0], f[1] or "woman", f[2]))(facts(report, today)))]),
+                lambda f: (f[0], f[1] or "woman", f[2], f[3]))(facts(report, today)))]),
             ("left", [mock.patch.object(P, "_end_stale_identities", lambda self, now: None)]),
         ]
         self.assertEqual({n for n, _ in cases}, set(names))  # every attack has its case

@@ -19,6 +19,7 @@ from belong.accounts import AccountStore, TooSoon, UsernameTaken
 from belong.demo import DemoError, DemoSession, _Slot
 from belong.schema import SHOWN
 from tests.test_signin import Served
+from tests.helpers import born
 
 NOW = "2026-11-18T10:00:00Z"
 
@@ -42,7 +43,7 @@ def open_sms(s, name="Odile", username=None, number=None):
     number = number or f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
     code = s.sms_start(slot, number, asker="pre:t")["code"]
     try:
-        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:t", username=username)
+        s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker="pre:t", username=username)
     except DemoError:
         if slot not in s.account_of:
             s.slots.pop(slot, None)
@@ -222,7 +223,7 @@ class Session(unittest.TestCase):
         slot2 = self.s.new_slot_id()
         self.s.slots[slot2] = _Slot(slot2)
         other = canary()
-        self.s.verify(slot2, "Ines", 30, "woman", username=other)
+        self.s.verify(slot2, "Ines", born(30), "woman", username=other)
         self.assertEqual(self.s.store.username_of(self.s.account_of[slot2]), other)
 
     def test_checked_before_the_doors_proof_is_used(self):
@@ -232,11 +233,11 @@ class Session(unittest.TestCase):
         number = "+12025550199"
         code = self.s.sms_start(slot, number, asker="pre:t")["code"]
         with self.assertRaises(DemoError) as e:
-            self.s.sign_up(slot, "sms", "Mia", 30, "woman", {"number": number, "code": code}, asker="pre:t",
+            self.s.sign_up(slot, "sms", "Mia", born(30), "woman", {"number": number, "code": code}, asker="pre:t",
                            username="TAKEN_ONE")
         self.assertEqual(str(e.exception), usernames.NOT_AVAILABLE)
         # the code wasn't used up: the same code still opens the account with another name
-        self.s.sign_up(slot, "sms", "Mia", 30, "woman", {"number": number, "code": code}, asker="pre:t",
+        self.s.sign_up(slot, "sms", "Mia", born(30), "woman", {"number": number, "code": code}, asker="pre:t",
                        username="free_one")
 
     def test_every_refusal_reads_the_same(self):
@@ -273,10 +274,10 @@ class Session(unittest.TestCase):
 
     def test_store_less_sessions_keep_none(self):
         s = DemoSession(seed=7, agent=None, people=30, matchmaker="rules")
-        s.verify("A", "Ines", 30, "woman", username="nowhere_kept_1")
+        s.verify("A", "Ines", born(30), "woman", username="nowhere_kept_1")
         self.assertNotIn("nowhere_kept_1", json.dumps(s.state(), default=str))
         with self.assertRaises(DemoError):  # checked even so
-            s.verify("B", "Mia", 30, "woman", username="admin")
+            s.verify("B", "Mia", born(30), "woman", username="admin")
 
     def test_never_on_the_board_in_a_view_the_log_receipts_or_channel(self):
         """A17 over a full flow: two accounts with canary usernames list, match and connect; the audit reads the
@@ -329,7 +330,7 @@ class OverHTTP(Served):
         name = canary()
         number = "+12025550142"
         code, out = a.post("/api/sms_start", {"slot": "A", "number": number})
-        code, out = a.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Odile", "age": 34, "gender": "woman",
+        code, out = a.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Odile", "birthday": born(34), "gender": "woman",
                                             "proof": {"number": number, "code": out["door"]["code"]},
                                             "username": name})
         self.assertEqual(code, 200, out)
@@ -374,15 +375,15 @@ class OverHTTP(Served):
         b = self.browser()
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             for _ in range(usernames.Checks.PER_BROWSER):
-                code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "age": 34,
+                code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "birthday": born(34),
                                                     "gender": "woman", "proof": {"challenge": "x", "counter": 1},
                                                     "username": "free_name"})
                 self.assertEqual(code, 400, out)
-            code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "age": 34,
+            code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "birthday": born(34),
                                                 "gender": "woman", "proof": {"challenge": "x", "counter": 1},
                                                 "username": "free_name"})
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
-            code, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "age": 34, "gender": "woman",
+            code, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "woman",
                                                "username": "free_name"})
             self.assertEqual(code, 429, out)
         a = self.browser()
@@ -399,7 +400,7 @@ class OverHTTP(Served):
         token = server.SESSION.channel.pending[address]["token"]
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
-                code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman",
+                code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "birthday": born(41), "gender": "woman",
                                                         "username": "free_name"})
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
 

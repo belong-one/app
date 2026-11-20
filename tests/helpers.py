@@ -1,6 +1,9 @@
 """Small builders shared by the tests."""
 from __future__ import annotations
 
+import os
+import unittest
+
 from belong.matching.marketboard import Marketboard
 from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, Field, Listing, Person, detail_key
 from belong.warden import Clock, Warden
@@ -99,6 +102,14 @@ def profile_from_listings(s, slot: str, *listing_ids) -> None:
         item = your_info.find(st.info, key)
         have = your_info.values_at(item, vis) if item else []
         s.edit_info(slot, key, vis, have + [v for v in values if v not in have])
+
+
+# The full suite runs nightly and before a public launch (.github/workflows/ci.yml, the `full` job); a pull request runs
+# the quick set: every test but the few marked here, which replay the whole guided tour or re-run the attack suite
+# once per rule taken away, and take minutes. Every attack, leak audit and simulation still runs on every pull request;
+# what waits for the nightly run is the check that each attack would catch its own rule's removal, and the tour's
+# longest replays (its single steps run on every pull request).
+full_only = unittest.skipIf(os.environ.get("BELONG_QUICK") == "1", "full suite only: nightly and before a public launch")
 
 
 def born(age: int) -> str:

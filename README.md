@@ -419,8 +419,11 @@ A local server (`python3 -m belong serve`) keeps its own throwaway database, `ou
 a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
 open them from the presenter's own browser, or sign in on another device with a passkey.
 
-**Updates deploy themselves.** Once set up, every merge to `main` that passes the tests is sent to
-the VM by GitHub ([ci.yml](.github/workflows/ci.yml)), and the demo restarts fresh. One-time setup:
+**Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
+([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:
+the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
+`tools/test_shard.py`) and the leak runs; the full suite runs nightly and on demand (Actions > Tests and deploy > Run
+workflow), and always before a public launch. One-time setup:
 a deploy key (its private half is a GitHub secret, `VM_SSH_KEY`), the VM's address and host key as
 repo variables (`VM_HOST`, `VM_KNOWN_HOSTS`), and on the VM `sudo sh deploy/allow-deploys.sh "<public
 key>"`. That key can only run [belong-update](deploy/belong-update), which replaces the app's code and
@@ -577,7 +580,7 @@ forms). `python3 tools/build_site.py` builds it into `out/site` with the design 
 copied in, so it loads nothing from any other host. It never links to the demo, which is internal, or to the source
 repository. Locally, `python3 -m http.server 8100 -d out/site` (or the `site` preview in `.claude/launch.json`).
 
-**It deploys itself.** Every merge to `main` that passes the tests is built and pushed, as plain files, to the
+**It deploys itself.** Every merge to `main` (tested on its pull request) is built and pushed, as plain files, to the
 public repo `belong-one/website`, whose GitHub Pages serves it at https://belong.one
 ([ci.yml](.github/workflows/ci.yml), the `site` job); this repo stays private. `site/CNAME` carries the domain.
 The published commit is made as kktsuper, under GitHub's no-reply address. One-time setup, in this repo's

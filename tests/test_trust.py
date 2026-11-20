@@ -17,7 +17,7 @@ from belong import warden as warden_module
 from belong.matching import hybrid, matcher
 from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN
-from tests.helpers import detail, fld, listing, person, warden
+from tests.helpers import detail, fld, full_only, listing, person, warden
 
 OPEN_MODULES = {"belong." + p.removesuffix(".py").replace("/", ".").removesuffix(".__init__") for p in attest.OPEN_SOURCE}
 MATCHMAKER_MODULES = {"belong." + p.removesuffix(".py").replace("/", ".") for p in attest.MATCHMAKER_FILES}
@@ -220,6 +220,7 @@ class AgentProbes(unittest.TestCase):
             by = {x["attack"]: x["stopped_by"] for x in r["results"]}
             self.assertEqual(by["Show a sensitive detail without the person confirming"], "sensitive_defaults")
 
+    @full_only
     def test_each_attack_is_stopped_by_the_rule_it_names(self):
         """Test the tester: take away the rule an attack is about and the attack gets through."""
         def got(patches):

@@ -315,7 +315,15 @@ function placeRing() {
   Object.assign(ring.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px" });
   placeLegend();
 }
-function stopAudio() { if (audio) { try { audio.pause(); } catch (e) { /* gone */ } audio = null; } }
+// A voice stopped mid-word (pause, skip, a step pressed) fades out over a moment instead of cutting off with a click.
+function stopAudio() {
+  const a = audio; audio = null;
+  if (!a) return;
+  const halt = () => { try { a.pause(); } catch (e) { /* gone */ } };
+  if (a.paused || typeof setInterval !== "function") return halt();
+  let v = 1;
+  const t = setInterval(() => { v -= 0.2; if (v <= 0) { clearInterval(t); halt(); } else { try { a.volume = v; } catch (e) { clearInterval(t); halt(); } } }, 25);
+}
 function playAudio(id) {
   stopAudio();
   if (fast || prefs().muted || typeof Audio !== "function") return Promise.resolve();

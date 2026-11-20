@@ -191,10 +191,9 @@ function legendHtml() {
       <button class="btn ghost sm" id="tour-leave" data-tour="${lastDone ? "leave" : "skip"}">${lastDone ? "Finish" : "Skip"}</button>${mediaHtml()}</div>`;
 }
 // ---------- sound and captions: their two buttons sit bottom right; captions show bottom center, a sentence at a time ----------
-// Captions are on when the person turns them on, when they mute the voice (it turns them on), or when the browser won't
-// play the voice at all (unless they've turned captions off themselves).
+// Captions are on unless the person turns them off (the owner's choice: on by default).
 let soundBlocked = false, speaking = null, silent = null;   // speaking: the line being said now (playAudio)
-const captionsOn = () => { const p = prefs(); return p.captions === true || (p.captions !== false && (soundBlocked || !!p.muted)); };
+const captionsOn = () => prefs().captions !== false;
 // (they sit at the right end of the legend's row of buttons)
 const mediaHtml = () => { const muted = !!prefs().muted, cc = captionsOn();
   return `<span class="t-media" role="group" aria-label="Sound and captions"><button class="icon-sq" id="tour-cc" aria-label="Captions" aria-pressed="${cc}" data-tour="cc">${CC}</button><button class="icon-sq" id="tour-mute" aria-label="Mute" aria-pressed="${muted}" data-tour="mute">${muted ? SILENT : SOUND}</button></span>`; };
@@ -498,9 +497,9 @@ function placeRing() {
   Object.assign(ring.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px" });
   placeLegend();
 }
-// One line being said: out loud, or silently for its own length (muted, or a browser that won't play it) so its captions
-// can be read and the tour keeps its pace. Muting or unmuting part-way switches between the two at the same point of the
-// line; stopping (pause, skip, a step pressed) ends it, the voice fading out over a moment instead of cutting off.
+// One line being said: its voice plays (muted, unheard, while Mute is on), or with a browser that won't play it, the line
+// runs silently for its own length so its captions can be read and the tour keeps its pace. Stopping (pause, skip, a
+// step pressed) ends it, the voice fading out over a moment instead of cutting off.
 function finishLine(m) {
   if (m.done === null) return;
   clearTimeout(m.timer); m.timer = null;
@@ -521,6 +520,7 @@ function quietLine(m, f) {   // silently, from fraction f of the line
 function voiceLine(m, f) {   // out loud, from fraction f of the line
   clearTimeout(m.timer); m.timer = null;
   const a = new Audio(`/tour/voice/${m.id}.mp3`); audio = m.audio = a;
+  a.muted = !!prefs().muted;   // Mute is a real mute: the voice plays on, unheard, and comes back where it is
   a.addEventListener("ended", () => { if (m.audio === a) finishLine(m); });
   // The browser won't play it: captions come on by themselves, and the line goes on silently from where it was.
   const blocked = () => { if (m.audio !== a) return; soundBlocked = true; drawMedia(); quietLine(m, f); };
@@ -547,15 +547,13 @@ function playAudio(id) {
   return new Promise(done => {
     const m = speaking = { id, t0: clock(), done, timer: null, audio: null };
     m.stop = () => finishLine(m); silent = m.stop;
-    if (prefs().muted || typeof Audio !== "function") quietLine(m, 0); else voiceLine(m, 0);
+    if (typeof Audio !== "function") quietLine(m, 0); else voiceLine(m, 0);
   });
 }
-// Muting or unmuting part-way through a line: it carries on from the same point, silently or out loud.
+// Muting or unmuting part-way through a line only silences or restores the voice that is playing: nothing starts over.
 function soundChanged() {
-  const m = speaking; if (!m || m.done === null) return;
-  const f = lineFrac(m);
-  if (prefs().muted) { if (m.audio) quietLine(m, f); }
-  else if (!m.audio && typeof Audio === "function" && f < 0.97) voiceLine(m, f);
+  const m = speaking; if (!m || m.done === null || !m.audio) return;
+  try { m.audio.muted = !!prefs().muted; } catch (e) { /* fine */ }
 }
 
 // ---------- running a step: from its checkpoint, the pointer pressing and typing as a person would ----------
@@ -736,8 +734,9 @@ async function playStep(i, my) {
 async function playGroup(g, from = -1) {
   const my = ++gen;
   closeCard();
-  // Starting at a later entry counts the ones before it as seen: their fills read full.
-  steps().forEach((_, n) => { if (groupOf(n) < g) played.add(n); });
+  // Starting at an entry counts the ones before it as seen (full) and this one and those after as not yet (empty), so
+  // going back to an earlier entry shows its progress again.
+  steps().forEach((_, n) => { if (groupOf(n) < g) played.add(n); else if (from < 0 || n >= from) played.delete(n); });
   restHand(); paused = null; running = true; drawLegend(); startSeek();
   if (hand.shown) startDrift();
   try {

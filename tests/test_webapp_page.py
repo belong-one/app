@@ -439,45 +439,59 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn("yes-now", out["yesClass"])
         self.assertTrue(out["stays"])         # green while waiting and once introduced
 
-    def test_muting_turns_captions_on_and_each_line_keeps_its_length(self):
-        # Sound and captions sit bottom right; muting turns captions on, which show the line being said, a sentence at a
-        # time, bottom center; muted, a step still takes its line's length.
+    def test_captions_show_the_line_being_said_and_mute_is_a_real_mute(self):
+        # Sound and captions sit at the right of the legend's row of buttons; captions (on by default, and muting keeps
+        # them on) show the line being said, a sentence at a time; Mute silences the voice that is playing, and unmuting
+        # brings the same voice back where it is.
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, cap = () => { const el = env.el("tour-caption"); return el ? el.textContent : null; };
+  // voices that keep time as real ones do: each lasts its line's length, and knows where it is
+  const D = { "1a": 14.9 }, made = [];
+  env.ctx.Audio = env.ctx.window.Audio = class { constructor(src) { this.src = src; this._l = {}; this.t0 = env.now; this.duration = D[src.split("/").pop().replace(".mp3", "")] || 3; made.push(this); }
+    get currentTime() { return Math.min(this.duration, (env.now - this.t0) / 1000); }
+    addEventListener(t, f) { this._l[t] = f; } play() { env.ctx.setTimeout(() => this._l.ended && this._l.ended(), this.duration * 1000); return Promise.resolve(); } pause() {} };
   const row = env.el("tour-legend").querySelector(".t-actions").innerHTML;
   out.inRow = row.includes('id="tour-mute"') && row.includes('id="tour-cc"') && row.indexOf('id="tour-leave"') < row.indexOf('id="tour-cc"');
   env.click("tour-mute"); await env.advance(10);
   out.cc = env.el("tour-cc").getAttribute("aria-pressed");
   const p = T.playGroup(0); await env.advance(1500);
-  out.first = cap(); out.audios = env.audios.length;
-  await env.advance(8000);
-  out.later = cap(); out.stillOn = T.steps[T.current];   // 1a's line is 14.9 s: muted, it's still on 1a
+  out.first = cap(); out.audios = made.length; out.muted = made[0] && made[0].muted;   // the voice plays on, muted
+  await env.advance(5000);
+  out.later = cap(); out.stillOn = T.steps[T.current];
   env.click("tour-cc"); await env.advance(300);
   out.off = cap();
-  // unmuted part-way through the line: the voice comes in at once, without waiting for the next line
-  const before = env.audios.length; env.click("tour-mute"); await env.advance(50);
-  out.voiceNow = env.audios.length - before; out.sameStep = T.steps[T.current];""", self.empty, seen=False)
+  // unmuted part-way through the line: the same voice is heard again where it is (nothing starts over)
+  const before = made.length; env.click("tour-mute"); await env.advance(50);
+  out.restarted = made.length - before; out.sameStep = T.steps[T.current]; out.heard = made[made.length - 1].muted === false;""", self.empty, seen=False)
         said = self.data["steps"][0]["said"]
         self.assertTrue(out["inRow"])   # in the legend's row of buttons, after Skip tour
         self.assertEqual(out["cc"], "true")
-        self.assertEqual(out["audios"], 0)
+        self.assertEqual(out["audios"], 1)
+        self.assertTrue(out["muted"])
+        self.assertEqual(out["stillOn"], "1a")   # the muted voice keeps its time: still on 1a's line
         self.assertTrue(out["first"] and said.startswith(out["first"]), out["first"])   # its first sentence
         self.assertTrue(out["later"] and out["later"] in said and out["later"] != out["first"], out["later"])
-        self.assertEqual(out["stillOn"], "1a")
         self.assertIsNone(out["off"])
-        self.assertEqual(out["voiceNow"], 1)
+        self.assertEqual(out["restarted"], 0)
+        self.assertTrue(out["heard"])   # the same voice, no longer muted
         self.assertEqual(out["sameStep"], "1a")
 
-    def test_captions_come_on_by_themselves_when_the_browser_wont_play_the_voice(self):
+    def test_captions_are_on_by_default_and_a_voice_the_browser_wont_play_still_keeps_its_time(self):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour;
   env.ctx.Audio = env.ctx.window.Audio = class { constructor() { this._l = {}; } addEventListener(t, f) { this._l[t] = f; } play() { return Promise.reject(new Error("NotAllowedError")); } pause() {} };
   out.before = env.el("tour-cc") ? env.el("tour-cc").getAttribute("aria-pressed") : null;
   T.playGroup(0); await env.advance(1500);
-  out.cc = env.el("tour-cc").getAttribute("aria-pressed"); out.caption = !!env.el("tour-caption");""", self.empty, seen=False)
-        self.assertEqual(out["before"], "false")
+  out.cc = env.el("tour-cc").getAttribute("aria-pressed"); out.caption = !!env.el("tour-caption");
+  await env.advance(6000); out.stillOn = T.steps[T.current];   // silently, 1a still takes its 14.9 s
+  env.click("tour-cc"); await env.advance(300); out.off = !env.el("tour-caption");
+  out.pref = JSON.parse(env.storage.getItem("belong.tour")).captions;""", self.empty, seen=False)
+        self.assertEqual(out["before"], "true")
         self.assertEqual(out["cc"], "true")
         self.assertTrue(out["caption"])
+        self.assertEqual(out["stillOn"], "1a")
+        self.assertTrue(out["off"])
+        self.assertIs(out["pref"], False)   # turned off, remembered
 
     def test_skip_asks_first_and_keep_watching_plays_on(self):
         out = self.run_page("""
@@ -500,10 +514,17 @@ class TheTour(_Page, unittest.TestCase):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour;
   env.ctx.document.querySelector('[data-tour="jump"][data-n="2"]').click(); await env.advance(500);
-  out.fills = [...env.el("tour-legend").querySelectorAll(".t-fill")].map(el => parseFloat(el.style.width));""", self.empty, seen=False)
+  const fills = () => [...env.el("tour-legend").querySelectorAll(".t-fill")].map(el => parseFloat(el.style.width));
+  out.fills = fills();
+  // and back to an earlier one: it and the ones after it are empty again, to fill as they play
+  env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click(); await env.advance(500);
+  out.back = fills();""", self.empty, seen=False)
         self.assertEqual(out["fills"][:2], [100, 100])
         self.assertLess(out["fills"][2], 100)
         self.assertEqual(out["fills"][3], 0)
+        self.assertEqual(out["back"][0], 100)
+        self.assertLess(out["back"][1], 20)
+        self.assertEqual(out["back"][2:], [0, 0])
 
     def test_play_and_a_step_in_the_list_play_on_to_the_end_and_there_is_no_play_all(self):
         # The owner's choice: Play is Play all. After one entry, Play goes on through the rest; so does a step chosen in
@@ -999,12 +1020,13 @@ class TheTour(_Page, unittest.TestCase):
                 out = self.run_page("""env.click("tour-mute"); await env.advance(10);
   out.label = [env.el("tour-mute").getAttribute("aria-label"), env.el("tour-mute").getAttribute("aria-pressed"), !!env.el("tour-mute").querySelector("svg"), env.el("tour-mute").textContent.trim()];
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
-  out.audios = env.audios.length;
+  out.audios = env.audioEls.length; out.allMuted = env.audioEls.every(a => a.muted === true);
   out.pref = (() => { try { return env.storage.getItem("belong.tour"); } catch (e) { return null; } })();""",
                                     self.empty, seen=False, storage=storage)
                 if storage == "ok":
                     self.assertEqual(out["label"], ["Mute", "true", True, ""])   # an icon, its name for screen readers, pressed
-                    self.assertEqual(out["audios"], 0)
+                    self.assertGreater(out["audios"], 0)   # the voice plays on, every line of it muted (a real mute)
+                    self.assertTrue(out["allMuted"])
                     self.assertEqual(json.loads(out["pref"])["muted"], True)
                 else:
                     # Nothing can be remembered: the tour still runs (and, unable to recall a mute, plays its voice).

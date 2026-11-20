@@ -15,7 +15,7 @@ function makeEnv(cfg) {
   const timers = [];
   const calls = [];
   const listeners = {};
-  const audios = [];
+  const audios = [], audioEls = [];   // each voice's file, and the voices themselves (to see whether they're muted)
 
   class Text { constructor(t) { this.text = t; this.parent = null; } get outerHTML() { return this.text; } }
   class Element {
@@ -175,7 +175,7 @@ function makeEnv(cfg) {
     return respond(404, { error: "not here" });
   }
   class Audio {
-    constructor(src) { this.src = src; this._l = {}; audios.push(src); }
+    constructor(src) { this.src = src; this._l = {}; audios.push(src); audioEls.push(this); }
     addEventListener(t, f) { (this._l[t] ||= []).push(f); }
     play() { setTimeout(() => (this._l.ended || []).forEach(f => f()), 3000); return Promise.resolve(); }
     pause() {}
@@ -206,7 +206,7 @@ function makeEnv(cfg) {
   ctx.window.fetch = fetchStub;
   for (const k of ["setTimeout", "clearTimeout", "Audio", "Event"]) ctx.window[k] = ctx[k];
   const env = {
-    ctx, calls, audios, replaced, storage, timers,
+    ctx, calls, audios, audioEls, replaced, storage, timers,
     view: () => ({ phone: cfg.phone, version: cfg.version || "v1" }),
     onAct: () => ({}),
     rectOf: () => null,

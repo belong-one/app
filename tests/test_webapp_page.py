@@ -609,6 +609,69 @@ class TheTour(_Page, unittest.TestCase):
         self.assertNotIn("Maya", out["after"])
         self.assertIn("Dara", out["after"])
 
+    def test_a_message_the_story_doesnt_script_goes_to_the_persons_agent_and_changes_only_the_tours_copy(self):
+        # Anything typed to the tour's Concierge that its story doesn't script goes, with the sample as it is now, to
+        # the tour's Concierge on the server (tour_agent.py); what comes back changes the tour's own copy alone. With no
+        # answer from it, the tour's own fixed words.
+        draft = {"intent_text": "A chess partner", "exactness": 0.6, "fields": [
+            {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": True, "locked": True},
+            {"key": "seeking", "label": "Looking for", "value": "a chess partner", "visibility": "shown", "enabled": True}]}
+        answer = {"reply": "I started a listing for a chess partner and deleted your movie listing.", "opened": ["t-new-1"],
+                  "effects": [{"op": "new", "id": "t-new-1", "listing": {"id": "t-new-1", "n": 7, "title": "New listing",
+                               "listed": False, "active": True, "has_profile": False, "kind": None, "draft": None, "chat": [],
+                               "intros": [], "followups": [], "prefs": {"notify_close": False, "notify_questions": False},
+                               "offers": [], "show_requests": [], "entry": None, "unsaved": False, "agent_busy": False, "wants": None}},
+                              {"op": "listing", "id": "t-new-1", "title": "a chess partner", "draft": draft,
+                               "said": "A chess partner", "reply": "Which evenings suit you?", "ready": False},
+                              {"op": "delete", "id": "t-movies"}]}
+        for answered in (True, False):
+            with self.subTest(answered=answered):
+                out = self.run_page("""
+  const A = env.ctx.window.BelongApp, sent = [];
+  env.onTour = body => { sent.push(body); return %s ? { body: %s } : null; };
+  env.click("tour-start"); await env.advance(8000);   // the intro, then it waits for Play
+  env.type("comp-main", "Find me a chess partner and delete the movie listing"); env.click("send-main");
+  await env.advance(3000);
+  out.sent = sent.map(b => ({ text: b.text, ids: b.sample.listings.map(l => l.id), last: (b.sample.main_chat.slice(-1)[0] || {}).text }));
+  out.ids = A.view.listings.map(l => l.id);
+  const n = A.view.listings.find(l => l.id === "t-new-1");
+  out.newOne = n ? [n.title, n.chat.map(m => m.from + ":" + m.text)] : null;
+  const said = A.view.main_chat.filter(m => m.from === "agent");
+  out.reply = said[said.length - 1].text; out.busy = A.view.main_busy;
+  out.writes = env.writes().filter(c => c.url.startsWith("/me/do/")).length;""" % (json.dumps(answered), json.dumps(answer)),
+                                    self.empty, seen=False)
+                self.assertEqual(len(out["sent"]), 1)
+                self.assertEqual(out["sent"][0]["text"], "Find me a chess partner and delete the movie listing")
+                self.assertIn("t-movies", out["sent"][0]["ids"])
+                self.assertNotEqual(out["sent"][0]["last"], out["sent"][0]["text"])  # the chat so far, without the new message
+                self.assertEqual(out["writes"], 0)  # nothing to the person's own account
+                self.assertFalse(out["busy"])
+                if answered:
+                    self.assertNotIn("t-movies", out["ids"])
+                    self.assertEqual(out["newOne"], ["a chess partner", ["main:A chess partner", "agent:Which evenings suit you?"]])
+                    self.assertEqual(out["reply"], answer["reply"])
+                else:
+                    self.assertIn("t-movies", out["ids"])
+                    self.assertIsNone(out["newOne"])
+                    self.assertIn(out["reply"], json.loads((WEB / "tour" / "tour.json").read_text())["concierge"]["canned"])
+
+    def test_pausing_while_the_tours_concierge_answers_never_leaves_it_busy(self):
+        out = self.run_page("""
+  const A = env.ctx.window.BelongApp, T = env.ctx.window.BelongTour;
+  env.onTour = () => ({ delay: 5000, body: { reply: "Late words.", effects: [{ op: "delete", id: "t-movies" }], opened: [] } });
+  env.click("tour-start"); env.click("tour-play"); await env.advance(3000);
+  env.type("comp-main", "Something the story doesn't script"); env.click("send-main");
+  await env.advance(1500);   // the request is out
+  out.busyBefore = A.view.main_busy;
+  env.click("tour-pause"); await env.advance(8000);
+  out.busyAfter = A.view.main_busy;
+  out.late = A.view.main_chat.some(m => m.text === "Late words.") || !A.view.listings.some(l => l.id === "t-movies");
+  out.sendable = !(env.el("comp-main") || {}).disabled;""", self.empty, seen=False)
+        self.assertTrue(out["busyBefore"])
+        self.assertFalse(out["busyAfter"])
+        self.assertFalse(out["late"])  # an answer for a copy that was let go changes nothing
+        self.assertTrue(out["sendable"])
+
     def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
         out = self.run_page("""
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now

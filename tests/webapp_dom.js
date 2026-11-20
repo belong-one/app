@@ -171,6 +171,10 @@ function makeEnv(cfg) {
     if (path === "/me/phone") return respond(200, env.view());
     if (path === "/me/state") return respond(200, { account: { username: "ada.test" } });
     if (path === "/me/logout") return respond(200, { account: null, next: "https://belong.one/signin.html" });
+    if (path === "/me/tour/concierge") {
+      const out = env.onTour(body); if (!out) return respond(404, { error: "not here" });
+      return out.delay ? new Promise(r => setTimeout(() => r(respond(out.status || 200, out.body)), out.delay)) : respond(out.status || 200, out.body);
+    }
     if (path.startsWith("/me/do/")) { const out = env.onAct(path.slice(7), body); return respond(out.status || 200, out.body || env.view()); }
     return respond(404, { error: "not here" });
   }
@@ -209,6 +213,7 @@ function makeEnv(cfg) {
     ctx, calls, audios, audioEls, replaced, storage, timers,
     view: () => ({ phone: cfg.phone, version: cfg.version || "v1" }),
     onAct: () => ({}),
+    onTour: () => null,   // the tour's Concierge on the server: none unless a test answers for it
     rectOf: () => null,
     // A resize or a rotation: the window's new size, then the event.
     resize(w, h) { win.innerWidth = w; win.innerHeight = h; env.fire("resize"); },

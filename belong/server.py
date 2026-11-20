@@ -166,7 +166,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
-               passkeys, payments, places, probe, signin, stripe_api, switches, usernames)
+               passkeys, payments, places, plans, probe, signin, stripe_api, switches, tour_agent, usage, usernames)
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
@@ -877,10 +877,14 @@ def product_here(host) -> bool:
 PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges", "/tour-preview"}
 
 
+_TOUR_BUSY: set = set()  # accounts (or the local preview) with a tour Concierge turn running
+
+
 def tour_preview_on() -> bool:
     """/tour-preview: the web app's tour without signing in, for checking the tour on this computer only. Off unless
     BELONG_TOUR_PREVIEW=on, and never on the hosted server (BELONG_HOSTS set). It shows only the tour's own sample data
-    (its own data file), which sends nothing (TRUST #135); every account path still needs a sign-in."""
+    (its own data file); a Concierge message the story doesn't script goes to POST /me/tour/concierge, which keeps
+    nothing (TRUST #135). Every account path still needs a sign-in."""
     return os.environ.get("BELONG_TOUR_PREVIEW", "").strip().lower() == "on" and not _env_list("BELONG_HOSTS")
 
 
@@ -2590,6 +2594,10 @@ class _Handler(BaseHTTPRequestHandler):
             if self._no_store():
                 return
             return self._auth_post(path.removeprefix("/auth/"))
+        if path == "/me/tour/concierge":
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._tour_concierge()
         if path.startswith("/me/"):
             if not self._same_origin():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -2772,6 +2780,55 @@ class _Handler(BaseHTTPRequestHandler):
         who.signed_in(row["id"])
         APP.changes += 1
         return {"next": "/"}
+
+    def _tour_concierge(self):
+        """POST /me/tour/concierge: the tour's Concierge (tour_agent, TRUST #135). The person's own model agent answers
+        about the tour's sample, which the browser sends with each message and gets back with the changes to make to its
+        own copy; nothing of the account changes but its day's agent use. For a signed-in account (within its limits,
+        one turn at a time, each listing turn only while it isn't paused, its use counted against its plan and every
+        model call recorded as its own agent's are: DemoSession._agent_call), or the local tour preview
+        (tour_preview_on). With no model agent, {"reply": None}."""
+        body = self._read_json()
+        if body is None:
+            return
+        st, key = None, "preview"
+        with APP.lock:
+            who = self._browser(APP)
+            phone = who.resolve("me")
+            if phone.kind == "account":
+                if not APP_LIMITS.allow([("any", phone.account), ("write", phone.account)]):
+                    return self._json(429, {"error": connected.TOO_MANY})
+                st, key = APP._signed_up(phone.slot), phone.account
+                try:
+                    APP._hold_if_paused(st)
+                except DemoError as e:
+                    return self._json(400, {"error": str(e)})
+            elif not tour_preview_on():
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            if key in _TOUR_BUSY:
+                return self._json(429, {"error": "Your agent is still replying."})
+            _TOUR_BUSY.add(key)
+            llm = APP.llm
+        call = check = None
+        if st is not None:
+            def call(fn, *a, **kw):
+                return APP._agent_call(st, fn, *a, **kw)
+
+            def check():
+                with APP.lock:
+                    return plans.notice(st.plan, "paused", st.own_tokens) if APP._paused(st) else None
+        meter = None
+        try:
+            with usage.metering() as meter:
+                out = tour_agent.turn(llm, body.get("sample"), body.get("text"), body.get("context"), call, check)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        finally:
+            with APP.lock:
+                _TOUR_BUSY.discard(key)
+                if st is not None and meter is not None:
+                    APP._charge(st, meter.tokens, st.main_chat)  # its plan's notice where the Concierge's turns put it
+        return self._json(200, out)
 
     def _me_post(self, name: str):
         """/me/<name>: the account page's changes, each for this browser's own signed-in account, the reply its new

@@ -1,7 +1,8 @@
 // The web app's tour (TRUST.md #135): a walk through a sample person's Belong, all in this browser. Its people, words
 // and narration are fixed content (tour.json, voice/*.mp3); this script holds none of them. While it runs, the page
-// draws the tour's own copy of a phone view and every action changes only that copy: nothing is sent to the server,
-// nothing is saved, and no request but reading the tour's own files is made. Leaving it ("Start using Belong", Skip or
+// draws the tour's own copy of a phone view and every action changes only that copy: nothing is saved. The one request
+// besides reading the tour's own files is a Concierge message the story doesn't script: it goes, with the copy as it is,
+// to the person's own agent (POST /me/tour/concierge, tour_agent.py), which keeps nothing and sends back what changed. Leaving it ("Start using Belong", Skip or
 // Finish) opens the person's own, real Belong. Each step starts from its own saved checkpoint, so whatever the person
 // changed while clicking around between steps is put back before the story plays on.
 (() => {
@@ -60,7 +61,8 @@ const later = (ms, f) => { if (fast) { f(); return; } const t = setTimeout(f, ms
 // A reply still on its way when its timer is cleared (a step restored, the tour left) is settled with nothing done, so
 // no request of the page's stays waiting for it.
 let waits = new Set();
-const settle = () => { const w = waits; waits = new Set(); timers.forEach(clearTimeout); timers = []; w.forEach(done => done()); };
+let epoch = 0;          // bumped whenever the copy is put back or left: a Concierge answer for an older one is dropped
+const settle = () => { epoch++; if (state) state.main_busy = false; const w = waits; waits = new Set(); timers.forEach(clearTimeout); timers = []; w.forEach(done => done()); };
 const say = (chat, entry) => { entry.s = ++seq; chat.push(entry); return entry; };
 const L = id => state.listings.find(l => l.id === id);
 const intro = id => { for (const l of state.listings) { const i = l.intros.find(x => x.intro_id === id); if (i) return [l, i]; } return [null, null]; };
@@ -71,6 +73,37 @@ function view() {
 }
 const push = () => App().setView(view());
 const reply = (text, extra) => say(state.main_chat, Object.assign({ from: "agent", text }, extra || {}));
+// The tour's Concierge on the server (POST /me/tour/concierge): the sample goes with each message and nothing is kept
+// there. Resolves to its answer, or null (no agent, an error, or no network: the tour's own words then).
+async function concierge(text, context, sample) {
+  try {
+    const r = await fetch("/me/tour/concierge", { method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, context: typeof context === "string" ? context : null, sample }) });
+    if (r.ok) return await r.json();
+    if (r.status === 400 || r.status === 429) { const o = await r.json(); return o && typeof o.error === "string" ? { error: o.error } : null; }
+    return null;
+  } catch (e) { return null; }
+}
+// What the agent changed, made to the tour's own copy, each through the same rule the tour's own taps use.
+function applyEffects(effects, typed) {
+  for (const e of Array.isArray(effects) ? effects : []) {
+    if (!e || typeof e !== "object") continue;
+    if (e.op === "new" && e.listing && !L(e.id)) { state.listings.push(Object.assign(e.listing, { chat: [] })); state.current = e.id; }
+    else if (e.op === "listing") {
+      const l = L(e.id); if (!l) continue;
+      say(l.chat, { from: "main", text: e.said, typed });
+      if (e.reply) say(l.chat, { from: "agent", text: e.reply, via: "main" });
+      if (e.draft) { l.draft = e.draft; if (l.listed) l.unsaved = true; else l.title = e.title || l.title; }
+      if (e.ready) l.has_profile = true;
+    }
+    else if (e.op === "active") ACTIONS.set_active({ listing_id: e.id, active: e.active });
+    else if (e.op === "delete") ACTIONS.delete_listing({ listing_id: e.id });
+    else if (e.op === "answer") ACTIONS.decide({ intro_id: e.intro_id, yes: e.yes });
+    else if (e.op === "settings") Object.assign(state.settings, e.settings || {});
+    else if (e.op === "info" && Array.isArray(e.info)) state.info = e.info;
+    else if (e.op === "suggestion_done") state.offered_suggestion = null;
+  }
+}
 const DELAY = 900;
 const ACTIONS = {
   main_message(b) {
@@ -88,7 +121,26 @@ const ACTIONS = {
         l.draft.fields = clone(data.new_listings[turn.profile].profile_fields); l.has_profile = true;
         reply(turn.reply, { listings: [l.id], about, at: stamp() });
       } else {
-        const c = data.concierge.canned; reply(c[(seq + c.length) % c.length], { about, at: stamp() });
+        // Anything else: the person's own agent answers about this sample (tour_agent.py), and the changes it made come
+        // back for this copy alone. With no agent to answer (or none reachable), the tour's own fixed words.
+        const ask = epoch, sample = clone(state); sample.main_chat = state.main_chat.slice(0, -1);
+        state.main_busy = true; push();
+        concierge(b.text, b.context, sample).then(out => {
+          if (ask !== epoch) return;   // the step was restored or the tour left meanwhile (settle let it go)
+          try {
+            // the suggestion it asked about holds for this one turn, as the real Concierge has it
+            if (state.offered_suggestion && about === "suggest") state.offered_suggestion = null;
+            if (out && typeof out.reply === "string") {
+              applyEffects(out.effects, b.text);
+              reply(out.reply, { ...(out.opened && out.opened.length ? { listings: out.opened } : {}), about, at: stamp() });
+            } else if (out && typeof out.error === "string") {
+              reply(out.error, { about, at: stamp() });   // its own words: today's allowance used, or still replying
+            } else {
+              const c = data.concierge.canned; reply(c[(seq + c.length) % c.length], { about, at: stamp() });
+            }
+          } finally { state.main_busy = false; done(); }
+        });
+        return;
       }
       done();
     }); });
@@ -678,7 +730,8 @@ function miss(what) {
   throw new Missed(what);
 }
 // Checkpoints remember the layout they were made in: a screen saved on the dashboard means nothing on the phone.
-function save(i) { checkpoints[i] = { state: clone(state), seq, ui: App().snapshot(), desk: App().isDesk() }; }
+// (never with the Concierge busy: an answer on its way when a step is saved is let go when it is put back)
+function save(i) { const c = clone(state); c.main_busy = false; checkpoints[i] = { state: c, seq, ui: App().snapshot(), desk: App().isDesk() }; }
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();

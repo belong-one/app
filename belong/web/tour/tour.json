@@ -87,7 +87,7 @@
       {"key": "me:languages", "label": "Languages", "values": ["Spanish", "English"], "visibility": "shown", "sensitive": false},
       {"key": "me:work", "label": "Work", "values": ["Architect"], "visibility": "shown", "sensitive": false},
       {"key": "me:pets", "label": "Pets", "values": ["One cat"], "visibility": "shown", "sensitive": false},
-      {"key": "religion", "label": "Religion", "values": ["Not religious"], "visibility": "hidden", "sensitive": true}
+      {"key": "religion", "label": "Religion", "values": ["Not religious"], "visibility": "hidden", "sensitive": true}, {"key": "children", "label": "Children", "values": ["Wants kids"], "visibility": "hidden", "sensitive": false}
     ],
     "main_chat": [
       {"from": "agent", "text": "Hi Maya. I look after all your listings. Ask me anything, or tell me what to change."},

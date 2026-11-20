@@ -480,7 +480,7 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-legend .t-step.done:not([aria-current="step"]) .t-fill { opacity: 0.35; }
 .tour-legend .t-name { position: relative; }
 .tour-legend .t-step.done, .tour-legend .t-step[aria-current="step"] { color: var(--text-primary); }
-.tour-legend .t-step[aria-current="step"] { font-weight: 600; background: color-mix(in srgb, var(--t-fill) 22%, transparent); }
+.tour-legend .t-step[aria-current="step"] { font-weight: 600; background: transparent; }   /* only the fill: the rest of the row stays clear */
 .tour-legend .t-line { margin: 2px var(--space-2) var(--space-2) 30px; font: var(--text-body-s); color: var(--text-primary); }
 .tour-legend .t-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2); border-top: 1px solid var(--border-subtle); }
 .tour-legend.min, .tour-legend.fit2 { width: auto; }

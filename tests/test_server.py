@@ -1,5 +1,5 @@
 """The web server (belong/server.py): loopback only unless told otherwise, the hosted demo's
-password (asked alone, at /login) on every request, and the Matchmaker running when an open page
+password (asked alone, at /demo/login) on every demo request, and the Matchmaker running when an open page
 checks in."""
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from belong.demo import DemoSession
 
 
 class Password(unittest.TestCase):
-    """The hosted demo asks for its password alone (/login), then a cookie proves it."""
+    """The hosted demo asks for its password alone (/demo/login), then a cookie proves it."""
 
     def setUp(self):
         server._failures.clear()
@@ -48,8 +48,8 @@ class Password(unittest.TestCase):
             with e:
                 return e.code, e.headers, e.read().decode()
 
-    def sign_in(self, password, next_path="/"):
-        return self.request("/login", urllib.parse.urlencode({"password": password, "next": next_path}).encode())
+    def sign_in(self, password, next_path="/demo"):
+        return self.request("/demo/login", urllib.parse.urlencode({"password": password, "next": next_path}).encode())
 
     def test_no_password_set_means_open(self):
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""}):
@@ -57,8 +57,11 @@ class Password(unittest.TestCase):
             self.assertEqual(self.request("/api/state")[0], 200)
 
     def test_pages_send_you_to_sign_in_and_actions_are_refused(self):
-        status, headers, _ = self.request("/connector")
-        self.assertEqual((status, headers["Location"]), (303, "/login?next=/connector"))
+        status, headers, _ = self.request("/demo/trust")
+        self.assertEqual((status, headers["Location"]), (303, "/demo/login?next=/demo/trust"))
+        # The demo's old page paths lead to their /demo path, behind the same password.
+        status, headers, _ = self.request("/trust")
+        self.assertEqual((status, headers["Location"]), (308, "/demo/trust"))
         for path in ("/api/state", "/api/trust/receipts"):
             self.assertEqual(self.request(path)[0], 401, path)
         self.assertEqual(self.request("/api/reset", b"{}")[0], 401)
@@ -69,22 +72,22 @@ class Password(unittest.TestCase):
         self.assertEqual(self.request("/ds/logo/../tokens.css")[0], 404)
 
     def test_the_sign_in_page_asks_for_the_password_alone(self):
-        status, _, page = self.request("/login?next=/connector")
+        status, _, page = self.request("/demo/login?next=/demo/trust")
         self.assertEqual(status, 200)
         self.assertIn('type="password"', page)
         self.assertNotIn("username", page.lower())
-        self.assertIn('value="/connector"', page)
+        self.assertIn('value="/demo/trust"', page)
 
     def test_the_right_password_sets_a_cookie_that_doesnt_contain_it(self):
-        status, headers, _ = self.sign_in("tide-42", "/connector")
-        self.assertEqual((status, headers["Location"]), (303, "/connector"))
+        status, headers, _ = self.sign_in("tide-42", "/demo/trust")
+        self.assertEqual((status, headers["Location"]), (303, "/demo/trust"))
         cookie = headers["Set-Cookie"]
         self.assertNotIn("tide-42", cookie)
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Lax", cookie)
         jar = cookie.split(";")[0]
         self.assertEqual(self.request("/api/state", cookie=jar)[0], 200)
-        self.assertEqual(self.request("/trust", cookie=jar)[0], 200)
+        self.assertEqual(self.request("/demo/trust", cookie=jar)[0], 200)
 
     def test_a_wrong_password_or_cookie_gets_nothing(self):
         status, headers, page = self.sign_in("tide-4")
@@ -95,8 +98,9 @@ class Password(unittest.TestCase):
         self.assertEqual(self.request("/api/state", cookie=f"{server.COOKIE}=")[0], 401)
 
     def test_never_sent_to_another_site_after_signing_in(self):
-        for target in ("//evil.example", "https://evil.example", "/\\evil.example"):
-            self.assertEqual(self.sign_in("tide-42", target)[1]["Location"], "/", target)
+        # Nor to the account site: the demo's sign-in leads only to the demo's own paths.
+        for target in ("//evil.example", "https://evil.example", "/\\evil.example", "/", "/me/state", "/demox"):
+            self.assertEqual(self.sign_in("tide-42", target)[1]["Location"], "/demo", target)
 
     def test_a_phone_can_add_the_demo_to_its_home_screen(self):
         # The icon comes without the cookie (a phone fetches it on its own), and the page opened from the home screen
@@ -105,7 +109,7 @@ class Password(unittest.TestCase):
             self.assertEqual((r.status, r.headers["Content-Type"]), (200, "image/png"))
             self.assertEqual(r.read()[:8], b"\x89PNG\r\n\x1a\n")
         status, headers, _ = self.request("/demo?phone=A")
-        self.assertEqual((status, headers["Location"]), (303, "/login?next=/demo%3Fphone%3DA"))
+        self.assertEqual((status, headers["Location"]), (303, "/demo/login?next=/demo%3Fphone%3DA"))
         self.assertEqual(self.sign_in("tide-42", "/demo?phone=A")[1]["Location"], "/demo?phone=A")
         for page in ("demo.html", "login.html"):
             html = (server.WEB / page).read_text()

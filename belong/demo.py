@@ -12,7 +12,7 @@ like a phone's, and nothing is decided for them any more until they're handed ba
 
 Everything Belong receives or sends is recorded in a data log for the presenter:
 
-  in       Belong received something (account facts, a listing, a decision, consents)
+  in       Belong received something (account facts, a listing, a decision)
   out      Belong sent something to a person, through the Warden (exact payload logged)
   blocked  the Warden refused to let something in or out
   inside   private matching activity (presenter view only; never sent to anyone)
@@ -99,7 +99,7 @@ from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
 from .leaks import leak_report
-from .mail import Mailer, MailError, address as mail_address
+from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
@@ -107,7 +107,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
+                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
@@ -145,6 +145,8 @@ NOTICES = {
 # close matches on by itself, where Belong would otherwise ask whether to include them (DemoSession._close_by_setting);
 # "verified" is where a new listing's verified people only starts (SPEC §5: never on unless they turn it on).
 SETTINGS = ("always_close", "always_questions", "always_verified")
+# The web app's lines said once per account (DemoSession.app_opened), kept with its settings.
+SAID_ONCE = ("handover_app", "web_start")
 # A listing's own choices (DemoSession.set_prefs): close matches, questions, and verified people only (private, like
 # the other two: matched only with people whose account passed the ID check). All off unless the person turns one on.
 PREFS = ("notify_close", "notify_questions", "verified_only")
@@ -164,8 +166,8 @@ DELETED_NOTE = "This person deleted their account."
 # Who may issue badges while the ID check is off (badge_issuer): Monthly, paid through Stripe, stands in for it.
 ISSUER_PLAN = "Badges can be issued from an account on Monthly."
 # Why an issuer can't take off its last way back in (badges_keep_reach).
-ISSUER_REACH = ("You issue badges, so this account needs a passkey or a confirmed email to keep them. Add the other "
-                "first, or end your badges on the badge dashboard.")
+ISSUER_REACH = ("You issue badges, so this account needs another way back in to keep them, such as a passkey or a "
+                "password. Add one first, or end your badges on the badge dashboard.")
 DEMO_BADGE = {"name": "Demo members", "issuer_name": "Demo issuer", "label": "Presenter",
               "description": "A badge for showing holders-only listings in the demo. Most of its holders are simulated "
                              "people."}
@@ -189,7 +191,7 @@ def _without_invisible(x):
 
 
 def match_status(mine, theirs, connected: bool) -> str:
-    """A match's status on a phone (and so in mail and Found), from this person's answer, the other person's and
+    """A match's status on a phone (and so in the message channel and Found), from this person's answer, the other person's and
     whether the Warden counts them connected. Connected only as the Warden counts it: a yes it didn't count (a badge
     lost since a match through holders only was issued, Warden.record_decision) reads on both phones exactly like a
     yes still waiting for the other person, so it never tells anyone the other no longer holds a badge (TRUST.md #92)."""
@@ -211,7 +213,7 @@ class PayElsewhere(DemoError):
 
 
 PAY_ON_PHONE = "Get verified or change your plan from your phone's Plan screen."
-PAY_EMAIL_SIGNUP = "Use a text message to sign up; you can get verified from your phone."
+PAY_FORM_SIGNUP = "Use a text message to sign up; you can get verified from your phone."
 
 
 class _JudgeOffLock:
@@ -340,8 +342,72 @@ class _JudgeOffLock:
             raise
 
 
+_SEQ_LOCK = threading.Lock()
+_LAST_SEQ = [0]
+
+
+def _next_seq() -> int:
+    """A number for one chat entry, larger than every one before it (microseconds of real time, or one more than the
+    last), so the web app can merge a person's chats in the order things were said."""
+    with _SEQ_LOCK:
+        _LAST_SEQ[0] = max(_LAST_SEQ[0] + 1, time.time_ns() // 1000)
+        return _LAST_SEQ[0]
+
+
+class Chat(list):
+    """A chat's entries (the main agent's, Your info's, a listing's), each numbered when it is added (seq_of) without
+    changing the entry itself: the number goes to the person's own view beside the chat (phone_state's "chat_seq"),
+    never into the entries, which stay exactly what was said."""
+
+    def __init__(self, items=()):
+        super().__init__()
+        self._seqs = {}
+        for e in items:
+            self.append(e)
+
+    def _stamp(self, e) -> None:
+        if not hasattr(self, "_seqs"):
+            self._seqs = {}
+        self._seqs[id(e)] = (e, _next_seq())
+
+    def append(self, e) -> None:
+        super().append(e)
+        self._stamp(e)
+
+    def insert(self, i, e) -> None:
+        super().insert(i, e)
+        self._stamp(e)
+
+    def extend(self, items) -> None:
+        for e in items:
+            self.append(e)
+
+    def __iadd__(self, items):
+        self.extend(items)
+        return self
+
+    def seq_of(self, e) -> int:
+        got = getattr(self, "_seqs", {}).get(id(e))
+        if got is None or got[0] is not e:  # put in some other way: numbered now
+            self._stamp(e)
+            got = self._seqs[id(e)]
+        return got[1]
+
+    def seqs(self) -> list:
+        return [self.seq_of(e) for e in self]
+
+
+def _chat(attr):
+    """An attribute that is always a Chat: a plain list put there becomes one."""
+    private = "_" + attr
+    return property(lambda self: getattr(self, private),
+                    lambda self, value: setattr(self, private, value if isinstance(value, Chat) else Chat(value)))
+
+
 class _Listing:
     """One of a person's listings: its own chat with their agent, draft and introductions."""
+
+    chat = _chat("chat")
 
     def __init__(self, slot: str, n: int, listing_id: str = None):
         self.n = n
@@ -355,11 +421,12 @@ class _Listing:
         # Whether the phone shows this listing's profile: from the first time it's live or its draft is ready, for
         # good (DemoSession._has_profile). Until then the phone shows only the chat with their agent.
         self.has_profile = False
+        # Where it was made: "app" (the phone or the web app), or "ai" (the person's own AI made it through Belong's
+        # tools: ai_save_listing). In memory with the listing; on their own view only, never on the board.
+        self.origin = "app"
         self.entry = None  # {"accepted": bool, "problems": [...]}
         self.followups = []  # pending [{"question_id", "question_text"}]
         self.intro_ids = []
-        self.my_consents = {}  # intro_id -> set(keys)
-        self.reveal_results = {}  # intro_id -> [{"key", "values"}]
         # All off unless the person turns them on: with the gear, a yes to "Want to include close matches?" (close
         # matches only), or their account settings (DemoSession.new_listing, _close_by_setting).
         self.prefs = {k: False for k in PREFS}
@@ -414,6 +481,9 @@ def _current(attr):
 class _Slot:
     """One phone: one person with an account (verified or not, Person.verified), any number of listings."""
 
+    main_chat = _chat("main_chat")
+    info_chat = _chat("info_chat")
+
     def __init__(self, slot: str, person_id: str = None):
         self.slot = slot
         self.person_id = person_id or f"demo{slot}"  # the person (owner of the listings)
@@ -453,6 +523,12 @@ class _Slot:
         self.main_conversation, self.main_busy = [], False
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
         self.greeted = False
+        # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
+        # city}, until they answer it; None otherwise.
+        self.offered_suggestion = None
+        # The web app's once-only lines already said (app_opened): "handover_app", "web_start". Kept in the account's
+        # settings in the store, so a restart never repeats them.
+        self.said = set()
         # The main agent's one question before opportunities are on (_opportunity_ask): what each was about (canonical,
         # never asked again), the one waiting on their answer (its words for it, or None), and the categories they said
         # no to; and what the last search for it was worked out from.
@@ -497,16 +573,14 @@ class _Slot:
     entry = _current("entry")
     followups = _current("followups")
     intro_ids = _current("intro_ids")
-    my_consents = _current("my_consents")
-    reveal_results = _current("reveal_results")
     agent_conversation = _current("agent_conversation")
     agent_busy = _current("agent_busy")
 
 
 class RealClock:
     """Real time (UTC), for what no phone may move: each account's day for its plan's allowance (plans.py) and the
-    doors' codes, puzzles and daily limits (doors.py), and Belong by email's daily limits and its links' and codes'
-    freshness (mail.py). The demo's own clock (Clock) moves on every time the Matchmaker
+    doors' codes, puzzles and daily limits (doors.py), and the message channel's daily limits and its links' and codes'
+    freshness (channel.py). The demo's own clock (Clock) moves on every time the Matchmaker
     runs, and any phone can make it run, so nothing that limits or runs out reads that one. advance: tests and the
     probe only, to stand for a day going by."""
 
@@ -550,7 +624,7 @@ def _ai_redacted(reply):
 
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
-                 account_key: bytes = None, verify: bool = None):
+                 account_key: bytes = None, verify: bool = None, real: bool = False, channel: bool = None):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
@@ -561,13 +635,32 @@ class DemoSession:
         store, account_key: accounts kept between restarts (accounts.AccountStore, attach_store); without one, as
         before: phones A and B, nothing kept.
         verify: text messages and the ID check on (True) or off (False); None reads the server's switch
-        (switches.verify_on: off unless BELONG_VERIFY=on)."""
+        (switches.verify_on: off unless BELONG_VERIFY=on).
+        channel: the message channel on (True) or off (False); None reads the server's switch (switches.channel_on:
+        off unless BELONG_CHANNEL=on). Never on for real accounts.
+        real: real people's accounts (the account site, TRUST.md #127 and #128), never the demo: no synthetic people at
+        all (people must be 0), only seated accounts' listings on the board (_board_is_real, checked before anything
+        is matched or listed), the rules Matchmaker only (the Matchmaker AI can't be chosen or reached: _make_matchmaker,
+        _off_lock, _judge_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
+        Claude, whatever BELONG_AGENT says; a stub object in tests; None: the rules), which is sent only what that person
+        is shown plus their own hidden details (TRUST.md #132); none of the presenter's tools (take over, hand back,
+        attack, the badge batch on demand), no seeded badge and no message channel."""
+        if real and people != 0:
+            raise ValueError("A session of real accounts has no synthetic people.")
+        if real and not (matchmaker is None or matchmaker in ("rules", "auto")):
+            raise ValueError("Real accounts are matched by the rules alone.")
+        self.real = bool(real)
+        if self.real:
+            matchmaker = "rules"
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
-        # an identity document, nothing sends a code, no phone, email, AI tool or page shows a Verified mark, verified
+        # an identity document, nothing sends a code, no phone, message, AI tool or page shows a Verified mark, verified
         # people only is never on, and accounts open through the compute puzzle (sign_up_doors). Stored verification
         # data is kept untouched either way.
         self.verify_on = switches.verify_on() if verify is None else verify is True
+        # The message channel (channel.py, SPEC §6.3; TRUST.md #136): off by default, and never for real accounts. While
+        # off, none of its routes answers, nothing offers it or shows an address for it, and nothing is sent or read.
+        self.channel_on = (switches.channel_on() if channel is None else channel is True) and not self.real
         self.store = None
         self.wall = wall or RealClock()
         self.people = people
@@ -601,17 +694,33 @@ class DemoSession:
         # set (tests and the simulation), never on the live server.
         self.ai_audit = False
         self.ai_calls = []
+        # With ai_audit on: everything a person's own model agent was handed, with whose turn it was (_agent_call;
+        # leaks A27). Never on the live server.
+        self.agent_sent = []
+        # Every account page reply the Warden let out (server.account_page; leaks A23), with whose it was: the latest
+        # 1,000, in memory only.
+        self.account_pages = []
+        # Everything a person was handed (every phone view with its effects, the web app's included; leaks A26), with
+        # whose it was: the latest 1,000, in memory only.
+        self.phone_replies = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
 
     def _make_agent(self):
         """Pick the personal agent. BELONG_AGENT=openai|claude|rules forces one; otherwise
-        OpenAI if OPENAI_API_KEY is set, then Claude if configured, else the rule-based agent."""
+        OpenAI if OPENAI_API_KEY is set, then Claude if configured, else the rule-based agent. Real accounts: OpenAI when
+        OPENAI_API_KEY is set, else the rules; never Claude, and BELONG_AGENT is not read (TRUST.md #132)."""
         if self._agent_choice is None:
             return None, "Rule-based agent (offline)"
         if self._agent_choice != "auto":
             return self._agent_choice, "Model-powered agent"
+        if self.real:
+            try:
+                llm = OpenAIAgent()
+                return llm, f"OpenAI agent ({llm.model})"
+            except AgentUnavailable as e:
+                return None, f"Rule-based agent: {e}"
         wanted = os.environ.get("BELONG_AGENT", "auto").strip().lower()
         if wanted == "rules":
             return None, "Rule-based agent (BELONG_AGENT=rules)"
@@ -632,6 +741,21 @@ class DemoSession:
                 reasons.append(f"Claude not configured ({type(e).__name__})")
         return None, "Rule-based agent: " + "; ".join(reasons)
 
+    def _agent_call(self, st, fn, *args, **kw):
+        """One call to a person's own model agent. With the leak audit's record on (ai_audit: tests and the simulation,
+        never the live server), what it was handed is kept first, with whose turn it is (leaks A27: no other person's
+        hidden data, no other account's sign-in data)."""
+        if self.ai_audit:
+            try:
+                sent = json.loads(json.dumps({"args": list(args), "kw": {k: v for k, v in kw.items()
+                                                                         if not callable(v)}}, default=str))
+            except (TypeError, ValueError):
+                sent = repr((args, kw))
+            self.agent_sent.append({"person": st.person.id if st.person is not None else st.person_id,
+                                    "method": getattr(fn, "__name__", "?"), "sent": sent})
+            del self.agent_sent[:-1000]
+        return fn(*args, **kw)
+
     def _make_matchmaker(self) -> tuple:
         """(the Matchmaker, what the presenter's panel says about it). BELONG_MATCHMAKER=ai|rules forces one; otherwise
         the Matchmaker AI when OPENAI_API_KEY is set, else the rules. The AI runs on OpenAI's API (or any server
@@ -639,6 +763,8 @@ class DemoSession:
         and decide everything hard, and the Warden checks every proposal the same way. If it can't be set up, the
         rules run and the panel says why."""
         rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=LOOK_PAST, shortlist_size=SHORTLIST)
+        if self.real:  # real accounts: the rules alone, whatever BELONG_MATCHMAKER or OPENAI_API_KEY say (TRUST #128)
+            return rules, "Matchmaker: rules"
         choice = self._matchmaker_choice
         if choice is None or choice == "rules":
             return rules, "Matchmaker: rules"
@@ -660,7 +786,10 @@ class DemoSession:
                                                       "and test profiles only)")
 
     def _off_lock(self, judge) -> _JudgeOffLock:
-        """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen)."""
+        """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen). Never for
+        real accounts."""
+        if self.real:
+            raise DemoError("Real accounts are matched by the rules alone.")
         return _JudgeOffLock(judge, self._judge_answered, lambda: self.run_inline, screen=self._judge_screen,
                              lock=self.lock)
 
@@ -670,8 +799,8 @@ class DemoSession:
         what it kept: called with the session lock held. A request the current Matchmaker didn't keep, one built
         before a reset, or one no longer true of a listing in it (a detail hidden, a listing paused or deleted since)
         never goes."""
-        if not isinstance(self.matcher, LLMMatcher):
-            return False
+        if self.real or not isinstance(self.matcher, LLMMatcher):
+            return False  # real accounts: nothing ever goes to the Matchmaker AI, whatever self.matcher is
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
         return self.warden.exit_judge_request(request, labels, self.board)
 
@@ -718,6 +847,8 @@ class DemoSession:
         person's agent is given, the model agents as data and the offline agent as its only vocabulary. Phones
         never get it. Each list handed out is kept for the leak audit (which rebuilds it from the board and
         needs it to be exactly the same) and logged once, with the Warden's receipt for building it."""
+        if not self._board_is_real():
+            return {}
         start = len(self.warden.receipts)
         built = self.warden.details_in_use(self.board)
         if not any(d["built_at"] == built.built_at and d["board_change"] == built.board_change
@@ -738,8 +869,11 @@ class DemoSession:
         self.generation += 1
         self.llm, self.agent_status = self._make_agent()
         self.rng = random.Random(seed)
-        self.personas = {p.person.id: p for p in generate(self.people, seed)}
-        self.clock = Clock()
+        self.personas = {} if self.real else {p.person.id: p for p in generate(self.people, seed)}
+        # Real accounts run on real time (TRUST.md #131): their Warden's clock is the session's own RealClock, so "unchanged
+        # for a week", the daily limits and message times are real days. The demo's clock is simulated and moves on with
+        # every Matchmaker run (_advance_demo_clock).
+        self.clock = self.wall if self.real else Clock()
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
         self.board = Marketboard()
@@ -758,16 +892,20 @@ class DemoSession:
         self.badge_replies = []  # every dashboard reply and accept screen's badge let out (leaks A16), the latest only
         # Every card and search reply Belong staff's person tools let out (admin_people.py; leaks A18), the latest only.
         self.admin_replies = getattr(self, "admin_replies", [])[-1000:]
-        self._seed_badge(seed)
+        if self.real:  # no seeded badge in a session of real accounts
+            self._seeded_number, self._seeded_code, self._seeded_token = None, None, None
+        else:
+            self._seed_badge(seed)
         for p in self.personas.values():
             seeded = draft_listing(p, self.clock.now())
             if not self.verify_on:  # verified people only is never on while the ID check is off (switches.py)
                 seeded = replace(seeded, verified_only=False)
             self.warden.admit(p.person, seeded, self.board, history=True)
         self.events = []
-        self.outputs = {"followups": [], "reveals": [], "details_in_use": [], "suggestions": [], "opportunities": [],
+        self.outputs = {"followups": [], "details_in_use": [], "suggestions": [], "opportunities": [],
                         "asks": []}
         self._event("inside", "Matching service started",
+                    "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
         self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
@@ -806,7 +944,6 @@ class DemoSession:
         self.decisions = {}  # (intro_id, listing_id) -> bool
         self.yes_at = {}  # intro_id -> {listing_id: the board change their yes was recorded at} (leaks A15)
         self.close_passed = {}  # intro_id -> board change a close match reached its other person at (after the yes)
-        self.consents = {}  # (intro_id, listing_id) -> set
         self.connections = set()
         self.last_proposals = []
         self.last_proposals_at = 0  # the board change the last proposals were made on
@@ -817,9 +954,10 @@ class DemoSession:
         self.held_back = {}
         self.held_questions = {}  # (listing, question, about) -> listing version it was held back at
         self.at_limit = {}  # listing -> when a pair with it hit the daily introduction limit
-        # Belong by email (mail.py, SPEC §6.3): its mailboxes, accounts' addresses and reply addresses. It acts only
-        # through the methods below, and writes only what each person's own phone_state shows.
-        self.mail = Mailer(self)
+        # The message channel (channel.py, SPEC §6.3): its inboxes, accounts' addresses and reply addresses. It acts
+        # only through the methods below, and writes only what each person's own phone_state shows; off unless
+        # channel_on.
+        self.channel = Channel(self)
         # The doors accounts are opened through and the simulated ID check (doors.py), with a key of their own that
         # nothing else holds: what they keep (spent compute puzzles, the hashes of numbers and documents) goes with
         # the accounts on a reset.
@@ -1216,7 +1354,7 @@ class DemoSession:
         return name, AGE_BANDS[age_band_index(age)], gender
 
     def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
-                      email=None, door_key=None, id_key=None, bind=None, username=None) -> None:
+                      address=None, door_key=None, id_key=None, bind=None, username=None) -> None:
         """Make the phone's account with these facts, log what Belong received, and greet them. With kept accounts
         (attach_store), the account is created in the store first: refused there (a number, client user or document
         already held), nothing is opened. bind: holds the door's and document's keys once it is made."""
@@ -1242,23 +1380,22 @@ class DemoSession:
         # which asks about them for Your info (main_message reads their answer as that).
         st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
         st.greeted = True
-        if email:
-            self.set_email(slot, email)
+        if address:
+            self.set_channel_address(slot, address)
         if slot in self.account_of:
             st.persisted = self.account_facts(st)
 
-    def verify(self, slot: str, name: str, age, gender=None, email=None, username=None) -> None:
+    def verify(self, slot: str, name: str, age, gender=None, address=None, username=None) -> None:
         """The demo's sign-up form (SPEC §2): the account opened straight through the simulated ID check (schema.ID_CHECK),
         so it is verified at once. Belong receives three facts: that they're verified, their age band and their gender
         (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what they type. The age band and
         gender are account facts from then on: no agent asks for them, and no listing can say otherwise
-        (Warden.kyc_problems). An email address given at sign-up is theirs for Belong by email once they confirm it
-        (mail.Mailer.set_email; SPEC §6.3). The doors (sign_up) open an unverified account instead, and get_verified
+        (Warden.kyc_problems). An address given at sign-up is theirs for the message channel once they confirm
+        it (channel.Channel.set_address; SPEC §6.3), and only while the channel is on. The doors (sign_up) open an unverified account instead, and get_verified
         makes one verified later. username: the account's own (usernames.py), checked before anything is used; kept only
         with kept accounts, and only for the person's own phone."""
         st = self._slot(slot)
-        if email and not mail_address(email):
-            raise DemoError("That doesn't look like an email address.")
+        self._address_ok(address)
         if st.taken_over:
             raise DemoError("This person already has an account.")  # their age band is on their live listing
         name, band, gender = self._stated(name, age, gender, st.name if st.person is not None else None)
@@ -1273,7 +1410,7 @@ class DemoSession:
                 self.update_profile(slot, name)
             return
         self._verify_needed()
-        self._pay_elsewhere(PAY_EMAIL_SIGNUP)
+        self._pay_elsewhere(PAY_FORM_SIGNUP)
         username = self._username_ok(username)
         # A document of their own, nobody else's (the form reads none): one verified account per document still holds.
         key = self.doors.id_check.check(secrets.token_hex(16), st.person_id)
@@ -1285,8 +1422,16 @@ class DemoSession:
                                             gender=gender, door=ID_CHECK),
                            name, f"Identity check for {self._phone(slot)}",
                            f"Paid ${self.plan_numbers['verification_fee_usd']} (simulated). The KYC provider saw the ID "
-                           "document. Belong received only these three facts:", email, id_key=key, bind=bind,
+                           "document. Belong received only these three facts:", address, id_key=key, bind=bind,
                            username=username)
+
+    def _address_ok(self, address) -> None:
+        """An address typed at sign-up for the message channel: only while it is on (switches.channel_on; refused as
+        an unknown action otherwise), and only one that looks like an address."""
+        if address and not self.channel_on:
+            raise DemoError(VERIFY_OFF)
+        if address and not channel_address(address):
+            raise DemoError("That doesn't look like an address.")
 
     @property
     def sign_up_doors(self) -> tuple:
@@ -1313,7 +1458,7 @@ class DemoSession:
 
     def sms_start(self, slot: str, number, asker: str = None) -> dict:
         """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
-        note saying so). asker: who the code is for (this phone, or Belong by email's sign-up link). Refused while text
+        note saying so). asker: who the code is for (this phone, or the message channel's sign-up link). Refused while text
         messages are off: no code is made, nothing is sent."""
         self._verify_needed()
         st = self._slot(slot) if asker is None else None
@@ -1325,19 +1470,18 @@ class DemoSession:
             raise DemoError(str(e))
         return {"code": code, "note": SMS_NOTE}
 
-    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, email=None, asker: str = None,
+    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, address=None, asker: str = None,
                 username=None, front: str = None) -> None:
         """Open an unverified account through the door new accounts open through (SPEC §2, doors.py;
         schema.SIGN_UP_DOORS): "sms" (proof: number, code, from sms_start), checked once; any other door, the ways
         accounts were opened before included, is refused. They state their first name, age and gender: account facts
         from then on exactly as the ID check's are (never asked again, held to every listing by Warden.kyc_problems),
         only stated, not checked; the ID check can replace them later (get_verified). The door is kept on the account and
-        never shown to anyone; what proves it (a number) only as a keyed hash. asker: Belong by email's sign-up link or
-        an AI's sign-in page, whose code it is (sms_start). front: where the account is opened ("app", "email", or "ai":
+        never shown to anyone; what proves it (a number) only as a keyed hash. asker: the message channel's sign-up link
+        or an AI's sign-in page, whose code it is (sms_start). front: where the account is opened ("app", "channel", or "ai":
         an AI's sign-in page, whose new accounts have caps of their own; None keeps the slot's own)."""
         st = self._slot(slot)
-        if email and not mail_address(email):
-            raise DemoError("That doesn't look like an email address.")
+        self._address_ok(address)
         if st.taken_over or st.person is not None:
             raise DemoError("This phone already has an account.")
         if door not in self.sign_up_doors:
@@ -1357,7 +1501,7 @@ class DemoSession:
                            name, f"Account opened on {self._phone(slot)}",
                            "Through one of Belong's doors, not verified. Belong keeps the three facts as they stated "
                            "them, unchecked:" if self.verify_on else
-                           "Through the compute puzzle. Belong keeps the facts as they stated them:", email, door_key=key,
+                           "Through the compute puzzle. Belong keeps the facts as they stated them:", address, door_key=key,
                            bind=lambda: self.doors.bind(door, key, st.person_id), username=username)
 
     # The ways a phone (or a connected AI) may ask for verification: the paid ID check, or the one included with
@@ -1522,7 +1666,7 @@ class DemoSession:
 
     def open_signup(self, slot: str, facts: dict, row: dict, gender: str, stated: bool) -> str:
         """A new account straight through Stripe's ID check (payments.py), opened only from its own browser: the first
-        name, username and email it typed (held in memory meanwhile), the age band and gender from its document (or the
+        name, username and channel address it typed (held in memory meanwhile), the age band and gender from its document (or the
         gender it chose, kept as stated), and the document's keyed hash. Refused if the document is taken or held.
         Returns the account id."""
         st = self._slot(slot)
@@ -1540,15 +1684,15 @@ class DemoSession:
         self._open_account(slot, st, Person(id=st.person_id, verified=True, age_band=row["age_band"],
                                             created_at=self.clock.now(), gender=gender, door=ID_CHECK),
                            facts["name"], f"Identity check for {self._phone(slot)}", payments.VERIFIED_HOW,
-                           facts.get("email"), id_key=key, bind=bind, username=facts.get("username"))
+                           facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"))
         account_id = self.account_of[slot]
         if stated:
             self.store.mark_gender_stated(account_id)
             st.gender_stated = True
         return account_id
 
-    # -- Belong staff's person tools (admin_people.py, server.py's /api/admin/people/...; SPEC §2) ----------------------
-    # Reached only from those routes, behind their own admin password: no phone action and no connected AI names these
+    # -- Belong staff's person tools (admin_people.py, server.py's /staff/api/people/...; SPEC §2) ----------------------
+    # Reached only from those routes, for staff accounts alone (TRUST.md #126): no phone action and no connected AI names these
     # methods. Each takes the account by its id (found from its exact username) and changes a seated account through its
     # slot, so persist_accounts never writes back what it was. Lock held.
 
@@ -1589,7 +1733,7 @@ class DemoSession:
         it is sent): its username, first name, door, plan, verified or not and how, age band and gender (stated or
         checked), today's token use (since the server started) and its daily allowance. Read from the slot when a phone
         holds it (what persist would write), else from the row. Never its id, listings, matches, hidden details,
-        badges, messages, connected AIs, phone number, email, dates, settings or receipts."""
+        badges, messages, connected AIs, phone number, address, dates, settings or receipts."""
         st, row = self._staff_account(account_id)
         if st is not None:
             facts = self.account_facts(st)
@@ -1785,14 +1929,19 @@ class DemoSession:
         return self.new_listing_id() if self.store is not None else None  # None: demo<slot>-<n>
 
     def _facts(self, st: _Slot, person: Person, name: str, door_key, id_key) -> dict:
-        mail = self.mail.of.get(st.slot) or {}
-        confirmed = bool(mail.get("confirmed")) and self.mail.accounts.get(mail.get("address")) == st.slot
+        mine = self.channel.of.get(st.slot) or {}
+        confirmed = bool(mine.get("confirmed")) and self.channel.accounts.get(mine.get("address")) == st.slot
+        if self.real:  # no message channel here: what the store holds stays as it is
+            kept = getattr(st, "kept_channel", None) or (None, False, False)
+            mine, confirmed = {"address": kept[0], "on": kept[1], "updates": kept[2]}, bool(kept[0])
         return {"first_name": name, "age_band": person.age_band, "gender": person.gender, "door": person.door,
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
-                             **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS}},
-                "email": mail["address"] if confirmed else None, "email_on": confirmed and mail.get("on") is True,
-                "email_updates": confirmed and mail.get("updates") is True, "front": st.front,
+                             **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS},
+                             **{f"said_{k}": k in st.said for k in SAID_ONCE}},
+                "channel_address": mine["address"] if confirmed else None,
+                "channel_on": confirmed and mine.get("on") is True,
+                "channel_updates": confirmed and mine.get("updates") is True, "front": st.front,
                 "verified_by": (st.verified_by if st.verified_by in accounts.VERIFIED_BY else "id_check")
                 if person.verified else None}
 
@@ -1823,14 +1972,18 @@ class DemoSession:
         kept = row["settings"] or {}
         st.settings = {k: kept.get(k) is True for k in SETTINGS}
         st.tab = {k: kept.get(f"tab_{k}", v) is True for k, v in TAB_SETTINGS.items()}
+        st.said = {k for k in SAID_ONCE if kept.get(f"said_{k}") is True}
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
-        if row["email"]:
-            self.mail.of[sid] = {"address": row["email"], "confirmed": True, "on": bool(row["email_on"]),
-                                 "updates": bool(row["email_updates"])}
-            self.mail._link(row["email"], sid)
-            self.mail._told(sid)["main"] = len(st.main_chat)
+        # Real accounts: no message channel, and the address an old account confirmed in the demo days kept as it is in
+        # the store (_facts writes it back unchanged), never linked to an inbox.
+        st.kept_channel = (row["channel_address"], bool(row["channel_on"]), bool(row["channel_updates"]))
+        if row["channel_address"] and not self.real:
+            self.channel.of[sid] = {"address": row["channel_address"], "confirmed": True,
+                                    "on": bool(row["channel_on"]), "updates": bool(row["channel_updates"])}
+            self.channel._link(row["channel_address"], sid)
+            self.channel._told(sid)["main"] = len(st.main_chat)
         st.persisted = self.account_facts(st)
         # What Belong staff did while no phone held it (staff_verify, remove_verification, set_own_limit): its
         # receipts and the lines for its main chat, for its own phone alone.
@@ -1843,21 +1996,21 @@ class DemoSession:
                     slots=[sid])
         return sid
 
-    def seat_by_email(self, address: str):
+    def seat_by_channel(self, address: str):
         """The slot of the kept account whose confirmed address this is (seated if need be), or None. Lock held."""
         if self.store is None:
             return None
-        account_id = self.store.find_by_email(address)
+        account_id = self.store.find_by_channel(address)
         return self.seat(account_id) if account_id is not None else None
 
-    def email_held(self, address: str, slot: str = None) -> bool:
+    def channel_held(self, address: str, slot: str = None) -> bool:
         """Is this address another account's confirmed address (one seated now, or one kept)?"""
-        held = self.mail.accounts.get(address)
+        held = self.channel.accounts.get(address)
         if held is not None and held != slot:
             return True
         if self.store is None:
             return False
-        account_id = self.store.find_by_email(address)
+        account_id = self.store.find_by_channel(address)
         return account_id is not None and self.account_of.get(slot) != account_id
 
     def persist_accounts(self) -> None:
@@ -1885,9 +2038,9 @@ class DemoSession:
         from the store at once (so their next call fails), and in the same step what Stripe is still owed for it queued
         (accounts.AccountStore.delete; payments.Payments.sweep does it, off the lock); every listing off the board
         through the Warden (a listing_withdrawn receipt each, in the public log); its number free again and its
-        document held (doors.Doors.unbind); its mail, codes and log lines gone from memory. The people it was introduced to see
+        document held (doors.Doors.unbind); its messages, codes and log lines gone from memory. The people it was introduced to see
         that it deleted its account, and nothing more reaches it. Kept until restart, for the leak audit: what was sent
-        (outputs, mail.sent) and the person's own words (they may come back to them in what was sent)."""
+        (outputs, channel.sent) and the person's own words (they may come back to them in what was sent)."""
         st = self._slot(slot)
         if st.taken_over:
             raise DemoError("A simulated person's account can't be deleted.")
@@ -1903,9 +2056,9 @@ class DemoSession:
             for intro_id in mine.intro_ids:
                 self.persona_typing.discard(intro_id)
         receipts = self._receipts_since(start)
-        self.departed[st.person_id] = self.mail.own_words(st)
+        self.departed[st.person_id] = self.channel.own_words(st)
         self.doors.unbind(st.door_key, st.id_key)
-        self.mail.forget(slot)
+        self.channel.forget(slot)
         if account_id is not None:
             self.challenges.forget(account_id=account_id)  # its passkey challenges and confirmations
         st.deleted = True
@@ -1997,7 +2150,7 @@ class DemoSession:
     def ai_approve(self, key, cookie, account_id: str) -> str:
         """The person pressed Connect on Belong's page, signed in as this account: the return to the AI with its code,
         as Warden.exit_ai_redirect lets it out, a receipt and a line in their main chat ("Connected Claude, by
-        Anthropic"), and the same by email when they have a confirmed address. DemoError otherwise. Lock held."""
+        Anthropic"), and the same through the message channel when it is on and they have a confirmed address. DemoError otherwise. Lock held."""
         pending = self.oauth.pending(key, cookie)
         if pending is None:
             raise DemoError("This sign-in has expired. Start again from your AI.")
@@ -2013,8 +2166,8 @@ class DemoSession:
         line = f"Connected {label}" + (f", which calls itself {view['self_named']}" if view["self_named"] else "")
         self._ai_told(account_id, "ai_connected", line)
         slot = self.seats.get(account_id)
-        if slot is not None and self.mail._to(slot) is not None:
-            self.mail._send_to(slot, "reply", "An AI was connected to your Belong",
+        if slot is not None and self.channel._to(slot) is not None:
+            self.channel._send_to(slot, "reply", "An AI was connected to your Belong",
                                f"{line} on {self._day_words()}. If that wasn't you, disconnect it in Settings, "
                                "Connected AIs.")
         self.changes += 1
@@ -2211,6 +2364,7 @@ class DemoSession:
             if pay is not None:
                 pay()  # a new listing from an AI Belong doesn't know: its compute puzzle (connected.py), only now
             mine = st.listing(self.new_listing(slot))
+            mine.origin = "ai"  # made by their own AI (TRUST.md #133)
         before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
@@ -2332,33 +2486,34 @@ class DemoSession:
     def deleted_listing(self, listing_id: str) -> bool:
         return listing_id in self.gone
 
-    # -- Belong by email (mail.py, SPEC §6.3): the account's own address and choices ------------------------
+    # -- The message channel (channel.py, SPEC §6.3): the account's own address and choices --------------------
 
-    def set_email(self, slot: str, address) -> None:
-        """Their address for Belong by email: it counts once they type, on this phone, the code Belong emails to it.
+    def set_channel_address(self, slot: str, address) -> None:
+        """Their address for the message channel: it counts once they type, on this phone, the code Belong sends to it.
         A change that takes off the confirmed address of an account issuing live badges with no passkey is refused
         (badges_keep_reach): a new address counts only once confirmed."""
-        mine = self.mail.of.get(slot) or {}
+        mine = self.channel.of.get(slot) or {}
         account = self.account_of.get(slot)
         if account is not None and mine.get("confirmed") and address != mine.get("address"):
             self.badges_keep_reach(account, len(self.store.passkeys_of(account)) if self.store else 0, False)
         try:
-            self.mail.set_email(slot, address)
-        except MailError as e:
+            self.channel.set_address(slot, address)
+        except ChannelError as e:
             raise DemoError(str(e))
 
-    def confirm_email(self, slot: str, code) -> str:
-        """The code from Belong's email, typed on the phone that added the address (mail.Mailer.confirm)."""
+    def confirm_channel(self, slot: str, code) -> str:
+        """The code from Belong's message, typed on the phone that added the address (channel.Channel.confirm)."""
         try:
-            return self.mail.confirm(slot, code)
-        except MailError as e:
+            return self.channel.confirm(slot, code)
+        except ChannelError as e:
             raise DemoError(str(e))
 
-    def set_email_prefs(self, slot: str, prefs) -> None:
-        """Belong by email on or off, and email updates on or off (off for an app account until they turn it on)."""
+    def set_channel_prefs(self, slot: str, prefs) -> None:
+        """The message channel on or off for them, and message updates on or off (off for an app account until they
+        turn it on)."""
         try:
-            self.mail.set_prefs(slot, prefs)
-        except MailError as e:
+            self.channel.set_prefs(slot, prefs)
+        except ChannelError as e:
             raise DemoError(str(e))
 
     @staticmethod
@@ -2446,16 +2601,18 @@ class DemoSession:
         return {k: prefs[k] is True if k in prefs else current.get(k) is True for k in PREFS}
 
     def set_settings(self, slot: str, settings) -> None:
-        """The person's account settings, all off until they turn one on: "always allow questions" (a new listing's
-        questions start on), "always verified people only" (a new listing's verified people only starts on) and "always
-        include close matches" (where Belong would ask whether to include them, it turns them on by itself and says so:
-        _close_by_setting). They never change a listing's choices once it has any of its own (it was written to, or its
+        """The person's account settings, all off until they turn one on: "always include close matches" (a new listing
+        starts with close matches and questions both on, the one switch the app has for them; on a listing made before,
+        where Belong would ask whether to include them, it turns both on by itself and says so: _close_by_setting) and
+        "always verified people only" (a new listing's verified people only starts on). "always_questions" is kept in
+        the stored settings, always equal to "always_close": nothing reads it on its own. They never change a listing's choices once it has any of its own (it was written to, or its
         choices were set on it), and the Warden enforces each listing's own choices whatever they say. Only a plain true
         turns one on."""
         st = self._signed_up(slot)
         settings = settings if isinstance(settings, dict) else {}
         before = st.settings.get("always_verified") is True
         st.settings = {k: settings.get(k) is True for k in SETTINGS}
+        st.settings["always_questions"] = st.settings["always_close"]  # one switch: close matches and questions
         if not self.verify_on:  # while the ID check is off, nothing offers this one: it stays as it was, unused
             st.settings["always_verified"] = before
         for listing in st.listings:
@@ -2463,8 +2620,7 @@ class DemoSession:
             if self._untouched(listing) and not listing.own_prefs:
                 listing.prefs = self._starting_prefs(st)
         self._event("in", f"{st.name} changed their settings",
-                    f"Always include close matches {'on' if st.settings['always_close'] else 'off'}, always allow "
-                    f"questions {'on' if st.settings['always_questions'] else 'off'}"
+                    f"Always include close matches {'on' if st.settings['always_close'] else 'off'}"
                     + (f", always verified people only {'on' if st.settings['always_verified'] else 'off'}"
                        if self.verify_on else "") + ". They set a listing's own choices, which the Warden enforces.",
                     slots=[slot])
@@ -2519,10 +2675,11 @@ class DemoSession:
         return listing.id
 
     def _starting_prefs(self, st: _Slot) -> dict:
-        """A new listing's choices, from the person's settings: questions and verified people only as they chose (off
-        unless always; verified people only never while the ID check is off: switches.py); close matches always start
-        off, so a listing looks for exact matches first (_close_by_setting turns them on later)."""
-        return {"notify_close": False, "notify_questions": st.settings["always_questions"],
+        """A new listing's choices, from the person's settings: close matches and questions together, on only with
+        "always include close matches" (the app's one switch for both; the Warden still enforces each on its own), and
+        verified people only as they chose (never while the ID check is off: switches.py)."""
+        both = st.settings["always_close"] is True
+        return {"notify_close": both, "notify_questions": both,
                 "verified_only": st.settings["always_verified"] and self.verify_on}
 
     def set_active(self, slot: str, listing_id: str, active) -> None:
@@ -2646,7 +2803,7 @@ class DemoSession:
         account = self._badge_account(slot, st)
         if account is None:
             raise DemoError("A simulated person's badges can't be changed.")
-        if st.front == "email":
+        if st.front == "channel":
             raise DemoError("Badges need Belong's app for now.")
         return st, account
 
@@ -2717,7 +2874,7 @@ class DemoSession:
             return None
         st = next((x for x in self.slots.values() if mine in x.listings), None)
         account = self._badge_account(st.slot, st) if st is not None and st.person is not None else None
-        if account is None or st.front == "email":
+        if account is None or st.front == "channel":
             return []
         # Live, and in the wording they agreed to: an issuer's edit is new wording at once, before the daily update
         # pauses the holding, so a holding of an older version gives no name either.
@@ -2732,7 +2889,7 @@ class DemoSession:
         "leaving" until the next batch), the badge an invite offers them, and their notices of badges no longer held.
         Never anyone else's holdings, never a count, never a board token."""
         account = self._badge_account(slot, st) if st.person is not None else None
-        if account is None or st.front == "email":
+        if account is None or st.front == "channel":
             return {"held": [], "offer": None, "notices": [], "can_hold": False}
         held = self._badge_seen(st, account)
         return {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
@@ -2755,8 +2912,8 @@ class DemoSession:
 
     def badge_issuer(self, account_id: str) -> None:
         """Can this kept account issue badges: Verified (the ID check), or on Monthly while the ID check is off
-        (switches.py), and reachable by a passkey or a confirmed email address, so its badges can't end because nobody
-        can sign back into it (DemoError with what to do, else)."""
+        (switches.py), and reachable by a passkey, a confirmed channel address, a password or Google, so its badges can't
+        end because nobody can sign back into it (DemoError with what to do, else)."""
         row = self.store.get(account_id) if self.store is not None else None
         if row is None:
             raise DemoError("Sign in on your phone first.")
@@ -2766,15 +2923,21 @@ class DemoSession:
             # While the ID check is off (switches.py), a paid plan stands in for it: a card on file with Stripe is the
             # accountable person behind a badge (one an earlier ID check verified still counts).
             raise DemoError(ISSUER_PLAN)
-        if not (row["email"] or self.store.passkeys_of(account_id)):
-            raise DemoError("Add a passkey or confirm your email first, so your badges can't end by accident.")
+        facts = self.store.login_facts(account_id) or {}
+        if not (row["channel_address"] or self.store.passkeys_of(account_id) or facts.get("password_set") or facts.get("google")):
+            # The ways back in that keep an account from being deleted as one nobody can sign back into
+            # (AccountStore.purge): a confirmed address, a passkey, a password or Google.
+            raise DemoError("Add a passkey or a password first, so your badges can't end by accident.")
 
-    def badges_keep_reach(self, account_id, passkeys_after: int, email_after: bool) -> None:
+    def badges_keep_reach(self, account_id, passkeys_after: int, address_after: bool) -> None:
         """An account that issues a live badge keeps a way back in, a passkey or a confirmed address, so its holders'
         badges never end because its last one was taken off (an account nobody can sign back into is deleted, and its
         badges end with it). DemoError when this change would leave it with neither."""
-        if account_id is None or self.store is None or passkeys_after > 0 or email_after:
+        if account_id is None or self.store is None or passkeys_after > 0 or address_after:
             return
+        facts = self.store.login_facts(account_id) or {}
+        if facts.get("password_set") or facts.get("google"):
+            return  # a password or Google still signs it in
         if self.badges.issues_live(account_id):
             raise DemoError(ISSUER_REACH)
 
@@ -2869,6 +3032,8 @@ class DemoSession:
         """The badge batches, when due by real time (badges.BadgeBook.tick_due, daily_due): every TICK_MINUTES the
         holders' own changes, once a day the issuers' (then the count snapshot); then each changed person's record goes
         to the board through the Warden (_apply_held). force: run the tick now (tests). Whether one ran. Lock held."""
+        if force and self.real:
+            raise DemoError("Not for real accounts.")
         now = self._real_now()
         ran = False
         if self.badges.daily_due(self.badges.last_daily(), now):
@@ -3059,8 +3224,8 @@ class DemoSession:
             # What the instant first draft only guessed is left out: the model reads their words itself.
             current = ({**self._without_guesses(listing), "choices": dict(listing.choices)}
                        if listing.draft or listing.choices else None)
-            # What they've told Belong about themselves before (their own info), so their agent can start from it and
-            # confirm what's relevant here, never save it unasked (agent_llm.profile_so_far).
+            # Their main profile (their own info): their agent starts the listing from it, each item that fits as it is,
+            # with its shown or hidden choice (agent_llm.profile_so_far; TRUST.md #46).
             self._absorb_info(st)
             if st.info:
                 current = {**(current or {}), "your_info": your_info.info_so_far(st.info)}
@@ -3081,13 +3246,13 @@ class DemoSession:
             if llm is not None:
                 try:
                     if knows:  # build_draft holds each save to the rule, and tells the agent
-                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, said=said,
+                        reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, said=said,
                                                    **gender)
                     else:  # an agent of its own that doesn't know the rule: held to it below all the same
-                        reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+                        reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, **gender)
                 except AgentUnavailable as e:
                     with self.lock:
-                        if self.llm is llm:
+                        if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
 
         with self.lock:
@@ -3289,6 +3454,9 @@ class DemoSession:
         # saved, or came from what went live (agent.ground_wishes).
         kept = agent.keep_details(draft, earlier if before else listing.draft)
         agent.keep_visibility(draft, listing.draft, listing.choices)  # a detail they hid stays hidden
+        if self._from_profile(st, draft):  # where they are, from their main profile, where the draft says nothing
+            # It no longer asks where they are; it says where the place came from, so they can change it.
+            draft["notes"] = [n for n in draft["notes"] if n != agent.WHICH_CITY] + [agent.PLACE_FROM_PROFILE]
         refused = self._refused_kept(draft, kept)
         if refused:
             names = " and ".join(f"'{split_key(k)[1]}'" for k in refused)
@@ -3629,13 +3797,13 @@ class DemoSession:
         with usage.metering() as meter:
             try:
                 if "edit" in inspect.signature(llm.respond).parameters:
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, edit=changes,
+                    reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, edit=changes,
                                                **gender)
                 else:  # an agent of its own that doesn't know the rule: corrected by it below all the same
-                    reply, draft = llm.respond(conversation, text, name, band, current, in_use=in_use, **gender)
+                    reply, draft = self._agent_call(st, llm.respond, conversation, text, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable as e:
                 with self.lock:
-                    if self.llm is llm:
+                    if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                         self.llm, self.agent_status = None, f"Rule-based agent: {e}"
             except Exception:  # off the request: a turn that fails otherwise changes nothing and never leaves them waiting
                 reply = draft = None
@@ -3956,19 +4124,43 @@ class DemoSession:
     def run_matchmaker(self, quiet: bool = False) -> bool:
         """quiet: the automatic run. It only leaves a trace in the presenter's log when something
         happens: a new introduction or question, or one the Warden held back. Returns whether it
-        sent anything (then there may be more waiting for the next run). Then whoever has email updates on is
-        emailed what their phone now shows (mail.Mailer.sync)."""
+        sent anything (then there may be more waiting for the next run). Then whoever has message updates on is
+        sent what their phone now shows (channel.Channel.sync; only while the message channel is on)."""
         try:
             return self._run_matchmaker(quiet)
         finally:
-            self.mail.sync()
+            self.channel.sync()
+
+    def _board_is_real(self) -> bool:
+        """In a session of real accounts: every listing on the board belongs to an account seated here, so a listing
+        planted any other way never meets a real one (TRUST.md #127). Always true in the demo. A failure says so on the
+        server's error output, with a count only."""
+        if not self.real:
+            return True
+        slots, owners = getattr(self, "slots", {}), getattr(self, "account_of", {})
+        seated = {slots[s].person.id for s in owners if s in slots and slots[s].person}
+        stray = sum(1 for l in self.board.listings() if self.board.person(l.person_id).id not in seated)
+        if stray or self.personas or getattr(self, "take_overs", {}):
+            print(f"Matching stopped: {stray} listing(s) on the real board belong to no account here.", file=sys.stderr,
+                  flush=True)
+            return False
+        return True
+
+    def _advance_demo_clock(self, quiet: bool) -> None:
+        """The demo's simulated clock moves on with each run (ten minutes, or an hour on demand), so a short visit shows
+        days of matching. Never in a session of real accounts: their clock is real time (TRUST.md #131)."""
+        if self.real:
+            return
+        self.clock.advance(minutes=10) if quiet else self.clock.advance(hours=1)
 
     def _run_matchmaker(self, quiet: bool) -> bool:
+        if not self._board_is_real():
+            return False
         demo_ids = self._demo_listing_ids()
         if not demo_ids:
             raise DemoError("Neither phone has a listing yet.")
         events_before, sent_before = len(self.events), (len(self.intros), len(self.outputs["followups"]))
-        self.clock.advance(minutes=10) if quiet else self.clock.advance(hours=1)
+        self._advance_demo_clock(quiet)
         self.last_run = self.clock.now()
         # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower.
         result = self.matcher.match(self.board, focus=demo_ids, load=self._introductions_today())
@@ -4146,7 +4338,7 @@ class DemoSession:
         has no match yet and its close matches are still off, and it's the first time ever), so a listing looks for
         exact matches first and is never switched on by its settings twice, even after the person turns them off. The
         listing's own choice then changes through set_prefs, re-checked by the Warden like any update (questions keep
-        their own switch). If the Warden refuses that (the day's update limit, say), nothing changed, and the
+        their own flag, turned on with it). If the Warden refuses that (the day's update limit, say), nothing changed, and the
         question is put to the person as it is without the setting."""
         start = len(self.warden.receipts)
         out = self.warden.exit_followup(fu, self.board)
@@ -4156,7 +4348,7 @@ class DemoSession:
         d = out.to_dict()
         self.outputs["followups"].append(d)  # audited as the question is (R5: once, and while close matches were off)
         try:
-            self.set_prefs(slot, listing.id, {"notify_close": True, "notify_questions": listing.prefs["notify_questions"]},
+            self.set_prefs(slot, listing.id, {"notify_close": True, "notify_questions": True},
                            why="No match yet, and their settings say always include close matches, so Belong turned "
                                "them on instead of asking. The Warden let it happen by the question's own checks, then "
                                "re-checked the listing:", start=start)
@@ -4190,10 +4382,10 @@ class DemoSession:
             fields = list(agent.with_wants_age(tuple(fields), f"{lo}-{hi}"))  # recorded on the listing too
         question = next(q for q in mine.followups if q["question_id"] == question_id)
         if question_id == "broaden" and answer.get("yes"):
-            # A yes is the opt-in to close matches only: questions keep their own switch. The question is used up only
+            # A yes turns on close matches and questions together (the app's one switch). The question is used up only
             # once that's done: if the Warden refuses the update (the day's update limit, say), it stays on the card,
             # to answer again later, and nothing changed.
-            self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": mine.prefs["notify_questions"]})
+            self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": True})
         mine.followups = [q for q in mine.followups if q["question_id"] != question_id]
         mine.asked.add((question_id, question.get("about", "")))
         if question_id == "broaden":
@@ -4253,9 +4445,9 @@ class DemoSession:
         with usage.metering() as meter:
             try:
                 if "said" in inspect.signature(llm.respond).parameters:
-                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
+                    _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, said=said, **gender)
                 else:
-                    _, draft = llm.respond(conversation, ask, name, band, current, in_use=in_use, **gender)
+                    _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable:
                 pass
         with self.lock:
@@ -4320,7 +4512,7 @@ class DemoSession:
                         "Both said yes, so each can now be put in touch.", slots=slots)
             if self._slot_of(other) is None and not self.threads.get(intro_id):
                 self._persona_turn(intro_id, other)  # a simulated person you matched with says hello first
-        self.mail.sync()
+        self.channel.sync()
 
     def _record(self, intro_id: str, listing_id: str, yes: bool) -> None:
         """One person's answer, through the Warden. A close match's recipient saying yes passes it on to the other
@@ -4347,54 +4539,6 @@ class DemoSession:
                     "A Warden check at the yes didn't pass (verified people only, or holders only), so it is never "
                     "told.", receipts=receipts, slots=slots)
 
-    # -- 6. mutual reveal ----------------------------------------------------------
-
-    def reveal(self, slot: str, intro_id: str, keys: list) -> None:
-        st = self._signed_up(slot)
-        mine = self._listing_with_intro(st, intro_id)
-        if not self.warden.is_connected(intro_id):
-            raise DemoError("You can only compare details with someone you're connected with.")
-        if intro_id in mine.my_consents:
-            raise DemoError("You've already chosen.")
-        own_hidden = {f.key for f in self.board.listing(mine.id).fields if f.visibility == HIDDEN}
-        consent = {k for k in keys if k in own_hidden}
-        mine.my_consents[intro_id] = consent
-        self.consents[(intro_id, mine.id)] = consent
-        self._event("in", f"{st.name} chose details to compare",
-                    f"Picked {len(consent)} of {len(own_hidden)} private details (which ones stays private).",
-                    slots=[slot])
-        intro = self.intros[intro_id]
-        other = intro.person_b if intro.person_a == mine.id else intro.person_a
-        if self._slot_of(other) is None and (intro_id, other) not in self.consents:
-            listing = self.board.listing(other)
-            self.consents[(intro_id, other)] = {f.key for f in listing.fields
-                                                if f.visibility == HIDDEN and self.rng.random() < 0.7}
-        if (intro_id, intro.person_a) in self.consents and (intro_id, intro.person_b) in self.consents:
-            self._settle_reveal(intro)
-
-    def _settle_reveal(self, intro) -> None:
-        start = len(self.warden.receipts)
-        reveals = self.warden.exit_reveal(intro.intro_id, self.consents[(intro.intro_id, intro.person_a)],
-                                          self.consents[(intro.intro_id, intro.person_b)], self.board)
-        owners = [o for o in (self._owner_of(intro.person_a), self._owner_of(intro.person_b)) if o[0]]
-        receipts = self._receipts_since(start)
-        for s, _ in owners:
-            self.slots[s].receipts += self._for_phone(receipts)
-        results = [r.to_dict() for r in reveals]
-        self.outputs["reveals"] += results
-        for _, listing in owners:
-            listing.reveal_results[intro.intro_id] = [{"key": r["key"], "values": r["values"]} for r in results]
-        names = f"{self._name(intro.person_a)} and {self._name(intro.person_b)}"
-        slots = [s for s, _ in owners]
-        if results:
-            self._event("out", f"{names} have more in common", "Both have it, and both chose to compare it:",
-                        payload=[{"detail": agent.label_for(r["key"]), "value": ", ".join(r["values"])} for r in results],
-                        receipts=receipts, slots=slots)
-        else:
-            self._event("out", f"Compared details for {names}: nothing to show",
-                        "Nothing they both have and both chose. Neither learns which.", receipts=receipts,
-                        slots=slots)
-
     # -- 7. talking to a match -------------------------------------------------------
 
     def send_message(self, slot: str, intro_id: str, text: str) -> None:
@@ -4418,7 +4562,7 @@ class DemoSession:
                     slots=[s for s in (slot, self._slot_of(other)) if s])
         if self._slot_of(other) is None:
             self._persona_turn(intro_id, other)  # a simulated person answers, since someone wrote to them
-        self.mail.sync()  # to the other person by email, if they have email updates on
+        self.channel.sync()  # to the other person through the message channel, if on and they have updates on
 
     def _persona_turn(self, intro_id: str, me: str) -> None:
         """A simulated person writes (and maybe reacts): a hello when a real person matches with
@@ -4446,7 +4590,7 @@ class DemoSession:
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
-                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng)
+                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng, real=self.real)
         except Exception:  # the model is unavailable: answer simply rather than not at all
             text, react = persona_chat.fallback(thread, me, REACTIONS, rng)
         if not self.run_inline:
@@ -4470,7 +4614,7 @@ class DemoSession:
                         "Its content isn't logged.", slots=[s for s in [self._slot_of(other)] if s])
             if any(m["from"] != me for m in live[len(thread):]):
                 self._persona_turn(intro_id, me)  # they wrote again while this reply was being written
-            self.mail.sync()
+            self.channel.sync()
 
     def react(self, slot: str, intro_id: str, index, emoji: str) -> None:
         """React to a message in a conversation with a match: one of a fixed few, one per
@@ -4494,20 +4638,38 @@ class DemoSession:
 
     # -- your info, suggestions and opportunities (SPEC §6.1; your_info.py) ----------------------------------------
 
+    # The rules agent can't judge which of a person's info fits a listing, so it starts a listing's places alone from
+    # their main profile: where they are is true of every listing (TRUST.md #46). A model agent is given the whole
+    # profile and puts on what fits (agent_llm.profile_so_far).
+    PROFILE_PLACES = ("country", "city", "neighborhood")
+
+    def _from_profile(self, st: _Slot, draft: dict) -> bool:
+        """Fill the draft's place built-ins from the person's info, each with its shown or hidden choice there, taking
+        the place as a whole and only when the draft has none of it: a country, city or neighborhood of the profile's
+        place never joins a different place on the draft. Says whether anything was filled."""
+        rows = [f for f in draft.get("fields") or [] if f.get("key") in self.PROFILE_PLACES]
+        if any(f.get("value") not in (None, "", []) for f in rows):
+            return False
+        filled = False
+        for f in rows:
+            item = your_info.find(st.info, f["key"])
+            if item is None or not item["values"]:
+                continue
+            value = item["values"][0]
+            f.update({"value": value, "visibility": your_info.visibility_of(item, value), "enabled": True})
+            filled = True
+        return filled
+
     def _absorb_info(self, st: _Slot) -> None:
-        """Their info grows with their listings: what each draft (and each live listing) says about them, each value once,
-        hidden where a listing hides it (your_info.absorb). A value they removed isn't gathered again, and a place the
-        instant first draft only guessed (_Listing.provisional) isn't theirs yet, so it isn't gathered either."""
+        """Their main profile (their info) is what they set on it or tell their agents about themselves: a listing's
+        profile starts from it, but editing a listing changes only that listing (TRUST.md #46), so nothing on a draft
+        or a live listing is written back here. What they said about themselves in a listing's chat (about_me: their
+        own statement about themselves) is kept, each value once; a value they removed isn't gathered again."""
         changed = False
         for mine in st.listings:
-            rows = [r for r in your_info.rows_of(mine.draft) if r.get("key") not in mine.provisional]
-            changed |= your_info.absorb(st.info, rows, st.info_removed)
             if mine.about_me:
                 changed |= your_info.absorb(st.info, [{"key": your_info.ABOUT_ME, "value": list(mine.about_me),
                                                        "visibility": SHOWN}], st.info_removed)
-            if mine.id in self.board:
-                changed |= your_info.absorb(st.info, your_info.rows_of_listing(self.board.listing(mine.id)),
-                                            st.info_removed)
         st.info_rev += changed
 
     def set_info_visibility(self, slot: str, key, visibility) -> None:
@@ -4533,12 +4695,14 @@ class DemoSession:
         st.info_rev += 1
 
     def edit_info(self, slot: str, key, visibility, values) -> None:
-        """The person edits one row of their info themselves (its shown or its hidden values): those values become
-        these, held to the schema's rules as anything in their info is (your_info.item_problems), on the same side.
-        The old ones aren't gathered from their listings again; nothing here reaches anyone else."""
+        """The person edits one row of their info (their main profile) themselves, its shown or its hidden values, or
+        adds an item it doesn't have yet (a built-in about them, or an open detail about "me"): those values become
+        these, held to the schema's rules as anything in their info is (your_info.item_problems), on that side (a
+        sensitive item always hidden). Nothing here reaches anyone else, and no listing changes."""
         st = self._signed_up(slot)
         self._absorb_info(st)
-        if visibility not in (SHOWN, HIDDEN) or your_info.find(st.info, key) is None:
+        if visibility not in (SHOWN, HIDDEN) or not your_info.is_info_key(key) or (
+                your_info.find(st.info, key) is None and len(st.info) >= INFO_ITEMS_MAX):
             raise DemoError("No such item.")
         values = [v.strip() for v in values if isinstance(v, str) and v.strip()] if isinstance(values, list) else []
         if not values:
@@ -4587,10 +4751,10 @@ class DemoSession:
                 return your_info.save_result(rows, no) + (f" Taken out: {len(out)}." if out else "")
             with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
                 try:
-                    reply = llm.info_respond(conversation, text, name, so_far, save)
+                    reply = self._agent_call(st, llm.info_respond, conversation, text, name, so_far, save)
                 except AgentUnavailable as e:
                     with self.lock:
-                        if self.llm is llm:
+                        if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
             tokens = meter.tokens
         else:
@@ -4635,24 +4799,40 @@ class DemoSession:
 
     # -- the main agent (main_agent.py, SPEC §6.2) ----------------------------------------
 
-    def main_message(self, slot: str, text: str) -> None:
+    def main_message(self, slot: str, text: str, context=None) -> None:
         """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
         the rule-based agent starts a new listing from the message and says so; a model that can't be reached part-way
         starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
-        any listing's agent off. The reply never claims what didn't happen (main_agent.reply)."""
+        any listing's agent off. The reply never claims what didn't happen (main_agent.reply).
+
+        context: what the person has open in the web app (the Concierge, SPEC §2): "me" (their main profile), "new" (a
+        new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
+        refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
+        info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
+        A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
+        any turn lets the question go."""
         with self.lock:
             st = self._signed_up(slot)
+            if not (context is None or context in ("me", "new") or (
+                    isinstance(context, str) and any(l.id == context for l in st.listings))):
+                raise DemoError("No such listing.")
             text = (text or "").strip()[:2000]
             if not text:
                 raise DemoError("Say what you'd like to do.")
             if st.main_busy:
                 raise DemoError("Your agent is still replying.")
             self._hold_if_paused(st)
-            ctx = main_agent.context(self.phone_state(slot))  # before their message: the question they answer is in it
-            st.main_chat.append({"from": "me", "text": text})
+            # Before their message: the question they answer is in it, and what they have open.
+            ctx = main_agent.context(self.phone_state(slot), context)
+            offered = st.offered_suggestion
+            # Each turn keeps what it was about (a listing of theirs, their profile, a new listing, the suggestion it
+            # answers) and when, so their phone can set subjects apart and show one subject's history on its own.
+            about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
             st.main_busy = True
             generation, llm = self.generation, self.llm
             name, conversation = st.name, st.main_conversation
@@ -4672,15 +4852,30 @@ class DemoSession:
                 # own (agent_message opens a meter of its own).
                 with usage.metering() as meter:
                     try:
-                        reply = main_agent.reply(llm.main_respond(conversation, text, name, ctx, run), done, refused)
+                        reply = main_agent.reply(self._agent_call(st, llm.main_respond, conversation, text, name, ctx, run), done, refused)
                     except AgentUnavailable:
                         # Only this turn failed: nothing is guessed from their words, and the listing agents stay as
                         # they are (each falls back on its own if it can't be reached).
                         reply = main_agent.reply(main_agent.UNAVAILABLE, done, refused)
-            elif greeted:
-                # The rule-based agent, answering its greeting: what it can read about them goes to Your info, by its
-                # own rules (your_info.items_from_rules), and it says what it added in fixed words.
+            elif offered is not None and agent.yes_or_no(text) is not None:
+                # The rule-based agent, answering the suggestion it asked about: a yes starts it, a no lets it go.
+                reply = self._main_offer_answer(slot, generation, agent.yes_or_no(text), opened)
+            elif context == "me" or (greeted and context is None):
+                # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
+                # listing they have open says what the message is about) or with their profile open: what it can read
+                # about them goes to Your info, by its own rules (your_info.items_from_rules), and it says what it
+                # added in fixed words.
                 reply = self._main_greeted_rules(slot, generation, text)
+            elif context not in (None, "new"):
+                # The rule-based agent with one of their listings open: the message goes to that listing's own agent.
+                try:
+                    self.agent_message(slot, text, context, typed=text, generation=generation)
+                    self._mark_via_main(slot, generation, context)
+                    opened.append(context)
+                    title, said = self._main_said(slot, generation, context)
+                    reply = main_agent.listing_reply(title, said)
+                except DemoError as e:
+                    reply = main_agent.listing_reply(None, None, str(e))
             else:
                 # The rule-based agent (no model agent this turn): a new listing from their message, said so.
                 try:
@@ -4693,15 +4888,103 @@ class DemoSession:
             with self.lock:
                 if generation == self.generation:
                     st.main_busy = False
+                    if offered is not None and st.offered_suggestion is offered:
+                        # The suggestion it asked about holds for this one turn, the answer to it: whatever the turn
+                        # was about, a later yes (meant for anything else) never starts it.
+                        st.offered_suggestion = None
                     if reply is None:
                         reply = main_agent.reply(None, done, refused)
-                    entry = {"from": "agent", "text": reply}
+                    entry = {"from": "agent", "text": reply, "about": about,
+                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     if opened:
                         entry["listings"] = list(dict.fromkeys(opened))
                     st.main_chat.append(entry)
                     # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
                     self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
                                  st.main_chat)
+
+    def _mark_via_main(self, slot: str, generation: int, listing_id: str) -> None:
+        """A listing's agent replied to a turn the Concierge passed on: its replies since are marked "via": "main", so
+        the web app's Concierge log shows the Concierge's own answer once, not both."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            chat = self._main_listing(st, listing_id).chat
+            last = max((n for n, m in enumerate(chat) if m.get("from") == "main"), default=None)
+            if last is not None:
+                for m in chat[last + 1:]:
+                    if m.get("from") == "agent":
+                        m.setdefault("via", "main")
+
+    def _used_app(self, st: _Slot) -> bool:
+        return any(m.get("from") == "me" for m in st.main_chat) or any(
+            l.origin == "app" and (l.id in self.board or l.draft is not None
+                                   or any(m.get("from") == "me" and not m.get("via") for m in l.chat))
+            for l in st.listings)
+
+    def app_opened(self, slot: str) -> None:
+        """The web app opened on its own dashboard (never the tour): once per account, the Concierge says that it can see
+        the listings made with their own AI and look after them here (main_agent.HANDOVER_APP), or, on an account with
+        no listings and nothing said to it yet, asks for their first listing (main_agent.web_start). Fixed words."""
+        st = self._signed_up(slot)
+        changed = False
+        if "handover_app" not in st.said and any(l.origin == "ai" for l in st.listings):
+            st.main_chat.append({"from": "agent", "text": main_agent.HANDOVER_APP})
+            st.said.add("handover_app")
+            changed = True
+        if "web_start" not in st.said and not st.listings and not any(m.get("from") == "me" for m in st.main_chat):
+            # It is the chat's one opening: the sign-up greeting (which asks about them instead, for Your info) goes,
+            # so the Concierge never opens on two greetings asking different things.
+            st.main_chat = [m for m in st.main_chat if not (m.get("greeting") or (
+                m.get("from") == "agent" and m.get("text") == main_agent.MAIN_CHAT_START))]
+            st.main_chat.append({"from": "agent", "text": main_agent.web_start(st.name), "greeting": True})
+            st.said.add("web_start")
+            st.greeted = False  # its last question is now what they're looking for, not about themselves
+            changed = True
+        if changed and self.store is not None:
+            self.persist_accounts()
+
+    def suggest_ask(self, slot: str) -> None:
+        """"Start a listing" on the suggestion (the web app): the Concierge asks first, in fixed words built from the
+        Warden-exited suggestion's own values (seeking, city) alone, and waits for their answer (main_message: a yes
+        starts it, through start_suggested; a no lets it go)."""
+        st = self._signed_up(slot)
+        shown = st.suggestion[1]
+        if shown is None:
+            raise DemoError("There's no suggestion to start from.")
+        st.offered_suggestion = {"seeking": shown["seeking"], "city": shown["city"]}
+        st.main_chat.append({"from": "agent", "text": main_agent.suggest_text(shown["seeking"], shown["city"]), "about": "suggest",
+                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+
+    def _main_offer_answer(self, slot: str, generation: int, yes: bool, opened: list) -> str:
+        with self.lock:
+            st = self._main_check(slot, generation)
+            offered, st.offered_suggestion = st.offered_suggestion, None
+            if not yes:
+                return main_agent.OFFER_NO
+            shown = st.suggestion[1]
+            if shown is None or offered is None or (shown["seeking"], shown["city"]) != (offered["seeking"],
+                                                                                         offered["city"]):
+                return main_agent.OFFER_GONE
+            lid = self.start_suggested(slot)
+            opened.append(lid)
+        return main_agent.OFFER_YES
+
+    def _main_start_suggestion(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """The model's start_suggestion: only while the suggestion it asked about (suggest_ask) is still the one shown."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            offered = st.offered_suggestion
+            shown = st.suggestion[1]
+            if offered is None:
+                raise DemoError("You haven't been asked about a suggestion.")
+            if shown is None or (shown["seeking"], shown["city"]) != (offered["seeking"], offered["city"]):
+                st.offered_suggestion = None
+                raise DemoError("That suggestion has gone.")
+            st.offered_suggestion = None
+            lid = self.start_suggested(slot)
+            opened.append(lid)
+        done.append("I started a draft listing from the suggestion.")
+        return f"Started listing {lid} from the suggestion. Ask them what to add."
 
     def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:
         with self.lock:
@@ -4715,6 +4998,7 @@ class DemoSession:
     _MAIN_WHAT = {"create_listing": "start that listing", "message_listing": "pass that on",
                   "set_listing_active": "change that listing", "delete_listing": "delete that listing",
                   "update_info": "change your info", "set_settings": "change your settings",
+                  "start_suggestion": "start that listing",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
                   "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
                   "you get", "set_view": "change your layout"}
@@ -4759,13 +5043,26 @@ class DemoSession:
         return value.strip()[:2000]
 
     def _main_said(self, slot: str, generation: int, listing_id: str) -> tuple:
-        """After a listing's agent replied: (the listing's title, its agent's last reply)."""
+        """After a listing's agent replied: (the listing's title, everything its agent said to the turn the Concierge
+        passed on, in order, as the person may read it). One turn can be several lines (what it understood, then each
+        thing it still needs to ask), and each one is passed on, not only the last."""
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
-            said = next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")
+            start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
+            lines = [m["text"] for m in mine.chat[start:] if m.get("from") == "agent"]
+            if not lines:  # nothing new since: its last reply, as before
+                lines = [next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")]
+            return self._listing_state(mine)["title"], " ".join(" ".join(str(t).split()) for t in lines if t)
+
+    def _main_for_model(self, slot: str, generation: int, listing_id: str, said: str) -> str:
+        """What a model's tool call is told back about a listing: whether it is live, and to say its agent's reply as
+        its own words. An instruction for the model only: the rule-based agent's reply never carries it."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, listing_id)
             live = "live" if mine.id in self.board else "a draft, not live yet (it goes live when they start matching)"
-            return self._listing_state(mine)["title"], f"It is {live}. Say next, as your own words: {said}"
+        return f"It is {live}. Say next, as your own words: {said}"
 
     def _main_create(self, slot: str, generation: int, request: str, typed: str) -> tuple:
         """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes
@@ -4775,6 +5072,7 @@ class DemoSession:
             self._main_check(slot, generation)
             lid = self.new_listing(slot)
         self.agent_message(slot, request, lid, typed=typed, generation=generation)
+        self._mark_via_main(slot, generation, lid)
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
 
@@ -4783,17 +5081,18 @@ class DemoSession:
         lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)
         done.append(f"I started a draft listing{': ' + title if title else ''}.")
-        return f"Started listing {lid} ({title or 'untitled'}). {said}"
+        return f"Started listing {lid} ({title or 'untitled'}). {self._main_for_model(slot, generation, lid, said)}"
 
     def _main_message_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         text = self._main_text(args, "text", "Say what to pass on.")
         with self.lock:
             lid = self._main_listing(self._main_check(slot, generation), args.get("listing_id")).id
         self.agent_message(slot, text, lid, typed=typed, generation=generation)
+        self._mark_via_main(slot, generation, lid)
         title, said = self._main_said(slot, generation, lid)
         opened.append(lid)
         done.append(f"I took that into {title or 'your listing'}.")
-        return said
+        return self._main_for_model(slot, generation, lid, said)
 
     def _main_set_listing_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("active"), bool):
@@ -4859,8 +5158,7 @@ class DemoSession:
             f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
     def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:
-        names = {"always_close": "always include close matches", "always_questions": "always allow questions",
-                 "opportunities": "opportunities"}
+        names = {"always_close": "always include close matches", "opportunities": "opportunities"}
         if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
             raise DemoError("Each setting is on, off, or kept as it is.")
         asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}
@@ -5141,7 +5439,7 @@ class DemoSession:
         which also caps how many different listings they see a day. Worked out again only when the board, their info,
         their listings or what they dismissed changed, and a listing already tested from the same info is not tested
         again until it changes (or the day does)."""
-        if not st.tab["opportunities"] or st.person is None:
+        if not st.tab["opportunities"] or st.person is None or not self._board_is_real():
             return []
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
@@ -5273,6 +5571,8 @@ class DemoSession:
         The Warden's fixed rules must stop each attempt. visible: with kept accounts, the slots the browser asking
         may see (its own accounts and take-overs): only their listings are used (or, failing those, a simulated
         person's), never another browser's, and every line it logs is tagged with the phones it names."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         ids = sorted(l.id for s, st in self.slots.items() if visible is None or s in visible
                      for l in st.listings if l.id in self.board)
         others = {l.id for s, st in self.slots.items() if visible is not None and s not in visible
@@ -5331,13 +5631,16 @@ class DemoSession:
         draft built from it, so their profile shows them their own shown and hidden details, and any
         introductions that already involve it. From then on the listing is matched like a phone's,
         what the Warden sends it reaches this phone, and nothing is decided for them any more
-        (`_slot_of` finds them, so the simulated answers in run_matchmaker, decide and reveal stop).
-        Only someone on the board who passed the Warden's entry check; never A or B. Taking over
+        (`_slot_of` finds them, so the simulated answers in run_matchmaker and decide stop).
+        Only someone on the board who passed the Warden's entry check; never A or B; never in a session of real
+        accounts. Taking over
         someone already on a phone returns that phone.
 
         holder: with kept accounts, the hash of the take-over token of the browser taking them over (the server's
         cookie): only that browser can see or act as them until they're handed back (accounts.resolve_phone), and
         someone another browser holds is refused."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         pid = persona_id if isinstance(persona_id, str) else ""
         if self.store is not None:
             held = self.take_overs.get(pid)
@@ -5408,6 +5711,8 @@ class DemoSession:
     def hand_back(self, slot) -> None:
         """Stop answering as a synthetic person: their phone closes and they're simulated again. Their
         listings stay as they are; taking them over again brings the phone back as it was."""
+        if self.real:
+            raise DemoError("Not for real accounts.")
         st = self._slot(slot)
         if not st.taken_over:
             raise DemoError("Only a synthetic person who was taken over can be handed back.")
@@ -5424,31 +5729,15 @@ class DemoSession:
                     self._record(intro_id, mine.id, self.rng.random() < 0.8)
                     if self.warden.is_connected(intro_id):
                         self.connections.add(frozenset((intro.person_a, intro.person_b)))
-                if self.warden.is_connected(intro_id) and (intro_id, other) in self.consents \
-                        and (intro_id, mine.id) not in self.consents:
-                    listing = self.board.listing(mine.id)
-                    self.consents[(intro_id, mine.id)] = {f.key for f in listing.fields
-                                                          if f.visibility == HIDDEN and self.rng.random() < 0.7}
-                    self._settle_reveal(intro)
 
     def _attach_intros(self, st: _Slot) -> None:
-        """Introductions sent to this phone's listings while they were simulated, with the details
-        they chose to compare meanwhile and what the Warden's reveal (it goes to both people) showed."""
+        """Introductions sent to this phone's listings while they were simulated."""
         for mine in st.listings:
             for intro_id, intro in self.intros.items():
                 if mine.id not in (intro.person_a, intro.person_b):
                     continue
                 if intro_id not in mine.intro_ids:
                     mine.intro_ids.append(intro_id)
-                other = intro.person_b if intro.person_a == mine.id else intro.person_a
-                if (intro_id, mine.id) in self.consents and intro_id not in mine.my_consents:
-                    mine.my_consents[intro_id] = set(self.consents[(intro_id, mine.id)])
-                if (intro_id, mine.id) in self.consents and (intro_id, other) in self.consents \
-                        and intro_id not in mine.reveal_results:  # both chose, so the Warden settled it
-                    pair = {intro.person_a, intro.person_b}
-                    mine.reveal_results[intro_id] = [{"key": r["key"], "values": r["values"]}
-                                                     for r in self.outputs["reveals"]
-                                                     if {r["person_a"], r["person_b"]} == pair]
 
     # -- views ---------------------------------------------------------------------
 
@@ -5470,8 +5759,6 @@ class DemoSession:
             if deleted:
                 status = "closed"  # they deleted their account: their name goes, and the thread with it
             item = {"intro_id": intro_id, "view": intro.a_view if me_a else intro.b_view, "status": status,
-                    "reveal_chosen": intro_id in mine.my_consents,
-                    "reveal_result": mine.reveal_results.get(intro_id),
                     "close": intro.one_way_to == mine.id,
                     "held": self._held_line(mine, intro)}
             if deleted:
@@ -5505,6 +5792,7 @@ class DemoSession:
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
                 "ready": self._ready(mine.draft), "has_profile": self._has_profile(mine),
+                "origin": mine.origin, "origin_app": mine.origin == "app",
                 # What Start matching still needs (agent.still_needs, the rule _ready is): fixed phrases, never words.
                 "needs": agent.still_needs(mine.draft),
                 # What their phone offers to change too, after a change they made themselves (keep_change).
@@ -5560,7 +5848,75 @@ class DemoSession:
         question worked out, so none is spent or counted), and which names the account it is of ("holder", never
         sent on: Warden.exit_ai_reply checks it is the account the AI's token stands for)."""
         st = self._slot(slot)
-        return self._phone_view(st, slot) if effects else self._phone_view(st, slot, False)
+        if not effects:
+            return self._phone_view(st, slot, False)
+        out = self._phone_view(st, slot)
+        self.keep_received(st, out, f"phone {slot}")
+        return out
+
+    def keep_received(self, st: _Slot, view, where: str, **more) -> None:
+        """Keep what a person was handed for the leak audit (leaks A26: nothing hidden of anyone else in it): a copy as
+        plain data, with whose it was; the same view twice in a row is kept once. The latest 1,000, in memory only."""
+        try:
+            text = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            text = repr(view)
+        pid = st.person.id if st.person is not None else st.person_id
+        last = next((r for r in reversed(self.phone_replies) if r["person"] == pid and r["where"] == where), None)
+        if last is not None and last["text"] == text and not more:
+            return
+        self.phone_replies.append({"person": pid, "where": where, "text": text, **more})
+        del self.phone_replies[:-1000]
+
+    def _received(self) -> list:
+        """What people were handed, as the leak audit reads it (A26): every phone view kept (keep_received), every
+        reply a connected AI's tools gave (with ai_audit on), and every account page, each with whose it was."""
+        out = []
+        for r in self.phone_replies:
+            try:
+                reply = json.loads(r["text"])
+            except ValueError:
+                reply = r["text"]
+            out.append({**{k: v for k, v in r.items() if k != "text"}, "reply": reply})
+        person_of = {self.account_of[s]: self.slots[s].person.id for s in self.account_of
+                     if s in self.slots and self.slots[s].person is not None}
+        for n, c in enumerate(self.ai_calls):
+            out.append({"person": person_of.get(c.get("account")), "reply": c.get("result"),
+                        "where": f"connected AI's {c.get('tool')} reply {n}"})
+        for n, p in enumerate(self.account_pages[-1000:]):
+            if p.get("person") is not None:
+                out.append({"person": p["person"], "reply": p.get("reply"), "where": f"account page {n}"})
+        return out
+
+    def _agent_accounts(self) -> dict:
+        """For the leak audit (A27): each seated account's username and sign-in address, read from the store, by person."""
+        out = {}
+        if self.store is None:
+            return out
+        for slot, account in self.account_of.items():
+            st = self.slots.get(slot)
+            if st is None or st.person is None:
+                continue
+            out[st.person.id] = {"username": self.store.username_of(account),
+                                 "login_email": (self.store.login_facts(account) or {}).get("login_email")}
+        return out
+
+    def _own_words(self) -> dict:
+        """For the leak audit (A26): each person's own words, from what Belong holds of them (never from what they
+        were sent): their info, what they typed to their agents, their drafts, and the messages in their chats."""
+        out = {}
+        for st in list(self.slots.values()) + list(getattr(self, "handed_back", {}).values()):
+            pid = st.person.id if st.person is not None else st.person_id
+            words = out.setdefault(pid, [])
+            words.append(copy.deepcopy(st.info))
+            typed = lambda chat: [e.get("text") for e in chat or () if isinstance(e, dict) and e.get("from") == "me"]
+            words += typed(st.main_chat) + typed(st.info_chat)
+            for mine in st.listings:
+                words += typed(mine.chat)
+                words.append(copy.deepcopy(mine.draft))
+                for intro_id in mine.intro_ids:
+                    words += [m.get("text") for m in self.threads.get(intro_id, [])]
+        return out
 
     def _phone_view(self, st: _Slot, slot: str, effects: bool = True) -> dict:
         out = self._phone_view_all(st, slot, effects)
@@ -5569,7 +5925,7 @@ class DemoSession:
     @staticmethod
     def _without_verify(out: dict) -> dict:
         """A phone's state while text messages and the ID check are off (switches.py): nothing about verification in
-        it, so no page, email or AI tool built from it can show or say any (a Verified mark, "Not verified", the ID
+        it, so no page, message or AI tool built from it can show or say any (a Verified mark, "Not verified", the ID
         check's fee, verified people only, how the account's facts were checked). The account itself keeps what it
         has; only what is sent leaves it out. "verify": False tells the pages to offer none of it."""
         out = {k: v for k, v in out.items() if k not in ("id_verified", "gender_stated")}
@@ -5630,14 +5986,24 @@ class DemoSession:
                 # ref, an id or an address. None otherwise.
                 "pay": self._phone_pay(slot),
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
-                # Their own address for Belong by email and its choices (mail.py), or None: theirs alone.
-                "email": self.mail.state_for(slot),
+                # Their own address for the message channel and its choices (channel.py), or None: theirs alone.
+                # Not there at all while the channel is off.
+                **({"channel": self.channel.state_for(slot)} if self.channel_on else {}),
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
                 "info": your_info.rows_for_phone(st.info),
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 # Their chat with their main agent (main_agent.py), theirs alone.
                 "main_chat": st.main_chat, "main_busy": st.main_busy,
+                # When each entry of their chats was said (Chat.seq_of), beside the chats, never in them: the web app
+                # merges its Concierge log by it; the phone ignores it.
+                "chat_seq": {"main": st.main_chat.seqs(), "info": st.info_chat.seqs(),
+                             "listings": {l.id: l.chat.seqs() for l in st.listings}},
+                # Whether they use Belong's Concierge in the app: they typed to it, or a listing made in the app was saved.
+                # A connected AI is told so in fixed words (warden.AI_APP_NOTE), never what was said.
+                "used_app": self._used_app(st),
+                # The suggestion their main agent asked about (suggest_ask) and is waiting on an answer to, or None.
+                "offered_suggestion": dict(st.offered_suggestion) if st.offered_suggestion else None,
                 "suggestion": None if suggestion is None else {"seeking": suggestion["seeking"],
                                                                "city": suggestion["city"]},
                 "opportunities": preferences.sort_cards(
@@ -5706,10 +6072,10 @@ class DemoSession:
                                if self.verify_on else {"door": person.door, "plan": st.plan}})
         # The audit runs again whenever anything it reads has changed, not on every page check-in.
         key = (self.generation, self.board.changes, len(self.intros), len(self.outputs["followups"]),
-               len(self.outputs["reveals"]), len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
+               len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
-               len(self.connections), len(self.consents), id(self.last_proposals), self._judge_sent_count(),
-               len(self.mail.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
+               len(self.connections), len(self.phone_replies), len(self.agent_sent), id(self.last_proposals), self._judge_sent_count(),
+               len(self.channel.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
                len(self.payments.stripe.sent) if self.payments is not None else 0, self.changes)
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
@@ -5773,25 +6139,33 @@ class DemoSession:
         receipts = [r.to_dict() for r in self.warden.receipts[self._seed_receipts:]]
         current = self.board.changes == self.last_proposals_at
         judge_requests, wire, checked = self._judge_sent()
-        report = leak_report(self.board, intros, self.outputs["followups"], self.outputs["reveals"], receipts,
-                             self.last_proposals if current else [], self.connections, self.consents, K_CROWD,
+        report = leak_report(self.board, intros, self.outputs["followups"], receipts,
+                             self.last_proposals if current else [], self.connections, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
-                             asks=self.outputs["asks"], email=self.mail.audit_input(),
+                             asks=self.outputs["asks"], channel=self.channel.audit_input(),
                              close_passed=dict(self.close_passed),
                              held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
                              yes_at={i: dict(d) for i, d in self.yes_at.items()},
                              held_store=self._held_store(), presenter=self.events,
                              badge_replies=self.badge_replies, usernames=self._username_audit(),
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
-                             ai_calls=self.ai_calls, stripe=self.stripe_audit())
+                             ai_calls=self.ai_calls, stripe=self.stripe_audit(),
+                             account_pages=self.account_pages[-1000:],
+                             received=self._received(), own_words=self._own_words(),
+                             agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
+                             signin_secrets={"db": self.store._db, "lock": self.store._lock}
+                             if self.store is not None else None,
+                             real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
+                                   "seated": {self.slots[s].person.id for s in self.account_of
+                                              if s in self.slots and self.slots[s].person}} if self.real else None)
         if current or not self.last_proposals:
             return report
         then = Marketboard()
         for listing in self.board.as_of(self.last_proposals_at):
             then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
-        run = leak_report(then, [], [], [], [], self.last_proposals, set(), {}, K_CROWD, APPROACH_LIMIT)
+        run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 

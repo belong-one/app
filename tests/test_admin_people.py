@@ -24,7 +24,6 @@ from belong.warden import ADMIN_PERSON_KEYS, admin_person_problems
 from tests.test_signin import Browser
 
 ROOT = Path(__file__).resolve().parent.parent
-PASSWORD = "staff-" + "x" * 20
 
 
 def session(store=None, key=None):
@@ -73,98 +72,48 @@ class Plans(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
-    """admin_people.Staff and configured: the password, sessions, failures and caps, in memory."""
+    """admin_people.Staff: when a staff session may use the tools, and the caps, in memory (TRUST.md #126)."""
 
-    def test_off_without_admin_password(self):
-        self.assertIsNone(admin_people.configured({}))
-        self.assertIsNone(admin_people.configured({"BELONG_ADMIN_PASSWORD": "short-one"}))
-        self.assertIsNone(admin_people.configured({"BELONG_ADMIN_PASSWORD": PASSWORD, "BELONG_PASSWORD": PASSWORD}))
-        self.assertEqual(admin_people.configured({"BELONG_ADMIN_PASSWORD": PASSWORD}), PASSWORD)
-        for env in ({}, {"BELONG_ADMIN_PASSWORD": "qzv8"}):
-            self.assertNotIn(env.get("BELONG_ADMIN_PASSWORD", "-"), admin_people.why_off(env))  # never the value
-
-    def test_password_compare_is_length_blind(self):
-        staff = admin_people.Staff()
-        self.assertTrue(staff.password_ok(PASSWORD, PASSWORD))
-        for wrong in ("", "s", PASSWORD[:-1], PASSWORD + "x", None, 7):
-            self.assertFalse(staff.password_ok(wrong, PASSWORD))
-        source = inspect.getsource(admin_people.Staff.password_ok)
-        self.assertIn("hmac.compare_digest(mac(given), mac(password))", source)  # equal-length digests compared
-
-    def test_failures_lock_out(self):
-        staff = admin_people.Staff()
-        for _ in range(admin_people.FAILS_PER_ADDRESS):
-            with self.assertRaises(admin_people.Refused) as e:
-                staff.sign_in("wrong", PASSWORD, "203.0.113.5")
-            self.assertEqual(e.exception.code, 401)
-        with self.assertRaises(admin_people.Refused) as e:  # even with the right password
-            staff.sign_in(PASSWORD, PASSWORD, "203.0.113.5")
-        self.assertEqual(e.exception.code, 429)
-        self.assertTrue(staff.sign_in(PASSWORD, PASSWORD, "203.0.113.6"))  # another address
-        with self.assertRaises(admin_people.Refused):  # IPv6 by its /64
-            for _ in range(admin_people.FAILS_PER_ADDRESS + 1):
-                staff.sign_in("wrong", PASSWORD, f"2001:db8::{secrets.randbelow(9000) + 1}")
-        many = admin_people.Staff()
-        for n in range(admin_people.FAILS_ALL):
-            with self.assertRaises(admin_people.Refused):
-                many.sign_in("wrong", PASSWORD, f"198.51.100.{n}")
-        with self.assertRaises(admin_people.Refused) as e:
-            many.sign_in(PASSWORD, PASSWORD, "192.0.2.1")
-        self.assertEqual(str(e.exception), admin_people.PAUSED_FOR_ALL)
-
-    def test_fifth_session_refused(self):
-        staff = admin_people.Staff()
-        tokens = [staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1") for _ in range(admin_people.MAX_SESSIONS)]
-        with self.assertRaises(admin_people.Refused) as e:
-            staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1")
-        self.assertEqual(str(e.exception), admin_people.TOO_MANY_SESSIONS)
-        self.assertTrue(all(staff.session(t) for t in tokens))  # nobody was pushed out
-        staff.sign_out(tokens[0])
-        self.assertIsNone(staff.session(tokens[0]))
-        self.assertTrue(staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1"))
-
-    def test_session_expires_and_dies_on_restart(self):
+    def test_a_session_under_eight_hours_idle_under_thirty_minutes(self):
         now = [1000.0]
         staff = admin_people.Staff(clock=lambda: now[0])
-        token = staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1")
+        self.assertTrue(staff.fresh("t1", 60))
         now[0] += admin_people.SESSION_IDLE - 1
-        self.assertTrue(staff.session(token))
+        self.assertTrue(staff.fresh("t1", 60 + admin_people.SESSION_IDLE))
         now[0] += admin_people.SESSION_IDLE
-        self.assertIsNone(staff.session(token))  # idle too long
-        token = staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1")
-        for _ in range(admin_people.SESSION_MAX // (admin_people.SESSION_IDLE - 60) + 1):
-            now[0] += admin_people.SESSION_IDLE - 60
-            staff.session(token)
-        self.assertIsNone(staff.session(token))  # 8 hours at most
-        token = staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1")
-        self.assertIsNone(admin_people.Staff().session(token))  # a restart ends every session
-        self.assertNotIn(token, json.dumps(list(staff._sessions)))  # only its hash is kept
+        self.assertFalse(staff.fresh("t1", 60 + 2 * admin_people.SESSION_IDLE))  # idle too long
+        self.assertFalse(staff.fresh("t2", admin_people.SESSION_MAX))  # made 8 hours ago or more
+        self.assertFalse(staff.fresh("t3", -5))
+        self.assertTrue(admin_people.Staff().fresh("t1", 60))  # a restart forgets the last use, never the 8 hours
+        staff.forget("t1")
+        self.assertTrue(staff.fresh("t1", 60))
+
+    def test_counts_never_hold_an_account_id(self):
+        staff = admin_people.Staff()
+        staff.allow("acct-" + "a" * 32, "search")
+        self.assertNotIn("acct-", json.dumps(list(staff._counts)))
 
     def test_rate_limits_and_daily_caps(self):
         now, day = [0.0], ["2026-11-18"]
         staff = admin_people.Staff(clock=lambda: now[0], today=lambda: day[0])
-        sid = staff.session(staff.sign_in(PASSWORD, PASSWORD, "127.0.0.1"))
         for _ in range(30):
-            staff.allow(sid, "search")
+            staff.allow("a1", "search")
         with self.assertRaises(admin_people.Refused):
-            staff.allow(sid, "search")  # 30 a minute
+            staff.allow("a1", "search")  # 30 a minute
         now[0] += 61
-        staff.allow(sid, "search")
+        staff.allow("a1", "search")
         caps = admin_people.Staff(clock=lambda: now[0], today=lambda: day[0])
         opened_ = 0
-        for _ in range(admin_people.PER_DAY["open"] // 120 + 1):
-            sid = caps.session(caps.sign_in(PASSWORD, PASSWORD, "127.0.0.1"))
+        for n in range(admin_people.PER_DAY["open"] // 120 + 1):
             for _ in range(120):
                 try:
-                    caps.allow(sid, "open")
+                    caps.allow(f"staff{n}", "open")
                     opened_ += 1
                 except admin_people.Refused:
                     break
-            caps._sessions.clear()  # a new session each round: the daily cap is across all of them
-        self.assertEqual(opened_, admin_people.PER_DAY["open"])  # across all sessions
+        self.assertEqual(opened_, admin_people.PER_DAY["open"])  # across all staff
         day[0] = "2026-11-19"
-        sid = caps.session(caps.sign_in(PASSWORD, PASSWORD, "127.0.0.1"))
-        caps.allow(sid, "open")  # a new day
+        caps.allow("staff9", "open")  # a new day
 
 
 class Tools(unittest.TestCase):
@@ -208,7 +157,7 @@ class Tools(unittest.TestCase):
     def test_the_card_has_exactly_its_fields(self):
         slot = opened(self.s, name="Odile", username="Odile_9")
         st = self.s.slots[slot]
-        self.s.set_email(slot, "odile@example.com")
+        self.s.set_channel_address(slot, "odile@example.com")
         card = admin_people.open_card(self.s, "odile_9")
         self.assertEqual(set(card), set(ADMIN_PERSON_KEYS))
         self.assertEqual(card["username"], "Odile_9")
@@ -434,7 +383,7 @@ class Audit(unittest.TestCase):
             self.assertTrue(leaks._admin_reply_problems([{"kind": "card", "reply": bad}]), bad)
         self.assertTrue(leaks._admin_reply_problems([{"kind": "search", "reply": {"usernames": ["x"] * 21,
                                                                                   "more": True}}]))
-        report = leaks.leak_report(session().board, [], [], [], [], [], set(), {}, 20, 15,
+        report = leaks.leak_report(session().board, [], [], [], [], set(), 20, 15,
                                    admin_replies=[{"kind": "card", "reply": {**card, "phone": "+15550100222"}}])
         self.assertFalse(report["ok"])
         self.assertTrue(any("A18" in json.dumps(f) for f in report["findings"]))
@@ -445,16 +394,22 @@ class Audit(unittest.TestCase):
         self.assertNotIn("admin_people", source)
 
 
+def real_session():
+    s = DemoSession(seed=5, people=0, real=True, store=AccountStore(":memory:"), account_key=secrets.token_bytes(32))
+    s.run_inline = True
+    return s
+
+
 class Served(unittest.TestCase):
-    """The person routes over HTTP: a server over a fresh session with kept accounts."""
+    """Belong staff's routes on the account site over HTTP (/staff, /staff/api/...; TRUST.md #126): a server over a
+    fresh session of real accounts, one of them marked staff on the server."""
 
     def setUp(self):
-        self.session = session()
-        self.patches = [mock.patch.object(server, "SESSION", self.session),
+        self.session = real_session()
+        self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.object(server, "STAFF", admin_people.Staff()),
                         mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
-                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": "",
-                                                     "BELONG_ADMIN_PASSWORD": PASSWORD}),
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits())]
         for p in self.patches:
             p.start()
@@ -463,6 +418,8 @@ class Served(unittest.TestCase):
         self.port = self.httpd.server_address[1]
         with self.session.lock:
             self.slot = opened(self.session, "Odile", "Odile_7")
+            self.staff_slot = opened(self.session, "Sam", "Qz_staffer")
+        self.assertTrue(self.session.store.set_staff("qz_STAFFER", True))  # python3 -m belong staff, by username
 
     def tearDown(self):
         self.httpd.shutdown()
@@ -471,87 +428,88 @@ class Served(unittest.TestCase):
             p.stop()
         self.session.store.close()
 
-    def staff(self):
+    def browser(self, slot=None, made=None):
         b = Browser(self.port)
-        status, out = b.post("/api/admin/signin", {"password": PASSWORD})
-        self.assertEqual(status, 200, out)
+        if slot is not None:
+            account = self.session.account_of[slot]
+            b.jar["belong_id"] = self.session.store.new_session(account, made or self.session._real_now())
         return b
 
-    def test_off_without_admin_password(self):
-        with mock.patch.dict(os.environ, {"BELONG_ADMIN_PASSWORD": ""}):
-            b = Browser(self.port)
-            self.assertFalse(b.get("/api/admin")[1]["people"]["on"])
-            for path in server.ADMIN_PEOPLE_POSTS:
-                status, out = b.post(path, {"password": PASSWORD, "q": "odi", "username": "Odile_7"})
-                self.assertEqual((status, out["error"]), (404, admin_people.OFF), path)
-        with mock.patch.object(server, "SESSION", DemoSession(seed=5, agent=None, people=30, matchmaker="rules")):
-            self.assertEqual(Browser(self.port).post("/api/admin/signin", {"password": PASSWORD})[0], 404)
+    def staff(self):
+        return self.browser(self.staff_slot)
 
-    def test_demo_password_alone_is_refused(self):
+    def test_anyone_but_a_fresh_staff_session_gets_no_such_page(self):
+        from datetime import datetime, timedelta
+        now = datetime.fromisoformat(self.session._real_now().rstrip("Z"))
+        stale = (now - timedelta(hours=9)).isoformat() + "Z"
+        for b in (self.browser(), self.browser(self.slot), self.browser(self.staff_slot, stale)):
+            self.assertEqual(b.get("/staff")[0], 404)
+            self.assertEqual(b.get("/staff/api/numbers")[0], 404)
+            status, out = b.post("/staff/api/people/search", {"q": "odi"})
+            self.assertEqual((status, out), (404, Browser(self.port).post("/staff/api/nothing", {})[1]))
+        self.assertEqual(self.staff().get("/staff")[0], 200)
+
+    def test_the_mark_is_set_only_on_the_server(self):
+        account = self.session.account_of[self.slot]
+        b = self.browser(self.slot)
+        for path in ("/me/name", "/me/username"):
+            b.post(path, {"name": "Odile", "username": "Odile_7", "staff": True})
+        row = self.session.store.get(account)
+        self.session.store.save(account, {**self.session.account_facts(self.session.slots[self.slot]), "staff": 1},
+                                self.session._real_now())
+        self.assertFalse(self.session.store.is_staff(account))
+        self.assertNotIn("staff", row)  # never in what get() returns, so never on a phone or a page
+        self.assertNotIn("staff", json.dumps(b.get("/me/state")[1]))
+
+    def test_the_demo_password_is_neither_needed_nor_enough(self):
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
+            self.assertEqual(self.staff().post("/staff/api/people/search", {"q": "odi"})[0], 200)
             b = Browser(self.port)
-            self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[0], 401)  # not even the demo's
             b.jar[server.COOKIE] = server._session_token("tide-42")
-            status, out = b.post("/api/admin/people/search", {"q": "odi"})
-            self.assertEqual((status, out["error"]), (401, admin_people.SIGN_IN))
-            self.assertEqual(b.post("/api/admin/signin", {"password": "tide-42"})[0], 401)
-            b.jar["belong_admin"] = secrets.token_urlsafe(32)  # a forged session cookie
-            self.assertEqual(b.post("/api/admin/people/open", {"username": "Odile_7"})[0], 401)
-            status, _ = b.post("/api/admin/signin", {"password": PASSWORD})
-            self.assertEqual(status, 200)
-            self.assertFalse(b.get("/api/admin")[1]["people"]["signed_in"] is False)
-            self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[1]["usernames"], ["Odile_7"])
-
-    def test_phone_link_is_refused(self):
-        b = self.staff()
-        self.assertEqual(b.post("/api/admin/people/search?phone=A", {"q": "odi"})[0], 403)
-        self.assertEqual(b.post("/api/admin/signin?phone=A", {"password": PASSWORD})[0], 403)
+            self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"})[0], 404)
 
     def test_cross_site_is_refused(self):
         b = self.staff()
-        self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"},
+        self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"},
                                 headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
-        # With neither Sec-Fetch-Site nor Origin, a person route is refused, cookie or not.
+        # With neither Sec-Fetch-Site nor Origin, a staff route is refused, cookie or not.
         import http.client
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        c.request("POST", "/api/admin/people/search", json.dumps({"q": "odi"}),
-                  {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"})
+        c.request("POST", "/staff/api/people/search", json.dumps({"q": "odi"}),
+                  {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json",
+                   "Cookie": "belong_id=" + b.jar["belong_id"]})
         self.assertEqual(c.getresponse().status, 403)
         c.close()
-        self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"},
+        self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"},
                                 headers={"Sec-Fetch-Site": "same-origin"})[0], 200)
 
-    def test_sign_in_cookie_search_open_and_actions(self):
-        b = Browser(self.port)
-        status, _ = b.post("/api/admin/signin", {"password": PASSWORD})
-        cookie = b.set_cookies[0]
-        self.assertTrue(cookie.startswith("belong_admin="))
-        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
-            self.assertIn(flag, cookie)
-        self.assertTrue(b.get("/api/admin")[1]["people"]["signed_in"])
-        status, out = b.post("/api/admin/people/search", {"q": "ILE_"})
+    def test_search_open_and_actions(self):
+        b = self.staff()
+        self.assertTrue(b.get("/staff/api/numbers")[1]["people"]["signed_in"])
+        status, out = b.post("/staff/api/people/search", {"q": "ILE_"})
         self.assertEqual((status, out), (200, {"usernames": ["Odile_7"], "more": False}))
-        self.assertEqual(b.post("/api/admin/people/search", {"q": "o"})[0], 400)
-        status, out = b.post("/api/admin/people/open", {"username": "odile_7"})
+        self.assertEqual(b.post("/staff/api/people/search", {"q": "o"})[0], 400)
+        status, out = b.post("/staff/api/people/open", {"username": "odile_7"})
         self.assertEqual(set(out["card"]), set(ADMIN_PERSON_KEYS))
-        self.assertEqual(b.post("/api/admin/people/open", {"username": "nobody_here"})[0], 404)
-        self.assertEqual(b.post("/api/admin/people/verify", {"username": "Odile_7"})[0], 400)  # confirm first
-        status, out = b.post("/api/admin/people/verify", {"username": "Odile_7", "confirm": True})
+        self.assertEqual(b.post("/staff/api/people/open", {"username": "nobody_here"})[0], 404)
+        self.assertEqual(b.post("/staff/api/people/verify", {"username": "Odile_7"})[0], 400)  # confirm first
+        status, out = b.post("/staff/api/people/verify", {"username": "Odile_7", "confirm": True})
         self.assertEqual((status, out["card"]["verified_by"]), (200, "staff"))
-        status, out = b.post("/api/admin/people/limit", {"username": "Odile_7", "tokens": True})
+        status, out = b.post("/staff/api/people/limit", {"username": "Odile_7", "tokens": True})
         self.assertEqual(status, 400)
-        status, out = b.post("/api/admin/people/limit", {"username": "Odile_7", "tokens": 0})
+        status, out = b.post("/staff/api/people/limit", {"username": "Odile_7", "tokens": 0})
         self.assertEqual((status, out["card"]["daily_limit"]["own"]), (200, 0))
-        status, out = b.post("/api/admin/people/unverify", {"username": "Odile_7", "confirm": True})
+        status, out = b.post("/staff/api/people/unverify", {"username": "Odile_7", "confirm": True})
         self.assertEqual((status, out["card"]["verified"]), (200, False))
-        b.post("/api/admin/signout")
-        self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[0], 401)
+        b.post("/me/logout")
+        self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"})[0], 404)
         self.assertTrue(self.session._leak_report()["ok"])
         checks = [r.check for r in self.session.warden.receipts]
         for c in ("admin_people_search", "admin_people_open", "account_verified", "daily_limit_set_by_staff",
                   "verification_removed_by_staff"):
             self.assertIn(c, checks)
         self.assertNotIn("ile_", json.dumps([r.to_dict() for r in self.session.warden.receipts]).lower())
+        self.assertNotIn("qz_staffer", json.dumps([r.to_dict() for r in self.session.warden.receipts]).lower())
 
     def test_admin_card_draws_markup_as_text(self):
         markup = '<svg onload="alert(1)">'
@@ -560,17 +518,17 @@ class Served(unittest.TestCase):
                                         "2026-11-18T09:00:00Z", "Old_row")
         self.assertTrue(aid)
         b = self.staff()
-        status, out = b.post("/api/admin/people/open", {"username": "Old_row"})
+        status, out = b.post("/staff/api/people/open", {"username": "Old_row"})
         self.assertEqual((status, out["card"]["first_name"]), (200, markup))  # data, as it is
         script = (ROOT / "belong" / "web" / "admin.js").read_text()
         tools = script[script.index("Belong staff's person tools"):]
         self.assertNotIn("innerHTML", tools)
         self.assertNotIn("insertAdjacentHTML", tools)
         self.assertIn("textContent", tools)
-        b.get("/admin")
+        b.get("/staff")
         csp = b.last_headers.get("Content-Security-Policy", "")
         self.assertIn("script-src 'self';", csp)
-        self.assertNotIn("unsafe-inline'; style", csp.split("script-src")[1][:30])
+        self.assertIn("frame-ancestors 'none'", csp)
 
     def test_no_remove_button_for_an_account_opened_through_the_id_check(self):
         # the server never removes that verification (unverify_problem), so the card offers no button for it
@@ -583,8 +541,14 @@ class Served(unittest.TestCase):
     def test_the_person_tools_are_rate_limited(self):
         b = self.staff()
         for _ in range(30):
-            self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[0], 200)
-        self.assertEqual(b.post("/api/admin/people/search", {"q": "odi"})[0], 429)
+            self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"})[0], 200)
+        self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"})[0], 429)
+
+    def test_the_demo_has_no_person_tools(self):
+        b = Browser(self.port)
+        self.assertEqual(b.get("/api/admin")[1]["people"], {"on": False, "signed_in": False})
+        for path in ("/api/admin/signin", "/api/admin/people/search", "/api/admin/banned"):
+            self.assertEqual(b.post(path, {"q": "odi", "password": "x"})[0], 404, path)
 
 
 if __name__ == "__main__":

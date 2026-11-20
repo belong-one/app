@@ -43,21 +43,23 @@ their region, and plain Python.
   yet, Belong asks once: "No matches yet. Want to include close matches?" A yes turns on close
   matches (one-way: the other person isn't told unless you say yes). Follow-up questions ("Someone
   is looking for an air conditioner repair technician. Would that work for you?", never saying
-  who) have a switch of their own. Each listing's gear has both switches, and Settings has two
-  account-wide ones, both off until you turn one on: "Always allow questions" (new listings start
-  with questions on) and "Always include close matches" (instead of asking, Belong turns them on
-  when a listing has no match yet, and says so in its chat). People you've both said yes to appear
+  who) come with close matches: each listing's gear has one "Close matches" switch for both, and
+  Settings has "Always include close matches", off until you turn it on (new listings start with
+  them on). The Warden still enforces each on its own. People you've both said yes to appear
   under **Found**, where you can message each other.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
-- **Belong by email (simulated).** People can use Belong entirely by email (`belong/mail.py`, SPEC §6.3):
-  sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to their agent, start matching by replying
-  "start", answer a match with "yes" or "no", and message people they're connected with through Belong's relay
-  address. Nothing is really sent: each address has a mailbox in memory. The demo's mailbox page, `/mail`
-  (linked from the presenter panel), shows one address's own mail at a time: pick phone A, B or any address,
-  write to Belong as it (with a "Sender check" of passes or forged), and answer in a thread. Someone registered in
-  the app adds their address at sign-up or in Settings, and it counts once they type the code Belong emails to it. Forged mail is ignored; TRUST.md #58 to #64 say what Belong's emails can and can't contain.
+- **The message channel (off by default, simulated).** With `BELONG_CHANNEL=on` (below), people can use Belong
+  entirely by sending it messages from an address (`belong/channel.py`, SPEC §6.3; meant for text messages or messaging
+  apps later): sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to
+  their agent, start matching by replying "start", answer a match with "yes" or "no", and message people they're
+  connected with through Belong's relay address. Nothing is really sent: each address has an inbox in memory. The
+  demo's channel page, `/demo/channel` (linked from the presenter panel), shows one address's own messages at a time:
+  pick phone A, B or any address, write to Belong as it (with a "Sender check" of passes or forged), and answer in a
+  thread. Someone registered in the app adds their address at sign-up or in Settings, and it counts once they type the
+  code Belong sends to it. A forged message is ignored; TRUST.md #58 to #64 say what Belong's channel messages can and
+  can't contain, and #136 what off means.
 - **Your own AI.** Belong is an OAuth 2.1 authorization server and an MCP server for a person's own AI:
   add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`); the AI
   sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, then calls
@@ -75,15 +77,9 @@ their region, and plain Python.
   name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
   Listings still reset when the server restarts. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
   from your own AI" under "Run it online". TRUST.md #107 to #119.
-- **Connector (demo of the real flow).** `/connector` is a plain chat window playing an AI app that has added Belong
-  as a connector, with everything real but the AI's replies: Connect registers it (dynamic client registration with
-  `/connector/callback` as its sign-in address), opens Belong's own sign-in page, swaps the code for tokens at
-  `/oauth/token` and calls `/mcp` with them. Each message goes to `/api/connector/think`, where Belong's own agent
-  turns it into one tool call (a tool name and arguments, never a result), and the page makes that call over MCP. It
-  is an AI Belong doesn't know, so it solves the compute puzzle for each new listing itself. Matches show as the real
-  match card in a sandboxed frame, the page acting as its MCP Apps host, and the same account's Belong phone sits beside
-  the chat and updates along with it. It stays behind the demo password; tokens live in the page's memory only.
-- **Admin.** `/admin` (linked from the presenter panel) holds every number behind plans and doors
+- **Connector (demo of the real flow).** Off for now: it played an AI connecting through Belong's OAuth, which now
+  opens real accounts on the account site, so it is never pointed there (TRUST.md #127). Its page stays in the repository.
+- **Admin.** `/demo/admin` (linked from the presenter panel; the account site's `/staff` for real accounts) holds every number behind plans and doors
   (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
@@ -92,10 +88,10 @@ their region, and plain Python.
   find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
   the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown
   masked, each change a receipt without the word; they are kept in the same file. TRUST.md #100. Its People card
-  is Belong staff's person tools, on only with kept accounts and `BELONG_ADMIN_PASSWORD` set (at least 16
-  characters, not the demo's password; put it in `.env`): staff sign in with it, search by part of a username, open
+  is Belong staff's person tools, on the account site's `/staff` page for accounts marked as staff on the server
+  (`python3 -m belong staff add <username>`; see "Belong staff" below): staff sign in like anyone, search by part of a username, open
   one account's card (username, first name, door, plan, verified and how, age band, gender, today's tokens, daily
-  allowance; never listings, matches, hidden details, badges, messages, phone number or email), verify it by hand or
+  allowance; never listings, matches, hidden details, badges, messages, phone number or address), verify it by hand or
   remove its verification, and set its own daily allowance on Free. Every search, open and change is a receipt; the
   person's own receipts and chat say what staff did. TRUST.md #103 to #106.
 - **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
@@ -104,7 +100,7 @@ their region, and plain Python.
   before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
   usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
 - **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
-  passkey or a confirmed email address) creates private badges and makes invite links and codes for them (single
+  passkey, a password, Google or a confirmed channel address) creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
   holder count floored, once a day, never who. On a phone, an invite link or a code typed under Badges in the menu
   opens the accept screen; a listing's gear can then ask for that badge ("Holders only"), and a match through it
@@ -138,12 +134,12 @@ their region, and plain Python.
 understood as details on your listing, where you can see and change them: the kind of match (dating,
 or something else: what you want to meet someone *for*: "I enjoy sailing" in a dating request is a
 hobby, not a search for a sailing partner); for dating, who you'd like to meet and their ages
-("Looking for: a woman, 30–49"); otherwise your "looking for" and "you are" phrases; and any details
+("Interested in: Female, 30–49"); otherwise your "looking for" and "you are" phrases; and any details
 that matter, named on the spot: about you ("My instrument is cello."), what you'd like in the other
 person ("I'd like their skill to be middle or high.", required unless you said "ideally"), or what
 the request needs from both of you ("The tempo is brisk."). It works the ages out from what you said:
 "early 30s", "late 20s to mid 30s", "around my age" (one age band either side of yours). When your
-words could mean two things (meeting a woman, and a sport; or just "a partner"), it should ask you
+words could mean two things (dating someone, and a sport; or just "a partner"), it should ask you
 one short question before saving, and "both" makes two listings, each with its own kind. The Claude
 or OpenAI agent is told to ask, and to reuse the names and scales on the shared list when it means
 the same thing (instructions, not something the code can check; a name on the list can't be reused
@@ -253,7 +249,8 @@ above):
 - **What you didn't say isn't a strict preference.** A wish you didn't make is no wish: any value
   will do. No ages: people within one age band of your own (25 to 39 if you're 30 to 34). If you've
   turned on questions, Belong may ask what ages you'd like, to narrow it.
-- **Your gender** is how people looking for a woman or a man find you. It's an account fact:
+- **Your gender** (shown as Female, Male or Other everywhere; who a dating listing is interested in shows the same,
+  with Anyone for all three) is how people interested in a gender find you. It's an account fact:
   what you said at sign-up (Male, Female or Other), or your ID check's once you're verified, so no agent asks for it: a dating listing carries it by
   itself, and you only choose whether it's shown. You can keep it hidden, but a hidden detail never decides a match, so then only
   people open to anyone can match you, and you may get fewer matches. Without knowing who you'd
@@ -311,12 +308,19 @@ OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, 
 default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
 text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
-every page, email, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
+every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
 with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
 accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
 switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
 `<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
 messages and the ID check with it on, and `tests/test_verify_off.py` the default (TRUST.md #122).
+
+**The message channel** (`belong/channel.py`) is off unless the server's environment has `BELONG_CHANNEL=on` (exactly
+"on", the same way). Off is the default: its routes (`/api/channel`, `/api/channel/...`, `/demo/channel` and the
+phone actions `channel_address`, `channel_confirm`, `channel_settings`) answer 404, no page, phone, AI tool, website or
+trust page offers it or shows an address for it (marked parts: `<!--#channel-->`, `<!--#nochannel-->`), and nothing is
+sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
+exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
 
 **The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
 "Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
@@ -364,7 +368,7 @@ everything below stays simulated.
 
 **What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
 month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
-no text message is sent") and email (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
+no text message is sent") and, when it is on, the message channel (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
 forgets them, except what the accounts' database holds (one account per number and document). The server keeps
 the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
@@ -423,12 +427,58 @@ key>"`. That key can only run [belong-update](deploy/belong-update), which repla
 restarts it; it never runs anything from the upload as root and never touches `.env`. Without the
 setup, upload a new archive and run step 3 again (`.env` is kept).
 
+### The account site (app.belong.one) and the demo
+
+One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
+once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `GET /me/phone`, its actions through
+`POST /me/do/<action>`, exactly what a person's own phone can do: TRUST.md #134), `/account` the account page, `/auth/...`
+the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's page, and
+`/oauth/...` and `/mcp` a person's own AI. The web app's tour plays fixed files from `belong/web/tour/` (`tour.json`,
+`tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
+`server.TOUR_FILES`. It holds real accounts only, matched by the rules alone; each person's own agent is OpenAI's model
+when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
+password. **The demo** (two phones, inspector, trust page, and the channel's inboxes when it is on) lives under
+`/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
+The connector demo is off.
+
+**On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
+http://localhost:8000/account, the demo at
+http://localhost:8000/demo), and for the sign-in page `python3 tools/build_site.py --app http://localhost:8000` then
+`python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
+Locally both parts share one name; on the VM they don't. A new account's first visit offers the tour (it runs in the browser and sends nothing; the menu's Tour item replays it, and `localStorage["belong.tour"]` remembers that it was seen); wide windows get the dashboard, narrower than 1024 px the phone's layout, and the rail's last button switches light and dark.
+
+**Before merging this change**, on the VM, in this order:
+1. DNS: an `A` record for `app.belong.one` pointing at the VM's static IP. (`belong.one` itself stays on GitHub Pages.)
+2. `/etc/caddy/Caddyfile`, first line: `app.belong.one, demo.34-66-86-34.sslip.io, 34-66-86-34.sslip.io {` (drop
+   `belong.one`, which no longer points at the VM), then `sudo systemctl reload caddy`. sslip.io answers any name under
+   the IP, so the demo's own name needs no DNS.
+3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io,demo.34-66-86-34.sslip.io` (the
+   first name is the one the account page shows for adding Belong to an AI), `BELONG_DEMO_HOSTS=demo.34-66-86-34.sslip.io`
+   (the demo answers only there; with none set the hosted server has no demo), and for Continue with Google
+   `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
+   `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
+   many accounts have no password and no Google (a count only).
+4. Belong staff: `sudo sh -c 'set -a; . /etc/belong/env; cd /opt/belong && exec runuser -u belong -- python3 -m belong
+   staff add USERNAME'` (as the database's own user, never root; `list` and `remove` the same way). That is the only way
+   anyone becomes staff; `BELONG_ADMIN_PASSWORD` is ignored.
+
+**Google Cloud console** (APIs and Services): an OAuth consent screen (External; scopes `openid` and `email` only), then
+Credentials, Create credentials, OAuth client ID, Web application, with the authorized redirect URIs
+`https://app.belong.one/auth/google/callback` and `http://localhost:8000/auth/google/callback`. Copy the client ID and
+secret into `/etc/belong/env` (and `.env` locally). While the consent screen is in Testing, only the test users listed
+there can sign in.
+
+**What moving costs existing trial accounts:** passkeys made at the sslip.io name don't work at app.belong.one (they
+now belong to belong.one); an old phone session on the sslip.io name comes over to the account site once if that name
+stays a product name (as above); accounts with no password are asked to add one on the account page. Connected AIs
+must be added again at `https://app.belong.one/mcp`. There is no password reset by email.
+
 ### Use Belong from your own AI
 
-Belong's MCP server runs inside the same server at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`, today
-`34-66-86-34.sslip.io`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
-`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page (a passkey or this browser's session, or a new
-account with a made-up number while text messages are simulated). Listings still reset when the server restarts; an
+Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
+`app.belong.one`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
+`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
+password, Continue with Google, a passkey, or this browser's session), or makes a new account there. Listings still reset when the server restarts; an
 account and its connected AIs stay.
 
 - **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
@@ -437,8 +487,7 @@ account and its connected AIs stay.
   `BELONG_MCP_ORIGINS=http://localhost:6274 python3 -m belong serve` (cross-origin headers for that origin only;
   never on the VM), `npx @modelcontextprotocol/inspector`, transport Streamable HTTP, URL
   `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on screen).
-  The Inspector draws MCP Apps cards, so a match card can be looked at there. `/connector` shows the same flow in
-  the browser.
+  The Inspector draws MCP Apps cards, so a match card can be looked at there.
 - **Claude** (web, Desktop and mobile; custom connectors need a plan that has them): Settings, Connectors, *Add custom
   connector*, URL `https://NAME/mcp`, advanced settings left empty, then Connect: Belong's page opens; sign in or up
   and press Connect. Turn Belong on in a chat from its tools menu. **Claude Code:**
@@ -451,7 +500,7 @@ account and its connected AIs stay.
 - **Match cards.** Where the AI app supports MCP Apps (Claude and ChatGPT say they do), a match shows as Belong's card
   with what the other person shows and Yes and No, checking for changes while it is on screen; elsewhere the same reply
   arrives as text. The Belong app always updates too.
-- **Disconnect** from Belong itself: Settings, Connected AIs.
+- **Disconnect** from Belong itself: the account page, Connected AIs.
 
 **Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
 only the compute puzzle for a new listing. A connection is known in one of two ways: its company signs each token
@@ -518,7 +567,7 @@ every page answers 421.
 
 `site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
 the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
-page (`developers.html`), for connecting an app, Sign in (`signin.html`) and the account (`account.html`). The
+page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; signing in lands on the web app at the account site's `/`, the account page is `/account`). The
 technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
 pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
 `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain
@@ -604,7 +653,7 @@ belong/                                    [open] = published as open source
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
-  web/             demo.html, trust.html, index.html (inspector), mail.html (mailboxes),
+  web/             demo.html, trust.html, index.html (inspector), channel.html (the channel's inboxes),
                    admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
                    (a new listing's compute puzzle, in the person's browser), match-card.html (the match
                    card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the

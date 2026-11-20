@@ -329,7 +329,7 @@ class WhereInTheReason(unittest.TestCase):
         views = {intro.person_a: intro.a_view["reason"], intro.person_b: intro.b_view["reason"]}
         self.assertIn("You're near one another: Osaka and Kyoto.", views["pa"])
         self.assertIn("You're near one another: Kyoto and Osaka.", views["pb"])
-        report = leak_report(board, [intro.to_dict()], [], [], [r.to_dict() for r in w.receipts], props, set(), {},
+        report = leak_report(board, [intro.to_dict()], [], [r.to_dict() for r in w.receipts], props, set(),
                              20, 15)
         self.assertTrue(report["ok"], report["findings"])
 

@@ -423,7 +423,7 @@ class Drafting(unittest.TestCase):
         args = {"kind": "dating", "exactness": 0.6, "intent_text": "Looking for a relationship in Lisbon, aged 30 to 39.",
                 "fields": [{"key": "city", "values": ["Lisbon"], "visibility": SHOWN}]}
         draft, problems, _ = build_draft(args, "Inês", "30-34")
-        self.assertTrue(any("who they want to meet" in m for m in draft["missing"]))
+        self.assertTrue(any("who they're interested in" in m for m in draft["missing"]))
 
 
 class Conversation(unittest.TestCase):
@@ -699,6 +699,36 @@ class OpenAIConversation(unittest.TestCase):
             OpenAIAgent(api_key="test", post=ScriptedPost(error=err)).respond(conv, "x", "Yuki", "25-29")
         self.assertIn("key was rejected", str(ctx.exception))
         self.assertEqual(len(conv), 2)
+
+    def test_a_momentary_server_error_is_sent_again_and_only_a_lasting_one_is_unavailable(self):
+        ok = {"choices": [{"message": {"content": "Hello", "tool_calls": []}, "finish_reason": "stop"}]}
+
+        def failing(times, code=500):
+            sent = []
+
+            def post(url, payload, headers):
+                sent.append(payload)
+                if len(sent) <= times:
+                    raise urllib.error.HTTPError(url, code, "err", {}, io.BytesIO(b"{}"))
+                return ok
+            post.sent = sent
+            return post
+
+        pauses = []
+        post = failing(2)
+        reply, _ = OpenAIAgent(api_key="test", post=post, sleep=pauses.append).respond([], "hi", "Yuki", "25-29")
+        self.assertEqual(reply, "Hello")
+        self.assertEqual(pauses, [0.6, 1.8])
+        self.assertEqual(post.sent[0], post.sent[2])  # the same request, sent again
+        conv = [{"role": "user", "content": "hi"}]
+        with self.assertRaises(AgentUnavailable):
+            OpenAIAgent(api_key="test", post=failing(3), sleep=lambda s: None).respond(conv, "x", "Yuki", "25-29")
+        self.assertEqual(len(conv), 1)
+        for code in (400, 429):  # not OpenAI's own server error: no second try
+            pauses, post = [], failing(1, code)
+            with self.assertRaises(AgentUnavailable):
+                OpenAIAgent(api_key="test", post=post, sleep=pauses.append).respond([], "x", "Yuki", "25-29")
+            self.assertEqual((len(post.sent), pauses), (1, []))
 
     def test_no_key_means_unavailable(self):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):

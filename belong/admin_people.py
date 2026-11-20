@@ -1,24 +1,25 @@
-"""Belong staff's person tools (SPEC §2, "Plans and the admin panel"; TRUST.md #103 to #106).
+"""Belong staff's person tools (SPEC §2, "Plans and the admin panel"; TRUST.md #103 to #105 and #126).
 
-Behind a password of their own (BELONG_ADMIN_PASSWORD: at least MIN_PASSWORD characters, not the demo's password), and
-only with kept accounts. Without it set the admin panel shows numbers and counts alone, and every person route answers
-OFF. With it, staff signed in here can:
+Belong staff are accounts marked as staff on the server alone (accounts.AccountStore.set_staff, only through
+python3 -m belong staff), signed in like any account (a password, Google or a passkey). Nobody marks themselves: no web
+route, no setting and no field of any request writes the mark, and it is never shown to anyone. The staff page and its
+routes (server.py, /staff) answer only a live session of a staff account, read from the store on every request, made at
+most SESSION_MAX ago and, once it has used the tools, within SESSION_IDLE of its last use; anyone else gets exactly the
+answer an unknown address gets. With kept accounts only. Staff can:
 
   search    part of a username (2 to 20 letters, digits or _), case ignored, _ only ever itself: at most
             ADMIN_SEARCH_MAX usernames back and whether more match. Nothing else about anyone.
   open      one account, by its exact username: the one card DemoSession.admin_person builds and the Warden lets out
             (Warden.exit_admin_person: exactly ADMIN_PERSON_KEYS).
   verify    by hand (DemoSession.staff_verify), and remove verification (remove_verification): through the same
-            Warden-checked path as the ID check; the person's own receipts and main chat say so.
+            Warden-checked path as the ID check; the person's own receipts and main chat say so (only while text
+            messages and the ID check are on).
   limit     the account's own daily allowance on Free, or back to Free's own (set_own_limit).
 
-Every search, open and action is a receipt in the public log with no content (a search's text is never kept); none
-names who used the tools (there is one shared password). Sign-in sessions live only in this process's memory (a token
-in a cookie, only its SHA-256 kept here), end after SESSION_IDLE idle or SESSION_MAX at most, at most MAX_SESSIONS at
-once (one more is refused, never an eviction), and all end on a restart. Failed sign-ins are capped per connection
-address (IPv6 by its /64) and across the server; past either, sign-in pauses for everyone in that window. Searches,
-opens and actions are capped per session, and searches and opens per day across every session. Addresses are held in
-memory only, never stored or logged.
+Every search, open and action is a receipt in the public log with no content (a search's text is never kept), naming
+no staff account. Searches, opens and actions are capped per staff account, and searches and opens per day across all
+staff. What this module keeps is in memory only: a keyed hash of each staff account (never its id) with its counts, and
+when each staff session last acted.
 
 Plain data in, plain data out: the HTTP routes are server.py's; this module holds the rules and the counts, so the
 probe can attack them without a network.
@@ -27,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
 import secrets
 import threading
@@ -35,26 +35,14 @@ import time
 from collections import deque
 from datetime import date
 
-from .usernames import address_bucket
-
-MIN_PASSWORD = 16
-OFF = "Person tools are off on this server."
 SESSION_IDLE = 30 * 60  # seconds
 SESSION_MAX = 8 * 3600
-MAX_SESSIONS = 4
-FAILS_PER_ADDRESS, FAILS_ADDRESS_WINDOW = 5, 15 * 60
-FAILS_ALL, FAILS_ALL_WINDOW = 20, 3600
-# action -> ((count, seconds) per session, ...), and per day across every session (None: no daily cap).
+# action -> ((count, seconds) per staff account, ...), and per day across all staff (None: no daily cap).
 PER_SESSION = {"search": ((30, 60), (300, 3600)), "open": ((120, 3600),), "verify": ((30, 3600),),
-               "limit": ((60, 3600),)}
+               "limit": ((60, 3600),), "numbers": ((60, 3600),), "badges": ((60, 3600),), "banned": ((60, 3600),)}
 PER_DAY = {"search": 1000, "open": 300}
 SEARCH = re.compile(r"[A-Za-z0-9_]{2,20}")
 USERNAME = re.compile(r"[A-Za-z0-9_]{3,20}")
-TOO_MANY_SESSIONS = "Too many staff sessions are open. Sign out elsewhere, or wait 30 minutes."
-TOO_MANY_TRIES = "Too many tries. Wait, then try again."
-PAUSED_FOR_ALL = "Sign-in is paused for everyone after too many wrong tries. Wait, then try again."
-WRONG = "That password isn't right."
-SIGN_IN = "Sign in to the person tools first."
 
 
 class Refused(Exception):
@@ -65,134 +53,52 @@ class Refused(Exception):
         self.code = code
 
 
-def configured(environ=None):
-    """The admin password when the person tools are on (set, at least MIN_PASSWORD characters, and not the demo's
-    password), else None."""
-    env = os.environ if environ is None else environ
-    given = env.get("BELONG_ADMIN_PASSWORD") or ""
-    return given if not why_off(env) else None
-
-
-def why_off(environ=None) -> str:
-    """Why the person tools are off, in words for the server's own output (never the password), or "" when on."""
-    env = os.environ if environ is None else environ
-    given = env.get("BELONG_ADMIN_PASSWORD") or ""
-    if not given:
-        return "BELONG_ADMIN_PASSWORD isn't set"
-    if len(given) < MIN_PASSWORD:
-        return f"BELONG_ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters"
-    if given == (env.get("BELONG_PASSWORD") or ""):
-        return "BELONG_ADMIN_PASSWORD is the same as the demo's password"
-    return ""
-
-
 class Staff:
-    """The person tools' sign-in sessions and counts, in memory only. Thread-safe."""
+    """Staff sessions' last use and staff accounts' counts, in memory only. Thread-safe."""
 
     def __init__(self, clock=time.monotonic, today=None):
         self._clock = clock
         self._today = today or (lambda: date.today().isoformat())
-        self._key = secrets.token_bytes(32)  # per process: the password compare's key
+        self._key = secrets.token_bytes(32)  # per process: what a staff account is counted under
         self._lock = threading.Lock()
-        self._sessions = {}  # SHA-256 of a token -> {"created", "seen", action: deque of times}
-        self._fails_by = {}  # address bucket -> deque of failure times
-        self._fails_all = deque()
+        self._seen = {}  # SHA-256 of a session token -> when it last used the tools (monotonic)
+        self._counts = {}  # keyed hash of a staff account -> {action: deque of times}
         self._daily = {"day": None}
 
-    # -- signing in --------------------------------------------------------------------------------------------------
+    def _who(self, account_id: str) -> str:
+        return hmac.new(self._key, str(account_id).encode(), hashlib.sha256).hexdigest()
 
-    def password_ok(self, given, password) -> bool:
-        """Whether the given password is the admin password, compared as keyed hashes of each so passwords of different
-        lengths take the same time."""
-        if not isinstance(given, str) or not isinstance(password, str) or not password:
-            return False
-        mac = lambda text: hmac.new(self._key, text.encode("utf-8", "replace"), hashlib.sha256).digest()
-        return hmac.compare_digest(mac(given), mac(password))
-
-    def _trim(self, now: float) -> None:
-        while self._fails_all and now - self._fails_all[0] >= FAILS_ALL_WINDOW:
-            self._fails_all.popleft()
-        for bucket in list(self._fails_by):
-            times = self._fails_by[bucket]
-            while times and now - times[0] >= FAILS_ADDRESS_WINDOW:
-                times.popleft()
-            if not times:
-                del self._fails_by[bucket]
-        for sid in list(self._sessions):
-            if not self._live(self._sessions[sid], now):
-                del self._sessions[sid]
-
-    @staticmethod
-    def _live(s: dict, now: float) -> bool:
-        return now - s["seen"] < SESSION_IDLE and now - s["created"] < SESSION_MAX
-
-    def sign_in(self, given, password, peer) -> str:
-        """A new staff session's token (for its cookie; only its SHA-256 kept), or Refused: tools off (404), sign-in
-        paused after too many failures from this address or across the server (429, even with the right password), the
-        wrong password (401), or MAX_SESSIONS already open (429)."""
-        if not password:
-            raise Refused(404, OFF)
-        bucket = address_bucket(peer)
+    def fresh(self, token_hash: str, made_seconds_ago: float) -> bool:
+        """May this staff session use the tools now: made less than SESSION_MAX ago, and, if it has used them, last
+        within SESSION_IDLE. Counted as a use when it may."""
         with self._lock:
             now = self._clock()
-            self._trim(now)
-            if len(self._fails_all) >= FAILS_ALL:
-                raise Refused(429, PAUSED_FOR_ALL)
-            if len(self._fails_by.get(bucket, ())) >= FAILS_PER_ADDRESS:
-                raise Refused(429, TOO_MANY_TRIES)
-            if not self.password_ok(given, password):
-                self._fails_all.append(now)
-                self._fails_by.setdefault(bucket, deque()).append(now)
-                raise Refused(401, WRONG)
-            if len(self._sessions) >= MAX_SESSIONS:
-                raise Refused(429, TOO_MANY_SESSIONS)
-            token = secrets.token_urlsafe(32)
-            self._sessions[self._sid(token)] = {"created": now, "seen": now}
-            return token
+            for k in [k for k, t in self._seen.items() if now - t >= SESSION_MAX]:
+                del self._seen[k]
+            if not 0 <= made_seconds_ago < SESSION_MAX:
+                return False
+            last = self._seen.get(token_hash)
+            if last is not None and now - last >= SESSION_IDLE:
+                return False
+            self._seen[token_hash] = now
+            return True
 
-    @staticmethod
-    def _sid(token: str) -> str:
-        return hashlib.sha256(token.encode()).hexdigest()
+    def forget(self, token_hash: str) -> None:
+        with self._lock:
+            self._seen.pop(token_hash, None)
 
-    def session(self, token):
-        """The live session this token is for (its id: the token's SHA-256), touched; else None."""
-        if not isinstance(token, str) or not token:
-            return None
-        sid = self._sid(token)
+    def allow(self, account_id: str, action: str) -> None:
+        """Count one action for this staff account, or Refused (429) past its caps or, for searches and opens, past the
+        day's cap across all staff (reset at midnight server time and on a restart)."""
         with self._lock:
             now = self._clock()
-            self._trim(now)
-            s = self._sessions.get(sid)
-            if s is None:
-                return None
-            s["seen"] = now
-            return sid
-
-    def sign_out(self, token) -> None:
-        if isinstance(token, str):
-            with self._lock:
-                self._sessions.pop(self._sid(token), None)
-
-    def live_sessions(self) -> int:
-        with self._lock:
-            self._trim(self._clock())
-            return len(self._sessions)
-
-    # -- rate limits -------------------------------------------------------------------------------------------------
-
-    def allow(self, sid: str, action: str) -> None:
-        """Count one action for this session, or Refused (429) past its caps per session or, for searches and opens,
-        per day across every session (reset at midnight server time and on a restart)."""
-        with self._lock:
-            now = self._clock()
-            s = self._sessions.get(sid)
-            if s is None or not self._live(s, now):
-                raise Refused(401, SIGN_IN)
-            times = s.setdefault(action, deque())
-            longest = max(seconds for _, seconds in PER_SESSION[action])
+            caps = PER_SESSION.get(action, ((60, 3600),))
+            mine = self._counts.setdefault(self._who(account_id), {})
+            times = mine.setdefault(action, deque())
+            longest = max(seconds for _, seconds in caps)
             while times and now - times[0] >= longest:
                 times.popleft()
-            for count, seconds in PER_SESSION[action]:
+            for count, seconds in caps:
                 if sum(1 for t in times if now - t < seconds) >= count:
                     raise Refused(429, "Too many of those for now. Wait, then try again.")
             day = self._today()

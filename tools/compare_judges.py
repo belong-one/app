@@ -143,7 +143,7 @@ def compare(n: int, seed: int, judge, pairs: int = 200, outside: int = 40, per_r
             agree["both_yes" if rules_yes else "both_no"] += 1
     usage = getattr(judge, "usage", None)
     # What the AI was sent, through the same independent audit as in matching (leaks.py, A8).
-    audit = leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, judge_requests=matcher.sent_requests())
+    audit = leak_report(board, [], [], [], [], set(), K_CROWD, 15, judge_requests=matcher.sent_requests())
     return {"board": {"n": n, "seed": seed, "listings": len(run.listings), "shortlisted_pairs": len(run.pairs)},
             "asked": {"shortlisted": len(chosen), "outside": len(others), "requests": requests, "failed": failed,
                       "answered": len(verdicts)},

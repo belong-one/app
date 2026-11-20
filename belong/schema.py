@@ -197,6 +197,22 @@ MATCH_KINDS = ("dating", "other")
 UNDERSTOOD_FIELDS = ("kind", "wants_gender", "wants_age")
 # The gender field's values, and the only values of "wants_gender" (all three: open to anyone).
 GENDERS = ("woman", "man", "nonbinary")
+# How every page, message and agent shows those values: Female, Male and Other (the stored values above stay as they are,
+# internal, so every Warden and matching rule reads exactly what it always read). All three together: "Anyone".
+GENDER_LABELS = {"woman": "Female", "man": "Male", "nonbinary": "Other"}
+ANY_GENDER = "Anyone"
+assert tuple(GENDER_LABELS) == GENDERS
+
+
+def gender_label(value) -> str:
+    """A gender value as it is shown (Female, Male, Other); anything else as it is."""
+    return GENDER_LABELS.get(value, value) if isinstance(value, str) else value
+
+
+def genders_text(values, joiner: str = " or ") -> str:
+    """Who a dating listing is interested in, as it is shown: "Anyone" for all three, else the labels joined."""
+    chosen = [g for g in GENDERS if g in (values or ())]
+    return ANY_GENDER if chosen and set(chosen) == set(GENDERS) else joiner.join(GENDER_LABELS[g] for g in chosen)
 # Ages a listing may ask for ("wants_age"), in years.
 AGE_MIN, AGE_MAX = 18, 99
 # The one accepted form: ASCII digits, no leading zero, one hyphen ("30-39"). Anything else that

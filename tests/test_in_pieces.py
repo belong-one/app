@@ -12,7 +12,7 @@ import unittest
 
 from belong import agent
 from belong.agent_llm import description_save_problems
-from belong.schema import HIDDEN, SHOWN
+from belong.schema import ANY_GENDER, GENDER_LABELS, HIDDEN, SHOWN
 from belong.warden import full_name_pairs
 
 # A shared list of details in use, as the Warden would build it, for a board of its own.
@@ -56,6 +56,36 @@ def asks(d) -> str:
 
 
 class WhatAndWhereInPieces(unittest.TestCase):
+    def test_a_place_in_a_request_is_theirs_only_when_nothing_else_owns_it(self):
+        # In a request, "in <city>" says where they are only when the place belongs to the request itself: a place that
+        # belongs to a clause about someone or something else (who/which/that ...), to a thing made or done there
+        # (a past participle right before it), or to a later time, says nothing about where they are now.
+        for text in ("A study partner who works in Seoul", "A crafts circle for quilts made in Lima",
+                     "Someone to discuss poems written in Dublin", "A choir that tours in Vienna",
+                     "A cycling buddy for a race in Bergen next spring", "Someone to sail with in Split when I retire",
+                     "Looking for a mentor whose firm is in Zurich"):
+            with self.subTest(text=text):
+                self.assertEqual(agent.where_they_are(text, WORDS, request=True), (None, None))
+        for text, city in (("A chess partner in Porto", "Porto"), ("A rowing crew near Antwerp on Sundays", "Antwerp"),
+                           ("Someone to cook with in Lima", "Lima"), ("I'm looking for a tango teacher in Seoul", "Seoul"),
+                           ("A choir in Vienna that sings on Fridays", "Vienna")):
+            with self.subTest(text=text):
+                self.assertEqual(agent.where_they_are(text, WORDS, request=True)[0], city)
+
+    def test_a_fixed_choice_asked_with_the_city_never_answers_the_city(self):
+        # The agent can ask "Which city?" and a question with fixed choices in one turn; a reply that is exactly one
+        # of the built-ins' choices (stored or as shown) answers that question, even when a world city has the name.
+        first = draft("I'd like to find a relationship.")
+        self.assertIn("Which city?", asks(first))
+        choices = {c for opts in agent.field_options().values() for c in opts}
+        choices |= set(GENDER_LABELS.values()) | {ANY_GENDER}
+        for reply in sorted(choices):
+            for said in (reply, reply.upper(), reply.lower() + "."):
+                with self.subTest(said=said):
+                    self.assertEqual(agent.where_they_are(said, WORDS, bare=True), (None, None))
+                    self.assertNotIn("city", values(draft(said, first)))
+        self.assertEqual(values(draft("Galway", first))["city"], "Galway")  # a city alone still answers it
+
     def test_a_place_said_later_joins_the_request(self):
         first = draft("I'd like a rowing partner.")
         self.assertFalse(agent.ready(first))

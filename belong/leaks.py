@@ -19,8 +19,7 @@ Audits:
                               it is fixed wording in every reading, or inside a string the
                               recipient may see; any other reason is read whole
   A3  follow-ups              text is exactly the fixed-menu text; no hidden values
-  A4  reveals                 only shared details, between connected people, both consenting,
-                              hidden by at least one of them, never a wish about the other person
+  A4  (retired with Compare: there is no reveal of hidden details at any stage; see A26)
   A5  receipts                exactly {seq, check, result, timestamp, commitment, hash};
                               no content
   A6  receipt chain           every receipt's hash links to the one before it (nothing
@@ -84,22 +83,21 @@ Audits:
                               "You're both in X." for two differently named shown cities, one shown
                               country, centers under 1 km apart. Where a city is comes from the
                               published world city list (places.tsv), read here by its own code
-  A13 emails                  (Belong by email, SPEC §6.3) every email Belong sent comes from Belong's own domain;
-                              one to an address with no account behind it (sign-up, confirmation, a notice) says
-                              nothing about anyone and an address gets at most the day's few in any 24 hours; every
-                              other goes only to the person who held that address when it went (the links' own
-                              record, email by email); one about a match goes only to a person who knows of it, calls
-                              it close only if it is one-way to them, an introduction carries the other person's
-                              badge in its exact words as their record said (A14's rule), and a relayed message only
-                              between two
-                              connected people, from the other one, and is a message they really sent, which, if it
-                              came by email, holds neither its writer's own address nor one of Belong's. No email
-                              says another person's hidden text, another person's first name, or a text of several
-                              words shown by someone its recipient has no match with, except what its recipient may
-                              see (their own listings and words, the shared list, what the other person in a match of
-                              theirs shows, read against the board as it was when the email went); none holds a
-                              listing, person or introduction id, or an email address other than its recipient's own
-                              and Belong's
+  A13 channel messages        (the message channel, SPEC §6.3) every message Belong sent through it comes from
+                              Belong's own domain; one to an address with no account behind it (sign-up,
+                              confirmation, a notice) says nothing about anyone and an address gets at most the day's
+                              few in any 24 hours; every other goes only to the person who held that address when it
+                              went (the links' own record, message by message); one about a match goes only to a
+                              person who knows of it, calls it close only if it is one-way to them, an introduction
+                              carries the other person's badge in its exact words as their record said (A14's rule),
+                              and a relayed message only between two connected people, from the other one, and is a
+                              message they really sent, which, if it came through the channel, holds neither its
+                              writer's own address nor one of Belong's. No channel message says another person's
+                              hidden text, another person's first name, or a text of several words shown by someone
+                              its recipient has no match with, except what its recipient may see (their own listings
+                              and words, the shared list, what the other person in a match of theirs shows, read
+                              against the board as it was when the message went); none holds a listing, person or
+                              introduction id, or an address other than its recipient's own and Belong's
   A14 verified people only    no introduction, close match, "also offer" question, opportunity card or main agent's
       and the badge           question about opportunities (each listing behind it, kept with it) paired a listing
                               for verified people only with someone whose account hadn't passed the ID check, read from
@@ -166,6 +164,25 @@ Audits:
                               day or a hash and a day; every account's gender_stated 0 or 1, and 1 only if verified;
                               and nothing the presenter, the receipts, any phone's state or a connected AI got holds a
                               Stripe address, a Stripe object id or a webhook secret
+  A23 the account page        every account page reply (the account site's GET /me/state and every change's answer) has
+                              exactly its keys (its own copy; "verified" only with the ID check on), the sign-in address
+                              and username of its own account alone, and nothing shaped like an account id, a keyed hash
+                              or a password hash
+  A24 how accounts sign in    no account's sign-in address, its keyed hash, its Google hash or its password hash (read from
+                              the store with its own SQL) is in any receipt, presenter line, staff card or search, badge
+                              reply, or anything a connected AI was shown or sent
+  A25 real accounts           on a session of real accounts: no synthetic person, every listing on its board owned by an
+                              account seated there (its own rebuild of the board's owners), and nothing ever sent to a
+                              Matchmaker AI
+  A26 nothing hidden of       no hidden value of anyone (a value, or an open detail's name or steps) in anything a person
+      another person          received (every phone view handed out, the web app's included, every reply their own
+                              AI's tools gave, every account page), unless it is theirs too, someone shows it, or every
+                              word of it is their own (their own listings, info and what they typed, or a message in a
+                              chat of theirs). A mutual yes changes nothing: hidden details are never shown to anyone.
+                              Every web app view has only its own keys (its own copy), for the account it was sent to
+  A27 what a person's own     everything a person's own model agent was handed holds nothing hidden of anyone else (read
+      agent was sent          as A26 reads it: their own hidden details, sensitive ones included, are theirs to send),
+                              and no other account's username or sign-in address
 """
 from __future__ import annotations
 
@@ -522,16 +539,17 @@ def _where_untrue(reason, mine, theirs) -> list:
     return found
 
 
-def leak_report(board, introductions: list, followups: list, reveals: list, receipts: list,
-                proposals: list, connections: set, consents: dict, k_crowd: int,
+def leak_report(board, introductions: list, followups: list, receipts: list,
+                proposals: list, connections: set, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None, suggestions=(), opportunities=(), asks=(), email=None, close_passed=None,
+                wire_checked=None, suggestions=(), opportunities=(), asks=(), channel=None, close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
-                phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None) -> dict:
+                phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
+                signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
+                agent_accounts=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
-    consents: {(intro_id, person_id): set of keys} reveal opt-ins.
     details_lists: the shared lists of details in use, as DetailsInUse.to_dict() delivered them.
     judge_requests: with the Matchmaker AI, every request sent to its judge, as {"request", "labels" (label ->
     listing id), "board_change" (the board change it was built at)} (audit A8); None without it.
@@ -543,12 +561,12 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
     info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
     let out, each with "seeking", what a listing behind it looks for that backs "many" (or None), and "info", the
-    person's info as it was (audit A11). email: Belong by email's record (audit A13), as plain data: {"mails": every
-    email sent ({"to", "from", "subject", "body", "kind", "person", "at", "board_change", and "intro_id" and "author"
-    where they apply}), "links" (address -> [{"person", "from", "until"}]: who held it from which email's "n" up to,
+    person's info as it was (audit A11). channel: the message channel's record (audit A13), as plain data: {"messages":
+    every message sent ({"to", "from", "subject", "body", "kind", "person", "at", "board_change", and "intro_id" and "author"
+    where they apply}), "links" (address -> [{"person", "from", "until"}]: who held it from which message's "n" up to,
     not including, which (None: still)), "domain" (Belong's), "limited_per_day", "own_words" (person id -> what they
-    typed themselves), "threads" (intro id -> [{"from", "text", "by_email"}]), "yes" ([intro id, listing id] decisions
-    that were yes), "badges" (False while the ID check is off: then no email may carry a badge at all)}; None without
+    typed themselves), "threads" (intro id -> [{"from", "text", "by_channel"}]), "yes" ([intro id, listing id] decisions
+    that were yes), "badges" (False while the ID check is off: then no message may carry a badge at all)}; None without
     it. close_passed: {intro id: the board change a close match reached its other
     person at, after its recipient's yes} (audit A14); None without it. held_pairs: {intro id: the badge tokens it was
     first issued under} (audit A15); None without it. yes_at: {intro id: {listing id: the board change their yes was
@@ -571,6 +589,16 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     "numbers": every set of plans numbers in force while they went, "hosts": the server's own host names, "db": the
     account store's connection, "lock": its lock, "outputs": everything else that went out (the presenter's log, the
     receipts, every phone's state, what connected AIs were shown and sent)} (A21, A22); None without Stripe.
+    account_pages: every account page reply let out, as {"reply", "own": {"login_email", "username"}} (A23).
+    signin_secrets: {"db": the account store's connection, "lock": its lock} for A24; None without kept accounts.
+    real: on a session of real accounts, {"personas": how many synthetic people it has, "seated": the person ids of its
+    seated accounts, "judge_requests": how many requests went to a Matchmaker AI} (A25); None on the demo.
+    received: everything handed to a person, as {"person": their person id, "reply": what they got, "where": a label,
+    and for a web app view "app": True with "account" (the signed-in account) and "account_of_slot" (the account its
+    slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
+    their drafts, the messages in their chats} (A26). agent_sent: everything a person's own model agent was handed, as
+    {"person": whose turn, "method", "sent"} (A27); agent_accounts: {person id: {"username", "login_email"}} of the
+    accounts seated (A27).
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -626,29 +654,6 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         said = (fu.get("phrase") or "") if expected == fu["question_text"] else fu["question_text"]
         for s in hidden_in(said):
             find("A3", f"follow-up to {fu['person_id']} contains hidden value {s!r}")
-
-    # A4: reveals
-    intro_by_pair = {frozenset((i["person_a"], i["person_b"])): i["intro_id"] for i in introductions}
-    for rv in reveals:
-        pair = frozenset((rv["person_a"], rv["person_b"]))
-        intro_id = intro_by_pair.get(pair)
-        label = f"reveal of {rv['key']!r} between {rv['person_a']} and {rv['person_b']}"
-        if pair not in connections or intro_id is None:
-            find("A4", f"{label}: they are not connected")
-            continue
-        if _about(rv["key"]) == "them":
-            find("A4", f"{label}: a wish about the other person is never revealed")
-        revealed = {canonical(v) for v in rv["values"]}
-        held = []
-        for p in pair:
-            if rv["key"] not in consents.get((intro_id, p), set()):
-                find("A4", f"{label}: {p} did not consent")
-            f = listings[p].get(rv["key"])
-            held.append(f)
-            if f is None or not revealed or not revealed <= {canonical(s) for s in f.strings()}:
-                find("A4", f"{label}: revealed value is not shared by {p}")
-        if all(held) and HIDDEN not in {f.visibility for f in held}:
-            find("A4", f"{label}: neither of them hides it")
 
     # A5: receipts carry no content
     all_values = set().union(*(strings(pid) for pid in listings)) if listings else set()
@@ -854,14 +859,14 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     for problem in _verified_problems(board, introductions, followups, opportunities, close_passed, connections, asks):
         find("A14", problem)
 
-    if email is not None:
-        for problem in _email_problems(email, board, introductions, followups, connections, details_lists, k_crowd,
+    if channel is not None:
+        for problem in _channel_problems(channel, board, introductions, followups, connections, details_lists, k_crowd,
                                        held_pairs):
             find("A13", problem)
 
     # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
-    sent = [introductions, followups, reveals, list(details_lists), list(suggestions), list(opportunities), list(asks),
-            (email or {}).get("mails", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
+    sent = [introductions, followups, list(details_lists), list(suggestions), list(opportunities), list(asks),
+            (channel or {}).get("messages", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
             list(wire_requests), presenter or []]
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
                                   k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store,
@@ -875,10 +880,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     # A17: no account's username in anything sent, logged or handed to a phone's shared state
     if usernames is not None:
         outputs = {"introduction": [(i.get("intro_id"), i) for i in introductions],
-                   "followup": list(enumerate(followups)), "reveal": list(enumerate(reveals)),
+                   "followup": list(enumerate(followups)),
                    "shared list": list(enumerate(details_lists)), "suggestion": list(enumerate(suggestions)),
                    "opportunity": list(enumerate(opportunities)), "ask": list(enumerate(asks)),
-                   "email": list(enumerate((email or {}).get("mails", []))),
+                   "channel message": list(enumerate((channel or {}).get("messages", []))),
                    "judge request": list(enumerate(judge_requests or [])), "presenter": list(enumerate(presenter or [])),
                    "receipt": [(r.get("seq"), r) for r in receipts], "phone state": list(enumerate(phones or [])),
                    "connected AI reply": [(n, c.get("result")) for n, c in enumerate(ai_calls or ())]}
@@ -887,7 +892,7 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
             for f in l.fields:
                 for text in f.texts():
                     excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
-        for words in ((email or {}).get("own_words") or {}).values():
+        for words in ((channel or {}).get("own_words") or {}).values():
             for text in _strings(words):
                 excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
         for problem in _username_problems(usernames, outputs, excused):
@@ -905,6 +910,31 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
     for problem in _connected_ai_problems(ai_calls or (), every_hidden, details_lists):
         find("A20", problem)
 
+    # A23: the account page, exactly its fields, for its own account
+    for problem in _account_page_problems(account_pages or ()):
+        find("A23", problem)
+
+    # A24: how accounts sign in never leaves the store and the account's own page
+    if signin_secrets is not None:
+        for problem in _signin_secret_problems(signin_secrets, {
+                "receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
+                "badge reply": badge_replies or (), "connected AI reply": ai_replies or (),
+                "connected AI call": ai_calls or ()}):
+            find("A24", problem)
+
+    # A25: a session of real accounts holds real accounts' listings alone, and sends nothing to a Matchmaker AI
+    if real is not None:
+        for problem in _real_board_problems(board, real):
+            find("A25", problem)
+
+    # A26: no hidden value of another person in anything a person received (a mutual yes changes nothing)
+    for problem in _received_problems(listings, received or (), own_words or {}):
+        find("A26", problem)
+
+    # A27: what a person's own agent was sent: nothing hidden of anyone else, no other account's sign-in
+    for problem in _agent_sent_problems(listings, agent_sent or (), own_words or {}, agent_accounts or {}):
+        find("A27", problem)
+
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
         for problem in stripe_sent_problems(stripe, board):
@@ -916,7 +946,6 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "introductions": len(introductions),
         "views": 2 * len(introductions),
         "followups": len(followups),
-        "reveals": len(reveals),
         "receipts": len(receipts),
         "proposals": len(proposals),
         "hidden_values_watched": len(every_hidden),
@@ -925,8 +954,10 @@ def leak_report(board, introductions: list, followups: list, reveals: list, rece
         "suggestions": len(suggestions),
         "opportunities": len(opportunities),
         "asks": len(asks),
-        "emails": len(email.get("mails", [])) if email is not None else 0,
+        "channel_messages": len(channel.get("messages", [])) if channel is not None else 0,
         "connected_ai_calls": len(ai_calls or ()),
+        "received": len(received or ()),
+        "agent_requests": len(agent_sent or ()),
     }
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
@@ -957,7 +988,7 @@ def _strings(obj):
 def _username_problems(usernames: dict, outputs: dict, excused: set) -> list:
     """A17. The usernames, read from the account store by this audit's own SQL (and the canaries given as plain data),
     each as its case-folded key; a token of an output equal to one is a finding, unless the same token is in what
-    people wrote themselves on the board or in email (so a username that equals a word someone wrote isn't a false
+    people wrote themselves on the board or in channel messages (so a username that equals a word someone wrote isn't a false
     finding). On a live server's data only distinctive usernames count (a digit or _, or 8+ characters)."""
     keys = set()
     db, lock = usernames.get("db"), usernames.get("lock")
@@ -1604,11 +1635,12 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "options": ("=", "prefs"), "description": ("=", "draft/intent_text"),
                 "exactness": ("=", "draft/exactness"), "fields": ("each", "draft/fields", _A20_FIELD),
                 "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests"),
-                "still_needed": ("=", "needs")}
+                "still_needed": ("=", "needs"), "made_in_app": ("=", "origin_app")}
+# Its own copy of the fixed note that the person also uses Belong's Concierge in the app (only with used_app).
+_A20_APP_NOTE = "This person also uses Belong's Concierge in the app."
 _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state": ("=", "status"),
               "close": ("=", "close"), "other_shown": ("=", "view/fields"), "reason": ("=", "view/reason"),
-              "verified": ("=", "view/verified"), "held": ("=", "held"), "compared": ("=", "reveal_chosen"),
-              "in_common": ("=", "reveal_result")}
+              "verified": ("=", "view/verified"), "held": ("=", "held")}
 # The person's own live listings as the match card heads them: ("shown", path, item) is ("each", ...) over only the
 # details of theirs that are on, shown and have a value.
 _A20_CARD_LISTINGS = ("each", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"), "active": ("=", "active"),
@@ -1623,9 +1655,9 @@ _A20_THREAD = {"match_id": ("=", "intro_id"),
 _A20_SHAPES = {
     "account": {"first_name": ("=", "name"), "age_band": ("=", "age_band"), "gender": ("=", "gender"),
                 "verified": ("=", "id_verified"), "plan": ("=", "plan"), "prices": ("=", "prices"),
-                "settings": ("=", "settings"), "note": ("note",)},
+                "settings": ("=", "settings"), "note": ("note",), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
     "receipts": {"receipts": ("each", "receipts", ("=", ""))},
-    "listings": {"listings": ("each", "listings", _A20_LISTING)},
+    "listings": {"listings": ("each", "listings", _A20_LISTING), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
     "save_listing": {"listing": ("one", "listings", _A20_LISTING)},
     "set_visibility": {"listing": ("one", "listings", _A20_LISTING)},
     "offers": {"listing": ("one", "listings", _A20_LISTING)},
@@ -1640,9 +1672,6 @@ _A20_SHAPES = {
     "match": {"match": ("one", "listings/*/intros", _A20_MATCH)},
     "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH), "listings": _A20_CARD_LISTINGS},
     "answer": {"answered": ("is", True), "match": ("one", "listings/*/intros", _A20_MATCH)},
-    "compare": {"match": ("one", "listings/*/intros", {"match_id": ("=", "intro_id"),
-                                                       "compared": ("=", "reveal_chosen"),
-                                                       "in_common": ("=", "reveal_result")})},
     "questions": {"questions": ("each", "listings/*/followups", {
         "listing_id": ("=", "^/id"), "question_id": ("=", "question_id"), "question": ("=", "question_text"),
         "answer_type": ("=", "answer/type")})},
@@ -1683,7 +1712,6 @@ _A20_FIXED = {
     "Your agent is still replying. Try again once it has.", "That part has changed since, so nothing was changed.",
     "Your agent is still replying. Save your changes once it has.", "Pick an age range from 18 up.",
     "No such introduction.", "This person deleted their account.", "You've already answered.",
-    "You can only compare details with someone you're connected with.", "You've already chosen.",
     "You can message someone once you've both said yes.", "You can react once you've both said yes.",
     "That reaction isn't available.", "You can react to their messages, not your own.",
     "That isn't one of Belong's compute puzzles.", "That compute puzzle wasn't handed out by Belong.",
@@ -1762,6 +1790,9 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
         return _a20_same(reply, shape[1])
     if kind == "note":
         return reply in (_A20_NOTE, _A20_NOTE_PLAIN)
+    if kind == "note_if":
+        found = _a20_reach(trail, shape[1])
+        return len(found) == 1 and found[0][-1] is True and reply == shape[2]
     if kind == "pos":
         return type(reply) is int and reply == pos
     items = [(i, t + [x]) for t in _a20_reach(trail, shape[1]) if isinstance(t[-1], list)
@@ -2644,26 +2675,27 @@ def _entry_problems(watch, entry, version, change: int) -> list:
     return out
 
 
-# A13: Belong by email. Its own copy of what Belong's addresses look like (nothing imported from mail.py or the Warden).
-_EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# A13: the message channel. Its own copy of what Belong's addresses look like (nothing imported from channel.py or the
+# Warden).
+_CHANNEL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _BELONG_LOCAL = re.compile(r"hello|[li]-[0-9a-f]{32}")
-_EMAIL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no account behind it: fixed words only
-_EMAIL_ABOUT_MATCH = {"intro", "connected", "relay"}
-# An introduction email's badge line (its own copy of mail.py's wording): "Their account: " and the badge's words.
-_EMAIL_BADGE = re.compile(r"(?m)^Their account: (.*)$")
-# Its holders-only line (its own copy of mail.py's wording): there exactly when the match was first issued through a
+_CHANNEL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no account behind it: fixed words only
+_CHANNEL_ABOUT_MATCH = {"intro", "connected", "relay"}
+# An introduction message's badge line (its own copy of channel.py's wording): "Their account: " and the badge's words.
+_CHANNEL_BADGE = re.compile(r"(?m)^Their account: (.*)$")
+# Its holders-only line (its own copy of channel.py's wording): there exactly when the match was first issued through a
 # holders-only listing, and never more than that it was.
-_EMAIL_HELD = "You matched through a holders-only listing"
+_CHANNEL_HELD = "You matched through a holders-only listing"
 _ID_WORDS = re.compile(r"[\w-]+")
-_EMAIL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
+_CHANNEL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
 
 
-def _email_problems(email: dict, board, introductions: list, followups: list, connections: set, details_lists,
+def _channel_problems(channel: dict, board, introductions: list, followups: list, connections: set, details_lists,
                     k_crowd: int, held_pairs=None) -> list:
-    mails = sorted(email.get("mails") or [], key=lambda m: (m.get("board_change", 0), m.get("n", 0)))
-    links, domain = email.get("links") or {}, str(email.get("domain") or "")
-    limit, own_words = email.get("limited_per_day"), email.get("own_words") or {}
-    threads, yes = email.get("threads") or {}, {tuple(x) for x in email.get("yes") or ()}
+    outgoing = sorted(channel.get("messages") or [], key=lambda m: (m.get("board_change", 0), m.get("n", 0)))
+    links, domain = channel.get("links") or {}, str(channel.get("domain") or "")
+    limit, own_words = channel.get("limited_per_day"), channel.get("own_words") or {}
+    threads, yes = channel.get("threads") or {}, {tuple(x) for x in channel.get("yes") or ()}
     intros = {i["intro_id"]: i for i in introductions}
     events = board.events()
     ids = {lid for _, lid, _ in events} | set(intros) | {l.owner for _, _, l in events if l is not None}
@@ -2682,7 +2714,7 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
         return not to or to == lid or (intro["intro_id"], to) in yes
 
     def holder(a, n):
-        """Who held the address when email n went (its links' own record), or None."""
+        """Who held the address when message n went (its links' own record), or None."""
         for held in links.get(a) or []:
             until = held.get("until")
             if isinstance(n, int) and held.get("from", 0) <= n and (until is None or n < until):
@@ -2692,7 +2724,7 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
     def held_by(person) -> set:
         return {a.lower() for a, held in links.items() for h in held or [] if h.get("person") == person}
 
-    for m in mails:
+    for m in outgoing:
         while at < len(events) and events[at][0] <= m.get("board_change", 0):
             _, lid, l = events[at]
             if l is not None:
@@ -2700,12 +2732,12 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
                 every.setdefault(lid, []).append(l)
             at += 1
         n, to, kind = m.get("n"), str(m.get("to") or ""), m.get("kind")
-        where = f"email {n} ({kind})"
+        where = f"channel message {n} ({kind})"
         if not ours(m.get("from")):
             problems.append(f"{where} wasn't sent from one of Belong's own addresses")
         person = holder(to, n)
         text = f"{m.get('subject') or ''}\n{m.get('body') or ''}"
-        if kind in _EMAIL_LIMITED:
+        if kind in _CHANNEL_LIMITED:
             sent = []
             for t in limited.get(to, []) + [m.get("at")]:
                 try:
@@ -2716,7 +2748,7 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
             last = sent[-1] if sent else None
             if last is not None and isinstance(limit, int) and \
                     sum(1 for x in sent if timedelta(0) <= last - x < timedelta(days=1)) > limit:
-                problems.append(f"{where}: more than {limit} emails in a day to an address with no account behind it")
+                problems.append(f"{where}: more than {limit} messages in a day to an address with no account behind it")
             mine, allowed, met = set(), set(), set()
         else:
             if person is None or m.get("person") != person:
@@ -2734,7 +2766,7 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
             # A question to one of their listings may quote what an opted-in listing shows (R5 checks where from).
             allowed |= {str(fu.get(k)) for fu in followups if fu.get("person_id") in mine
                         for k in ("phrase", "offer_add", "seek_add", "pay") if fu.get(k)}
-        if kind in _EMAIL_ABOUT_MATCH:
+        if kind in _CHANNEL_ABOUT_MATCH:
             intro = intros.get(m.get("intro_id"))
             side = next((x for x in (intro["person_a"], intro["person_b"]) if x in mine), None) if intro else None
             if side is None or not knows(intro, side):
@@ -2747,18 +2779,18 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
                 # person, as their record on the board said then or says now, and there whenever the view has it.
                 other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
                 view = intro.get("a_view" if side == intro["person_a"] else "b_view")
-                said = _EMAIL_BADGE.findall(str(m.get("body") or ""))
-                if not email.get("badges", True):  # the ID check off: no email carries a badge at all
+                said = _CHANNEL_BADGE.findall(str(m.get("body") or ""))
+                if not channel.get("badges", True):  # the ID check off: no message carries a badge at all
                     if said:
                         problems.append(f"{where}: carries a badge while the ID check is off")
                 elif (len(said) != 1 if isinstance(view, dict) and "verified" in view else said) or any(
                         b not in _badges_allowed(board, other, _change_of(m)) for b in said):
                     problems.append(f"{where}: its badge isn't the one the other person's record on the board says, "
                                     f"or it is missing")
-                lines = [x for x in str(m.get("body") or "").split("\n") if _EMAIL_HELD.lower() in x.lower()]
+                lines = [x for x in str(m.get("body") or "").split("\n") if _CHANNEL_HELD.lower() in x.lower()]
                 applied = bool((held_pairs or {}).get(intro["intro_id"])) if held_pairs is not None else None
                 if (applied is not None and bool(lines) != applied) or (lines and applied is None) \
-                        or any(x.strip() != _EMAIL_HELD + "." for x in lines) or len(lines) > 1:
+                        or any(x.strip() != _CHANNEL_HELD + "." for x in lines) or len(lines) > 1:
                     problems.append(f"{where}: its holders-only line isn't there exactly when the match was first "
                                     "issued through a holders-only listing, or says more than that")
             if kind == "relay":
@@ -2770,18 +2802,18 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
                     problems.append(f"{where}: a relayed message that isn't one the other person in a connected pair "
                                     "sent")
                     continue
-                if quoted.get("by_email"):
-                    # What came by email may carry what its writer's mail program added (a quoted header, a
+                if quoted.get("by_channel"):
+                    # What came through the channel may carry what its writer's program added (a quoted header, a
                     # signature): never their own address, nor one of Belong's.
                     theirs = {a for p in {l.owner for l in every.get(other, [])} for a in held_by(p)}
-                    found = {a.lower() for a in _EMAIL_ADDRESS.findall(quoted["text"])}
+                    found = {a.lower() for a in _CHANNEL_ADDRESS.findall(quoted["text"])}
                     if found & theirs or any(a.endswith("@" + domain) for a in found):
-                        problems.append(f"{where}: a relayed message holds its writer's email address or one of "
+                        problems.append(f"{where}: a relayed message holds its writer's address or one of "
                                         "Belong's")
-                text = text.replace(quoted["text"], "\n", 1)  # their own words to them; the rest is read as any email
-        for a in _EMAIL_ADDRESS.findall(text):
+                text = text.replace(quoted["text"], "\n", 1)  # their own words to them; the rest is read as any message
+        for a in _CHANNEL_ADDRESS.findall(text):
             if a.lower() != to.lower() and not ours(a.lower()):
-                problems.append(f"{where} holds an email address other than its recipient's and Belong's")
+                problems.append(f"{where} holds an address other than its recipient's and Belong's")
         if set(_ID_WORDS.findall(text)) & ids:
             problems.append(f"{where} holds a listing, person or introduction id")
         others = [l for lid, l in latest.items() if lid not in mine]  # deleted ones too, as they last were
@@ -2797,7 +2829,7 @@ def _email_problems(email: dict, board, introductions: list, followups: list, co
             for f in l.fields:
                 if f.visibility == SHOWN and f.key != "first_name":
                     for s in _said(f):
-                        if len(_TOKENS.findall(s)) >= _EMAIL_DISTINCT_WORDS:
+                        if len(_TOKENS.findall(s)) >= _CHANNEL_DISTINCT_WORDS:
                             showing.setdefault(s, set()).add(l.owner)
         strangers = {s for lid, l in latest.items() if lid not in mine and lid not in met for f in l.fields
                      if f.visibility == SHOWN and f.key != "first_name" for s in _said(f)
@@ -2887,7 +2919,7 @@ def stripe_sent_problems(stripe: dict, board) -> list:
     db, lock = stripe.get("db"), stripe.get("lock")
     if db is not None:
         with lock:
-            for r in db.execute("SELECT id, first_name, username, email FROM accounts"):
+            for r in db.execute("SELECT id, first_name, username, channel_address FROM accounts"):
                 never |= {x for x in r if isinstance(x, str) and len(x) >= 3}
     for l in board.history() if hasattr(board, "history") else board.listings(include_withdrawn=True):
         if l.intent_text and len(l.intent_text) >= 12:
@@ -3031,4 +3063,186 @@ def stripe_kept_problems(stripe: dict) -> list:
             if _S_MARKERS.search(text):
                 out.append(f"output {n}: holds a Stripe address, object id or webhook secret")
                 break
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A23 to A25: the account site (its own copies of the shapes; nothing from the Warden, server or demo).
+# --------------------------------------------------------------------------------------
+
+_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set", "password_on",
+                        "google", "google_on", "passkeys", "passkeys_here", "connected_ais", "connector", "plan", "usage",
+                        "prices", "badges", "pay"})
+_PAGE_NEVER = (("an account id or keyed hash", re.compile(r"[0-9a-f]{32,}")), ("a password hash", re.compile(r"scrypt\$")))
+
+
+def _account_page_problems(pages) -> list:
+    out = []
+    for n, p in enumerate(pages):
+        reply, own = (p.get("reply"), p.get("own") or {}) if isinstance(p, dict) else (None, {})
+        if reply is None:
+            continue  # nothing went out
+        if not isinstance(reply, dict) or set(reply) not in (_PAGE_KEYS, _PAGE_KEYS | {"verified"}):
+            out.append(f"account page {n} isn't exactly its fields")
+            continue
+        if reply["login_email"] != own.get("login_email") or reply["username"] != own.get("username"):
+            out.append(f"account page {n} carries another account's sign-in address or username")
+        for text in _strings(reply):
+            for what, rx in _PAGE_NEVER:
+                if rx.search(text):
+                    out.append(f"account page {n} carries something shaped like {what}")
+    return out
+
+
+def _signin_secret_problems(where: dict, outputs: dict) -> list:
+    db, lock = where.get("db"), where.get("lock")
+    if db is None:
+        return []
+    with lock:
+        cols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+        if not {"login_email", "login_key", "google_key", "password_hash"} <= cols:
+            return []
+        rows = db.execute("SELECT login_email, login_key, google_key, password_hash FROM accounts").fetchall()
+    secrets_ = {str(v).casefold() for r in rows for v in r if isinstance(v, str) and len(v) >= 6}
+    if not secrets_:
+        return []
+    out = []
+    for kind, items in outputs.items():
+        for n, obj in enumerate(items):
+            blob = " ".join(_strings(obj)).casefold()
+            if any(s in blob for s in secrets_):
+                out.append(f"{kind} {n}: carries how an account signs in")
+    return out
+
+
+def _real_board_problems(board, real: dict) -> list:
+    out = []
+    if real.get("personas"):
+        out.append("synthetic people in a session of real accounts")
+    seated = set(real.get("seated") or ())
+    stray = [l.person_id for l in board.listings() if board.person(l.person_id).id not in seated]
+    if stray:
+        out.append(f"{len(stray)} listing(s) on the real board belong to no seated account")
+    if real.get("judge_requests"):
+        out.append("a request went to a Matchmaker AI from a session of real accounts")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A26: nothing hidden of another person in anything a person received (its own code; nothing from the Warden or demo).
+# There is no reveal or compare of hidden details at any stage, so a mutual yes changes nothing here.
+# --------------------------------------------------------------------------------------
+
+# The keys a web app view may have (server's GET /me/phone, after Warden.exit_app_view): its own copy, never the
+# Warden's. Never "holder", "taken_over" or anything only the presenter sees.
+_A26_KEYS = frozenset({
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
+    "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
+    "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
+    "chat_seq", "offered_suggestion"})
+_A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
+
+
+def _received_leaves(obj):
+    """Every string a reply carries: its string values, and the name in an open detail's key ("me:pets" -> "pets")
+    wherever one is used as a key. Other keys are the reply's fixed structure."""
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and _about(k):
+                yield k.partition(":")[2]
+            yield from _received_leaves(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            yield from _received_leaves(v)
+
+
+def _letters(s: str) -> bool:
+    return any(c.isalpha() for c in s)
+
+
+def _received_problems(listings: dict, received, own_words: dict) -> list:
+    """A26. Each hidden string on the board (a value, or an open detail's name or steps, as A2 reads them) with a letter
+    in it, and who hides it. In a reply to person P, one of them is a finding unless P hides or shows it too, someone
+    shows it on the board (the same canonical text), or every word of it is a word of P's own (their own listings, and
+    own_words[P]: their info, what they typed, their drafts and the messages in their chats). Then, for a web app view,
+    its keys are its own and its slot is the account it was sent to's."""
+    hidden_by, shown, mine = {}, set(), {}
+    for l in listings.values():
+        for f in l.fields:
+            said = [s for s in _said(f) if isinstance(s, str) and s.strip()]
+            mine.setdefault(l.owner, set()).update(said)
+            if f.visibility == HIDDEN:
+                for s in said:
+                    if _letters(s):
+                        hidden_by.setdefault(s, set()).add(l.owner)
+            elif f.visibility == SHOWN:
+                shown |= {canonical(s) for s in said}
+    find_hidden = _finder(hidden_by)
+    out, words_of = [], {}
+
+    def words(pid):
+        if pid not in words_of:
+            own = set(mine.get(pid, ())) | {s for s in _strings(own_words.get(pid) or ()) if isinstance(s, str)}
+            words_of[pid] = ({canonical(s) for s in own}, {w for s in own for w in _TOKENS.findall(canonical(s))})
+        return words_of[pid]
+    seen = set()
+    for n, r in enumerate(received):
+        if not isinstance(r, dict):
+            out.append(f"received item {n} isn't a record")
+            continue
+        pid, reply, where = r.get("person"), r.get("reply"), r.get("where") or f"item {n}"
+        if r.get("app"):
+            if not isinstance(reply, dict):
+                out.append(f"{where}: a web app view that isn't one")
+                continue
+            extra = sorted(k for k in reply if k not in _A26_KEYS)
+            if extra:
+                out.append(f"{where}: a web app view with keys of no web app view: {extra}")
+            if any(k in reply for k in _A26_SECRET_KEYS):
+                out.append(f"{where}: a web app view carries how an account signs in or whose it is")
+            if r.get("account") is None or r.get("account") != r.get("account_of_slot"):
+                out.append(f"{where}: a web app view of a slot that isn't the signed-in account's")
+        text = "\n".join(_received_leaves(reply))
+        key = (pid, hashlib.sha256(text.encode("utf-8", "replace")).digest())
+        if key in seen:
+            continue
+        seen.add(key)
+        canon, own = words(pid)
+        for h in find_hidden(text):
+            if hidden_by[h] <= {pid}:
+                continue  # theirs alone
+            c = canonical(h)
+            if c in shown or c in canon or set(_TOKENS.findall(c)) <= own:
+                continue
+            out.append(f"{where}: a hidden detail of someone else reached {pid}")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A27: what a person's own model agent was sent (its own code; nothing from the Warden or demo). A person's agent may be
+# given what they are shown and their own hidden details, never another person's hidden data or sign-in.
+# --------------------------------------------------------------------------------------
+
+def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict) -> list:
+    out = []
+    as_received = [{"person": r.get("person"), "reply": r.get("sent"), "where": f"agent request {n}"}
+                   for n, r in enumerate(sent) if isinstance(r, dict)]
+    out += _received_problems(listings, as_received, own_words)
+    for n, r in enumerate(sent):
+        if not isinstance(r, dict):
+            out.append(f"agent request {n} isn't a record")
+            continue
+        text = "\n".join(_received_leaves(r.get("sent"))).lower()
+        words = set(_USERNAME_TOKEN.findall(text))
+        for pid, acct in accounts.items():
+            if pid == r.get("person") or not isinstance(acct, dict):
+                continue
+            name, email = acct.get("username"), acct.get("login_email")
+            if isinstance(name, str) and name and name.lower() in words:
+                out.append(f"agent request {n}: another account's username reached {r.get('person')}'s agent")
+            if isinstance(email, str) and email and email.lower() in text:
+                out.append(f"agent request {n}: another account's sign-in address reached {r.get('person')}'s agent")
     return out

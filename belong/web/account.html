@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Belong account</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/belong.css">
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  /* The account page on the account site (server.account_page; TRUST.md #130): the website's account design, with
+     real data. A list of its parts on the left (a row of links across the top on phones) and each part as a white card:
+     the account itself, the AIs connected to it, the plan and the badges the person holds. Each row is a label, what
+     it holds and one quiet action; a change opens in place. Removing, disconnecting, leaving, logging out everywhere and
+     deleting ask first. The one coral button is the plan's (or, for an account with no password yet, Add a password).
+     No inline script: its script is /account.js, and the page is never framed. */
+  :root { --page-margin: 24px; }
+  @media (min-width: 960px) { :root { --page-margin: 40px; } }
+  body { margin: 0; display: flex; flex-direction: column; min-height: 100svh; background: var(--surface-card); }
+  .wrap { max-width: var(--content-max); margin: 0 auto; padding: 0 var(--page-margin); width: 100%; box-sizing: border-box; }
+  .site-top { background: var(--surface-nav-blur); }
+  .site-top .wrap { height: 72px; display: flex; align-items: center; }
+  .logo { display: inline-flex; margin-right: auto; }
+  .logo img { height: 26px; width: auto; display: block; }
+  .to-app { font: var(--text-label); color: var(--text-secondary); text-decoration: none; }
+  .to-app:hover { color: var(--text-primary); }
+  .site-foot { background: var(--surface-inverse); }
+  .site-foot .wrap { padding-top: 6px; padding-bottom: 6px; display: flex; align-items: center; }
+  .site-foot .logo img { height: 14px; }
+  [hidden] { display: none !important; }
+
+  .account { flex: 1; padding: var(--space-12) 0 var(--space-16); }
+  .account .layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--space-10); align-items: start; }
+  .account h1 { font: var(--text-heading-l); margin: 0 0 var(--space-1); }
+  .account .who { margin: 0 0 var(--space-8); color: var(--text-secondary); font: var(--text-body-s); }
+  .parts { position: sticky; top: var(--space-6); display: grid; gap: var(--space-1); }
+  .parts a { font: var(--text-body-s); font-weight: 500; color: var(--text-secondary); text-decoration: none;
+    padding: var(--space-2) var(--space-3); border-left: 2px solid transparent; }
+  .parts a:hover { color: var(--text-primary); }
+  .parts a.on { color: var(--text-primary); border-left-color: var(--border-accent); }
+  .part { margin-bottom: var(--space-6); scroll-margin-top: var(--space-6); }
+  .part h2 { font: var(--text-heading-m); margin: 0 0 var(--space-1); }
+  .part > .note { margin: 0 0 var(--space-5); color: var(--text-secondary); font: var(--text-body-s); }
+  .part h3 { font: var(--text-label); color: var(--text-secondary); margin: var(--space-6) 0 var(--space-2); }
+  .row { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: var(--space-4); align-items: center;
+    padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); }
+  .row:first-of-type { border-top: 0; }
+  .row .k { font: var(--text-label); color: var(--text-secondary); }
+  .row .v { font: var(--text-body-s); overflow-wrap: anywhere; }
+  .row .v small { display: block; font: var(--text-caption); color: var(--text-tertiary); }
+  .row.wide { grid-template-columns: minmax(0, 1fr) auto; }
+  .edit { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .edit .input { flex: 1; min-width: 8em; padding: 6px 10px; }
+  .row .btn.sm { white-space: nowrap; }
+  .icon { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 32px; height: 32px;
+    border-radius: var(--radius-md); color: color-mix(in srgb, var(--text-tertiary) 60%, transparent); cursor: pointer;
+    transition: color var(--duration-fast) var(--ease-standard); }
+  .icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+    stroke-linejoin: round; }
+  .icon:hover { color: var(--accent-default); }
+  .icon:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .empty { margin: 0; padding: var(--space-3) 0; font: var(--text-body-s); color: var(--text-tertiary); }
+  .more { margin-top: var(--space-3); }
+  .out { margin-top: var(--space-6); padding-top: var(--space-2); border-top: 1px solid var(--border-default); }
+  .out .row:first-of-type { border-top: 0; }
+  .out .k { color: var(--text-primary); font: var(--text-body-s); font-weight: 600; }
+  .out .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .plans { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-bottom: var(--space-5); }
+  .plan { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-4); }
+  .plan.now { border-color: var(--border-accent); background: var(--surface-raised); }
+  .plan .top { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+  .plan b { font: var(--text-heading-s); }
+  .plan .price { font: var(--text-body-s); color: var(--text-secondary); margin: var(--space-1) 0 var(--space-2); }
+  .plan p { margin: 0; font: var(--text-caption); color: var(--text-secondary); }
+  .plan .btn { margin-top: var(--space-4); }
+  .use .top { display: flex; justify-content: space-between; font: var(--text-label); margin-bottom: var(--space-2); }
+  .use .top span { color: var(--text-secondary); }
+  .meter { height: 8px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent-ai); border-radius: inherit; }
+  .addpw-inline { padding: var(--space-3) 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+  .addpw-inline form { display: grid; gap: var(--space-3); max-width: 420px; }
+  .addpw-actions { display: flex; gap: var(--space-2); }
+  .text-link { all: unset; cursor: pointer; font: var(--text-label); font-weight: 600; color: var(--text-accent); justify-self: end; }
+  .text-link:hover { text-decoration: underline; }
+  .text-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .err { font: var(--text-body-s); color: var(--text-error); margin: var(--space-3) 0 0; }
+  dialog { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-6);
+    max-width: min(420px, calc(100vw - 2 * var(--page-margin))); box-shadow: var(--shadow-lg); color: var(--text-primary);
+    background: var(--surface-card); }
+  dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 40%, transparent); }
+  dialog h2 { font: var(--text-heading-s); margin: 0 0 var(--space-2); }
+  dialog p { margin: 0 0 var(--space-5); font: var(--text-body-s); color: var(--text-secondary); }
+  dialog .actions { display: flex; gap: var(--space-3); justify-content: flex-end; }
+  @media (max-width: 760px) {
+    .account { padding-top: var(--space-6); }
+    .account .layout { grid-template-columns: 1fr; gap: var(--space-4); }
+    .parts { position: static; display: flex; overflow-x: auto; gap: var(--space-4); border-bottom: 1px solid var(--border-subtle);
+      margin: 0 calc(-1 * var(--page-margin)); padding: 0 var(--page-margin); scrollbar-width: none; }
+    .parts a { white-space: nowrap; padding: var(--space-2) 0; border-left: 0; border-bottom: 2px solid transparent; }
+    .parts a.on { border-bottom-color: var(--border-accent); }
+    .part.card { padding: var(--space-5); }
+    .row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+    .row .k { grid-column: 1 / -1; }
+    .plans { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="site-top">
+  <div class="wrap">
+    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
+    <a class="to-app" href="/">Back to Belong</a>
+  </div>
+</header>
+
+<main class="account">
+  <div class="wrap">
+    <h1>Your account</h1>
+    <p class="who" id="who"></p>
+    <p class="err" id="page-err" role="alert" hidden></p>
+
+
+    <div class="layout">
+      <nav class="parts" aria-label="Account">
+        <a href="#details">Account</a>
+        <a href="#ais">Connected AIs</a>
+        <a href="#plan">Plan and billing</a>
+        <a href="#held">Badges you hold</a>
+        <a href="#issued">Issue badges</a>
+      </nav>
+
+      <div>
+        <section class="part card" id="details" aria-labelledby="details-title">
+          <h2 id="details-title">Account</h2>
+          <p class="note">Only you see these. Your matches see only what your listings show.</p>
+          <div class="row" data-edit="name"><span class="k">Name</span><span class="v" id="v-name"></span><button type="button" class="icon" aria-label="Change name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
+          <div class="row" data-edit="username"><span class="k">Username</span><span class="v" id="v-username"></span><button type="button" class="icon" aria-label="Change username"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
+          <div class="row"><span class="k">Email address</span><span class="v" id="v-email"></span><span></span></div>
+          <div class="row" data-edit="password" id="pw-row"><span class="k">Password</span><span class="v" id="v-password"></span><button type="button" class="icon" id="pw-change" aria-label="Change password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button><button type="button" class="text-link" id="addpw-open" hidden>Add</button></div>
+          <div class="addpw-inline" id="addpw" hidden>
+            <form id="addpw-form" novalidate>
+              <div id="addpw-email-row"><label class="field-label" for="addpw-email">Email address</label>
+                <input class="input" id="addpw-email" type="email" autocomplete="username"></div>
+              <div><label class="field-label" for="addpw-new">Password</label>
+                <input class="input" id="addpw-new" type="password" autocomplete="new-password"></div>
+              <div><label class="field-label" for="addpw-again">Confirm password</label>
+                <input class="input" id="addpw-again" type="password" autocomplete="new-password"></div>
+              <div class="addpw-actions"><button class="btn secondary sm" type="submit" id="addpw-save">Add password</button>
+                <button class="btn ghost sm" type="button" id="addpw-cancel">Cancel</button></div>
+              <p class="err" id="addpw-err" role="alert" hidden></p>
+            </form>
+          </div>
+          <div class="row" id="google-row" hidden><span class="k">Google</span><span class="v">Signs you in</span><span></span></div>
+          <p class="err" id="details-err" role="alert" hidden></p>
+
+          <div id="passkeys-part" hidden>
+            <h3>Passkeys</h3>
+            <div id="passkeys"></div>
+            <p class="empty" id="passkeys-empty" hidden>No passkeys.</p>
+            <button type="button" class="btn secondary sm more" id="passkey-add">Add a passkey</button>
+          </div>
+
+          <div class="out">
+            <div class="row"><span class="k">Log out</span><button type="button" class="btn secondary sm" id="logout">Log out</button></div>
+            <div class="row"><span class="k">Log out everywhere</span><button type="button" class="btn secondary sm" data-ask="logout_all">Log out everywhere</button></div>
+            <div class="row"><span class="k">Delete account</span><button type="button" class="btn destructive sm" data-ask="delete">Delete account</button></div>
+          </div>
+        </section>
+
+        <section class="part card" id="ais" aria-labelledby="ais-title">
+          <h2 id="ais-title">Connected AIs</h2>
+          <p class="note">AI agents you've let use Belong for you.</p>
+          <div id="ai-list"></div>
+          <p class="empty" id="ai-empty" hidden>No AIs connected.</p>
+          <div class="row wide"><span class="v">Connect an AI<small id="connector"></small></span><span></span></div>
+        </section>
+
+        <section class="part card" id="plan" aria-labelledby="plan-title">
+          <h2 id="plan-title">Plan and billing</h2>
+          <p class="note">Matching, answering matches and chats are free on every plan.</p>
+          <div class="plans">
+            <div class="plan" id="plan-free">
+              <div class="top"><b>Free</b><span class="badge accent" id="free-now" hidden>Your plan</span></div>
+              <p class="price">$0</p>
+              <p>Belong's agents, within a daily allowance.</p>
+            </div>
+            <div class="plan" id="plan-monthly">
+              <div class="top"><b>Monthly</b><span class="badge accent" id="monthly-now" hidden>Your plan</span></div>
+              <p class="price" id="monthly-price"></p>
+              <p>For heavy use of Belong's agents.</p>
+              <button type="button" class="btn block" id="subscribe" hidden>Switch to Monthly</button>
+              <button type="button" class="btn secondary block" id="end-plan" hidden>Back to Free</button>
+            </div>
+          </div>
+          <div class="use">
+            <div class="top">Today's allowance <span id="use-text"></span></div>
+            <div class="meter" role="meter" aria-label="Today's allowance used" aria-valuemin="0" aria-valuemax="100" id="meter"><i id="meter-bar"></i></div>
+          </div>
+          <!--#verify--><div class="row wide" id="verify-row"><span class="v">Get verified<small>An ID check by an outside provider.</small></span><button type="button" class="btn secondary sm" id="get-verified">Get verified</button></div><!--#/verify-->
+          <p class="err" id="plan-err" role="alert" hidden></p>
+        </section>
+
+        <section class="part card" id="held" aria-labelledby="held-title">
+          <h2 id="held-title">Badges you hold</h2>
+          <p class="note">Nobody else sees who holds a private badge.</p>
+          <div id="held-list"></div>
+          <p class="empty" id="held-empty" hidden>You don't hold any badges.</p>
+          <form class="edit more" id="badge-code" novalidate>
+            <input class="input" id="badge-code-text" aria-label="Invite code" autocomplete="off" spellcheck="false">
+            <button class="btn secondary sm" type="submit">Add a badge</button>
+          </form>
+          <div class="row wide" id="badge-offer" hidden><span class="v" id="badge-offer-text"></span>
+            <span class="edit"><button type="button" class="btn secondary sm" id="badge-accept">Accept</button>
+            <button type="button" class="btn secondary sm" id="badge-decline">Not now</button></span></div>
+          <p class="err" id="held-err" role="alert" hidden></p>
+        </section>
+
+        <section class="part card" id="issued" aria-labelledby="issued-title">
+          <h2 id="issued-title">Issue badges</h2>
+          <p class="note">For your group, club or company, with an invite link or code. Never who holds them.</p>
+          <a class="btn secondary sm more" href="/badges">Open the badge dashboard</a>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <div class="actions">
+      <button type="submit" value="no" class="btn secondary sm">Cancel</button>
+      <button type="submit" value="yes" class="btn destructive sm" id="ask-yes"></button>
+    </div>
+  </form>
+</dialog>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="48" height="14"></a>
+  </div>
+</footer>
+<script src="/account.js"></script>
+</body>
+</html>

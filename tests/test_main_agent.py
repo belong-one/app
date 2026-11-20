@@ -133,15 +133,15 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         self.assertNotIn("me:craft", {r["key"] for r in s.phone_state("A")["info"]})
 
     def test_set_settings_changes_only_what_it_names(self):
-        stub = MainStub([("set_settings", {"always_close": True, "always_questions": None, "opportunities": True})])
+        stub = MainStub([("set_settings", {"always_close": True, "opportunities": True})])
         s = two_people(stub)
         s.main_message("A", "Always include close matches and turn on opportunities")
         st = s.slots["A"]
-        self.assertEqual((st.settings, st.tab["opportunities"]),
-                         ({"always_close": True, "always_questions": False, "always_verified": False}, True))
-        stub.calls = [("set_settings", {"always_close": None, "always_questions": "yes", "opportunities": None})]
-        s.main_message("A", "And questions")
-        self.assertEqual(st.settings, {"always_close": True, "always_questions": False, "always_verified": False})  # an odd value is refused
+        self.assertEqual((st.settings, st.tab["opportunities"]),  # one switch: questions with close matches
+                         ({"always_close": True, "always_questions": True, "always_verified": False}, True))
+        stub.calls = [("set_settings", {"always_close": "yes", "opportunities": None})]
+        s.main_message("A", "And again")
+        self.assertEqual(st.settings, {"always_close": True, "always_questions": True, "always_verified": False})  # an odd value is refused
 
     def test_answer_match_decides_through_decide(self):
         s = DemoSession(seed=7, agent=None)
@@ -267,8 +267,51 @@ class WithoutAModel(unittest.TestCase):
         said = last(s)
         self.assertTrue(said["text"].startswith("I've started a draft listing from that"))
         self.assertNotIn("agent", said["text"])  # one agent to the person: never another agent named
+        # It points nowhere: a draft with no profile yet isn't among the listings on every front end (the web app
+        # drafts it in the Concierge itself), so the reply never sends them to look for it.
+        self.assertNotIn("from your listings", said["text"])
         self.assertEqual(said["listings"], [st.listings[0].id])
         self.assertFalse(s.phone_state("A")["main_busy"])
+
+    def test_the_rule_based_reply_shows_only_words_for_the_person_never_the_models_instruction(self):
+        # What a model is told about the listing (draft or live, and to say its agent's reply as its own words) is for
+        # the model only: the rules path says only the listing agent's own reply to the person.
+        for message in ("Someone to repair a vintage radio in Leuven", "A tandem bike partner, weekends",
+                        "Looking for a quiet study buddy"):
+            with self.subTest(message=message):
+                s = two_people(None)
+                answer_greeting(s)
+                s.main_message("A", message)
+                st = s.slots["A"]
+                own = next(m["text"] for m in reversed(st.listings[0].chat) if m.get("from") == "agent")
+                said = last(s)["text"]
+                for instruction in ("Say next", "as your own words", "It is a draft", "It is live", "not live yet"):
+                    self.assertNotIn(instruction, said)
+                self.assertIn(own[:120], said)
+
+    def test_the_rule_based_agent_takes_the_place_from_a_request_however_phrased_or_from_a_bare_answer(self):
+        # A message to a listing is a request whatever its wording (no "looking for" needed), so a place said with
+        # in/near/around in it is where they are; and after it asked which city, a reply that is only a known city (with
+        # or without its country) answers it. Places it can't be sure of still give none.
+        cases = [("Someone to swap sourdough starters with on Saturday mornings in Ljubljana", None, ("Ljubljana", "Slovenia")),
+                 ("A partner for weekend kayak trips near Innsbruck", None, ("Innsbruck", "Austria")),
+                 ("A study group for evening astronomy classes", "Montevideo", ("Montevideo", "Uruguay")),
+                 ("Someone to practise calligraphy with", "Kraków, Poland", ("Kraków", "Poland")),
+                 ("Someone to practise calligraphy with", "Kraków, Chile", (None, None)),
+                 ("Someone to visit museums with; my brother lives in Lisbon", None, (None, None))]
+        for first, follow, (city, country) in cases:
+            with self.subTest(first=first, follow=follow):
+                s = two_people(None)
+                s.main_message("A", first, context="new")
+                lid = s.slots["A"].listings[0].id
+                if follow:
+                    s.main_message("A", follow, context=lid)
+                fields = {f["key"]: f["value"] for f in s.slots["A"].listing(lid).draft["fields"]
+                          if f.get("enabled", True) and f.get("value") not in (None, "", [])}
+                self.assertEqual((fields.get("city"), fields.get("country")), (city, country))
+                said = [m["text"] for m in s.slots["A"].listing(lid).chat if m.get("from") == "agent"][-1]
+                if city:
+                    self.assertNotIn("Which city?", said)
 
     def test_an_empty_message_or_a_second_one_while_busy_is_refused(self):
         from belong.demo import DemoError

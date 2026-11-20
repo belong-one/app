@@ -1,7 +1,12 @@
 """Build the public website (site/) into a folder any static host can serve.
 
-    python3 tools/build_site.py                      # into out/site
+    python3 tools/build_site.py                      # into out/site, for https://app.belong.one
     python3 tools/build_site.py --out /tmp/site
+    python3 tools/build_site.py --app http://localhost:8000   # a local preview against the local account site
+
+The account site (app.belong.one) does the signing in: "{{app}}" in a page, Markdown file or text is replaced by its
+origin (APP_ORIGIN, or --app: https, or http://localhost:<port> for a local preview), so the sign-in page's script calls
+its routes there; the account page itself lives on the account site, not here.
 
 Copies site/ as it is, puts each shared piece in place (a line "<!--#include _name.html-->" in a page, or
 "<!--#include _name.md-->" in a Markdown file, becomes that file of site/: the private badges story on the landing
@@ -32,6 +37,7 @@ SITE = ROOT / "site"
 DS = ROOT / "belong" / "web" / "ds"
 DS_FILES = ("tokens.css", "belong.css")
 ICON = ROOT / "belong" / "web" / "apple-touch-icon.png"
+APP_ORIGIN = "https://app.belong.one"
 sys.path.insert(0, str(ROOT))
 from belong.switches import strip_verify, verify_on  # noqa: E402  (standard library only)
 
@@ -137,10 +143,20 @@ def include(page: str) -> str:
 
 # -- Build ------------------------------------------------------------------------------------------------------
 
-def build(out: Path, verify: bool = None) -> list[Path]:
+def app_origin(app) -> str:
+    """The account site's origin for this build: https with a host name, or plain http to localhost with a port."""
+    app = (app or APP_ORIGIN).rstrip("/")
+    if not re.fullmatch(r"https://[a-z0-9.-]+(?::\d{1,5})?|http://localhost:\d{1,5}", app):
+        raise ValueError("--app must be https://<host> or http://localhost:<port>")
+    return app
+
+
+def build(out: Path, verify: bool = None, app: str = None) -> list[Path]:
     """Write the site into `out` (emptied first) and return every file written. verify: text messages and the ID check
-    on (True) or off (False); None reads BELONG_VERIFY (switches.verify_on: off unless it is "on")."""
+    on (True) or off (False); None reads BELONG_VERIFY (switches.verify_on: off unless it is "on"). app: the account
+    site's origin (app_origin; APP_ORIGIN by default)."""
     verify = verify_on() if verify is None else verify is True
+    app = app_origin(app)
     if out.exists():
         shutil.rmtree(out)
     written = []
@@ -150,7 +166,8 @@ def build(out: Path, verify: bool = None) -> list[Path]:
         dst = out / src.relative_to(SITE)
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.suffix in (".html", ".md", ".txt"):
-            dst.write_text(strip_verify(include(src.read_text(encoding="utf-8")), verify), encoding="utf-8")
+            dst.write_text(strip_verify(include(src.read_text(encoding="utf-8")), verify).replace("{{app}}", app),
+                           encoding="utf-8")
         else:
             shutil.copyfile(src, dst)
         written.append(dst)
@@ -158,7 +175,7 @@ def build(out: Path, verify: bool = None) -> list[Path]:
             page, own = dst.with_suffix(".html"), src.parent / f"_{src.stem}.html"
             layout = strip_verify(include((own if own.exists() else src.parent / "_page.html").read_text(encoding="utf-8")),
                                   verify)
-            page.write_text(doc_page(dst, layout), encoding="utf-8")
+            page.write_text(doc_page(dst, layout).replace("{{app}}", app), encoding="utf-8")
             written.append(page)
     for sub in ("fonts", "logo"):
         (out / "ds" / sub).mkdir(parents=True, exist_ok=True)
@@ -175,8 +192,12 @@ def build(out: Path, verify: bool = None) -> list[Path]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "out" / "site", help="folder to write (emptied first)")
+    parser.add_argument("--app", default=APP_ORIGIN, help="the account site's origin (default %(default)s)")
     args = parser.parse_args()
-    files = build(args.out)
+    try:
+        files = build(args.out, app=args.app)
+    except ValueError as e:
+        parser.error(str(e))
     print(f"Built {len(files)} files into {args.out}")
 
 

@@ -118,6 +118,20 @@ class ProofOfWork:
     def check(self, challenge, counter, now) -> None:
         """Accept a solved challenge once, or raise DoorError: handed out by Belong (signed), not run out, at least the
         difficulty asked now, solved, and never used before. Using it spends it."""
+        signature, ends, t = self._solved(challenge, counter, now)
+        self._spent = {s: e for s, e in self._spent.items() if e > t}
+        if self._spent_before(signature):
+            raise DoorError("That compute puzzle was already used.")
+        self._spent[signature] = ends
+
+    def valid(self, challenge, counter, now) -> None:
+        """The same checks as check, without spending it (raise DoorError otherwise): so a sign-up checks its puzzle
+        before anything about the account it asks for, and spends it only when the account opens."""
+        signature, _, t = self._solved(challenge, counter, now)
+        if self._spent.get(signature) is not None and self._spent[signature] > t:
+            raise DoorError("That compute puzzle was already used.")
+
+    def _solved(self, challenge, counter, now) -> tuple:
         found = _CHALLENGE.fullmatch(challenge) if isinstance(challenge, str) else None
         if found is None:
             raise DoorError("That isn't one of Belong's compute puzzles.")
@@ -137,10 +151,7 @@ class ProofOfWork:
             raise DoorError("That answer doesn't solve the compute puzzle.")
         if zero_bits(hashlib.sha256(f"{challenge}:{counter}".encode()).digest()) < int(bits):
             raise DoorError("That answer doesn't solve the compute puzzle.")
-        self._spent = {s: e for s, e in self._spent.items() if e > t}
-        if self._spent_before(signature):
-            raise DoorError("That compute puzzle was already used.")
-        self._spent[signature] = ends
+        return signature, ends, t
 
 
 class SmsDoor:

@@ -1,8 +1,7 @@
 """Personal agent (SPEC §3): works for one person, outside the room.
 
-It drafts the listing from the person's details and choices, relays answers to
-follow-up questions, and asks the person which hidden details they would reveal to
-a connection. It only ever sees its own person's data.
+It drafts the listing from the person's details and choices and relays answers to
+follow-up questions. It only ever sees its own person's data.
 """
 from __future__ import annotations
 
@@ -14,9 +13,10 @@ from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_RE
                      NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
-                     display_form, is_detail_key, mentions_sensitive, only_said, plain_place, said, says_nothing,
-                     split_key)
+                     display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
+                     says_nothing, split_key)
 from .schema import _CONTRACTED
+from .schema import ANY_GENDER, GENDER_LABELS
 from . import places
 
 
@@ -73,13 +73,6 @@ def also_offer(listing: Listing, phrase: str, now: str, mirror: str = "", pay: s
     return replace(listing, fields=tuple(fields), updated_at=now, version=listing.version + 1)
 
 
-def reveal_consents(listing: Listing, rng: random.Random) -> set:
-    """After connecting, the person is asked about *each* of their hidden details
-    ("reveal this if they share it?"). Asking about all of them, shared or not,
-    means the question itself gives nothing away (SPEC §6, mutual reveal)."""
-    return {f.key for f in listing.fields if f.visibility == HIDDEN and rng.random() < 0.5}
-
-
 # --------------------------------------------------------------------------------------
 # Drafting from a conversation (used by the two-person demo).
 #
@@ -102,7 +95,7 @@ LABELS = {
     "children": "Children", "neighborhood": "Neighborhood", "employer": "Employer",
     "income_band": "Income", "religion": "Religion", "politics": "Politics", "health": "Health",
     "kinks": "Intimacy preferences",
-    "kind": "Kind of match", "wants_gender": "Looking for", "wants_age": "Their age",
+    "kind": "Kind of match", "wants_gender": "Interested in", "wants_age": "Their age",
 }
 assert set(LABELS) == set(FIELD_REGISTRY)
 
@@ -461,10 +454,9 @@ def asked_kind(low: str):
 
 
 def wants_text(genders, ages) -> str:
-    """Who a dating listing would like to meet, in plain words: "a woman, 33 to 42", "anyone, 40 or older"."""
-    genders = [g for g in GENDERS if g in (genders or ())]
-    who = ("anyone" if set(genders) == set(GENDERS) else
-           " or ".join("a non-binary person" if g == "nonbinary" else f"a {g}" for g in genders))
+    """Who a dating listing is interested in, as it is shown (schema.genders_text): "Female, 33 to 42", "Anyone, 40 or
+    older", "Male or Other"."""
+    who = genders_text(genders)
     span = age_span(ages)
     when = (f"{span[0]} or older" if span[1] >= AGE_MAX else f"{span[0]} to {span[1]}") if span else ""
     return ", ".join(p for p in (who, when) if p)
@@ -486,6 +478,10 @@ _DATE_LABEL = "a date"
 _PARTNER_ALONE = _re.compile(r"\b(?:a|an|my)\s+partner\b")
 ASK_HINT = "Just say which, or \"both\"."
 WHICH_ACTIVITY = "What would you like a partner for?"
+# Asked when a draft has no city (and isn't remote). PLACE_FROM_PROFILE says instead that where they are was taken from
+# their main profile (DemoSession._from_profile), naming no value.
+WHICH_CITY = "Which city? I couldn't tell, so please tell me where you are."
+PLACE_FROM_PROFILE = "I've put where you are from your profile. Tell me if this listing is somewhere else."
 
 
 def activity_hint(words=None) -> str:
@@ -549,6 +545,19 @@ _YES = _re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|correct|right|exactl
 _DATE_WORDS = (r"\b(?:dat(?:e|es|ing)|romance|romantic|relationship|boyfriend|girlfriend|someone special|lovers?|"
                r"companionship|settl(?:e|ing) down|spend(?:ing)? (?:my|our|the rest of my|the rest of our) li(?:fe|ves)|"
                r"share (?:my|our) li(?:fe|ves))\b")
+_NO = _re.compile(r"^\W*(?:no|nope|nah|not now|not really|no thanks|no thank you)\b")
+
+
+def yes_or_no(text):
+    """A plain answer to a yes-or-no question: True, False, or None when the message isn't one."""
+    low = " ".join(str(text or "").lower().split())
+    if _YES.match(low) and not _NO.match(low):
+        return True
+    if _NO.match(low):
+        return False
+    return None
+
+
 _LOVE = r"\blove\b"  # a choice only when it's what the answer says ("love", "someone to love"), not "I'd love a..."
 _NEGATED = _re.compile(r"(?:\b(?:not|no|never|without)|n't)(?:\s+[a-z']+){0,2}\s*$")  # within the same phrase
 _CHOICE_FILLER = {"a", "an", "the", "i", "im", "m", "am", "d", "ll", "ve", "re", "t", "looking", "for", "want",
@@ -1040,7 +1049,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
 
 
 def draft_from_message(message: str, first_name: str, age_band: str, kind=None, activity=None,
-                       words=None, earlier=None, gender="") -> dict:
+                       words=None, earlier=None, gender="", request: bool = True) -> dict:
     """Read the person's own words and suggest a listing. Returns a plain dict the
     app shows for review; nothing is submitted until the person says so.
 
@@ -1089,7 +1098,11 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     enabled_sensitive = set()
     notes = []
 
-    here = where_they_are(low, words)  # where they say they are now: a known city (and its country), or a country
+    # Where they say they are now: a known city (and its country), or a country. A message for a listing is a request
+    # however it is phrased (request); after the draft asked "Which city?" (its notes), a reply that is only a city
+    # answers that (bare).
+    asked_where = old is not None and WHICH_CITY in (old.get("notes") or [])
+    here = where_they_are(low, words, request=request, bare=asked_where)
     city, country = here if here[0] else (None, None)  # the draft records a place only with its city (known_city)
     if city:
         v["city"] = city
@@ -1182,9 +1195,9 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     elif kind == "other" and not (v.get("seeking") and v.get("offering")):  # kept from before, with nothing it's for
         notes.insert(0, f"{WHICH_ACTIVITY} {activity_hint(words)}")
     if not city and not remote_ok:
-        notes.append("Which city? I couldn't tell, so please tell me where you are.")
+        notes.append(WHICH_CITY)
     if kind == "dating" and "wants_gender" not in v:
-        notes.append("Who would you like to meet: a woman, a man, or anyone?")
+        notes.append("Who are you interested in: Female, Male, Other, or Anyone?")
     if kind == "dating" and "wants_age" not in v and not note:
         notes.append(f"You didn't say what ages you'd like, so for now you're open to "
                      f"{ages_text(default_age_range(age_band))} (one age band either side of yours). Tell me "
@@ -1216,7 +1229,7 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     if city:
         understood.append(f"in {city}")
     if kind == "dating" and (v.get("wants_gender") or v.get("wants_age")):
-        understood.append("with " + wants_text(v.get("wants_gender"), v.get("wants_age")))
+        understood.append("interested in " + wants_text(v.get("wants_gender"), v.get("wants_age")))
     if v.get("format") == "Online":
         understood.append("(online only)")
     elif remote_ok:
@@ -1318,7 +1331,9 @@ def city_country(city, words=None):
 #   "I live in Osaka", "I'm (now) based/living/staying in Osaka", "I'm in Osaka", "I (just) moved to Spain",
 #   "Born in Kyoto, based in Berlin" (a clause starting "based/living in"), "Visiting Osaka",
 #   and a request with a place, "Looking for a squash partner in (or at, around, near) Osaka", in a sentence that mentions nobody
-#   else and nothing past ("my parents live in Nigeria", "I grew up in Munich" give nothing).
+#   else and nothing past ("my parents live in Nigeria", "I grew up in Munich" give nothing). What someone writes for a
+#   listing is a request however it is worded (no verb of asking needed: request=True), and once the agent has asked
+#   which city, a reply that is only a known city answers it (bare=True).
 # A country merely named ("turkey sandwiches", "I'd love to visit Japan") is never read. Two places: none.
 # Someone else: family (never what people look for here), anyone with "my/our/his/her/their" (a boyfriend,
 # wife, roommate or friend can be what they're looking for: "Looking for a girlfriend in Osaka"), or he/she/they.
@@ -1331,6 +1346,17 @@ _PAST = _re.compile(r"\b(?:born|raised|grew up|grown up|originally|used to|lived
                     r"as a (?:kid|child)|when i|came|come|fled|escaped|deported|emigrated|immigrated|ancestors?|"
                     r"heritage|descent|roots|left|years ago|last (?:year|month|week|summer)|studied|spent|worked|"
                     r"honeymoon|someday|one day|would love to visit|visited|trip to|holiday in|vacation in)\b")
+# A place that belongs to something other than the request says nothing about where the person is: one after a relative
+# clause (about the one they'd meet, or a thing: "who works in", "that tours in", "whose office is in"), or right after a
+# past participle (a thing made, written or held there). Grammar words only, the same for every request.
+_OWNED_ELSEWHERE = _re.compile(
+    r"\b(?:who|whom|whose|which|that)\b"
+    r"|\b(?:[a-z]+ed|set|shot|made|built|held|written|taken|given|drawn|grown|known|seen|spoken|sold|kept|taught|told|"
+    r"done|found|bought|brought|run|won|sung|played|hosted)\s+(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$")
+# A later time in the sentence: where they will be, not where they are.
+_LATER = _re.compile(r"\b(?:next (?:year|month|week|weekend|summer|winter|spring|autumn|fall|season|term)|"
+                     r"in (?:a few|\d+|two|three|six) (?:days|weeks|months|years)|will be|going to be|planning|plan to|"
+                     r"moving|after i)\b")
 _REQUEST = _re.compile(r"\b(?:looking for|look for|looking to|to meet|to find|seeking|searching for|need|want|wanted|"
                        r"hoping to|hope to|"
                        r"i'?d like|would like|selling|giving away|offering|teach|tutor)\b")
@@ -1350,13 +1376,13 @@ _FROM = _re.compile(r"\bfrom\s+(?:the\s+)?(?:[a-z]+\s+)?$")  # "from Brazil", "f
 _A_WORD = _re.compile(r"[^\W\d_][\w'-]*")
 
 
-def _listed_cities_in(sentence: str) -> list:
+def _listed_cities_in(sentence: str, request: bool = False) -> list:
     """(kind, name, where it starts) for the cities of the world city list a sentence names right where it says where
     the person is (_counts): one to three words, the longest the list knows as a city's own name (never only another
     name it goes by, nor a country's name)."""
     found, words = [], list(_A_WORD.finditer(sentence))
     for i, m in enumerate(words):
-        if not _counts(sentence, sentence[:m.start()], "city"):
+        if not _counts(sentence, sentence[:m.start()], "city", request):
             continue
         for n in (3, 2, 1):
             if i + n <= len(words):
@@ -1368,35 +1394,85 @@ def _listed_cities_in(sentence: str) -> list:
     return found
 
 
-def _places_in(sentence: str, words: Words) -> list:
+def _places_in(sentence: str, words: Words, request: bool = False) -> list:
     """(kind, name, where it starts) for the known cities (the listed places, then the world city list) and countries
     a sentence names."""
     found = [("city", m.group(1), m.start()) for m in words._city_rx.finditer(sentence)] if words._city_rx else []
-    found += [f for f in _listed_cities_in(sentence) if not any(at == f[2] for _, _, at in found)]
+    found += [f for f in _listed_cities_in(sentence, request) if not any(at == f[2] for _, _, at in found)]
     found += [("country", _COUNTRY_BY_PLAIN[m.group(1)], m.start()) for m in _COUNTRY_RX.finditer(sentence)]
     return found
 
 
-def _counts(sentence: str, before: str, kind: str) -> bool:
-    """Does this place (whose sentence text before it is `before`) say where the person is?"""
+# A sentence that denies something ("I don't live in ...", "not there any more") never says where they are by its
+# wording alone.
+_DENIED = _re.compile(r"\b(?:not|no longer|never|nowhere|any ?more)\b|n't\b")
+
+
+def _counts(sentence: str, before: str, kind: str, request: bool = False) -> bool:
+    """Does this place (whose sentence text before it is `before`) say where the person is? request: the text is a
+    request for a listing (what they write to a listing's agent), so any sentence of it says what they're looking
+    for, however it is phrased, with or without a verb of asking."""
     if _FROM.search(before):
         return False
     if _HERE_FORMS.search(before) or (kind == "country" and _PLACE_THEN_COUNTRY.search(before)):
         return True
-    # A request with a place: "Looking for a squash partner in Osaka", nobody else and nothing past in it.
-    return bool(_re.search(r"\b(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$", before) and _REQUEST.search(sentence)
-                and not _OTHERS.search(sentence) and not _PAST.search(sentence))
+    # A request with a place: "Looking for a squash partner in Osaka", nobody else and nothing past or later in it, and
+    # the place belonging to the request itself, not to a clause about someone or something else (_OWNED_ELSEWHERE).
+    return bool(_re.search(r"\b(?:in|at|around|near|nearby|across|within)\s+(?:the\s+)?$", before)
+                and ((request and not _DENIED.search(sentence)) or _REQUEST.search(sentence))
+                and not _OTHERS.search(sentence) and not _PAST.search(sentence) and not _LATER.search(sentence)
+                and not _OWNED_ELSEWHERE.search(before))
 
 
-def where_they_are(text, words=None) -> tuple:
+def _fixed_choices() -> set:
+    """Every built-in's fixed choice (field_options), stored and as shown, lower-cased: a reply that is one of these
+    answers the question that offered it, never "Which city?", even when a world city has the same name."""
+    found = {str(c) for opts in field_options().values() for c in opts}
+    found |= set(GENDER_LABELS.values()) | {ANY_GENDER}
+    return {plain_place(c.lower()) or c.lower() for c in found}
+
+
+def _only_a_place(low: str, words: Words) -> tuple:
+    """(city, country or None) when the whole text is one known city, with its country after a comma or not (the
+    answer to "Which city?"), else (None, None). A country alone, a city with a country it isn't in, or one of the
+    built-ins' fixed choices (asked in the same turn as the city): none."""
+    parts = [p.strip() for p in low.strip().strip(".!").split(",")]
+    if not 1 <= len(parts) <= 2 or not parts[0] or (plain_place(parts[0]) or "") in _COUNTRY_BY_PLAIN:
+        return None, None
+    if len(parts) == 1 and parts[0] in _fixed_choices():
+        return None, None
+    city = next((m.group(1) for m in words._city_rx.finditer(parts[0]) if m.group(0) == parts[0]), None) \
+        if words._city_rx else None
+    if city is None:
+        named = places.candidates(parts[0], parts[1] if len(parts) == 2 else None, own_name=True)
+        if not named:
+            return None, None
+        city = named[0].name
+    city = _title(city) if city == city.lower() else city
+    country = city_country(city, words)
+    if len(parts) == 2:
+        said = _country(parts[1])
+        if said is None or (country and said != country):
+            return None, None
+        country = said
+    return city, country
+
+
+def where_they_are(text, words=None, request: bool = False, bare: bool = False) -> tuple:
     """(city or None, country or None) for where the person is, only from the explicit forms above, among
-    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries."""
+    the known cities (the listed places, words_in_use, and the world city list, places.py) and countries.
+    request: the text is a request for a listing (see _counts). bare: the person was asked where they are, so a text
+    that is only a known city answers it (_only_a_place)."""
     words = _words(words)
     low = plain_place(" ".join(str(text or "").lower().split())) or ""
+    if bare:
+        city, country = _only_a_place(low, words)
+        if city:
+            return city, country
     cities, countries = [], []
     for sentence in _re.split(r"(?<=[.!?;])\s+|\n", low):
-        for kind, name, at in _places_in(sentence, words):
-            if not _counts(sentence, sentence[:at], kind):
+        for kind, name, at in _places_in(sentence, words, request):
+            if not _counts(sentence, sentence[:at], kind, request):
                 continue
             if kind == "city":
                 cities.append(_title(name) if name == name.lower() else name)  # the world city list's own name

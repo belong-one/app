@@ -315,7 +315,7 @@ class TheModelAgentRecordsWhatItUnderstood(unittest.TestCase):
         by = {f["key"]: f for f in draft["fields"]}
         self.assertEqual((by["kind"]["value"], by["kind"]["visibility"]), ("dating", SHOWN))
         self.assertEqual((by["wants_gender"]["value"], by["wants_age"]["value"]), (["woman"], "30-49"))
-        self.assertIn("with a woman, 30 to 49", draft["understood"])
+        self.assertIn("interested in Female, 30 to 49", draft["understood"])
         # The description reads as climbing to the keyword rules; that doesn't matter any more.
         self.assertFalse(any("clearly says" in m for m in draft["missing"]))
         # The person's own choice to hide the kind is kept when the agent lists it.
@@ -1288,7 +1288,7 @@ class ChangingTheKindInTheEditor(unittest.TestCase):
                  "wants": agent.dating_wants(dating)}
         code = "\n".join(_js(n) for n in ("const hasValue", "const cap", "const spanOf", "const agesText", "const UNDERSTOOD",
                                           "const detailParts", "const isDetail",
-                                          "const GENDER_WORDS", "const orList", "const detailValues", "function wantsText", "function matchFacts",
+                                          "const GENDER_LABELS", "const genderText", "const shownText", "const orList", "const detailValues", "function wantsText", "function matchFacts",
                                           "const CLIENT_WORDS", "const FILLER", "const words", "function sides",
                                           "function draftValues", "function layoutFor", "function lookingFor",
                                           "function canSave", "function checklist", "function relayout"))
@@ -1324,7 +1324,7 @@ console.log(JSON.stringify(out));"""
         self.assertFalse(out["live_nobody"])  # a live dating listing nobody can match can't be saved
         self.assertTrue({"gender", "wants_gender", "wants_age"} <= set(out["switched_keys"]))
         self.assertTrue({"seeking", "offering"}.isdisjoint(out["switched_keys"]))
-        self.assertEqual((out["match_dating"], out["match_climbing"]), ("a woman", ""))
+        self.assertEqual((out["match_dating"], out["match_climbing"]), ("Female", ""))
 
 
 if __name__ == "__main__":

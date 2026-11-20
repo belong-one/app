@@ -181,9 +181,9 @@ python3 -m unittest -v      # all tests
 python3 -m belong run       # 300-person simulation, then again with agent dialects; leak reports (exit 1 on a leak)
 python3 -m belong run --matcher hostile   # the same with a stand-in Matchmaker AI that answers as badly as it can (no network)
 python3 tools/compare_judges.py           # rules vs the Matchmaker AI (live, costs money: sends nothing without --yes; never in tests)
-python3 -m belong serve     # demo / (and /demo), connector mockup /connector, landing /welcome, trust /trust, inspector /inspector
+python3 -m belong serve     # account page /, demo /demo, landing /demo/welcome, trust /demo/trust, inspector /demo/inspector
 python3 -I tools/make_gazetteer.py <dir>/cities15000.txt <dir>/countryInfo.txt belong/places.tsv   # rebuild the world city list
-python3 tools/build_site.py # the public website (site/: landing, Use, developer, Sign in and account pages) into out/site; no demo or repo links
+python3 tools/build_site.py # the public website (site/: landing, Use, developer and Sign in pages) into out/site; no demo or repo links
 ```
 
 The world city list (`belong/places.tsv`, read only through `belong/places.py`) is built from GeoNames' cities15000 and

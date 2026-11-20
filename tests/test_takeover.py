@@ -168,16 +168,6 @@ class TakenOverPersonAnswersForThemselves(unittest.TestCase):
         found_by_a = next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == self.intro)
         self.assertEqual([(m["mine"], m["text"]) for m in found_by_a["thread"]], [(False, "Saturday at the gym?")])
 
-    def test_no_simulated_answer_when_comparing_details(self):
-        self.s.decide("A", self.intro, True)
-        self.s.decide(self.slot, self.intro, True)
-        self.s.reveal("A", self.intro, ["religion", "me:interests"])
-        self.assertNotIn((self.intro, self.pid), self.s.consents)  # they choose for themselves
-        self.s.reveal(self.slot, self.intro, list(self.s.board.listing(self.pid).hidden()))
-        self.assertIsNotNone(next(i for i in self.s.phone_state("A")["intros"]
-                                  if i["intro_id"] == self.intro)["reveal_result"])
-        self.assertTrue(self.s.room_state()["leak_report"]["ok"])
-
     def test_other_phones_never_see_their_hidden_details(self):
         self.s.decide("A", self.intro, True)
         self.s.decide(self.slot, self.intro, True)
@@ -255,25 +245,6 @@ class HandBack(unittest.TestCase):
         for bad in ("A", "B", "nobody"):
             with self.assertRaises(DemoError):
                 s.hand_back(bad)
-
-    def test_what_they_chose_while_simulated_comes_back_with_the_phone(self):
-        s = DemoSession(seed=7, agent=None)
-        climber_a(s)
-        s.run_matchmaker()
-        intro, pid = synthetic_match_of_a(s)
-        slot = s.take_over(pid)
-        s.decide("A", intro, True)
-        s.decide(slot, intro, True)
-        s.hand_back(slot)
-        s.reveal("A", intro, ["religion", "me:interests"])  # they choose for themselves while simulated
-        self.assertIn((intro, pid), s.consents)
-        s.take_over(pid)
-        mine = next(i for i in s.phone_state(slot)["intros"] if i["intro_id"] == intro)
-        self.assertTrue(mine["reveal_chosen"])
-        self.assertIsNotNone(mine["reveal_result"])
-        with self.assertRaises(DemoError):
-            s.reveal(slot, intro, ["religion"])  # chosen already: never settled twice
-        self.assertTrue(s.room_state()["leak_report"]["ok"])
 
     def test_reset_hands_everyone_back(self):
         s = DemoSession(seed=7, agent=None)

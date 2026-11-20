@@ -28,6 +28,8 @@ class Served(unittest.TestCase):
         client = stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=self.fake,
                                    clock=lambda: self.clock[0])
         self.session.payments = payments.Payments(client, self.session.store, self.session)
+        # The demo's payment paths (with Stripe on a session only a test sets up; the server keeps Stripe for the account
+        # site alone). Stripe's webhook is the account site's route: hook() and the webhook test point it here.
         self.patches = [mock.patch.object(server, "SESSION", self.session),
                         mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
@@ -52,8 +54,9 @@ class Served(unittest.TestCase):
         h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": ctype, "Stripe-Signature": header}
         if cookie:
             h["Cookie"] = cookie
-        c.request("POST", server.STRIPE_WEBHOOK, raw, h)
-        r = c.getresponse()
+        with mock.patch.object(server, "APP", self.session):
+            c.request("POST", server.STRIPE_WEBHOOK, raw, h)
+            r = c.getresponse()
         r.read()
         c.close()
         return r.status
@@ -65,10 +68,10 @@ class Served(unittest.TestCase):
         self.assertEqual(status, 200, out)
         self.assertTrue(out["payment"]["redirect"].startswith("https://checkout.stripe.com/"))
         sent = self.fake.calls[-1][2]
-        self.assertTrue(sent["success_url"].startswith(f"http://127.0.0.1:{self.port}/?pay="))  # the port kept
+        self.assertTrue(sent["success_url"].startswith(f"http://127.0.0.1:{self.port}/demo?pay="))  # the port kept
         cs = list(self.fake.checkouts)[-1]
         ref = self.session.store.payment_for_stripe(cs)["ref"]
-        status, page = b.get(f"/pay/return?pay={ref}")  # the top-level return: the page only, nothing changes
+        status, page = b.get(f"/demo?pay={ref}")  # the top-level return: the page only, nothing changes
         self.assertEqual(status, 200)
         self.assertEqual(self.session.store.payment(ref)["state"], "open")
         self.fake.pay(cs)
@@ -175,6 +178,10 @@ class Served(unittest.TestCase):
         self.assertEqual(out["phones"]["A"]["name"], "Odile")
 
     def test_the_webhook_route(self):
+        with mock.patch.object(server, "APP", self.session):
+            self._webhook_route()
+
+    def _webhook_route(self):
         raw, header = self.fake.event("charge.refunded", {"id": "ch_1"}, t=self.clock[0])
         self.assertEqual(self.hook(raw, header), 200)
         self.assertEqual(self.hook(raw, "t=1,v1=" + "0" * 64), 400)

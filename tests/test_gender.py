@@ -334,3 +334,52 @@ class YourInfo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShownAsFemaleMaleOther(unittest.TestCase):
+    """Genders show as Female, Male and Other everywhere (owner, 2026-11-19); the stored values woman, man and nonbinary
+    stay internal, so every Warden and matching rule reads exactly what it always read (TRUST.md #55)."""
+
+    def test_genders_show_as_female_male_and_other(self):
+        import shutil
+        import subprocess
+        from belong import preferences
+        from belong.schema import ANY_GENDER, GENDER_LABELS, gender_label, genders_text
+        from tests.test_dating import _js
+        self.assertEqual(GENDERS, ("woman", "man", "nonbinary"))  # the stored values never change
+        self.assertEqual(GENDER_LABELS, {"woman": "Female", "man": "Male", "nonbinary": "Other"})
+        self.assertEqual((gender_label("woman"), gender_label("x")), ("Female", "x"))
+        self.assertEqual((genders_text(["man"]), genders_text(GENDERS), genders_text(["nonbinary", "woman"])),
+                         ("Male", ANY_GENDER, "Female or Other"))
+        self.assertEqual(agent.wants_text(["man"], "32-40"), "Male, 32 to 40")
+        self.assertEqual(agent.LABELS["wants_gender"], "Interested in")
+        self.assertEqual(preferences.scope_words({**preferences.empty_scope(), "genders": ["woman"]}), "Gender Female.")
+        root = Path(__file__).resolve().parent.parent / "belong" / "web"
+        pages = {name: (root / name).read_text() for name in ("demo.html", "app.js", "authorize.html", "channel.html")}
+        pages["signin.html"] = (root.parent.parent / "site" / "signin.html").read_text()
+        for name, text in pages.items():  # never woman, man or nonbinary as a shown label or option
+            self.assertNotRegex(text, r">\s*(Woman|Man|Non-binary|Nonbinary)\s*<", name)
+            self.assertNotRegex(text, r'\["(woman|man|nonbinary)", "(Woman|Man|Non-binary)"\]', name)
+            self.assertNotIn("a non-binary person", text, name)
+        for name in ("demo.html", "app.js"):
+            self.assertIn('const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };', pages[name])
+        tour = json.loads((root / "tour" / "tour.json").read_text())
+        dinner = next(l for l in tour["view"]["listings"] if l["id"] == "t-dinner")
+        row = next(f for f in dinner["draft"]["fields"] if f["key"] == "wants_gender")
+        self.assertEqual((row["label"], row["value"], tour["view"]["gender"]), ("Interested in", ["man"], "woman"))
+        node = shutil.which("node")
+        if not node:
+            raise unittest.SkipTest("node isn't installed")
+        for page in (pages["demo.html"], pages["app.js"]):
+            code = "\n".join(_js(n, page) for n in ("const val", "const orList", "const GENDER_LABELS",
+                                                    "const genderText", "const shownText", "const spanOf",
+                                                    "const agesText", "function wantsText"))
+            code += ('\nconsole.log(JSON.stringify([wantsText(["man"], [32, 40]), wantsText(["woman", "man", "nonbinary"]),'
+                     ' shownText("gender", "woman"), shownText("wants_gender", ["man", "nonbinary"]), shownText("city", "Valencia")]));')
+            out = subprocess.run([node, "-e", code], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(json.loads(out.stdout), ["Male, 32–40", "Anyone", "Female", "Male, Other", "Valencia"])
+        # Maya's profile in the tour: her gender reads Female, her dinner listing "Interested in: Male".
+        app = pages["app.js"]
+        self.assertIn('sentences.push(["Interested in: ", whom || "someone"', app)
+        self.assertIn("esc(GENDER_LABELS[P.gender] || P.gender)", app)

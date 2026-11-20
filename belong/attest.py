@@ -58,7 +58,9 @@ ACCOUNT_FILES = [
     "passkeys.py",
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
     "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
-    "admin_people.py",  # Belong staff's person tools: their own password, sessions and caps
+    "admin_people.py",  # Belong staff's person tools: staff accounts marked on the server, their caps
+    "signin.py",  # email and password (a keyed scrypt hash), the rules, the limits and the one answer; Google's claims
+    "google_signin.py",  # Continue with Google: Google's two fixed addresses, the ID token checked, only its id kept hashed
     "oauth.py",  # the person's own AI: Belong as its authorization server (codes, tokens, renewal, known AIs)
     "jws.py",  # a known AI's signed client assertion, checked against its company's published keys
     "cimd.py",  # the one fetch to an address someone else names: an AI's own client document, under fixed rules
@@ -87,7 +89,7 @@ POLICY = {
     "approach_limit_per_day": 15,
     "listing_updates_per_day": 5,
     "listings_per_person": MAX_LISTINGS_PER_OWNER,
-    "output_types": ["Introduction", "FollowUpOut", "Reveal", "DetailsInUse", "Receipt"],
+    "output_types": ["Introduction", "FollowUpOut", "DetailsInUse", "Receipt"],
     # Holders only (SPEC §5; badges.py, Warden.holders_only_met): what a listing that asks for a private badge needs.
     "holders_only_crowd": K_CROWD,
     "holders_only_settle_days": LIST_MIN_AGE_DAYS,
@@ -107,14 +109,14 @@ POLICY = {
     # Usernames (usernames.py) and words that aren't allowed (banned.py; SPEC §2).
     "usernames": {
         "shape": "3 to 20 letters, digits or _, capitals kept, unique ignoring case",
-        "seen_by": "the account's own phone only (and Belong staff's person tools, behind their own password)",
+        "seen_by": "the account's own phone and account page only (and Belong staff's person tools)",
         "availability_check": "available or not available only; rate-limited per address (IPv6 by /64) and browser",
         "change": "at most once in 30 days; an old name held back for 30 days, as a keyed hash",
     },
-    # Belong staff's person tools (admin_people.py; SPEC §2): what staff with the admin password can see and do.
+    # Belong staff's person tools (admin_people.py; SPEC §2): what staff accounts can see and do.
     "person_tools": {
-        "access": "a password of their own (BELONG_ADMIN_PASSWORD), never the demo's alone or a single-phone link; "
-                  "sessions in memory only; failed sign-ins capped",
+        "access": "accounts marked as staff on the server alone (python3 -m belong staff), signed in like any account, "
+                  "a session under 8 hours and used within 30 minutes; anyone else gets no such page",
         "search": "part of a username, at most 20 usernames shown; 1,000 searches a day across all staff",
         "card_fields": sorted(ADMIN_PERSON_KEYS),
         "opens_per_day": 300,
@@ -146,6 +148,16 @@ POLICY = {
                  "(exit_ai_text); a sensitive detail shown only by the person's own tap; a new listing from an AI "
                  "that isn't known needs a compute puzzle (exit_ai_puzzle); rate limits per account, listing and "
                  "connection, never plans' allowances; listings reset when the server restarts",
+    },
+    # The account site (server.py's product routes, signin.py, google_signin.py; TRUST.md #123 to #130).
+    "account_site": {
+        "passwords": "scrypt (n=2^15, r=8, p=1) over HMAC-SHA256 with the account key, a salt each; never kept in clear",
+        "sign_in_answer": "one answer and the same work for any email; tries capped per address and connection",
+        "google": "openid email only, PKCE S256, state bound to a cookie, nonce; only a keyed hash of Google's id kept",
+        "origins": "sign-in and sign-up only from the app or the website, by exact Origin",
+        "real_accounts": "a session of their own: no synthetic people, only their own listings on the board, the rules "
+                         "Matchmaker only; each person's own agent OpenAI's model (with the server's key) or the rules, "
+                         "sent only what that person is shown and their own hidden details",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "

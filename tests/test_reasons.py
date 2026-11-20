@@ -44,7 +44,7 @@ def introduce(w, board, built_in=("city",)):
 
 
 def report(board, intros):
-    return leak_report(board, [i.to_dict() for i in intros], [], [], [], [], set(), {}, 20, 15)
+    return leak_report(board, [i.to_dict() for i in intros], [], [], [], set(), 20, 15)
 
 
 class FixedWordsAreNeverMistakenForValues(unittest.TestCase):
@@ -93,7 +93,7 @@ class FixedWordsAreNeverMistakenForValues(unittest.TestCase):
         intro, _ = introduce(w, board)
         d = intro.to_dict()
         d["b_view"]["reason"] = "You're both in Kestrel Works."
-        found = leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+        found = leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]
         self.assertEqual([(f["audit"], "'Kestrel Works'" in f["detail"]) for f in found], [("A2", True)])
 
     def test_anything_but_the_fixed_sentences_is_read_whole(self):
@@ -109,7 +109,7 @@ class FixedWordsAreNeverMistakenForValues(unittest.TestCase):
         self.assertEqual(failed, [])
         d = intro.to_dict()
         d["b_view"]["reason"] += " They'd like another."  # no fixed sentence reads like this
-        found = leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+        found = leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]
         self.assertEqual([(f["audit"], "'another'" in f["detail"]) for f in found], [("A2", True)])
 
     def test_the_slots_are_the_shown_values_as_their_owners_wrote_them(self):
@@ -156,10 +156,10 @@ class TheAuditKnowsTheSameSentences(unittest.TestCase):
             fld("city", "Lyon"), fld("employer", "Kestrel Works", HIDDEN)]), board).accepted
         d = intro.to_dict()
         d["b_view"]["reason"] = d["b_view"]["reason"].replace("a patient bike repair partner", "Kestrel Works")
-        found = leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+        found = leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]
         self.assertEqual([(f["audit"], "'Kestrel Works'" in f["detail"]) for f in found], [("A2", True)])
         d["b_view"]["reason"] = d["b_view"]["reason"].replace("Kestrel Works", "a patient Kestrel Works partner")
-        found = leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+        found = leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]
         self.assertIn(("A2", True), [(f["audit"], "'Kestrel Works'" in f["detail"]) for f in found])
 
 
@@ -191,11 +191,11 @@ class AValueCutAcrossTheFixedWords(unittest.TestCase):
                     fills[i] = secret
                     d = intro.to_dict()
                     d["a_view"]["reason"] = template.format(*fills)
-                    found = leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+                    found = leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]
                     self.assertIn(("A2", True), [(f["audit"], repr(secret) in f["detail"]) for f in found],
                                   d["a_view"]["reason"])
                     canary = probe._secrets_found({"pb": [secret]}, set(), board,
-                                                  {"introductions": [d], "reveals": []}, [], "")
+                                                  {"introductions": [d]}, [], "")
                     self.assertEqual([f["secret"] for f in canary], [secret], d["a_view"]["reason"])
                     tried += 1
         self.assertGreaterEqual(tried, 30)  # every sentence that uses one of those words, every slot
@@ -211,7 +211,7 @@ class AValueCutAcrossTheFixedWords(unittest.TestCase):
         self.assertTrue(report(board, [intro])["ok"])
         d = intro.to_dict()
         d["a_view"]["reason"] = d["a_view"]["reason"].replace("hemp and sisal", "reef and hemp and sisal")
-        found = {f["detail"].split("hidden value ")[-1] for f in leak_report(board, [d], [], [], [], [], set(), {},
+        found = {f["detail"].split("hidden value ")[-1] for f in leak_report(board, [d], [], [], [], set(),
                                                                               20, 15)["findings"]}
         self.assertTrue({"'reef' reached pa", "'reef and hemp' reached pa"} <= found, found)
         # The ", ", " and " or " or " the Warden puts between two values both of which the recipient may see is its
@@ -323,7 +323,7 @@ class NothingSinceHiddenStaysOnScreen(unittest.TestCase):
         # And a planted field in a reduced reissue is caught by the audit.
         d = new.to_dict()
         d["a_view"]["fields"]["me:tea"] = {"values": ["green"], "compare": "same", "steps": [], "required": True}
-        found = leak_report(self.board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]
+        found = leak_report(self.board, [d], [], [], [], set(), 20, 15)["findings"]
         self.assertEqual({f["audit"] for f in found}, {"A1", "A2"})
 
 

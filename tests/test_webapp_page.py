@@ -1,0 +1,1220 @@
+"""The web app's page (belong/web/app.js, app.html, tour/tour.js; SPEC §2 "The web app"; TRUST.md #134, #135), run with
+node on a small stand-in for the browser (tests/webapp_dom.js) and fed real views: each one is what GET /me/phone hands
+a signed-in account (a real session's phone_state through Warden.exit_app_view). At 1440 wide it is the dashboard, at
+375 the phone's layout. The tour runs all in the page: it sends nothing, and leaving it reads the person's own view.
+No network: node and the stand-in only."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from belong import probe
+from belong.schema import HIDDEN, SHOWN
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "belong" / "web"
+DOM = Path(__file__).resolve().parent / "webapp_dom.js"
+# One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
+PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
+
+
+def app_view(s, slot) -> dict:
+    """What GET /me/phone hands this account (server._app_view)."""
+    raw = s.phone_state(slot, effects=False)
+    view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
+    out = s.warden.exit_app_view(view, slot, s.account_of.get(slot), s.account_of.get)
+    assert out is not None
+    return json.loads(json.dumps(out, default=str))
+
+
+def world():
+    """Two real accounts with live listings that match, a hidden detail each (a canary), and a draft with no profile."""
+    s = probe._real_world(11)
+    slots, canary, lids = {}, {}, {}
+    with s.lock:
+        for name in ("Ada", "Bea"):
+            slot = probe._real_account(s, name)
+            slots[name], canary[name] = slot, probe._token()
+            s.slots[slot].greeted = False
+            lid = s.new_listing(slot)
+            rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                    {"first_name": name, "country": "Norway", "city": "Bergen", "seeking": "a rowing partner",
+                     "offering": "a rowing partner"}.items()]
+            rows.append({"key": "neighborhood", "value": canary[name], "visibility": HIDDEN})
+            s.submit(slot, {"intent_text": "Looking for a rowing partner in Bergen.", "exactness": 0.6, "fields": rows}, lid)
+            lids[name] = lid
+        s.run_matchmaker()
+    return s, slots, canary, lids
+
+
+class _Page:
+    def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
+                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/") -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash, "pathname": pathname,
+               "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
+        code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
+const env = makeEnv({json.dumps(cfg)});
+{extra}
+env.load({json.dumps(str(WEB / "app.js"))});
+{"env.load(" + json.dumps(str(WEB / "tour" / "tour.js")) + ");" if tour else ""}
+(async () => {{
+  const out = {{}};
+  await env.advance(50);
+  {body}
+  console.log(JSON.stringify(out));
+}})().catch(e => {{ console.error(e && e.stack || e); process.exit(1); }});
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+            f.write(code)
+        done = subprocess.run([node, f.name], capture_output=True, text=True, timeout=300)
+        self.assertEqual(done.returncode, 0, done.stderr[-4000:])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+class TheDashboard(_Page, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    def test_a_new_listing_opens_with_the_concierge_offering_help_once(self):
+        # Pressing New listing: a moment of the Concierge writing, then its question, once however often it's pressed,
+        # and still there above what the person writes next.
+        out = self.run_page("""
+  const log = () => { const el = env.ctx.document.querySelector("#concierge [data-log], [data-log]"); return el ? el.innerHTML : ""; };
+  const before = (log().match(/How can I assist[?]/g) || []).length;
+  env.click("new-listing"); await env.advance(100);
+  out.writing = log().includes("Your agent is writing"); out.early = log().includes("How can I assist?");
+  await env.advance(800);
+  out.asked = (log().match(/How can I assist[?]/g) || []).length - before;
+  env.click("new-listing"); await env.advance(900);
+  out.again = (log().match(/How can I assist[?]/g) || []).length - before;
+  { const v = JSON.parse(JSON.stringify(env.view())); v.phone.main_chat.push({ from: "me", text: "Someone to cook with" }); v.version = "v9"; v.phone.chat_seq = Object.assign({}, v.phone.chat_seq, { main: [...v.phone.chat_seq.main, 9e15] }); env.onAct = () => { env.view = () => v; return { body: v }; }; }
+  env.type("comp-main", "Someone to cook with"); env.click("send-main"); await env.advance(50);
+  const h = log(); out.order = h.includes("Someone to cook with") && h.indexOf("How can I assist?") < h.indexOf("Someone to cook with");
+  out.lined = h.lastIndexOf('class="topic-break"', h.indexOf("How can I assist?")) > -1;   // a new subject, under a line""", self.ada)
+        self.assertTrue(out["writing"])
+        self.assertFalse(out["early"])
+        self.assertEqual(out["asked"], 1)
+        self.assertEqual(out["again"], 1)
+        self.assertTrue(out["order"])
+        self.assertTrue(out["lined"])
+
+    def test_the_rail_one_coral_button_and_the_hidden_band(self):
+        out = self.run_page("""out.html = env.app();""", self.ada)
+        html = out["html"]
+        self.assertIn('<span class="logo-tab">Belong<span class="stop-t">.</span></span>', html)
+        self.assertIn('<span class="logo-tab">Found<span class="stop-t">.</span></span>', html)
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1, PRIMARY.findall(html))
+        self.assertLessEqual(html.count("badge olive"), 1)
+        # Ada's own hidden detail, in its band with the fixed look, on her own listing's profile.
+        self.assertIn("hidden-band", html)
+        self.assertIn(">Hidden<", html)
+        self.assertIn("Used for matching, never shown", html)
+        self.assertIn(self.canary["Ada"], html)
+        self.assertNotIn(self.canary["Bea"], html)  # never Bea's
+        for gone in ("Compare", "See what else", "Keyboard", "Open chat in Found", "Reveal"):
+            self.assertNotIn(gone, html)
+
+    def test_no_hidden_band_without_something_hidden(self):
+        view = json.loads(json.dumps(self.ada))
+        for l in view["listings"]:
+            for f in l["draft"]["fields"]:
+                f["visibility"] = SHOWN if f["key"] != "neighborhood" else f["visibility"]
+                if f["key"] == "neighborhood":
+                    f["enabled"] = False
+        out = self.run_page("""out.html = env.app();""", view)
+        self.assertNotIn("hidden-band", out["html"])
+
+    def test_a_match_card_says_say_yes_not_now_and_close_match_without_hint_lines(self):
+        view = json.loads(json.dumps(self.ada))
+        intro = view["listings"][0]["intros"][0]
+        self.assertEqual(intro["status"], "pending")
+        intro["close"] = True
+        out = self.run_page("""out.html = env.app();""", view)
+        html = out["html"]
+        self.assertIn(">Say yes<", html)
+        self.assertIn(">Not now<", html)
+        self.assertIn(">Close match<", html)
+        self.assertNotIn("They're never told", html)
+        self.assertNotIn("introduced if you both", html)
+        self.assertIn("Bea", html)
+        # Under the name, what they are looking for, from what they show (as the mockup has it).
+        self.assertEqual(intro["view"]["fields"]["seeking"], "a rowing partner")
+        self.assertIn("Looking for a rowing partner<", html)
+
+    def test_the_settings_switch_sends_every_setting_keeping_the_others(self):
+        # set_settings replaces every setting from what it is sent, so the switch sends them all, the others as they are.
+        phone = json.loads(json.dumps(self.ada))
+        phone["settings"] = {**phone.get("settings", {}), "always_verified": True}
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  env.change("set-close", true); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/settings").map(c => c.body);""", phone)
+        self.assertEqual(len(out["sent"]), 1)
+        self.assertEqual(out["sent"][0]["settings"]["always_verified"], True)
+        self.assertEqual((out["sent"][0]["settings"]["always_close"], out["sent"][0]["settings"]["always_questions"]),
+                         (True, True))
+
+    def test_the_gear_has_one_close_matches_switch_that_sets_both(self):
+        out = self.run_page("""env.click("gear-btn"); await env.advance(10); out.html = env.app();
+  env.change("gear-close", true); await env.advance(10); out.calls = env.calls.filter(c => c.method === "POST");""", self.ada)
+        self.assertEqual(out["html"].count('type="checkbox" class="switch"'), 2)  # Active and Close matches
+        self.assertIn(">Close matches<", out["html"])
+        self.assertIn("People who almost fit, both ways", out["html"])
+        self.assertNotIn(">Questions<", out["html"])
+        self.assertEqual([c["url"] for c in out["calls"] if c["url"] != "/me/do/app_opened"], ["/me/do/set_prefs"])
+        sent = next(c for c in out["calls"] if c["url"] == "/me/do/set_prefs")["body"]
+        self.assertEqual(sent, {"listing_id": self.lids["Ada"], "close": True})
+
+    def test_the_concierge_says_what_is_open_and_every_message_carries_it(self):
+        out = self.run_page("""
+  out.chip1 = env.el("c-ctx").textContent; out.ph1 = env.el("comp-main").getAttribute("placeholder");
+  env.type("comp-main", "Make it weekday mornings"); env.click("send-main"); await env.advance(10);
+  env.click("user-chip"); await env.advance(10); env.click("mi-profile"); await env.advance(10);
+  out.chip2 = env.el("c-ctx").textContent; out.ph2 = env.el("comp-main").getAttribute("placeholder");
+  env.type("comp-main", "I speak two languages"); env.click("send-main"); await env.advance(10);
+  env.click("page-back"); await env.advance(10); env.click("new-listing"); await env.advance(10);
+  out.chip3 = env.el("c-ctx").textContent; out.ph3 = env.el("comp-main").getAttribute("placeholder");
+  env.type("comp-main", "Someone to swap books with"); env.click("send-main"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body);""", self.ada)
+        title = self.ada["listings"][0]["title"]
+        self.assertEqual(out["chip1"].lower(), title.lower())
+        self.assertEqual(out["ph1"], "Discuss this listing")
+        self.assertEqual((out["chip2"], out["ph2"]), ("Your profile", "Discuss your profile"))
+        self.assertEqual((out["chip3"], out["ph3"]), ("New listing", "Describe your new listing"))
+        self.assertEqual([b["context"] for b in out["sent"]], [self.lids["Ada"], "me", "new"])
+        self.assertEqual([b["text"] for b in out["sent"]], ["Make it weekday mornings", "I speak two languages",
+                                                          "Someone to swap books with"])
+
+    def test_a_new_listing_joins_the_column_only_with_its_profile_after_the_hold(self):
+        s = probe._real_world(12)
+        try:
+            slot = probe._real_account(s, "Cleo")
+            s.slots[slot].greeted = False
+            before = app_view(s, slot)
+            lid = s.new_listing(slot)
+            s.slots[slot].listing(lid).chat.append({"from": "main", "text": "x"})
+            s.slots[slot].main_chat.append({"from": "agent", "text": "Started.", "listings": [lid]})
+            drafting = app_view(s, slot)
+            s.submit(slot, {"intent_text": "Looking for a rowing partner in Bergen.", "exactness": 0.6,
+                            "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                                       {"first_name": "Cleo", "country": "Norway", "city": "Bergen",
+                                        "seeking": "a rowing partner", "offering": "a rowing partner"}.items()]}, lid)
+            ready = app_view(s, slot)
+        finally:
+            s.store.close()
+        self.assertFalse(drafting["listings"][0]["has_profile"])
+        self.assertTrue(ready["listings"][0]["has_profile"])
+        out = self.run_page(f"""
+  env.click("new-listing"); await env.advance(10);
+  env.view = () => ({{ phone: {json.dumps(drafting)}, version: "v2" }});
+  env.onAct = () => ({{ body: env.view() }});
+  env.type("comp-main", "A rowing partner"); env.click("send-main"); await env.advance(2000);
+  out.drafting = env.app();
+  env.view = () => ({{ phone: {json.dumps(ready)}, version: "v3" }});
+  env.fire("focus"); await env.advance(1000);
+  out.holding = env.app();
+  await env.advance(2000);
+  out.after = env.app();""", before)
+        self.assertNotIn(f'id="row-{lid}"', out["drafting"])
+        self.assertIn('role="status"', out["holding"])
+        self.assertIn("Putting your profile together", out["holding"])
+        self.assertNotIn(f'id="row-{lid}"', out["holding"])  # held: at least 1.5 seconds from when it was ready
+        self.assertIn(f'id="row-{lid}"', out["after"])
+        self.assertIn('aria-current="true"', out["after"].split(f'id="row-{lid}"')[1][:60])
+        self.assertNotIn("Putting your profile together", out["after"])
+
+    def test_a_draft_the_concierge_starts_with_nothing_open_is_followed_and_kept_across_tabs(self):
+        # A listing with no profile is shown only while it is being drafted, so whenever a Concierge reply starts one
+        # (whatever was open: here nothing, on an empty dashboard answering its first question), the page follows it;
+        # and going to another tab and back carries on with it.
+        s = probe._real_world(13)
+        try:
+            slot = probe._real_account(s, "Ines")
+            s.slots[slot].greeted = False
+            s.app_opened(slot)
+            before = app_view(s, slot)
+            s.main_message(slot, "Someone to repair bikes with in Ghent")
+            started = app_view(s, slot)
+        finally:
+            s.store.close()
+        lid = started["listings"][0]["id"]
+        self.assertFalse(started["listings"][0]["has_profile"])
+        self.assertEqual(started["current"], lid)
+        out = self.run_page(f"""
+  out.ph0 = env.el("comp-main").getAttribute("placeholder");
+  env.view = () => ({{ phone: {json.dumps(started)}, version: "v2" }});
+  env.onAct = () => ({{ body: env.view() }});
+  env.type("comp-main", "Someone to repair bikes with in Ghent"); env.click("send-main"); await env.advance(2000);
+  out.chip = env.el("c-ctx") && env.el("c-ctx").textContent; out.ph1 = env.el("comp-main").getAttribute("placeholder");
+  out.drafting = env.app();
+  env.click("nav-found"); await env.advance(10); env.click("nav-belong"); await env.advance(10);
+  out.chip2 = env.el("c-ctx") && env.el("c-ctx").textContent;
+  env.type("comp-main", "Weekends"); env.click("send-main"); await env.advance(2000);
+  out.sent = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body);""", before)
+        self.assertEqual(out["ph0"], "Message")
+        self.assertEqual((out["chip"], out["ph1"]), ("New listing", "Describe your new listing"))
+        self.assertIn(">New listing<", out["drafting"])
+        self.assertEqual(out["chip2"], "New listing")
+        self.assertEqual([b["context"] for b in out["sent"]], [None, lid])
+
+    def test_found_shows_the_chat_and_their_profile_without_compare(self):
+        s, slots, canary, lids = world()
+        try:
+            a, b = slots["Ada"], slots["Bea"]
+            iid = s.slots[a].listing(lids["Ada"]).intro_ids[0]
+            s.decide(a, iid, True)
+            s.decide(b, iid, True)
+            s.send_message(b, iid, "Hello from the water")
+            view = app_view(s, a)
+        finally:
+            s.store.close()
+        out = self.run_page(f"""env.click("nav-found"); await env.advance(10); env.click("frow-{iid}"); await env.advance(10);
+  out.html = env.app();
+  env.type("comp-{iid}", "Hi Bea"); env.click("send-{iid}"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/message").map(c => c.body);""", view)
+        html = out["html"]
+        self.assertIn("Hello from the water", html)
+        self.assertIn(">Their profile<", html)
+        self.assertIn(">Chat<", html)
+        self.assertNotIn("Compare", html)
+        self.assertNotIn(canary["Bea"], html)
+        self.assertEqual(out["sent"], [{"intro_id": iid, "text": "Hi Bea"}])
+
+    def test_the_phone_layout_at_375(self):
+        out = self.run_page("""out.html = env.app();""", self.ada, width=375)
+        html = out["html"]
+        self.assertIn('class="phone-app"', html)
+        self.assertIn('class="tabbar"', html)
+        self.assertIn(">Belong.<", html.replace('<span class="dot" aria-label="needs you"></span>', ""))
+        self.assertIn(">Found.<", html.replace('<span class="dot" aria-label="needs you"></span>', ""))
+        self.assertNotIn("app-rail", html)
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1)
+
+    def test_markup_has_no_inline_handlers_and_storage_holds_only_its_three_keys(self):
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.a = env.page(); env.click("theme-btn"); await env.advance(10); env.click("page-back"); await env.advance(10);
+  env.click("c-pin"); await env.advance(10); out.b = env.page();
+  out.keys = [...env.storage._map.keys()].sort();""", self.ada)
+        for html in (out["a"], out["b"]):
+            self.assertNotRegex(html, r"\son[a-z]+=")
+        self.assertLessEqual(set(out["keys"]), {"belong.desk.v3", "belong.theme", "belong.tour"})
+        for name in ("app.js", "tour/tour.js"):
+            code = (WEB / name).read_text(encoding="utf-8")
+            self.assertNotIn("serviceWorker", code)
+            self.assertNotIn("Notification", code)
+            self.assertNotRegex(code, r"localStorage\.setItem\((?!k, v\)|PREF,)")
+        self.assertNotRegex((WEB / "app.html").read_text(encoding="utf-8"), r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
+
+    def test_the_pages_style_only_with_tokens(self):
+        # One literal color by the user's choice: the notification dot's pure red (--notify). Everything else is a token.
+        for name in ("app.css", "app.js", "tour/tour.js"):
+            code = re.sub(r"TRUST\.md #\d+", "", (WEB / name).read_text(encoding="utf-8").replace("--notify: #ff0000", ""))
+            self.assertNotRegex(code, r"(?i)rgba?\(|hsla?\(|#[0-9a-f]{3,8}\b(?![\w-])", name)
+
+    def test_an_unchanged_version_skips_the_redraw_and_a_page_from_memory_reads_again(self):
+        out = self.run_page("""const app = env.el("app"); let draws = 0;
+  const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(app), "innerHTML");
+  Object.defineProperty(app, "innerHTML", { get() { return desc.get.call(this); }, set(v) { draws++; desc.set.call(this, v); } });
+  await env.advance(6000); out.same = draws;
+  env.fire("pageshow", { persisted: true }); out.emptied = env.app(); await env.advance(6000);
+  out.gets = env.calls.filter(c => c.url.startsWith("/me/phone")).length;""", self.ada)
+        self.assertEqual(out["same"], 0)
+        self.assertIn("Loading", out["emptied"])
+        self.assertNotIn("Ada", out["emptied"])
+        self.assertGreaterEqual(out["gets"], 2)
+
+
+class TheTour(_Page, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        s = probe._real_world(13)
+        try:
+            slot = probe._real_account(s, "Dara")
+            cls.empty = app_view(s, slot)
+        finally:
+            s.store.close()
+        cls.data = json.loads((WEB / "tour" / "tour.json").read_text(encoding="utf-8"))
+
+    def test_the_steps_their_order_lines_and_narration(self):
+        self.assertEqual([s["id"] for s in self.data["steps"]], TOUR_ORDER)
+        self.assertEqual([i for g in self.data["legend"] for i in g["steps"]], TOUR_ORDER)
+        for step in self.data["steps"]:
+            self.assertNotIn("[", step["line"])
+            self.assertTrue((WEB / "tour" / "voice" / f"{step['audio']}.mp3").is_file(), step["audio"])
+        self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong.\nFeel free to click around; nothing here is saved.")
+        self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
+        self.assertEqual(self.data["steps"][-1]["line"], "That's Belong. Your own is empty and ready.")
+
+    def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
+        out = self.run_page("""
+  out.offered = !!env.el("tour-card") && env.page().includes("Start tour");
+  out.appOpenedBefore = env.calls.some(c => c.url === "/me/do/app_opened");
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
+  out.bars = [];
+  for (let g = 0; g < 4; g++) {   // each entry of the legend, the first one taking over from the play Start began
+    // clicking around between steps: pressing things the person may press
+    if (env.el("nav-found")) { env.click("nav-found"); await env.advance(50); env.click("nav-belong"); await env.advance(50); }
+    const p = env.ctx.window.BelongTour.playGroup(g);
+    await env.settle(p);
+    out.bars.push(!!env.el("tour-legend"));
+  }
+  out.done = env.page().includes("Start using Belong");
+  out.maya = env.page().includes("Maya");
+  out.sent = env.writes().filter(c => !(c.method === "GET" && c.url.startsWith("/me/phone")) && c.url !== "/me/do/app_opened" && c.url !== "/me/state");
+  out.gotPhoneDuring = env.calls.filter(c => c.url.startsWith("/me/phone")).length;
+  env.click("tour-use"); await env.advance(200);
+  out.after = env.app(); out.afterCalls = env.calls.slice(-4).map(c => c.method + " " + c.url);
+  out.tourPref = JSON.parse(env.storage.getItem("belong.tour"));""", self.empty, seen=False)
+        self.assertTrue(out["offered"])
+        self.assertFalse(out["appOpenedBefore"])
+        self.assertEqual(out["bars"], [True] * 4)
+        self.assertTrue(out["done"])
+        self.assertTrue(out["maya"])
+        self.assertEqual(out["sent"], [])  # nothing but the tour's own files while it ran
+        self.assertEqual(out["gotPhoneDuring"], 1)  # the one read before it was offered
+        self.assertIn("GET /me/phone", out["afterCalls"])
+        self.assertIn("POST /me/do/app_opened", out["afterCalls"])
+        self.assertNotIn("Maya", out["after"])
+        self.assertNotIn("Lucía", out["after"])
+        self.assertIn("Dara", out["after"])
+        self.assertEqual(out["tourPref"], {"seen": True, "muted": False})
+
+    def test_every_way_of_playing_a_step_closes_the_welcome_or_last_card(self):
+        # The welcome card and the last step's card are what the tour shows between steps: however a step starts
+        # (Start the tour, the legend's Play, a step in its list, or BelongTour's own calls), the
+        # card goes first, so no step plays underneath it.
+        for width in (1440, 375):
+            for how in ("tour-next", "jump", "playGroup", "playAll"):
+                with self.subTest(width=width, how=how):
+                    out = self.run_page("""
+  const T = env.ctx.window.BelongTour, how = %s;
+  out.before = !!env.el("tour-card");
+  if (how === "playGroup") T.playGroup(0); else if (how === "playAll") T.playAll();
+  else if (how === "jump") env.ctx.document.querySelector('[data-tour="jump"][data-n="0"]').click();
+  else env.click(how);
+  await env.advance(200);
+  out.during = !!env.el("tour-card"); out.current = T.current;
+  if (how === "playGroup") {
+    for (let g = 1; g < 4; g++) { const p = T.playGroup(g); await env.settle(p); }
+    out.done = !!env.el("tour-use");
+    T.playGroup(3); await env.advance(200);
+    out.replay = !!env.el("tour-card");
+  }""" % json.dumps(how), self.empty, width=width, seen=False)
+                    self.assertTrue(out["before"])
+                    self.assertFalse(out["during"], out)
+                    self.assertGreaterEqual(out["current"], 0)
+                    if how == "playGroup":
+                        self.assertTrue(out["done"])
+                        self.assertFalse(out["replay"])
+
+    def test_a_match_card_turns_green_on_yes_and_blinks_red_then_goes_on_not_now(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  const lena = () => A.view.listings.find(l => l.id === "t-movies").intros.some(i => i.intro_id === "i-lena");
+  env.click("dno-i-lena"); await env.advance(300);
+  const lenaCard = () => [...env.ctx.document.querySelectorAll(".intro")].find(c => c.innerHTML.includes("dno-i-lena"));
+  out.noClass = lenaCard() ? lenaCard().className : null; out.stillThere = lena();
+  env.click("dno-i-lena"); await env.advance(1200);   // pressing again while it plays does nothing more
+  out.gone = !lena() && !env.el("dno-i-lena");
+  env.click("dyes-i-lucia"); await env.advance(100);
+  out.yesClass = (env.app().match(/class="card sm intro[^"]*"/g) || []).join(" ");
+  await env.advance(1000);
+  const classes = () => (env.app().match(/class="card sm intro[^"]*"/g) || []).join(" ");
+  out.waiting = classes();   // she hasn't answered yet: the outline only
+  await env.advance(3000);
+  out.both = classes();      // she said yes too: the whole card green
+  const c = env.ctx.document.querySelector(".intro.said-yes"); out.stays = !!c;""", self.empty, seen=False)
+        self.assertIn("deciding-no", out["noClass"])
+        self.assertTrue(out["stillThere"])   # the red blink and fade play before the choice goes
+        self.assertTrue(out["gone"])
+        self.assertIn("yes-now", out["yesClass"])
+        self.assertTrue(out["stays"])         # green while waiting and once introduced
+        self.assertIn("said-yes", out["waiting"]); self.assertNotIn("both-yes", out["waiting"])
+        self.assertIn("both-yes", out["both"])
+
+    def test_captions_show_the_line_being_said_and_mute_is_a_real_mute(self):
+        # Sound and captions sit at the right of the legend's row of buttons; captions (on by default, and muting keeps
+        # them on) show the line being said, a sentence at a time; Mute silences the voice that is playing, and unmuting
+        # brings the same voice back where it is.
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, cap = () => { const el = env.el("tour-caption"); return el ? el.textContent : null; };
+  // voices that keep time as real ones do: each lasts its line's length, and knows where it is
+  const D = { "1a": 14.9 }, made = [];
+  env.ctx.Audio = env.ctx.window.Audio = class { constructor(src) { this.src = src; this._l = {}; this.t0 = env.now; this.duration = D[src.split("/").pop().replace(".mp3", "")] || 3; made.push(this); }
+    get currentTime() { return Math.min(this.duration, (env.now - this.t0) / 1000); }
+    addEventListener(t, f) { this._l[t] = f; } play() { env.ctx.setTimeout(() => this._l.ended && this._l.ended(), this.duration * 1000); return Promise.resolve(); } pause() {} };
+  const row = env.el("tour-legend").querySelector(".t-actions").innerHTML;
+  out.inRow = row.includes('id="tour-mute"') && row.includes('id="tour-cc"') && row.indexOf('id="tour-leave"') < row.indexOf('id="tour-cc"');
+  env.click("tour-mute"); await env.advance(10);
+  out.cc = env.el("tour-cc").getAttribute("aria-pressed");
+  const p = T.playGroup(0); await env.advance(1500);
+  out.first = cap(); out.audios = made.length; out.muted = made[0] && made[0].muted;   // the voice plays on, muted
+  await env.advance(5000);
+  out.later = cap(); out.stillOn = T.steps[T.current];
+  env.click("tour-cc"); await env.advance(300);
+  out.off = cap();
+  // unmuted part-way through the line: the same voice is heard again where it is (nothing starts over)
+  const before = made.length; env.click("tour-mute"); await env.advance(50);
+  out.restarted = made.length - before; out.sameStep = T.steps[T.current]; out.heard = made[made.length - 1].muted === false;""", self.empty, seen=False)
+        said = self.data["steps"][0]["said"]
+        self.assertTrue(out["inRow"])   # in the legend's row of buttons, after Skip tour
+        self.assertEqual(out["cc"], "true")
+        self.assertEqual(out["audios"], 1)
+        self.assertTrue(out["muted"])
+        self.assertEqual(out["stillOn"], "1a")   # the muted voice keeps its time: still on 1a's line
+        self.assertTrue(out["first"] and said.startswith(out["first"]), out["first"])   # its first sentence
+        self.assertTrue(out["later"] and out["later"] in said and out["later"] != out["first"], out["later"])
+        self.assertIsNone(out["off"])
+        self.assertEqual(out["restarted"], 0)
+        self.assertTrue(out["heard"])   # the same voice, no longer muted
+        self.assertEqual(out["sameStep"], "1a")
+
+    def test_captions_are_on_by_default_and_a_voice_the_browser_wont_play_still_keeps_its_time(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.ctx.Audio = env.ctx.window.Audio = class { constructor() { this._l = {}; } addEventListener(t, f) { this._l[t] = f; } play() { return Promise.reject(new Error("NotAllowedError")); } pause() {} };
+  out.before = env.el("tour-cc") ? env.el("tour-cc").getAttribute("aria-pressed") : null;
+  T.playGroup(0); await env.advance(1500);
+  out.cc = env.el("tour-cc").getAttribute("aria-pressed"); out.caption = !!env.el("tour-caption");
+  await env.advance(6000); out.stillOn = T.steps[T.current];   // silently, 1a still takes its 14.9 s
+  env.click("tour-cc"); await env.advance(300); out.off = !env.el("tour-caption");
+  out.pref = JSON.parse(env.storage.getItem("belong.tour")).captions;""", self.empty, seen=False)
+        self.assertEqual(out["before"], "true")
+        self.assertEqual(out["cc"], "true")
+        self.assertTrue(out["caption"])
+        self.assertEqual(out["stillOn"], "1a")
+        self.assertTrue(out["off"])
+        self.assertIs(out["pref"], False)   # turned off, remembered
+
+    def test_skip_asks_first_and_keep_watching_plays_on(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); env.click("tour-play"); await env.advance(3000);
+  out.label = env.el("tour-leave").textContent.trim();
+  env.click("tour-leave"); await env.advance(100);
+  out.asked = env.el("tour-confirm") ? env.el("tour-confirm").textContent : null; out.paused = !!env.el("tour-resume");
+  env.click("tour-skip-stay"); await env.advance(500);
+  out.closed = !env.el("tour-confirm"); out.playing = !!env.el("tour-pause");
+  env.click("tour-leave"); await env.advance(100); env.click("tour-skip-go"); await env.advance(300);
+  out.left = !env.el("tour-legend") && !env.el("tour-confirm");""", self.empty, seen=False)
+        self.assertEqual(out["label"], "Skip")
+        self.assertIn("Are you sure you want to skip the tour and head to your new dashboard?", out["asked"])
+        self.assertTrue(out["paused"])
+        self.assertTrue(out["closed"] and out["playing"])
+        self.assertTrue(out["left"])
+
+    def test_the_concierge_sets_subjects_apart_and_can_show_one_subjects_history_alone(self):
+        out = self.run_page("""
+  const A = env.ctx.window.BelongApp, log = () => { const el = env.ctx.document.querySelector("[data-log]"); return el ? el.innerHTML : ""; };
+  env.click("row-t-movies"); await env.advance(50);   // one of their listings open
+  env.type("comp-main", "Could it say evenings only"); env.click("send-main"); await env.advance(2000);
+  const h = log(), at = h.indexOf("Could it say evenings only");
+  out.lined = h.lastIndexOf('class="topic-break"', at) > h.lastIndexOf("bubble", at - 40);   // a line before the new subject
+  out.timed = h.slice(at).includes('class="msg-time');
+  out.before = (h.match(/class="bubble /g) || []).length;
+  env.click("c-history"); await env.advance(50);
+  const k = log();
+  out.pressed = env.el("c-history").getAttribute("aria-pressed"); out.title = env.el("c-history").getAttribute("title");
+  out.after = (k.match(/class="bubble /g) || []).length; out.kept = k.includes("Could it say evenings only");
+  out.noLines = !k.includes("topic-break");
+  out.aboutOthers = k.includes("dinner");   // a message about another listing is left out""", self.empty, seen=False)
+        self.assertTrue(out["lined"])
+        self.assertTrue(out["timed"])
+        self.assertEqual(out["pressed"], "true")
+        self.assertEqual(out["title"], "Show relevant chat history only")
+        self.assertTrue(out["kept"])
+        self.assertLess(out["after"], out["before"])
+        self.assertTrue(out["noLines"])
+        self.assertFalse(out["aboutOthers"])
+
+    def test_the_end_card_thanks_them_and_keep_exploring_stays_and_the_minimized_list_is_one_row(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-min"); await env.advance(50);
+  const lg = env.el("tour-legend");
+  out.mini = [lg.textContent.includes("Belong Tour"), !!lg.querySelector(".t-mini"), lg.querySelector(".t-name").textContent,
+              !!lg.querySelector(".t-mini .icon-sq svg"), lg.querySelector(".t-mini .icon-sq").textContent.trim()];
+  env.click("tour-min"); await env.advance(50);
+  const p = T.playGroup(3); await env.settle(p);
+  out.end = env.el("tour-card") ? env.el("tour-card").textContent : null;
+  out.mark = env.el("tour-card").innerHTML.includes("belong-wordmark");
+  env.click("tour-explore"); await env.advance(100);
+  out.explored = [!env.el("tour-card"), !!env.el("tour-legend"), env.page().includes("Maya")];""", self.empty, seen=False)
+        self.assertEqual(out["mini"], [False, True, "Your profile", True, ""])   # the step, its fill, a play icon only
+        self.assertIn("Thanks for taking the tour!", out["end"])
+        self.assertIn("Keep exploring", out["end"])
+        self.assertIn("Start using Belong", out["end"])
+        self.assertTrue(out["mark"])
+        self.assertEqual(out["explored"], [True, True, True])   # Maya's Belong stays, to click around in
+
+    def test_starting_at_a_later_entry_fills_the_ones_before_it(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.ctx.document.querySelector('[data-tour="jump"][data-n="2"]').click(); await env.advance(500);
+  const fills = () => [...env.el("tour-legend").querySelectorAll(".t-fill")].map(el => parseFloat(el.style.width));
+  out.fills = fills();
+  // and back to an earlier one: it and the ones after it are empty again, to fill as they play
+  env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click(); await env.advance(500);
+  out.back = fills();""", self.empty, seen=False)
+        self.assertEqual(out["fills"][:2], [100, 100])
+        self.assertLess(out["fills"][2], 100)
+        self.assertEqual(out["fills"][3], 0)
+        self.assertEqual(out["back"][0], 100)
+        self.assertLess(out["back"][1], 20)
+        self.assertEqual(out["back"][2:], [0, 0])
+
+    def test_play_and_a_step_in_the_list_play_on_to_the_end_and_there_is_no_play_all(self):
+        # The owner's choice: Play is Play all. After one entry, Play goes on through the rest; so does a step chosen in
+        # the list, and Resume after a pause.
+        for how in ("tour-next", "jump"):
+            with self.subTest(how=how):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, how = %s;
+  out.allButton = !!env.el("tour-all");
+  const p = T.playGroup(0); await env.settle(p);
+  out.allAfter = !!env.el("tour-all"); out.label = env.el("tour-next").textContent.trim();
+  if (how === "jump") env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click(); else env.click(how);
+  for (let n = 0; n < 3000 && !env.el("tour-use"); n++) await env.advance(100);
+  out.done = !!env.el("tour-use");""" % json.dumps(how), self.empty, seen=False)
+                self.assertFalse(out["allButton"] or out["allAfter"])
+                self.assertEqual(out["label"], "Play")
+                self.assertTrue(out["done"])
+
+    def test_leaving_while_a_tour_reply_is_on_its_way_leaves_the_real_page_idle_and_its_own(self):
+        out = self.run_page("""
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
+  const A = env.ctx.window.BelongApp;
+  env.type("comp-main", "Something to say to the tour"); env.click("send-main"); await env.advance(10);
+  out.busyInTour = A.busy;
+  env.ctx.window.BelongTour.leave(); await env.advance(5000);
+  out.busyAfter = A.busy;
+  out.after = env.app();""", self.empty, seen=False)
+        self.assertTrue(out["busyInTour"])
+        self.assertFalse(out["busyAfter"])
+        self.assertNotIn("Maya", out["after"])
+        self.assertIn("Dara", out["after"])
+
+    def test_a_message_the_story_doesnt_script_goes_to_the_persons_agent_and_changes_only_the_tours_copy(self):
+        # Anything typed to the tour's Concierge that its story doesn't script goes, with the sample as it is now, to
+        # the tour's Concierge on the server (tour_agent.py); what comes back changes the tour's own copy alone. With no
+        # answer from it, the tour's own fixed words.
+        draft = {"intent_text": "A chess partner", "exactness": 0.6, "fields": [
+            {"key": "first_name", "label": "First name", "value": "Maya", "visibility": "shown", "enabled": True, "locked": True},
+            {"key": "seeking", "label": "Looking for", "value": "a chess partner", "visibility": "shown", "enabled": True}]}
+        answer = {"reply": "I started a listing for a chess partner and deleted your movie listing.", "opened": ["t-new-1"],
+                  "effects": [{"op": "new", "id": "t-new-1", "listing": {"id": "t-new-1", "n": 7, "title": "New listing",
+                               "listed": False, "active": True, "has_profile": False, "kind": None, "draft": None, "chat": [],
+                               "intros": [], "followups": [], "prefs": {"notify_close": False, "notify_questions": False},
+                               "offers": [], "show_requests": [], "entry": None, "unsaved": False, "agent_busy": False, "wants": None}},
+                              {"op": "listing", "id": "t-new-1", "title": "a chess partner", "draft": draft,
+                               "said": "A chess partner", "reply": "Which evenings suit you?", "ready": False},
+                              {"op": "delete", "id": "t-movies"}]}
+        for answered in (True, False):
+            with self.subTest(answered=answered):
+                out = self.run_page("""
+  const A = env.ctx.window.BelongApp, sent = [];
+  env.onTour = body => { sent.push(body); return %s ? { body: %s } : null; };
+  env.click("tour-start"); await env.advance(8000);   // the intro, then it waits for Play
+  env.type("comp-main", "Find me a chess partner and delete the movie listing"); env.click("send-main");
+  await env.advance(3000);
+  out.sent = sent.map(b => ({ text: b.text, ids: b.sample.listings.map(l => l.id), last: (b.sample.main_chat.slice(-1)[0] || {}).text }));
+  out.ids = A.view.listings.map(l => l.id);
+  const n = A.view.listings.find(l => l.id === "t-new-1");
+  out.newOne = n ? [n.title, n.chat.map(m => m.from + ":" + m.text)] : null;
+  const said = A.view.main_chat.filter(m => m.from === "agent");
+  out.reply = said[said.length - 1].text; out.busy = A.view.main_busy;
+  out.writes = env.writes().filter(c => c.url.startsWith("/me/do/")).length;""" % (json.dumps(answered), json.dumps(answer)),
+                                    self.empty, seen=False)
+                self.assertEqual(len(out["sent"]), 1)
+                self.assertEqual(out["sent"][0]["text"], "Find me a chess partner and delete the movie listing")
+                self.assertIn("t-movies", out["sent"][0]["ids"])
+                self.assertNotEqual(out["sent"][0]["last"], out["sent"][0]["text"])  # the chat so far, without the new message
+                self.assertEqual(out["writes"], 0)  # nothing to the person's own account
+                self.assertFalse(out["busy"])
+                if answered:
+                    self.assertNotIn("t-movies", out["ids"])
+                    self.assertEqual(out["newOne"], ["a chess partner", ["main:A chess partner", "agent:Which evenings suit you?"]])
+                    self.assertEqual(out["reply"], answer["reply"])
+                else:
+                    self.assertIn("t-movies", out["ids"])
+                    self.assertIsNone(out["newOne"])
+                    self.assertIn(out["reply"], json.loads((WEB / "tour" / "tour.json").read_text())["concierge"]["canned"])
+
+    def test_pausing_while_the_tours_concierge_answers_never_leaves_it_busy(self):
+        out = self.run_page("""
+  const A = env.ctx.window.BelongApp, T = env.ctx.window.BelongTour;
+  env.onTour = () => ({ delay: 5000, body: { reply: "Late words.", effects: [{ op: "delete", id: "t-movies" }], opened: [] } });
+  env.click("tour-start"); env.click("tour-play"); await env.advance(3000);
+  env.type("comp-main", "Something the story doesn't script"); env.click("send-main");
+  await env.advance(1500);   // the request is out
+  out.busyBefore = A.view.main_busy;
+  env.click("tour-pause"); await env.advance(8000);
+  out.busyAfter = A.view.main_busy;
+  out.late = A.view.main_chat.some(m => m.text === "Late words.") || !A.view.listings.some(l => l.id === "t-movies");
+  out.sendable = !(env.el("comp-main") || {}).disabled;""", self.empty, seen=False)
+        self.assertTrue(out["busyBefore"])
+        self.assertFalse(out["busyAfter"])
+        self.assertFalse(out["late"])  # an answer for a copy that was let go changes nothing
+        self.assertTrue(out["sendable"])
+
+    def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
+        out = self.run_page("""
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  let p = T.playGroup(1); await env.settle(p);   // a new listing, to the end of its steps (taking over)
+  out.tennis = A.view.listings.some(l => l.id === "t-tennis" && l.listed);
+  out.change = A.view.listings.find(l => l.id === "t-tennis").chat.filter(m => m.from === "change").map(m => m.text);
+  // meddle: delete the new listing, say no to everyone on another, wander off to Found
+  env.click("row-t-tennis"); await env.advance(50); env.click("gear-btn"); await env.advance(50); env.click("gear-del"); await env.advance(50);
+  env.click("del-go"); await env.advance(50);
+  env.click("row-t-movies"); await env.advance(50);
+  for (const id of ["dno-i-lucia", "dno-i-lena"]) { if (env.el(id)) { env.click(id); await env.advance(50); } }
+  env.click("nav-found"); await env.advance(50);
+  out.meddled = !A.view.listings.some(l => l.id === "t-tennis");
+  env.ctx.document.querySelector('[data-tour="jump"][data-n="1"]').click();   // the new listing again: settings, its last
+  for (let n = 0; n < 600 && T.steps[T.current] !== "2d"; n++) await env.advance(100);   // (it was on "4" when pressed)
+  for (let n = 0; n < 600 && T.steps[T.current] !== "4"; n++) await env.advance(100);
+  await env.advance(300);
+  out.settings = [A.view.listings.some(l => l.id === "t-tennis"), A.ui.selected, T.current];   // its checkpoint has it back
+  await env.advance(60000);
+  p = T.playGroup(2); await env.settle(p);   // matches, to say yes: Lucía is there again, and says yes too
+  const movies = A.view.listings.find(l => l.id === "t-movies");
+  out.lucia = movies.intros.find(i => i.intro_id === "i-lucia").status;
+  out.lena = movies.intros.some(i => i.intro_id === "i-lena");
+  out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));""", self.empty, seen=False)
+        self.assertTrue(out["tennis"])
+        # The part is named as its label reads on the profile, never lowercased into the sentence.
+        self.assertEqual(out["change"], ["You changed \u201cWhen\u201d on your profile."])
+        self.assertTrue(out["meddled"])
+        self.assertEqual(out["settings"], [True, "t-tennis", 6], out["settings"])  # step 4, the seventh of the list
+        self.assertEqual(out["lucia"], "connected")
+        self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
+        self.assertEqual(out["sent"], [])
+
+    def test_start_the_tour_plays_every_step_in_order_to_the_end_card(self):
+        # Start the tour is the only press: every step plays, in the legend's order, and the last step's card ends it.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, order = [];
+  env.click("tour-start"); env.click("tour-play");
+  for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
+    await env.advance(250); const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
+  }
+  out.order = order; out.missed = T.missed; out.done = !!env.el("tour-use");
+  out.legend = env.el("tour-legend").textContent; out.leave = env.el("tour-leave").textContent;""",
+                                    self.empty, width=width, seen=False)
+                self.assertEqual(out["order"], TOUR_ORDER)
+                self.assertEqual(out["missed"], [])
+                self.assertTrue(out["done"])
+                self.assertIn("4 of 4", out["legend"])
+                self.assertEqual(out["leave"], "Finish")
+
+    def test_a_step_starts_from_the_screen_as_it_is_unless_the_person_changed_it(self):
+        # A step that starts where the step before left off is not redrawn (no flash between steps); one the person
+        # changed something on since (a menu opened, words typed, another page) is put back to its checkpoint first.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  let redraws = 0; const orig = A.restore; A.restore = function (s, v) { redraws++; return orig.call(this, s, v); };
+  let p = T.playGroup(0); await env.settle(p);         // 0, 1a, 1b: each from where the last left off
+  p = T.playGroup(1); await env.settle(p);             // nothing changed since: the same
+  out.untouched = redraws;
+  // Changed between steps, though nothing in the story's view or the page's places: the menu open, words typed.
+  env.click(A.isDesk() ? "user-chip" : "menu-btn"); await env.advance(50);
+  out.menuOpen = A.ui.menu;
+  if (env.el("comp-main")) { env.type("comp-main", "Words not sent"); await env.advance(50); }
+  out.typed = Object.values(A.ui.drafts).some(Boolean);
+  p = T.playGroup(2); await env.advance(10);
+  out.changed = [redraws, A.ui.menu, Object.values(A.ui.drafts).some(Boolean)];
+  await env.settle(p);
+  // Another page: put back too.
+  env.click(A.isDesk() ? "nav-found" : env.el("home-btn") ? "home-btn" : "tab-found"); await env.advance(50);
+  const before = redraws; p = T.playGroup(3); await env.advance(10);
+  out.moved = redraws - before;
+  await env.settle(p);
+  out.missed = T.missed;""", self.empty, width=width, seen=False)
+                self.assertEqual(out["untouched"], 0, out)
+                self.assertTrue(out["menuOpen"])
+                self.assertEqual(out["changed"], [1, False, False], out)
+                self.assertEqual(out["moved"], 1, out)
+                self.assertEqual(out["missed"], [])
+
+    def test_a_play_taken_over_mid_step_never_presses_on_the_newer_ones_screen(self):
+        # The person presses a legend entry while Start the tour is playing a step (the pointer on its way, words being
+        # typed), or while that entry is still being replayed up to its first step (then another): every older play stops
+        # where it is and presses, types or replays nothing more, and the newest plays as written.
+        for at in (300, 1000, 2500, 4000):
+            for jumps in ([0], [1], [2, 3]):
+                with self.subTest(at=at, jumps=jumps):
+                    out = self.run_page("""
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp, at = %d, jumps = %s;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  const jump = n => env.ctx.document.querySelector('[data-tour="jump"][data-n="' + n + '"]').click();
+  env.click("tour-start"); env.click("tour-play");
+  for (let k = 0; k < 200 && T.steps[T.current] !== "1a"; k++) await env.advance(100);
+  await env.advance(at);
+  jump(jumps[0]);
+  if (jumps.length > 1) { await env.advance(500); out.replaying = T.steps[T.current]; jump(jumps[1]); }
+  const n = jumps[jumps.length - 1];
+  const first = { 0: "1a", 1: "2a", 3: "5a" }[n], last = "7";   // every play goes on to the end of the tour
+  // Until the newest play's own first step is under way, nothing it hasn't done yet may happen: the menu stays shut
+  // (the profile's first press opens it), no new listing starts matching.
+  out.early = []; const t0 = env.now;
+  for (let k = 0; k < 900 && T.steps[T.current] !== first; k++) {
+    await env.advance(100);
+    const ten = A.view.listings.find(l => l.id === "t-tennis");
+    if (A.ui.menu || (n === 3 ? false : ten && ten.listed)) out.early.push([T.steps[T.current], A.ui.menu, !!(ten && ten.listed)]);
+  }
+  out.took = env.now - t0;   // the replay to its first step runs fast: no pointer, no waiting
+  if (n !== 0) for (let k = 0; k < 30; k++) { await env.advance(100); if (A.ui.menu) out.early.push([T.steps[T.current], "menu"]); }
+  for (let k = 0; k < 4000 && !(T.steps[T.current] === last && !env.el("tour-pause")) && !env.el("tour-use"); k++) await env.advance(100);
+  await env.advance(5000);
+  out.missed = T.missed; out.current = T.steps[T.current];
+  out.pets = A.view.info.find(i => i.key === "me:pets").values;
+  const ten = A.view.listings.find(l => l.id === "t-tennis");
+  out.tennis = ten ? [ten.listed, ten.draft.fields.find(f => f.key === "when").value] : null;
+  const lucia = A.view.listings.find(l => l.id === "t-movies").intros.find(i => i.intro_id === "i-lucia");
+  out.thread = (lucia.thread || []).length;
+  out.open = [A.ui.menu, A.ui.editing, A.ui.gear];""" % (at, json.dumps(jumps)), self.empty, seen=False)
+                    self.assertEqual((out["missed"], out["warned"]), ([], []), out)
+                    self.assertEqual(out["early"], [], out)
+                    self.assertLess(out["took"], 15000, out)
+                    self.assertEqual(out["pets"], ["Two cats"])
+                    self.assertEqual(out["current"], "7")   # on to the end, whichever entry it was taken over by
+                    self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
+                    self.assertEqual(out["thread"], 2)
+                    self.assertEqual(out["open"], [False, None, False], out)
+
+    # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
+    # what it points at, and the story ends as written.
+    PLAY_ALL = """
+  const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  env.click("tour-start"); env.click("tour-play");   // plays the whole tour by itself
+  const rings = new Set(), order = [];
+  for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
+    await env.advance(250); if (env.el("tour-ring")) rings.add(T.current);
+    const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
+    if (out.turnAt && n === 20 + 2 * out.turnAt) env.resize(375, 812);   // turned to a phone mid-tour
+  }
+  out.rings = [...rings].map(i => T.steps[i]); out.order = order;
+  out.missed = T.missed; out.done = !!env.el("tour-use");
+  const info = A.view.info.find(i => i.key === "me:pets"), ten = A.view.listings.find(l => l.id === "t-tennis");
+  const movies = A.view.listings.find(l => l.id === "t-movies"), lucia = movies.intros.find(i => i.intro_id === "i-lucia");
+  out.pets = info.values; out.tennis = ten && [ten.listed, ten.draft.fields.find(f => f.key === "when").value];
+  out.lena = movies.intros.some(i => i.intro_id === "i-lena"); out.lucia = lucia.status;
+  out.thread = (lucia.thread || []).map(m => [m.mine, m.text]);
+  out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
+
+    def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
+                self.assertEqual(out["missed"], [])
+                self.assertEqual(out["warned"], [])
+                self.assertTrue(out["done"])
+                self.assertEqual(out["order"], TOUR_ORDER)   # every step, in order, from Start the tour alone
+                self.assertEqual(out["pets"], ["Two cats"])
+                self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
+                self.assertFalse(out["lena"])
+                self.assertEqual(out["lucia"], "connected")
+                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched."],
+                                                 [False, self.data["replies"]["i-lucia"]]])
+                self.assertEqual(out["sent"], [])
+                # No step draws an outline around what it is about (the owner's choice); the camera still frames it.
+                self.assertEqual(out["rings"], [])
+        # Turned from the dashboard to a phone in the middle of a step (at several moments): the step starts again from
+        # its checkpoint in the phone's layout, and the story still ends as written.
+        for turn in (12, 30, 55, 70, 90, 120, 140):
+            with self.subTest(turn=turn):
+                out = self.run_page("out.turnAt = %d;" % turn + self.PLAY_ALL, self.empty, width=1440, seen=False)
+                self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
+                self.assertEqual((out["pets"], out["tennis"], out["lena"], out["lucia"]),
+                                 (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
+                self.assertEqual(len(out["thread"]), 2)
+
+    def test_a_step_that_cannot_find_its_target_says_so_and_stops(self):
+        data = json.loads(json.dumps(self.data))
+        step = next(s for s in data["steps"] if s["id"] == "1a")
+        step["do"][0] = step["phone_do"][0] = {"click": "not-on-any-screen"}
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
+  env.click("tour-start"); env.click("tour-play"); await env.advance(120000);   // Start the tour plays on, to the step that can't
+  out.missed = T.missed; out.current = T.steps[T.current];
+  out.nextOn = !env.el("tour-next").hasAttribute("disabled");""", self.empty, width=width, seen=False,
+                                    tour_json=json.dumps(data))
+                self.assertEqual([(m["step"], m["what"]) for m in out["missed"]], [("1a", "not-on-any-screen")])
+                self.assertEqual(len(out["warned"]), 1)
+                self.assertEqual(out["current"], "1a")  # play-all stopped there: the story never runs on without it
+                self.assertTrue(out["nextOn"])
+
+    # A stand-in layout: the legend is 300 wide (fewer rows when squeezed), the panels sit where the test puts them.
+    LAYOUT = """
+  const W = () => env.ctx.window.innerWidth, H = () => env.ctx.window.innerHeight;
+  const boxes = {};
+  const legendBox = el => { const f2 = el.classList.contains("fit2") || el.classList.contains("min"), f1 = el.classList.contains("fit1");
+    const w = f2 ? 200 : 300, h = Math.min(f2 ? 44 : f1 ? 180 : 520, H() - 32);   // its CSS max-height: the window less 32
+    const left = el.style.left ? parseFloat(el.style.left) : W() - w - 16, top = el.style.top ? parseFloat(el.style.top) : 16;
+    return { left, top, right: left + w, bottom: top + h, width: w, height: h }; };
+  env.rectOf = el => {
+    if (el.id === "tour-legend") return legendBox(el);
+    for (const [sel, r] of Object.entries(boxes)) if (el.matches(sel)) return Object.assign({ width: r.right - r.left, height: r.bottom - r.top }, r);
+    return null;
+  };
+  const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const inside = r => r.left >= 0 && r.top >= 0 && r.right <= W() && r.bottom <= H();
+  const T = env.ctx.window.BelongTour;
+  // The legend as the welcome card leaves it; each test plays the steps it needs itself (playGroup closes the card).
+  const lg = env.el("tour-legend");
+  Object.defineProperty(lg, "offsetWidth", { get: () => legendBox(lg).width });
+  Object.defineProperty(lg, "offsetHeight", { get: () => legendBox(lg).height });
+  const legend = () => env.rectOf(lg);
+"""
+
+    def test_the_legend_never_moves_by_itself_whatever_a_step_shows_or_the_page_says(self):
+        # The owner's choice: the legend stays top right through every step, even over what a step points at, the
+        # panel that's in, or the page's own notice; it never shrinks by itself either.
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page(self.LAYOUT + """
+  const W0 = W();
+  boxes[".intro"] = { left: W0 - 400, top: 20, right: W0 - 10, bottom: 300 };
+  boxes["#pane-listing"] = { left: W0 - 500, top: 0, right: W0, bottom: H() };
+  boxes[".main-profile"] = { left: 0, top: 0, right: W0, bottom: H() };
+  boxes["#toast .toast-card"] = { left: W0 - 340, top: 16, right: W0 - 8, bottom: 90 };
+  const start = [legend().left, legend().top];
+  out.places = new Set(); out.classes = new Set();
+  const p = T.playGroup(0); let q = null;
+  for (let n = 0; n < 1200; n++) {
+    await env.advance(100);
+    if (n === 40) env.ctx.document.getElementById("toast").innerHTML = '<div class="toast-card"><span>Notice</span></div>';
+    if (n === 300 && !q) { await p; q = T.playGroup(2); }
+    out.places.add(legend().left + "," + legend().top); out.classes.add(lg.className);
+  }
+  if (q) await q;
+  out.start = start; out.places = [...out.places]; out.classes = [...out.classes];
+  out.inside = inside(legend());""", self.empty, width=width, seen=False)
+                self.assertEqual(out["places"], ["%d,%d" % tuple(out["start"])], out)
+                self.assertEqual(out["start"][1], 16 if width >= 600 else 8)
+                self.assertTrue(all("fit1" not in c and "fit2" not in c for c in out["classes"]), out["classes"])
+                self.assertTrue(out["inside"])
+
+    def test_the_legend_stays_inside_the_window_after_a_resize_or_rotation(self):
+        out = self.run_page(self.LAYOUT + """
+  env.resize(375, 812); await env.advance(500);
+  out.rotated = [inside(legend()), legend()];
+  env.resize(812, 375); await env.advance(500);
+  out.rotatedBack = [inside(legend()), legend()];
+  env.resize(1440, 900); await env.advance(500);
+  out.back = [inside(legend()), legend()];""", self.empty, seen=False)
+        for k in ("rotated", "rotatedBack", "back"):
+            self.assertTrue(out[k][0], out[k][1])
+
+    def test_a_dragged_legend_stays_where_it_was_put_for_the_rest_of_the_tour(self):
+        out = self.run_page(self.LAYOUT + """
+  const drag = (x, y) => { const head = lg.querySelector("[data-tour-drag]"), r = legend();
+    const ev = (t, cx, cy) => new env.ctx.Event(t, { bubbles: true, button: 0, pointerId: 1, clientX: cx, clientY: cy });
+    head.dispatchEvent(ev("pointerdown", r.left + 10, r.top + 10)); head.dispatchEvent(ev("pointermove", x + 10, y + 10)); head.dispatchEvent(ev("pointerup", x + 10, y + 10)); };
+  drag(500, 300);
+  out.dragged = [legend().left, legend().top];
+  // what the steps show sits right under it: it stays anyway
+  boxes[".main-profile"] = { left: 400, top: 250, right: 900, bottom: 700 };
+  boxes[".main-profile .hidden-band"] = { left: 400, top: 250, right: 900, bottom: 500 };
+  out.seen = new Set();
+  let p = T.playGroup(0);
+  for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
+  await p; p = T.playGroup(1);
+  for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
+  await env.settle(p);
+  out.seen = [...out.seen];
+  env.resize(375, 812); await env.advance(500);
+  out.small = inside(legend());""", self.empty, seen=False)
+        self.assertEqual(out["dragged"], [500, 300])
+        self.assertEqual(out["seen"], ["500,300"])
+        self.assertTrue(out["small"])
+
+    def test_pause_stops_the_play_zooms_out_and_resume_plays_on_from_that_step(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, app = env.el("app");
+  env.click("tour-start"); env.click("tour-play");
+  for (let n = 0; n < 400 && T.steps[T.current] !== "2b"; n++) await env.advance(100);
+  out.pauseShown = !!env.el("tour-pause") && !env.el("tour-next");
+  env.click("tour-pause"); await env.advance(50);
+  out.at = T.steps[T.current]; out.zoom = app.style.transform || "";
+  out.resumeShown = !!env.el("tour-resume");
+  const typedBefore = JSON.stringify(env.ctx.window.BelongApp.view.main_chat.length);
+  await env.advance(20000);
+  out.stillAt = T.steps[T.current]; out.quiet = JSON.stringify(env.ctx.window.BelongApp.view.main_chat.length) === typedBefore;
+  env.click("tour-resume");
+  for (let n = 0; n < 2400 && !env.page().includes("Start using Belong"); n++) await env.advance(100);
+  out.done = env.page().includes("Start using Belong"); out.missed = T.missed;""", self.empty, seen=False)
+        self.assertTrue(out["pauseShown"])
+        self.assertEqual(out["at"], "2b")
+        self.assertEqual(out["zoom"], "")
+        self.assertTrue(out["resumeShown"])
+        self.assertEqual(out["stillAt"], "2b")
+        self.assertTrue(out["quiet"])  # nothing more happens while paused
+        self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
+        self.assertEqual(out["missed"], [])
+
+    def test_the_pointer_circles_the_shown_then_the_hidden_details_on_their_words_and_presses_nothing(self):
+        # 1b, as a presenter would: on the shown details at first (never the hidden ones), a loop around the shown details
+        # on "shown", one around the hidden details on "hidden", then it rests on the hidden details; nothing is pressed.
+        out = self.run_page(self.LAYOUT + """
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 300, top: 400, right: 900, bottom: 520 };
+  const pos = () => { const c = env.el("tour-cursor"); if (!c || c.style.opacity === "0") return null;
+    const m = (c.style.transform || "").match(/-?[0-9.]+/g); return m ? [+m[0], +m[1]] : null; };
+  const p = T.playGroup(0);
+  for (let n = 0; n < 1200 && T.steps[T.current] !== "1b"; n++) await env.advance(20);
+  out.clicked = 0; env.ctx.document.addEventListener("click", () => out.clicked++, true);
+  out.track = [];
+  for (let n = 0; n < 300 && T.steps[T.current] === "1b"; n++) { await env.advance(20); out.track.push([n * 20, pos()]); }
+  await env.advance(20000); await p;""", self.empty, seen=False)
+        track = out["track"]
+        hidden_box = (300, 400, 900, 520)
+        on = lambda p, b: p and b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3]
+        self.assertFalse(any(on(p, hidden_box) for t, p in track if t < 500), track[:30])   # not on the hidden ones yet
+        self.assertTrue(on([p for t, p in track if 300 <= t < 500][-1], (300, 200, 900, 360)))   # but on the shown ones
+        def loop(t0, t1, box):
+            pts = [p for t, p in track if t0 <= t < t1 and p]
+            self.assertTrue(len(pts) > 10, (t0, t1))
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            # it goes all the way around the box: past each of its edges
+            self.assertTrue(min(xs) < box[0] and max(xs) > box[2] and min(ys) < box[1] and max(ys) > box[3], (box, pts))
+        loop(400, 1950, (300, 200, 900, 360))
+        loop(1950, 3800, (300, 400, 900, 520))
+        # then it rests on the hidden details (a resting hand drifts a few pixels) until the part ends and it rides out
+        # with the page's zoom
+        rest = [p for t, p in track if 4400 <= t < 5000 and p and abs(p[0] - 600) <= 8 and abs(p[1] - 460) <= 8]
+        self.assertTrue(rest, [p for t, p in track if 4400 <= t < 5000])
+        self.assertEqual(out["clicked"], 0)
+
+    def test_the_pointer_never_jumps_or_vanishes_and_drifts_while_resting(self):
+        # One hand on one mouse, through the whole tour on the dashboard (with the camera zooming): once on screen the
+        # pointer never disappears, every move is a glide (no leap between two frames), and at rest it isn't frozen.
+        out = self.run_page(self.LAYOUT + """
+  const W0 = W();
+  boxes[".main-profile"] = { left: 200, top: 120, right: 1000, bottom: 700 };
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 300, top: 400, right: 900, bottom: 520 };
+  boxes["#concierge"] = { left: 200, top: 600, right: 1000, bottom: 880 };
+  boxes["button, input, textarea, .fact, .chip, [id]"] = { left: 500, top: 300, right: 560, bottom: 330 };
+  const pos = () => { const c = env.el("tour-cursor"); if (!c) return null;
+    const m = (c.style.transform || "").match(/-?[0-9.]+/g); return [c.style.opacity, m ? +m[0] : null, m ? +m[1] : null]; };
+  env.click("tour-start"); env.click("tour-play");
+  out.leaps = []; out.vanished = 0; out.zoomed = false; out.track = []; let prev = null, seen = false;
+  for (let n = 0; n < 9000 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(20);
+    if (env.el("app").style.transform) out.zoomed = true;
+    const p = pos(); if (!p) continue;
+    if (p[0] === "1") seen = true; else if (seen) out.vanished++;
+    if (prev && seen && Math.hypot(p[1] - prev[1], p[2] - prev[2]) > 150) out.leaps.push([T.steps[T.current], prev, p]);
+    if (seen) out.track.push([p[1], p[2]]);
+    prev = p;
+  }
+  out.done = env.page().includes("Start using Belong");""", self.empty, seen=False)
+        self.assertTrue(out["done"])
+        self.assertTrue(out["zoomed"])
+        self.assertEqual(out["vanished"], 0)
+        self.assertEqual(out["leaps"], [])
+        # The longest stretch where the hand only rests (it never moves more than a slow drift between two frames): it
+        # keeps moving, alive rather than frozen, but stays within a few pixels.
+        track, best, start = out["track"], (0, 0), 0
+        for i in range(1, len(track) + 1):
+            if i == len(track) or abs(track[i][0] - track[i - 1][0]) + abs(track[i][1] - track[i - 1][1]) > 3:
+                if i - start > best[1] - best[0]: best = (start, i)
+                start = i
+        rest = track[best[0]:best[1]]
+        self.assertGreater(len(rest), 50, best)   # a second or more of resting
+        spots = {tuple(p) for p in rest}
+        spread = max(p[0] for p in rest) - min(p[0] for p in rest) + max(p[1] for p in rest) - min(p[1] for p in rest)
+        self.assertGreater(len(spots), 10)        # alive, not frozen
+        self.assertTrue(0 < spread <= 24, spread)  # but only a few pixels
+
+    def test_the_pointer_starts_over_with_the_tour_and_stays_inside_a_resized_window(self):
+        out = self.run_page(self.LAYOUT + """
+  boxes[".main-profile"] = { left: 200, top: 120, right: 1000, bottom: 700 };
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 900, top: 600, right: 1400, bottom: 860 };
+  const c = () => env.el("tour-cursor"), xy = () => (c().style.transform.match(/-?[0-9.]+/g) || []).map(Number);
+  const p = T.playGroup(0);
+  for (let n = 0; n < 2000 && !(T.steps[T.current] === "1b" && xy()[0] > 1000); n++) await env.advance(20);
+  out.before = xy();
+  for (const k of Object.keys(boxes)) delete boxes[k];   // nothing to point at past the narrower window's edge
+  env.resize(375, 812); await env.advance(20);
+  out.after = xy(); out.inside = out.after[0] <= 375 && out.after[1] <= 812;
+  // from the menu's Tour item: again from the start, with no pointer left over on the welcome card
+  env.click("tour-pause"); await env.advance(50);
+  await T.start(); await env.advance(50);
+  out.leftOver = !!c() && c().style.opacity === "1";""", self.empty, seen=False)
+        self.assertGreater(out["before"][0], 375)   # it was past where the narrower window ends
+        self.assertTrue(out["inside"], out["after"])
+        self.assertFalse(out["leftOver"])
+
+    def test_each_part_of_the_list_ends_zoomed_back_out_before_the_next_begins(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, app = env.el("app");
+  env.click("tour-start"); env.click("tour-play");
+  let prev = null, prevT = ""; out.zoomed = false; out.atSwitch = [];
+  for (let n = 0; n < 3000 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(100);
+    const t = app.style.transform || "", at = T.steps[T.current];
+    if (t) out.zoomed = true;
+    if (prev && at !== prev) out.atSwitch.push([prev, at, prevT]);   // the camera just before the next step began
+    prev = at; prevT = t;
+  }
+  out.end = app.style.transform || "";""", self.empty, seen=False)
+        self.assertTrue(out["zoomed"])  # the camera does zoom in during the parts
+        groups = {sid: g for g, entry in enumerate(self.data["legend"]) for sid in entry["steps"]}
+        crossings = [s for s in out["atSwitch"] if groups[s[0]] != groups[s[1]]]
+        self.assertEqual(len(crossings), len(self.data["legend"]) - 1, out["atSwitch"])
+        for before, after, t in crossings:
+            self.assertEqual(t, "", (before, after))
+        self.assertEqual(out["end"], "")
+
+    def test_the_active_entry_fills_steadily_from_empty_to_full_and_stays_full_once_done(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
+  env.click("tour-start"); env.click("tour-play"); out.widths = [];
+  for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(100);
+    const g = env.el("tour-legend").querySelector('[aria-current="step"]');
+    out.widths.push([g ? g.querySelector(".t-name").textContent.trim() : null, w()]);
+  }
+  for (let n = 0; n < 10; n++) { await env.advance(100); out.widths.push(["Found", w()]); }   // a moment after the end
+  out.full = [...env.el("tour-legend").querySelectorAll(".t-fill")].map(el => parseFloat(el.style.width));
+  out.marks = !!env.el("tour-legend").querySelector(".t-mark");""", self.empty, seen=False)
+        by = {}
+        for name, width in out["widths"]:
+            if name is not None:
+                self.assertIsNotNone(width)
+                by.setdefault(name, []).append(width)
+        self.assertEqual(list(by), ["Your profile", "New listing", "Matches", "Found"])
+        for name, ws in by.items():
+            self.assertEqual(ws, sorted(ws), name)  # it only ever moves forward within an entry
+            self.assertLess(ws[0], 10, name)        # from empty
+            self.assertGreater(ws[-1], 90, name)    # to full
+            self.assertLessEqual(max(b - a for a, b in zip(ws, ws[1:])), 25, (name, ws))   # gliding, never leaping
+        self.assertEqual(out["full"], [100.0, 100.0, 100.0, 100.0])   # every entry stays filled once done
+        self.assertFalse(out["marks"])   # no check marks: the fill says it
+
+    def test_captions_have_no_em_dashes(self):
+        for item in [self.data["intro"], *self.data["steps"]]:
+            self.assertNotIn("\u2014", item.get("said", ""), item.get("id", "intro"))
+
+    def test_each_steps_length_is_its_voices(self):
+        # The fill's pace comes from each step's "dur": it must be its voice's length (128 kbps clips: bytes * 8 / 128000).
+        for step in self.data["steps"]:
+            size = (WEB / "tour" / "voice" / f"{step['audio']}.mp3").stat().st_size
+            self.assertAlmostEqual(step["dur"], size * 8 / 128000, delta=0.3, msg=step["id"])
+
+    def test_mute_is_remembered_and_works_without_storage(self):
+        for storage in ("ok", "throws"):
+            with self.subTest(storage=storage):
+                out = self.run_page("""env.click("tour-mute"); await env.advance(10);
+  out.label = [env.el("tour-mute").getAttribute("aria-label"), env.el("tour-mute").getAttribute("aria-pressed"), !!env.el("tour-mute").querySelector("svg"), env.el("tour-mute").textContent.trim()];
+  env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
+  out.audios = env.audioEls.length; out.allMuted = env.audioEls.every(a => a.muted === true);
+  out.pref = (() => { try { return env.storage.getItem("belong.tour"); } catch (e) { return null; } })();""",
+                                    self.empty, seen=False, storage=storage)
+                if storage == "ok":
+                    self.assertEqual(out["label"], ["Mute", "true", True, ""])   # an icon, its name for screen readers, pressed
+                    self.assertGreater(out["audios"], 0)   # the voice plays on, every line of it muted (a real mute)
+                    self.assertTrue(out["allMuted"])
+                    self.assertEqual(json.loads(out["pref"])["muted"], True)
+                else:
+                    # Nothing can be remembered: the tour still runs (and, unable to recall a mute, plays its voice).
+                    self.assertEqual(out["label"][0], "Mute")
+
+    def test_start_plays_the_intro_then_the_tour_waits_for_play(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); await env.advance(30000);
+  out.card = !!env.el("tour-card"); out.current = T.current; out.play = !!env.el("tour-play");
+  out.rows = [...env.el("tour-legend").querySelectorAll(".t-step")].map(b => b.textContent.trim());
+  env.click("tour-play"); await env.advance(4000);
+  out.after = T.steps[T.current]; out.pause = !!env.el("tour-pause");""", self.empty, seen=False)
+        self.assertFalse(out["card"])
+        self.assertEqual(out["current"], -1)   # the intro is no step, and nothing plays until Play
+        self.assertTrue(out["play"])
+        self.assertEqual(out["rows"], ["Your profile", "New listing", "Matches", "Found"])
+        self.assertEqual(out["after"], "1a")
+        self.assertTrue(out["pause"])
+
+    def test_audio_starts_only_after_start_the_tour(self):
+        out = self.run_page("""out.before = env.audios.length; env.click("tour-start"); await env.advance(100);
+  out.after = env.audios.slice();""", self.empty, seen=False)
+        self.assertEqual(out["before"], 0)
+        self.assertEqual(out["after"], ["/tour/voice/0.mp3"])
+
+    def test_the_tour_link_starts_the_tour_for_anyone_signed_in_and_leaves_the_address(self):
+        for phone in (self.empty,):
+            out = self.run_page("""await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.maya = env.page().includes("Maya"); out.hash = env.ctx.location.hash;
+  out.sent = env.writes().filter(c => !(c.method === "GET" && c.url.startsWith("/me/phone")) && c.url !== "/me/state");""",
+                                phone, seen=True, hash="#tour")
+            self.assertTrue(out["legend"])
+            self.assertTrue(out["maya"])
+            self.assertEqual(out["hash"], "")
+            self.assertEqual(out["sent"], [])
+        out = self.run_page("""out.legend = !!env.el("tour-legend");""", self.empty, seen=True, hash="#other")
+        self.assertFalse(out["legend"])
+        # followed on a page already open: the address changes without a reload
+        out = self.run_page("""out.before = !!env.el("tour-legend");
+  env.ctx.location.hash = "#tour"; env.fire("hashchange"); await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.hash = env.ctx.location.hash;""", self.empty, seen=True)
+        self.assertEqual((out["before"], out["legend"], out["hash"]), (False, True, ""))
+
+    def test_the_legend_lists_only_step_names_and_says_the_line_to_screen_readers(self):
+        out = self.run_page("""env.click("tour-start"); env.click("tour-play"); await env.advance(4000);
+  const lg = env.el("tour-legend"); out.html = lg ? lg.innerHTML : "";""", self.empty, seen=False)
+        self.assertNotIn('class="t-line"', out["html"])
+        self.assertIn('class="t-said" role="status"', out["html"])
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        self.assertIn("backdrop-filter: blur(", css)
+
+    def test_the_local_tour_preview_plays_the_tour_with_no_account_read(self):
+        out = self.run_page("""await env.advance(3000);
+  out.legend = !!env.el("tour-legend"); out.maya = env.page().includes("Maya");
+  out.reads = env.calls.filter(c => c.url.startsWith("/me/")).map(c => c.url);""", self.empty, seen=True, pathname="/tour-preview")
+        self.assertEqual((out["legend"], out["maya"], out["reads"]), (True, True, []))
+
+    def test_the_tour_preview_route_is_off_unless_switched_on_and_never_on_the_hosted_server(self):
+        from unittest import mock
+        from belong import server
+        for env, on in (({}, False), ({"BELONG_TOUR_PREVIEW": "on"}, True),
+                        ({"BELONG_TOUR_PREVIEW": "on", "BELONG_HOSTS": "app.belong.one"}, False),
+                        ({"BELONG_TOUR_PREVIEW": "yes"}, False)):
+            with mock.patch.dict(os.environ, {"BELONG_TOUR_PREVIEW": "", "BELONG_HOSTS": "", **env}):
+                self.assertEqual(server.tour_preview_on(), on, env)
+
+    def test_not_offered_once_seen_or_with_listings(self):
+        out = self.run_page("""out.card = !!env.el("tour-card"); out.opened = env.calls.some(c => c.url === "/me/do/app_opened");""",
+                            self.empty, seen=True)
+        self.assertFalse(out["card"])
+        self.assertTrue(out["opened"])
+
+
+if __name__ == "__main__":
+    unittest.main()

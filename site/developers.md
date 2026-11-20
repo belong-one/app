@@ -207,7 +207,6 @@ assistant](use.html#connect-from-an-ai-assistant)).
 | `answer` | `matches:answer`, and for a yes `introductions:read` | Match id, yes (with an address) or no. | Recorded, final. |
 | `ack` | `introductions:read` | Match id. | Belong deletes its copy of the address. |
 | `close` | `matches:answer` | Match id, optional report. | The other person sees only `closed`. |
-| `compare` | `matches:answer` | Match id, detail, opt-in. | After two yeses, a hidden detail both share, once both opt in. |
 | `details_in_use` | any | None. | Detail names others already show, as data. |
 | `receipts` | `account:read` | Starting sequence number. | This person's own receipts: one per check, no content. |
 | `front_ends` | `account:read`; to revoke, `account:manage` | List, or revoke one. | Front ends holding tokens, with scopes and when last used. |

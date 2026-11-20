@@ -89,6 +89,10 @@ MAIN_SYSTEM = (
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
     "remove (its name as their info shows it, and a value, or an empty value for the whole item).\n"
     "set_settings changes their account settings: null keeps a setting as it is.\n"
+    "The data below says what they are looking at. When they don't name a listing, they mean the one they're looking "
+    "at: pass what they say to it with message_listing. When they are looking at a new listing they are describing, "
+    "call create_listing with what they want. When they are looking at their profile, facts about themselves go to "
+    "their info with update_info.\n"
     "If the data below says you asked them whether they'd like opportunities and they answer it, call "
     "answer_opportunity_question (yes or no). Whatever they say about which opportunities they want, call "
     "set_opportunity_scope with the whole scope as it should now be (the current one is in the data below): categories "
@@ -117,6 +121,9 @@ MAIN_TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["request"],
                       "properties": {"request": {"type": "string", "description": "What they're looking for, in "
                                                                                  "their own words."}}}},
+    {"name": "start_suggestion", "description": "Start a draft listing from the suggestion you asked them about, "
+                                                "when they said yes to it. Only then.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": [], "properties": {}}},
     {"name": "message_listing", "description": "Pass a message to one of their listings' agents (to change that "
                                                "listing, or answer its agent). Returns whether it is live and what to say next.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id", "text"],
@@ -140,8 +147,8 @@ MAIN_TOOLS = [
                           "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}}}}},
     {"name": "set_settings", "description": "Change their account settings. null keeps a setting as it is.",
      "input_schema": {"type": "object", "additionalProperties": False,
-                      "required": ["always_close", "always_questions", "opportunities"],
-                      "properties": {"always_close": _FLAG, "always_questions": _FLAG, "opportunities": _FLAG}}},
+                      "required": ["always_close", "opportunities"],
+                      "properties": {"always_close": _FLAG, "opportunities": _FLAG}}},
     {"name": "answer_match", "description": "Say yes or no to a match waiting on them. Only when they asked, in their "
                                             "latest message, for exactly this.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["intro_id", "yes"],
@@ -224,15 +231,56 @@ def pending_matches(phone: dict) -> list:
     return [(l, i) for l in phone.get("listings", []) for i in l.get("intros", []) if i.get("status") == "pending"]
 
 
+def suggest_text(seeking: str, city: str) -> str:
+    """The Concierge's question before starting a listing from the suggestion (DemoSession.suggest_ask): fixed words
+    around the Warden-exited suggestion's own values."""
+    return f"Would you like a listing for {_line(seeking, 120)} in {_line(city, 80)}?"
+
+
+# The web app's once-only lines (DemoSession.app_opened): fixed words.
+HANDOVER_APP = ("I can see the listings you made with your own AI, and I can look after them here too. Just tell me "
+                "what to change.")
+
+
+def web_start(first_name: str) -> str:
+    hello = f"Hi {_line(first_name, 60)}." if first_name else "Hi."
+    return f"{hello} What are you looking for? Tell me in your own words and I'll start your first listing."
+
+
+OFFER_YES = "I've started a draft listing for that. Tell me anything you'd like to add."
+OFFER_NO = "All right, I won't start it."
+OFFER_GONE = "That suggestion isn't there any more, so I didn't start it."
+
+
+def listing_reply(title, agent_said, problem=None) -> str:
+    """The rule-based Concierge with a listing open: the message went to that listing, and its reply is passed on."""
+    if problem:
+        return f"I couldn't pass that on. {problem}"
+    return _line(agent_said, 1500) or f"I've taken that into {_line(title) if title else 'your listing'}."
+
+
+def looking_at(phone: dict, context) -> str:
+    """What the person has open, as one line of data: their profile, a new listing, or one of their listings."""
+    if context == "me":
+        return "They are looking at: their profile."
+    if context == "new":
+        return "They are looking at: a new listing they are describing."
+    mine = next((l for l in phone.get("listings", []) if l.get("id") == context), None)
+    if mine is not None:
+        return f"They are looking at: listing id {mine['id']} ({_line(mine.get('title') or 'untitled draft')})."
+    return "They are looking at: nothing in particular."
+
+
 def listing_status(l: dict) -> str:
     return ("live" if l.get("active") else "paused") if l.get("listed") else "draft"
 
 
-def context(phone: dict) -> str:
+def context(phone: dict, open_now=None) -> str:
     """What the main agent is told about the account: only the person's own phone_state (their listings, their info,
-    their settings, their opportunity cards and the matches waiting on them), each item one line of data. Nothing
-    about anyone else beyond what their own phone already shows them."""
-    lines = [f"First name: {_line(phone.get('name'))}."]
+    their settings, their opportunity cards and the matches waiting on them), each item one line of data, and what
+    they have open in the web app (open_now: "me", "new", a listing id, or None). Nothing about anyone else beyond what
+    their own phone already shows them."""
+    lines = [f"First name: {_line(phone.get('name'))}.", looking_at(phone, open_now)]
     if phone.get("age_band") or phone.get("gender"):  # account facts: known, never asked
         lines.append(f"Account facts: age band {_line(phone.get('age_band'), 10)}, gender "
                      f"{_line(phone.get('gender'), 10)}.")
@@ -247,8 +295,8 @@ def context(phone: dict) -> str:
     lines.append("Their info:" if info else "Their info: empty so far.")
     lines += [f"- {_line(r['label'])}: {_line(', '.join(r['values']))} ({r['visibility']})" for r in info]
     s, tab = phone.get("settings") or {}, phone.get("tab") or {}
-    lines.append(f"Settings: always_close {bool(s.get('always_close'))}, always_questions "
-                 f"{bool(s.get('always_questions'))}, opportunities {bool(tab.get('opportunities'))}.")
+    lines.append(f"Settings: always_close {bool(s.get('always_close'))} (new listings start with close matches and "
+                 f"questions on), opportunities {bool(tab.get('opportunities'))}.")
     scope = (phone.get("scope") or {}).get("filters") or preferences.empty_scope()
     lines.append(f"Opportunity scope: {(phone.get('scope') or {}).get('words') or 'none'} (as data: "
                  f"{_line(json.dumps(scope, ensure_ascii=False), 1200)}).")
@@ -257,6 +305,11 @@ def context(phone: dict) -> str:
     if ask:
         lines.append(f"You asked them whether they'd like opportunities ({_line(ask, 60)}) and they haven't answered "
                      "yet: if their message answers it, call answer_opportunity_question.")
+    offered = phone.get("offered_suggestion")
+    if offered:
+        lines.append(f"You asked them whether they'd like a listing for {_line(offered.get('seeking'), 120)} in "
+                     f"{_line(offered.get('city'), 80)} and they haven't answered yet: if they say yes, call "
+                     "start_suggestion; if no, just say all right.")
     if phone.get("greeted"):
         lines.append("You have just greeted them and asked about themselves (where they live, what they do, hobbies, "
                      "skills, languages): save what they tell you about themselves with update_info.")
@@ -300,6 +353,6 @@ def rules_reply(title, agent_said, problem=None) -> str:
     """The rule-based main agent (no model): it starts a new listing from the message, and says so."""
     if problem:
         return f"I couldn't start a new listing. {problem}"
-    said = f" {_line(agent_said, 600)}" if agent_said else ""
-    return (f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said} Open it from your "
-            f"listings to carry on.")
+    said = f" {_line(agent_said, 1500)}" if agent_said else ""
+    # It points nowhere: on the web app a draft with no profile yet is described here, not among the listings.
+    return f"I've started a draft listing from that{': ' + _line(title) if title else ''}.{said}"

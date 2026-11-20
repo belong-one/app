@@ -144,11 +144,23 @@ def literal_sequences(path: Path) -> list:
 
 def page_code(name: str) -> str:
     """A web page's own scripts without their comments, and without the demo page's scenario presets (what a
-    presenter can have a person type; they never decide anything)."""
+    presenter can have a person type; they never decide anything). A script file (.js: the web app's app.js, the tour's
+    tour.js, the account page's) is read whole."""
     html = (ROOT / "web" / name).read_text()
-    code = "\n".join(re.findall(r"<script>(.*?)</script>", html, flags=re.S))
+    code = html if name.endswith(".js") else "\n".join(re.findall(r"<script>(.*?)</script>", html, flags=re.S))
     code = re.sub(r"const SCENARIOS = \{.*?\n\};\n", "", code, flags=re.S)
     return "\n".join(re.sub(r"(^|\s)//.*$", "", line) for line in code.splitlines())
+
+
+def web_pages() -> list:
+    """Every page and page script under web/ (the tour's script too), as page_code names them: never the inspector,
+    which shows the simulation's own people, and never the tour's sample data (tour.json: content only, read by no
+    product code; tests/test_webapp_server.py checks that)."""
+    web = ROOT / "web"
+    pages = [p.name for p in sorted(web.glob("*.html")) if p.name != "index.html"]
+    pages += [p.name for p in sorted(web.glob("*.js"))]
+    pages += [f"tour/{p.name}" for p in sorted((web / "tour").glob("*.js"))]
+    return pages
 
 
 class WordedForAnyListing(unittest.TestCase):
@@ -355,11 +367,9 @@ class NoDemoExamplesInTheProduct(unittest.TestCase):
             for line, text in code_words(path):
                 found += [(path.name, line, w) for w in ACTIVITY_WORDS
                           if said(w, text) and (path.name, w) not in EVERYDAY]
-        for page in sorted((ROOT / "web").glob("*.html")):
-            if page.name == "index.html":
-                continue  # the inspector shows the simulation's own people
-            code = page_code(page.name)
-            found += [(page.name, w) for w in ACTIVITY_WORDS if said(w, code)]
+        for page in web_pages():
+            code = page_code(page)
+            found += [(page, w) for w in ACTIVITY_WORDS if said(w, code)]
         self.assertEqual(found, [])
 
     def test_no_vocabulary_of_the_demo_is_written_out(self):
@@ -376,15 +386,13 @@ class NoDemoExamplesInTheProduct(unittest.TestCase):
                     allowed = SEQUENCE_REASONS.get((path.name, name), (set(), ""))[0]
                     if len(hits) > 1 and not set(hits) <= allowed:
                         found.append((path.name, line, name, vocabulary, hits))
-        for page in sorted((ROOT / "web").glob("*.html")):
-            if page.name == "index.html":
-                continue  # the inspector shows the simulation's own people
-            code = page_code(page.name)
+        for page in web_pages():
+            code = page_code(page)
             for vocabulary, words in SEQUENCES.items():
                 for literal in re.findall(r"\[[^\[\]]*\]|\{[^{}]*\}|'[^'\n]*'|\"[^\"\n]*\"|`[^`]*`", code):
                     hits = sorted({w.lower() for w in words if said(w.lower(), literal)})
                     if len(hits) > 1:
-                        found.append((page.name, vocabulary, hits))
+                        found.append((page, vocabulary, hits))
         self.assertEqual(found, [])
 
     def test_no_prompt_example_is_a_demo_or_reported_example(self):

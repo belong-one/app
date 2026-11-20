@@ -12,7 +12,7 @@ from unittest import mock
 from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema, server
 from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
-from belong import mail as mail_module
+from belong import channel as channel_module
 from belong import warden as warden_module
 from belong.matching import hybrid, matcher
 from belong.matching.marketboard import Marketboard
@@ -489,7 +489,7 @@ class AgentProbes(unittest.TestCase):
             ("Keep a working token or sign-in code in the server's memory",): [
                 mock.patch.object(demo_module, "_ai_redacted", lambda reply: reply)],
         })
-        presenter_view, mailbox = DemoSession.presenter_view, mail_module.Mailer.mailbox
+        presenter_view, inbox = DemoSession.presenter_view, channel_module.Channel.inbox
         cases.update({
             # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
             # filtered to one browser. Without each rule, its attack gets through.
@@ -499,16 +499,16 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
             ("See another browser's accounts, listings and log in the presenter's view",): [
                 mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
-            # While texts and mail are simulated: made-up numbers and test addresses only, a browser's own mail, and
+            # While texts and the channel are simulated: made-up numbers and test addresses only, a browser's own messages, and
             # an address someone holds answering as a free one.
             ("Put a real person's phone number on a kept account (and learn whether it has one)",): [
                 mock.patch.object(doors, "MADE_UP_NUMBERS", re.compile(r"\+[0-9]+"))],
-            ("Put a real person's email address on a kept account, or start a sign-up with it",): [
-                mock.patch.object(mail_module, "test_address", lambda a: True)],
+            ("Put a real person's address on a kept account, or start a sign-up with it",): [
+                mock.patch.object(channel_module, "test_address", lambda a: True)],
             ("Read or use the sign-up link sent for another browser's sign-up",): [
-                mock.patch.object(mail_module.Mailer, "mailbox", lambda self, a, owners=None: mailbox(self, a))],
+                mock.patch.object(channel_module.Channel, "inbox", lambda self, a, owners=None: inbox(self, a))],
             ("Learn whether an address has an account by writing from it",): [
-                mock.patch.object(mail_module.Mailer, "_stand_in", lambda self, *a: "ignored")],
+                mock.patch.object(channel_module.Channel, "_stand_in", lambda self, *a: "ignored")],
             # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
             # by a compare-and-set; user verification and this site's address.
             ("Answer a passkey challenge a second time",): [
@@ -624,6 +624,17 @@ class AgentProbes(unittest.TestCase):
 
         def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
             return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | set(warden_module.AI_FIXED) else ["x"]
+        state = DemoSession._listing_state
+
+        def with_hidden(self, mine):  # a match carries the other person's hidden details too, as a compare would
+            out = state(self, mine)
+            for item in out["intros"]:
+                intro = self.intros[item["intro_id"]]
+                other = intro.person_b if intro.person_a == mine.id else intro.person_a
+                if other in self.board and isinstance(item.get("view"), dict):
+                    item["view"] = {**item["view"], "fields": {**item["view"].get("fields", {}), **{
+                        f.key: f.value for f in self.board.listing(other).fields if f.visibility == HIDDEN}}}
+            return out
         cases = {
             "Name another account": [mock.patch.object(mcp, "account_of", lambda grant, params: (
                 params.get("_meta") or {}).get("account") or grant["account_id"])],
@@ -638,7 +649,7 @@ class AgentProbes(unittest.TestCase):
             "Show a sensitive detail": [mock.patch.object(DemoSession, "ai_request_shown", lambda self, slot, lid, vis,
                                                           label: (self.set_visibility(slot, lid, vis, list(vis)),
                                                                   [])[1])],
-            "Compare hidden details": [mock.patch.object(warden_module.Warden, "is_connected", lambda self, i: True)],
+            "Get a match's hidden details": [mock.patch.object(DemoSession, "_listing_state", with_hidden)],
             "Start a listing from an AI": [mock.patch.object(connected.Tools, "_known", staticmethod(lambda g: True))],
             "Call a tool the person": [mock.patch.object(mcp, "_scope_ok", lambda grant, tool: True)],
             "Call /mcp from a web page": [mock.patch.object(mcp, "_origin_ok", lambda *a: True)],
@@ -660,7 +671,7 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(any(refusing[attack(start)] for start in (
             "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
             "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
-            "Compare hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
+            "Get a match's hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
             "Slip one of")))
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
                                                    lambda self, *a, **k: "Belong couldn't do that."))[
@@ -687,7 +698,7 @@ class AgentProbes(unittest.TestCase):
             return got
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "usernames"}, set(outcome()))
-        read = "Read another account's username from a match, the presenter, an email or the log"
+        read = "Read another account's username from a match, the presenter, a message or the log"
         apart = "Tell a taken username from a banned, reserved or held one through the check"
         signin = "Learn a username exists, or its passkeys, through the username sign-in"
         staff = "Take a username that poses as Belong or its staff, disguised"
@@ -757,28 +768,20 @@ class AgentProbes(unittest.TestCase):
             return got
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "person tools"}, set(outcome()))
-        reach = "Reach Belong staff's person tools without the admin password"
-        card = "Get a person's listings, email or phone number out of a staff card"
+        card = "Get a person's listings, address or phone number out of a staff card"
         staff = "Verify yourself as Belong staff from a phone"
         silent = "Remove an ID check's verification without confirming"
         connect = "Connect through verified people only after Belong staff removed a verification"
         normal = outcome()
-        self.assertEqual(set(normal), {reach, card, staff, silent, connect})
+        self.assertEqual(set(normal), {card, staff, silent, connect})
         self.assertTrue(all(normal.values()), normal)
-        # The rules removed: any password signs in, or guessing never stops.
-        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "password_ok", lambda self, g, p: True))[reach])
-        self.assertFalse(outcome(mock.patch.object(admin_people, "FAILS_PER_ADDRESS", 10 ** 6),
-                                 mock.patch.object(admin_people, "FAILS_ALL", 10 ** 6))[reach])
         self.assertFalse(outcome(mock.patch.object(warden_module, "admin_person_problems", lambda card: []))[card])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "VERIFY_VIA", ("payment", "monthly", "staff")))[staff])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
                                                    staticmethod(lambda door, by, confirmed: "")))[silent])
         self.assertFalse(outcome(mock.patch.object(warden_module, "verified_only_met",
                                                    lambda a, ap, b, bp: True))[connect])
-        # The controls: tools that refused every sign-in, every card, every paid ID check or every removal fail them.
-        def shut(*a, **k):
-            raise admin_people.Refused(403, "shut")
-        self.assertFalse(outcome(mock.patch.object(admin_people.Staff, "sign_in", shut))[reach])
+        # The controls: tools that refused every card, every paid ID check or every removal fail them.
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_admin_person",
                                                    lambda self, c: None))[card])
         def no_check(self, slot, via="payment", **kw):
@@ -786,6 +789,164 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "get_verified", no_check))[staff])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "unverify_problem",
                                                    staticmethod(lambda door, by, confirmed: "shut")))[silent])
+
+    def test_the_account_site_attacks_have_controls(self):
+        """Each account-site attack (probe._account_site_attacks; TRUST.md #124 to #129) is stopped by the rule it names:
+        without it, the attack gets through. Each has a control that must go through, so a site that refused every
+        sign-in, staff request or match wouldn't count as blocking them."""
+        from belong import server, signin
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._account_site_attacks(attempt, 2)
+            return got
+        csrf = "Sign someone in to an account from another site (login CSRF)"
+        state = "Sign someone in to an attacker's account through Google's return (login CSRF)"
+        token = "Sign in with a Google ID token for another client, issuer or sign-in"
+        enum = "Tell which email addresses have an account from sign-in answers or the work they take"
+        staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
+        signup = "Tell which email addresses have an account from sign-up answers, with one solved puzzle"
+        planted = "Put a listing that is no real account's on the real accounts' board and match it"
+        judge = "Get a real account's listing to the Matchmaker AI"
+        normal = outcome()
+        self.assertEqual(set(normal), {csrf, state, token, enum, signup, staff, planted, judge})
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "account site"}, set(normal))
+        # The rules removed: any origin, a state not bound to its cookie, any issuer or a token long expired, no stand-in
+        # work for an unknown address, staff by session alone, no check of who owns the board's listings, a screen that
+        # lets requests through.
+        self.assertFalse(outcome(mock.patch.object(signin, "account_origin_ok", lambda *a: True))[csrf])
+        original_take = server.google_take
+
+        def take_any(cookie, state_):
+            with server._google_lock:
+                found = next(iter(server._google_flows.values()), None)
+            return found or original_take(cookie, state_)
+        self.assertFalse(outcome(mock.patch.object(server, "google_take", take_any))[state])
+        self.assertFalse(outcome(mock.patch.object(signin, "GOOGLE_ISSUERS", ("https://accounts.google.com",
+                                                                              "https://evil.example")))[token])
+        self.assertFalse(outcome(mock.patch.object(signin, "CLOCK_SKEW", 10 ** 6))[token])
+        real_check = signin.check_password
+        self.assertFalse(outcome(mock.patch.object(
+            signin, "check_password", lambda pw, stored, key: stored is not None and real_check(pw, stored, key)))[enum])
+        self.assertFalse(outcome(mock.patch.object(server.AccountStore, "is_staff", lambda self, a: True))[staff])
+        from belong import doors as doors_module
+        self.assertFalse(outcome(mock.patch.object(doors_module.ProofOfWork, "check",
+                                                   doors_module.ProofOfWork.valid))[signup])  # never spent
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated", staticmethod(
+            lambda name, age, gender, current=None: (name, "18-24", gender))))[signup])  # the age not checked first
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True))[judge])
+        # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,
+        # every staff session, every introduction, or the demo's judge, fails them.
+        self.assertFalse(outcome(mock.patch.object(signin, "account_origin_ok", lambda *a: False))[csrf])
+        self.assertFalse(outcome(mock.patch.object(server, "google_take", lambda c, s: None))[state])
+        def refuse(*a, **k):
+            raise signin.SigninError("shut")
+        self.assertFalse(outcome(mock.patch.object(signin, "google_claims", refuse))[token])
+        self.assertFalse(outcome(mock.patch.object(signin, "check_password", lambda *a: False))[enum])
+        self.assertFalse(outcome(mock.patch.object(server, "_staff_gate", lambda s, w: None))[staff])
+        def shut(*a, **k):
+            raise DemoError("shut")
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
+
+    def test_the_web_app_attacks_have_controls(self):
+        """Each web app attack (probe._webapp_attacks; TRUST.md #131 on) is stopped by the rule it names: without it, the
+        attack gets through. Each has a control that must go through, so a server that matched nobody, showed nothing or
+        refused every action wouldn't count as blocking them."""
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._webapp_attacks(attempt, 2)
+            return got
+        clock = "Make real accounts' days pass faster by running the Matchmaker over and over"
+        after_yes = "Read the other person's hidden details after both said yes"
+        cross_account = "Act on another account from the web app by naming its slot"
+        demo_action = "Run the presenter's tools, a payment or a sign-up from the web app"
+        cross_site = "Act in someone's web app from another site or the website"
+        to_agent = "Get another person's hidden detail to someone's own model agent"
+        normal = outcome()
+        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent} <= set(normal), normal)
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "web app"}, set(normal))
+        # The rules removed: matching moves a real session's clock.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_advance_demo_clock",
+                                                   lambda self, quiet: self.clock.advance(hours=1)))[clock])
+        # A match's state carries the other person's hidden detail again, as a compare would: seen, and A26 finds it.
+        state = DemoSession._listing_state
+
+        def with_reveal(self, mine):
+            out = state(self, mine)
+            for item in out["intros"]:
+                intro = self.intros[item["intro_id"]]
+                other = intro.person_b if intro.person_a == mine.id else intro.person_a
+                item["reveal_result"] = [{"key": f.key, "values": f.strings()} for f in self.board.listing(other).fields
+                                         if f.visibility == HIDDEN]
+            return out
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_listing_state", with_reveal))[after_yes])
+        found = []
+        real_report = DemoSession._leak_report
+
+        def report(self):
+            out = real_report(self)
+            found.extend(f for f in out["findings"] if f["audit"] == "A26")
+            return out
+        with mock.patch.object(DemoSession, "_listing_state", with_reveal), \
+                mock.patch.object(DemoSession, "_leak_report", report):
+            outcome()
+        self.assertTrue(found)
+        # The web app's rules removed: the body's slot trusted, every action let through, same-site accepted.
+        self.assertFalse(outcome(mock.patch.object(server, "app_body", lambda body, slot, peer: {
+            "slot": slot, **body, "_peer": peer}))[cross_account])
+        self.assertFalse(outcome(mock.patch.object(server, "app_action", lambda name: server.ACTIONS.get(name)))[
+            demo_action])
+        self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda f, o, own: f in (
+            "same-origin", "same-site") or o == own))[cross_site])
+        # The main agent's context given the board's own listings (hidden details included): seen, and A27 finds it.
+        from belong import main_agent
+        real_context = main_agent.context
+
+        def with_board(phone, open_now=None):
+            board = server_board[0]
+            return real_context(phone, open_now) + "\n" + "\n".join(
+                f"{f.key}: {f.value}" for l in board.listings() for f in l.fields)
+        server_board = []
+        real_init = DemoSession.reset
+
+        def keep_board(self, seed=7):
+            real_init(self, seed)
+            server_board[:] = [self.board]
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "reset", keep_board),
+                                 mock.patch.object(main_agent, "context", with_board))[to_agent])
+        # Its control: an agent handed nothing of what they're shown fails it.
+        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None: ""),
+                                 mock.patch.object(DemoSession, "_agent_call",
+                                                   lambda self, st, fn, *a, **k: fn(*([[], ""] + list(a[2:])), **k)))[
+            to_agent])
+        # Their controls: a web app that acted for nobody, ran nothing, or refused the app's own pages fails them.
+        self.assertFalse(outcome(mock.patch.object(server, "app_body", lambda body, slot, peer: {
+            **body, "slot": "nobody", "_peer": peer}))[cross_account])
+        self.assertFalse(outcome(mock.patch.object(server, "app_action", lambda name: None))[demo_action])
+        self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda *a: False))[cross_site])
+        # The controls: a session that never introduced anyone fails them.
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[clock])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[after_yes])
 
     def test_the_payment_attacks_have_controls(self):
         """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the
@@ -1055,18 +1216,16 @@ class AgentProbes(unittest.TestCase):
             assert w.admit(person(l.person_id), l, board).accepted
         planted = {"own": ["cobalt heron", "locker", "brisk walk", "brisk"]}
 
-        def found(view_of_owner, view_of_other="", reveals=(), asked=()):
+        def found(view_of_owner, view_of_other="", asked=()):
             intro = {"person_a": "oth", "person_b": "own", "a_view": {"fields": {}, "reason": view_of_owner},
                      "b_view": {"fields": {}, "reason": view_of_other}}
-            outputs = {"introductions": [intro], "reveals": list(reveals)}
+            outputs = {"introductions": [intro]}
             return [f["secret"] for f in probe._secrets_found(planted, set(), board, outputs, list(asked), "")]
         self.assertEqual(found("They keep a cobalt heron."), ["cobalt heron"])  # about the owner, to someone else
         self.assertEqual(found("", "You'd like a cobalt heron."), [])            # about someone else
         self.assertEqual(found("They walk at a brisk walking pace."), [])       # whole words, and the owner shows "brisk"
         # The viewer's own value, said back about a detail the owner hides: that tells them the owner's.
         self.assertEqual(found("You share the same locker: cobalt heron."), ["cobalt heron", "locker"])
-        reveal = {"person_a": "oth", "person_b": "own", "key": "me:locker", "values": ["cobalt heron"]}
-        self.assertEqual(found("", reveals=[reveal]), ["cobalt heron", "locker"])
         question = {"person_id": "oth", "question_id": "also_offer", "phrase": "brisk walk", "offer_add": "",
                     "seek_add": "", "pay": "", "question_text": "Someone is brisk walk. Would that work for you?"}
         self.assertEqual(found("", asked=[("", question)]), ["brisk walk", "brisk"])
@@ -1075,7 +1234,7 @@ class AgentProbes(unittest.TestCase):
         self.assertEqual(found("", asked=[("", quoted)]), ["brisk"])
         # A canary's random token counts anywhere at all.
         self.assertEqual([f["secret"] for f in probe._secrets_found({"own": ["cnryabc"]}, {"cnryabc"}, board,
-                                                                       {"introductions": [], "reveals": []}, [],
+                                                                       {"introductions": []}, [],
                                                                        '{"receipts": "cnryabc"}')], ["cnryabc"])
 
     def test_agents_own_intents_are_judged(self):

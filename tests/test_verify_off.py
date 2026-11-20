@@ -1,6 +1,6 @@
 """Text messages and the ID check off (belong/switches.py; TRUST.md #122). Off is the default: unset, or anything but
 BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number or an identity document, nothing makes or
-sends a code, nothing reaches Stripe Identity, and no phone, email, AI tool, match card, admin panel, presenter or trust
+sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or trust
 page shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
 same caps on new accounts; badges are issued from accounts on Monthly; verified people only is never on; stored
 verification is kept untouched. The rest of the suite runs with the switch on (tests/__init__.py); each test here turns
@@ -27,7 +27,7 @@ from belong.demo import ISSUER_PLAN, DemoError, DemoSession, _Slot
 from belong.leaks import leak_report
 from belong.schema import BADGE, K_CROWD, SHOWN
 from belong.warden import AI_NOTE, AI_NOTE_PLAIN, Clock
-from tests.test_tiers_on_pages import CARD, MAIL, PRIMARY, OnThePhone, go_live, node, state
+from tests.test_tiers_on_pages import CARD, CHANNEL_PAGE, PRIMARY, OnThePhone, go_live, node, state
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -280,11 +280,11 @@ class TheAiTools(unittest.TestCase):
         self.assertIn('if (m.verified === BADGE_WORDS[0])', CARD)  # nothing to show when a match carries none
 
 
-class ByEmail(unittest.TestCase):
-    def test_sign_up_by_email_and_its_match_email_without_either(self):
+class ByChannel(unittest.TestCase):
+    def test_sign_up_through_the_channel_and_its_match_message_without_either(self):
         from tests.test_demo import fill
-        from tests.test_mail import REN, REN_SAYS, YUKI_SAYS, inbox, link_in, reply_address, send
-        from belong import mail as M
+        from tests.test_channel import REN, REN_SAYS, YUKI_SAYS, inbox, link_in, reply_address, send
+        from belong import channel as M
         s = session(people=300)
         puzzle_up(s, "A", "Yuki", 27, "woman")
         s.agent_message("A", YUKI_SAYS)
@@ -295,35 +295,34 @@ class ByEmail(unittest.TestCase):
         for word in ("text message", "ID check", "verified"):
             self.assertNotIn(word, first)
         token = link_in(s)
-        with self.assertRaises(M.MailError):
-            s.mail.sms_start(token, "+447700900123")
-        s.mail.puzzle_for(token)
+        with self.assertRaises(M.ChannelError):
+            s.channel.sms_start(token, "+447700900123")
+        s.channel.puzzle_for(token)
         c = s.signup_puzzle()
-        slot = s.mail.signup(token, "Ren", 29, "man",
+        slot = s.channel.signup(token, "Ren", 29, "man",
                              proof={"challenge": c["challenge"], "counter": doors.solve(c["challenge"], c["bits"])})
         self.assertEqual(s.slots[slot].person.door, "proof_of_work")
         send(s, reply_address(s, REN, "l"), "start")
         s.run_matchmaker()
-        intro_mails = [m for m in s.mail.audit_input()["mails"] if m["kind"] == "intro"]
-        self.assertTrue(intro_mails)
-        for m in intro_mails:
+        intro_messages = [m for m in s.channel.audit_input()["messages"] if m["kind"] == "intro"]
+        self.assertTrue(intro_messages)
+        for m in intro_messages:
             self.assertNotIn(M.BADGE_LINE, m["body"])
         report = s.room_state()["leak_report"]
         self.assertTrue(report["ok"], report["findings"])
 
-    def test_the_audit_finds_a_badge_in_an_email_while_off(self):
-        """Test the test: an intro email with a badge, read as sent while the ID check is off, is a finding."""
-        from tests.test_mail import MatchesByEmail
-        case = MatchesByEmail("test_the_intro_email_carries_the_badge_their_phone_shows")
+    def test_the_audit_finds_a_badge_in_a_channel_message_while_off(self):
+        """Test the test: an intro message with a badge, read as sent while the ID check is off, is a finding."""
+        from tests.test_channel import MatchesByChannel
+        case = MatchesByChannel("test_the_intro_message_carries_the_badge_their_phone_shows")
         case.setUp()
         s = case.s
-        data = s.mail.audit_input()
-        good = next(m for m in data["mails"] if m["kind"] == "intro")
+        data = s.channel.audit_input()
+        good = next(m for m in data["messages"] if m["kind"] == "intro")
 
         def findings(badges):
-            d = {**data, "badges": badges, "mails": data["mails"] + [{**good, "n": 999}]}
-            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], [], s.connections,
-                                 {}, K_CROWD, 15, details_lists=s.outputs["details_in_use"], email=d)
+            d = {**data, "badges": badges, "messages": data["messages"] + [{**good, "n": 999}]}
+            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections, K_CROWD, 15, details_lists=s.outputs["details_in_use"], channel=d)
             return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
         self.assertEqual(findings(True), [])  # the control: its badge, while on
         self.assertTrue(any("while the ID check is off" in f for f in findings(False)))
@@ -437,15 +436,15 @@ class Routes(unittest.TestCase):
     def test_routes_off_and_on(self):
         unknown = self.call("/api/no_such_action", {"slot": "A"})[0]
         self.assertEqual(unknown, 404)
-        off_only = [("/api/signup_puzzle", {"slot": "A"}), ("/api/mail/puzzle", {"token": "x"})]
+        off_only = [("/api/signup_puzzle", {"slot": "A"}), ("/api/channel/puzzle", {"token": "x"})]
         on_only = [("/api/sms_start", {"slot": "A", "number": "+447700900123"}),
                    ("/api/verify", {"slot": "A", "name": "Ines", "age": 34, "gender": "woman"}),
                    ("/api/get_verified", {"slot": "A"}), ("/api/pay_gender", {"slot": "A", "gender": "woman"}),
-                   ("/api/mail/sms", {"token": "x", "number": "+447700900123"}),
+                   ("/api/channel/sms", {"token": "x", "number": "+447700900123"}),
                    ("/oauth/flow/sms_start", {"request": "x", "number": "+447700900123"}),
-                   ("/api/admin/people/verify", {"username": "x", "confirm": True}),
-                   ("/api/admin/people/unverify", {"username": "x", "confirm": True})]
-        with mock.patch.object(server.SESSION, "verify_on", False):
+                   ("/staff/api/people/verify", {"username": "x", "confirm": True}),
+                   ("/staff/api/people/unverify", {"username": "x", "confirm": True})]
+        with mock.patch.object(server.SESSION, "verify_on", False), mock.patch.object(server.APP, "verify_on", False):
             for path, body in on_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             status, text = self.call("/api/signup_puzzle", {"slot": "A"})
@@ -453,16 +452,16 @@ class Routes(unittest.TestCase):
             self.assertRegex(json.loads(text)["puzzle"]["challenge"], r"^b1\.")
             demo = json.loads(self.call("/api/demo")[1])
             self.assertIs(demo["verify"], False)
-            trust = self.call("/trust")[1]
+            trust = self.call("/demo/trust")[1]
             for words in ("Getting verified is optional", "verified people only", "a code by text message"):
                 self.assertNotIn(words, trust)
             self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?verify")
-            self.assertNotIn("verify it by hand", self.call("/admin")[1])
-        with mock.patch.object(server.SESSION, "verify_on", True):
+            self.assertNotIn("verify it by hand", self.call("/demo/admin")[1])
+        with mock.patch.object(server.SESSION, "verify_on", True), mock.patch.object(server.APP, "verify_on", True):
             for path, body in off_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             self.assertNotEqual(self.call("/api/sms_start", {"slot": "A", "number": "+447700900123"})[0], 404)
-            self.assertIn("Getting verified is optional", self.call("/trust")[1])
+            self.assertIn("Getting verified is optional", self.call("/demo/trust")[1])
 
     def test_the_ai_sign_in_page_asks_no_number(self):
         page = (WEB / "authorize.html").read_text()
@@ -521,11 +520,11 @@ toggleGear("A", "{lid}"); out.push(phone("A"));""")
         self.assertIn("Noor", out["out"][3])  # the match is there, without a badge
 
 
-class OnTheMailPage(unittest.TestCase):
+class OnTheChannelPage(unittest.TestCase):
     def test_the_sign_up_link_page_offers_neither(self):
-        block = re.findall(r"<script>(.*?)</script>", MAIL, flags=re.S)[0]
-        st = re.search(r"\nlet signupWay = .*?;\n", MAIL).group(0)
-        form = MAIL[MAIL.index("function idcheckHtml() {"):MAIL.index("// What's typed on the sign-up page so far")]
+        block = re.findall(r"<script>(.*?)</script>", CHANNEL_PAGE, flags=re.S)[0]
+        st = re.search(r"\nlet signupWay = .*?;\n", CHANNEL_PAGE).group(0)
+        form = CHANNEL_PAGE[CHANNEL_PAGE.index("function idcheckHtml() {"):CHANNEL_PAGE.index("// What's typed on the sign-up page so far")]
         out = node(block + "\nlet idcheck = null, box = null;" + st + form + """
 idcheck = "t"; box = { verify: false, prices: {} }; const off = idcheckHtml();
 box = { verify: true, prices: { verification_usd: 3 } }; const on = idcheckHtml();
@@ -598,10 +597,14 @@ class Pages(unittest.TestCase):
                           'id="up-number"', "phone number or code", "text you a code", "SMS"):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn('id="up-number"', on_pages["signin.html"])
-        self.assertIn("Get verified", on_pages["account.html"])
+        account = (WEB / "account.html").read_text()  # the account page, on the account site
+        self.assertIn("Get verified", switches.strip_verify(account, True))
+        self.assertNotIn("Get verified", switches.strip_verify(account, False))
         self.assertIn("verified or not", on_pages["use.md"])
-        self.assertIn("Email or SMS", on_pages["use.html"])
-        self.assertIn("<h2>Email</h2>", off_pages["use.html"])
+        # Email is no longer a way to use Belong (owner, 2026-11-19): neither state offers it.
+        for pages in (on_pages, off_pages):
+            self.assertNotIn("Email or SMS", pages["use.html"])
+            self.assertNotIn("<h2>Email</h2>", pages["use.html"])
 
 
 if __name__ == "__main__":

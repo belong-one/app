@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -60,6 +61,11 @@ OPENAI_TOOL = {
 }
 
 
+# OpenAI's own server errors (5xx) are often momentary: a request is sent again after these pauses (seconds) before the
+# turn counts as unavailable. Anything else (a rejected key, a missing model, a rate limit, a bad request) is not retried.
+RETRY_PAUSES = (0.6, 1.8)
+
+
 def _http_post(url: str, payload: dict, headers: dict, timeout: float = 90.0) -> dict:
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -69,7 +75,8 @@ def _http_post(url: str, payload: dict, headers: dict, timeout: float = 90.0) ->
 class OpenAIAgent:
     """One instance serves every phone; each phone passes in its own conversation."""
 
-    def __init__(self, api_key: str | None = None, model: str | None = None, post=_http_post):
+    def __init__(self, api_key: str | None = None, model: str | None = None, post=_http_post, sleep=time.sleep):
+        self._sleep = sleep
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         if not self.api_key:
             raise AgentUnavailable("OPENAI_API_KEY isn't set")
@@ -318,7 +325,7 @@ class OpenAIAgent:
             payload["reasoning_effort"] = effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         try:
-            response = self._post(API_URL, payload, headers)
+            response = self._post_retrying(payload, headers)
         except (urllib.error.URLError, TimeoutError) as e:
             raise AgentUnavailable("couldn't get a reply from OpenAI") from e
         usage.charge(usage.openai_tokens(response, payload))  # a person's turn only (usage.metering)
@@ -349,6 +356,16 @@ class OpenAIAgent:
         self._used(model)
         return response
 
+    def _post_retrying(self, payload: dict, headers: dict) -> dict:
+        """One request to OpenAI, sent again (RETRY_PAUSES) when OpenAI answers with a server error of its own (5xx)."""
+        for pause in (*RETRY_PAUSES, None):
+            try:
+                return self._post(API_URL, payload, headers)
+            except urllib.error.HTTPError as e:
+                if pause is None or e.code < 500:
+                    raise
+                self._sleep(pause)
+
     def _send(self, system: str, messages: list, tools, use: str, model: str) -> dict:
         payload = {
             "model": model,
@@ -360,7 +377,7 @@ class OpenAIAgent:
             payload["reasoning_effort"] = effort
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         try:
-            response = self._post(API_URL, payload, headers)
+            response = self._post_retrying(payload, headers)
         except urllib.error.HTTPError as e:
             detail = ""
             try:

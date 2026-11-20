@@ -102,6 +102,16 @@
   --accent-warning-muted: rgba(237, 179, 69, 0.18);
   --accent-error-muted: rgba(164, 40, 58, 0.12);
   --focus-ring: var(--sf-ember-600);
+  --surface-rail: var(--sf-char-100);
+  --surface-sidebar: #f5f5f6;
+  --surface-ground: #f0f0f2;
+  --surface-frame: var(--sf-paper-050);
+  --surface-profile: #fafafb;
+  --accent-navy: var(--sf-azure-900);
+  --surface-selected: var(--surface-sidebar);
+  --surface-bubble-me: var(--sf-char-100);
+  --surface-bubble-agent: var(--accent-ai-muted);
+  --surface-bubble-them: var(--surface-raised);
   /* spacing */
   --space-0: 0px;
   --space-1: 4px;
@@ -181,4 +191,113 @@
   --text-caption: 400 0.75rem/1.4 var(--font-body);
   --text-mono-m: 400 0.9375rem/1.5 var(--font-mono);
   --text-mono-s: 400 0.8125rem/1.5 var(--font-mono);
+}
+
+/* The dark theme: following the system unless a page sets data-theme="light", */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface-app: #121212;
+    --surface-raised: #262626;
+    --surface-card: #1d1d1d;
+    --surface-sunken: #333333;
+    --surface-overlay: rgba(0, 0, 0, 0.6);
+    --surface-inverse: var(--accent-navy);
+    --surface-nav-blur: rgba(18, 18, 18, 0.86);
+    --border-subtle: rgba(255, 255, 255, 0.07);
+    --border-default: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.24);
+    --border-accent: var(--sf-ember-400);
+    --text-primary: #f2f2f2;
+    --text-secondary: #b8b8b8;
+    --text-tertiary: #a0a0a0;
+    --text-disabled: rgba(255, 255, 255, 0.32);
+    --text-accent: var(--sf-ember-300);
+    --text-on-accent: var(--sf-ink-900);
+    --text-inverse: #f2f2f2;
+    --accent-default: var(--sf-ember-400);
+    --accent-hover: var(--sf-ember-300);
+    --accent-active: var(--sf-ember-500);
+    --accent-muted: rgba(250, 118, 82, 0.18);
+    --accent-ai: var(--sf-azure-400);
+    --accent-ai-hover: var(--sf-azure-300);
+    --accent-ai-active: var(--sf-azure-500);
+    --accent-ai-muted: #333333;
+    --text-ai: var(--sf-azure-300);
+    --border-ai: var(--sf-azure-400);
+    --accent-olive: var(--sf-olive-400);
+    --accent-olive-muted: rgba(83, 209, 171, 0.16);
+    --text-olive: var(--sf-olive-300);
+    --border-olive: var(--sf-olive-400);
+    --text-success: #8aca8b;
+    --text-warning: #eabc6e;
+    --text-error: #f28885;
+    --accent-success-muted: rgba(71, 148, 76, 0.20);
+    --accent-warning-muted: rgba(237, 179, 69, 0.18);
+    --accent-error-muted: rgba(164, 40, 58, 0.20);
+    --focus-ring: var(--sf-ember-400);
+    --surface-rail: #0b0b0b;
+    --surface-sidebar: #171717;
+    --surface-ground: #121212;
+    --surface-frame: #1d1d1d;
+    --surface-profile: #1a1a1a;
+    --accent-navy: #1e1f47;
+    --surface-selected: var(--accent-navy);
+    --surface-bubble-me: var(--accent-navy);
+    --surface-bubble-agent: #333333;
+    --surface-bubble-them: #333333;
+    color-scheme: dark;
+  }
+}
+/* and on the page's own switch. */
+:root[data-theme="dark"] {
+  --surface-app: #121212;
+  --surface-raised: #262626;
+  --surface-card: #1d1d1d;
+  --surface-sunken: #333333;
+  --surface-overlay: rgba(0, 0, 0, 0.6);
+  --surface-inverse: var(--accent-navy);
+  --surface-nav-blur: rgba(18, 18, 18, 0.86);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-accent: var(--sf-ember-400);
+  --text-primary: #f2f2f2;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #a0a0a0;
+  --text-disabled: rgba(255, 255, 255, 0.32);
+  --text-accent: var(--sf-ember-300);
+  --text-on-accent: var(--sf-ink-900);
+  --text-inverse: #f2f2f2;
+  --accent-default: var(--sf-ember-400);
+  --accent-hover: var(--sf-ember-300);
+  --accent-active: var(--sf-ember-500);
+  --accent-muted: rgba(250, 118, 82, 0.18);
+  --accent-ai: var(--sf-azure-400);
+  --accent-ai-hover: var(--sf-azure-300);
+  --accent-ai-active: var(--sf-azure-500);
+  --accent-ai-muted: #333333;
+  --text-ai: var(--sf-azure-300);
+  --border-ai: var(--sf-azure-400);
+  --accent-olive: var(--sf-olive-400);
+  --accent-olive-muted: rgba(83, 209, 171, 0.16);
+  --text-olive: var(--sf-olive-300);
+  --border-olive: var(--sf-olive-400);
+  --text-success: #8aca8b;
+  --text-warning: #eabc6e;
+  --text-error: #f28885;
+  --accent-success-muted: rgba(71, 148, 76, 0.20);
+  --accent-warning-muted: rgba(237, 179, 69, 0.18);
+  --accent-error-muted: rgba(164, 40, 58, 0.20);
+  --focus-ring: var(--sf-ember-400);
+  --surface-rail: #0b0b0b;
+  --surface-sidebar: #171717;
+  --surface-ground: #121212;
+  --surface-frame: #1d1d1d;
+  --surface-profile: #1a1a1a;
+  --accent-navy: #1e1f47;
+  --surface-selected: var(--accent-navy);
+  --surface-bubble-me: var(--accent-navy);
+  --surface-bubble-agent: #333333;
+  --surface-bubble-them: #333333;
+  color-scheme: dark;
 }

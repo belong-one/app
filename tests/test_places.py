@@ -241,7 +241,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
             if a_reason:
                 d["a_view"]["reason"] = a_reason
             with mock.patch.object(places, "_data", lambda: (_ for _ in ()).throw(AssertionError("read places.py"))):
-                return [f["audit"] for f in leak_report(board, [d], [], [], [], [], set(), {}, 20, 15)["findings"]]
+                return [f["audit"] for f in leak_report(board, [d], [], [], [], set(), 20, 15)["findings"]]
         self.assertEqual(audit("Pretoria", None), [])  # the Warden's own "near one another", true
         self.assertEqual(audit("Cape Town", None), [])  # "You're in ...; they're in ..."
         self.assertEqual(audit("Cape Town", "You're near one another: Johannesburg and Cape Town."), ["A12"])

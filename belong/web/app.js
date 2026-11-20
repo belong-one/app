@@ -1,0 +1,1549 @@
+// The Belong web app (app.html; SPEC §2 "The web app"; TRUST.md #134): the signed-in person's own listings, matches,
+// Found chats and the Concierge, drawn from their own phone view (GET /me/phone, through the Warden's exit check) and
+// changed only through their phone's own actions (POST /me/do/<action>). Wide windows get the dashboard (the approved
+// mockup); phone-sized windows get the phone's own layout. No inline script and no inline handlers: every control
+// names its action in data-act (a fixed table, ACTS), and every value from the server is escaped where it is written.
+// The tour (tour/tour.js) swaps in its own sample view and a transport that sends nothing (TRUST.md #135).
+(() => {
+"use strict";
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+const low = t => t ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+const val = v => Array.isArray(v) ? v.join(", ") : v;
+const andList = v => { const a = [].concat(v).map(String); return a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || ""; };
+const orList = v => { const a = [].concat(v).map(String); return a.length > 1 ? `${a.slice(0, -1).join(", ")} or ${a[a.length - 1]}` : a[0] || ""; };
+const hasValue = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== "";
+const composing = e => e.isComposing || e.keyCode === 229;
+const mm = q => { try { return !!(window.matchMedia && window.matchMedia(q).matches); } catch (e) { return false; } };
+const isDesk = () => mm("(min-width: 1024px)");
+const reduced = () => mm("(prefers-reduced-motion: reduce)");
+const badge = (tone, text) => `<span class="badge ${tone}">${esc(text)}</span>`;
+const clone = o => JSON.parse(JSON.stringify(o));
+const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+const store = {
+  get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* fine without */ } },
+  del(k) { try { window.localStorage.removeItem(k); } catch (e) { /* nothing stored */ } },
+};
+
+// The few reactions a message can get (demo.py REACTIONS: the one place emoji appear).
+const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
+
+// ---------- icons (Lucide shapes, inline) ----------
+const svg = (d, s = 18, w = 2) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const GEAR = svg('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>');
+const HOUSE = svg('<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', 16, 2.75);
+const CHAT = svg('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', 20);
+const CHAT_S = svg('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', 15);
+const SMILE_PLUS = svg('<path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/><path d="M16 5h6"/><path d="M19 2v6"/>', 16);
+const X_ICON = svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 14);
+const CHEV_L = svg('<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', 16);
+const CHEV_R = svg('<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>', 16);
+const TRASH = svg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>', 16);
+const PLUS = svg('<path d="M5 12h14"/><path d="M12 5v14"/>', 18);
+const HISTORY = svg('<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7.5v4.5l3 2"/>', 18);
+const PIN = svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', 16);
+const UNPIN = svg('<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>', 16);
+const UP = svg('<path d="m18 15-6-6-6 6"/>', 16), DOWN = svg('<path d="m6 9 6 6 6-6"/>', 16);
+const SUN = svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 18);
+const MOON = svg('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', 18);
+const WORDMARK = '<img class="wordmark" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong">';
+const BICON = '<img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="32" height="32">';
+
+// ---------- what the person's agent drafted, read as their phone reads it (demo.html's profile rules) ----------
+const KIND_LABELS = { dating: "Dating", other: "Something else" };
+const UNDERSTOOD = ["kind", "wants_gender", "wants_age"];
+const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); return m ? { about: m[1], name: m[2] } : null; };
+const isDetail = v => !!v && typeof v === "object" && !Array.isArray(v);
+const detailValues = (about, values) => about === "me" ? [].concat(values).map(String).join(", ") : orList(values);
+// Genders as they are shown, everywhere (schema.GENDER_LABELS): the stored values stay internal. All three: Anyone.
+const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
+const genderText = v => [].concat(v ?? []).map(x => GENDER_LABELS[x] || x).join(", ");
+const shownText = (k, v) => k === "gender" || k === "wants_gender" ? genderText(v) : val(v);
+const optionText = (k, o) => k === "kind" ? KIND_LABELS[o] || o : k === "gender" || k === "wants_gender" ? GENDER_LABELS[o] || o : o;
+const spanOf = v => { const m = /^(\d+)-(\d+)$/.exec(v || ""); return m ? [+m[1], +m[2]] : null; };
+const agesText = a => a ? (a[1] >= 99 ? `${a[0]} or older` : `${a[0]}–${a[1]}`) : "";
+function wantsText(genders, ages) {
+  const g = Array.isArray(genders) ? genders : genders ? [genders] : [];
+  const who = g.length >= 3 ? "Anyone" : orList(g.map(x => GENDER_LABELS[x] || x));
+  return [who, agesText(ages)].filter(Boolean).join(", ");
+}
+function matchFacts(fields, dating) {
+  const skip = ["first_name", "seeking", "offering", "headline", ...UNDERSTOOD];
+  const facts = [], wishes = [];
+  for (const [k, v] of Object.entries(fields || {})) {
+    const d = detailParts(k);
+    if (skip.includes(k)) continue;
+    if (!d || !isDetail(v)) { facts.push({ key: k, text: shownText(k, v) }); continue; }
+    const values = v.values || [];
+    if (d.about === "them") wishes.push({ key: k, text: `${cap(d.name)}: ${detailValues(d.about, values)}${v.required === false ? " (ideally)" : ""}` });
+    else facts.push({ key: k, text: `${cap(d.name)}: ${detailValues(d.about, values)}` });
+  }
+  const wants = dating && (fields.wants_gender || fields.wants_age) ? wantsText(fields.wants_gender, spanOf(fields.wants_age)) : "";
+  return { facts, wishes, wants };
+}
+function draftValues(c) {
+  const shown = {}, hidden = [];
+  for (const f of (c.draft ? c.draft.fields : [])) {
+    if (!f.enabled || !hasValue(f.value)) continue;
+    if (f.visibility === "hidden") hidden.push(f); else shown[f.key] = f.value;
+  }
+  return { shown, hidden };
+}
+function layoutFor(c) {
+  const d = c.draft, { shown } = draftValues(c);
+  if (d && d.kind === "dating") return "dating";
+  if (shown.pay) return "offer";
+  return "general";
+}
+const CLIENT_WORDS = new Set(["customer", "customers", "client", "clients", "student", "students", "learner", "learners",
+  "beginner", "beginners", "pupil", "pupils", "patient", "patients", "buyer", "buyers", "tenant", "tenants", "renter",
+  "apprentice", "mentee", "mentees", "novice", "homeowner", "homeowners", "household", "households", "people", "anyone"]);
+const FILLER = new Set(["a", "an", "the", "or", "and", "of", "for", "to", "in", "on", "who", "with", "need", "needs", "needing",
+  "looking", "someone", "person", "this"]);
+const words = t => String(t || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+function sides(shown) {
+  const seek = words(shown.seeking), off = words(shown.offering);
+  const clientIn = ws => ws.some(w => CLIENT_WORDS.has(w) || ["need", "needs", "needing", "wants"].includes(w));
+  const core = ws => ws.filter(w => !FILLER.has(w) && !CLIENT_WORDS.has(w));
+  const a = new Set(core(seek)), b = new Set(core(off));
+  const same = shown.seeking && shown.seeking === shown.offering;
+  if (!shown.offering || same) return { side: "needs", main: shown.seeking, other: null };
+  if (clientIn(off) && !clientIn(seek)) return { side: "needs", main: shown.seeking, other: null };
+  if (clientIn(seek) && !clientIn(off)) return { side: "offers", main: shown.offering, other: null };
+  const within = (x, y) => [...x].every(w => y.has(w));
+  if (a.size && b.size && (within(a, b) || within(b, a)) && seek[seek.length - 1] === off[off.length - 1])
+    return { side: "needs", main: shown.seeking, other: null };
+  return { side: "both", main: shown.seeking, other: shown.offering };
+}
+function lookingFor(c, l) {
+  const { shown } = draftValues(c), w = (l && l.wants) || {}, said = w.said || {};
+  const genders = shown.wants_gender ? [].concat(shown.wants_gender) : said.genders || [];
+  return { genders, ages: spanOf(shown.wants_age) || said.ages || null, def: w.default };
+}
+function canSave(c, l) {
+  const d = c.draft;
+  if (!d || (d.kind === "dating" && !lookingFor(c, l).genders.length)) return false;
+  const items = checklist(c, l);
+  return (items[0].done && items[1].done) || l.listed;
+}
+function checklist(c, l) {
+  const d = c.draft, { shown, hidden } = draftValues(c);
+  const online = ["Online", "In person or online"].includes(shown.format);
+  const where = { done: !!(shown.city || shown.country) || online, label: "Where", ask: "I'm based in ", need: true };
+  const looking = shown.seeking && !shown.offering
+    ? { done: false, label: "What you are to them", ask: "To them, I'm ", need: true }
+    : { done: !!(shown.seeking && shown.offering), label: "Who you're looking for", ask: "I'm looking for ", need: true };
+  const hiddenItem = { done: hidden.length > 0, label: "A hidden detail", optional: true, ask: "Something private that could improve my matches: " };
+  const lf = lookingFor(c, l);
+  const essentials = d && d.kind === "dating"
+    ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
+       { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true }]
+    : [looking, where];
+  if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
+                                                 ...d.suggestions.map(x => ({ done: false, label: x.label, ask: x.ask }))];
+  if (d && d.by === "quick") return essentials;
+  const format = { done: !!shown.format, label: "In person or online", ask: "I'd prefer to meet " };
+  switch (layoutFor(c)) {
+    case "offer": {
+      const offering = sides(shown).side === "offers";
+      return [looking, where, { done: !!shown.pay, label: offering ? "Your rate" : "What you'll pay", ask: offering ? "I charge " : "I can pay " }, format];
+    }
+    case "dating": return [...essentials, hiddenItem];
+    default: return [looking, where, format, hiddenItem];
+  }
+}
+const IN_WORDS = [
+  { key: "gender", say: () => "Gender:", text: v => GENDER_LABELS[v] || v },
+  { key: "format", say: (o, v) => v === "In person or online" ? "I'm happy to meet" : "I'd prefer to meet", lower: true },
+  { key: "pay", say: o => o.offering ? "My rate is" : o.seeking ? "My budget is" : null },
+];
+function detailSentence(f, word) {
+  const d = detailParts(f.key), name = d.name;
+  const values = [].concat(f.value).map(v => String(v).toLowerCase() === "any" ? `any ${name}` : String(v));
+  const plural = /s$/.test(name) && !/(?:ss|us|is)$/.test(name);
+  if (d.about === "me") return [`My ${name} ${plural ? "are" : "is"} `, word(f.key, andList(values))];
+  if (d.about === "both") return [`The ${name} ${plural ? "are" : "is"} `, word(f.key, orList(values))];
+  return [`${f.required === false ? "Ideally, I'd" : "I'd"} like their ${name} to be `, word(f.key, orList(values))];
+}
+function profileWords(c, l) {
+  const d = c.draft, { shown } = draftValues(c), layout = layoutFor(c), items = checklist(c, l);
+  const fields = d ? d.fields : [];
+  const labelOf = k => ((fields.find(f => f.key === k) || {}).label || k);
+  const ask = label => items.findIndex(i => i.label === label);
+  const word = (key, text) => ({ key, text, label: labelOf(key) });
+  const asks = !(d && (Array.isArray(d.suggestions) || d.by === "quick"));
+  const blank = (label, text) => asks ? { blank: true, text, label, n: ask(label) } : null;
+  const place = [shown.city, shown.country].filter(Boolean).join(", ");
+  const where = place ? word(shown.city ? "city" : "country", place) : blank("Where", "add a place");
+  const at = where ? [" in ", where] : [], based = where ? [["I'm based in ", where]] : [];
+  const sd = sides(shown), offering = sd.side === "offers";
+  const seeking = !offering && sd.side === "needs" && !!shown.seeking;
+  const used = new Set(["first_name", "age_band", "city", "country", "seeking", "offering", "headline", ...UNDERSTOOD]);
+  const sentences = [];
+  if (layout === "dating") {
+    const lf = lookingFor(c, l), who = wantsText(lf.genders, null), ages = agesText(lf.ages);
+    const whom = who ? word("wants_gender", who) : blank("Interested in", "add who");
+    const aged = ages ? word("wants_age", ages) : blank("Their age", "add ages");
+    sentences.push(["Interested in: ", whom || "someone", ...(aged ? [", aged ", aged] : []), ...at]);
+  } else if (shown.headline) {
+    const alts = [place, shown.city, shown.country].filter(Boolean).map(s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    let h = String(shown.headline).trim();
+    if (alts) h = h.replace(new RegExp(`\\s+in\\s+(?:${alts})[\\s.!]*$`, "iu"), "");
+    h = h.replace(/[\s.]+$/u, "");
+    const own = /^\p{L}{3,}ing(?=\s|$)/u.test(h);
+    sentences.push(own ? ["I'm ", word("headline", low(h))] : [word("headline", cap(h))], ...based);
+  } else if (shown.offering && (sd.side === "offers" || !shown.seeking)) {
+    sentences.push(["I'm ", word("offering", shown.offering), ...at]);
+  } else if (sd.side === "both") {
+    sentences.push(["I'm ", word("offering", shown.offering), ", looking for ", word("seeking", shown.seeking), ...at]);
+  } else {
+    const what = shown.seeking ? word("seeking", shown.seeking) : blank("Who you're looking for", "add who or what");
+    sentences.push(...(what ? [["I'm looking for ", what, ...at]] : based));
+  }
+  for (const w of IN_WORDS) {
+    const say = w.say({ offering, seeking }, shown[w.key]);
+    if (!hasValue(shown[w.key]) || !say || (w.key === "gender" && layout !== "dating")) continue;
+    used.add(w.key);
+    const v = w.text ? w.text(shown[w.key]) : andList(shown[w.key]);
+    sentences.push([`${say} `, word(w.key, w.lower ? low(v) : v)]);
+  }
+  const order = { me: 0, both: 1, them: 2 };
+  const open = fields.filter(f => detailParts(f.key) && f.key in shown)
+    .sort((a, b) => order[detailParts(a.key).about] - order[detailParts(b.key).about]);
+  for (const f of open) { used.add(f.key); sentences.push(detailSentence(f, word)); }
+  const facts = [];
+  if (shown.kind && shown.kind !== "other") facts.push(word("kind", KIND_LABELS[shown.kind] || shown.kind));
+  for (const [k, v] of Object.entries(shown)) if (!used.has(k) && hasValue(v)) facts.push(word(k, shownText(k, v)));
+  return { sentences, facts };
+}
+const started = c => !!(c.draft && (c.draft.intent_text || Object.keys(draftValues(c).shown).some(k => !["first_name", "age_band"].includes(k))));
+function progressOf(items) { const need = items.filter(i => i.need); return { done: need.filter(i => i.done).length, total: need.length }; }
+const definition = f => detailParts(f.key) ? { about: f.about, name: f.name, compare: f.compare, steps: f.steps, required: f.required } : {};
+const draftBody = d => ({ intent_text: d.intent_text, exactness: d.exactness,
+  fields: d.fields.map(f => ({ key: f.key, value: f.value, enabled: !!f.enabled, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) });
+
+// ---------- state ----------
+let P = null;          // the person's own view: their phone's, from the server (or the tour's sample, in the tour)
+let version = null;
+let account = null;    // their username, for the chip (GET /me/state), best effort
+const ui = {
+  nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
+  focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
+};
+let pending = 0;       // this page's own requests on their way
+let turnPending = 0;   // agent turns of this page's own on their way (polls come faster meanwhile)
+let epoch = 0;         // which transport's turn it is: leaving the tour or starting it begins a new one
+let tourOn = false;
+
+// ---------- layout memory (pane sizes, collapsed panes and the concierge's place only; never ids or text) ----------
+const LAYOUT_KEY = "belong.desk.v3";
+const LIMITS = { listings: [220, 480], profile: [300, 560], person: [240, 480] };
+const clampW = (k, v) => { const [a, b] = LIMITS[k]; return Math.round(Math.max(a, Math.min(b, v))); };
+const layout = (() => {
+  const w = window.innerWidth || 1440;
+  const d = { widths: { listings: w < 1280 ? 260 : 300, profile: w < 1280 ? 340 : 400, person: 300 }, collapsed: { listings: false, profile: false, person: false } };
+  try {
+    const raw = store.get(LAYOUT_KEY), v = raw ? JSON.parse(raw) : null;
+    if (v && v.v === 3) {
+      for (const k of Object.keys(d.widths)) if (v.widths && typeof v.widths[k] === "number") d.widths[k] = clampW(k, v.widths[k]);
+      for (const k of Object.keys(d.collapsed)) if (v.collapsed && typeof v.collapsed[k] === "boolean") d.collapsed[k] = v.collapsed[k];
+      const c = v.concierge || {};
+      for (const k of ["pinned", "open"]) if (typeof c[k] === "boolean") ui.concierge[k] = c[k];
+      for (const k of ["h", "x", "y", "fw", "fh"]) if (typeof c[k] === "number" && isFinite(c[k])) ui.concierge[k] = Math.round(c[k]);
+    }
+  } catch (e) { /* defaults */ }
+  return d;
+})();
+function saveLayout() {
+  const C = ui.concierge;
+  store.set(LAYOUT_KEY, JSON.stringify({ v: 3, widths: layout.widths, collapsed: layout.collapsed,
+    concierge: { pinned: C.pinned, open: C.open, h: C.h, x: C.x, y: C.y, fw: C.fw, fh: C.fh } }));
+}
+
+// ---------- the person's view, read ----------
+const listings = () => (P && P.listings) || [];
+const L = id => listings().find(l => l.id === id);
+const statusOf = l => l.listed ? (l.active ? "live" : "paused") : "draft";
+const hasProfile = l => !!(l && (l.listed || l.has_profile));
+const titleOf = l => cap(l.title || "New listing");
+const hide = () => ((P && P.view && P.view.hide) || []);
+const shownIntros = l => hide().includes("close_matches") ? l.intros.filter(i => !i.close) : l.intros;
+const pendingOf = l => statusOf(l) === "paused" ? 0 : shownIntros(l).filter(i => i.status === "pending").length;
+const questionsOf = l => (l.followups || []).filter(q => q.question_id !== "broaden");
+const needsYou = l => pendingOf(l) + questionsOf(l).length > 0;
+const statusText = l => ({ live: "Matching", paused: "Paused", draft: "Draft" })[statusOf(l)];
+const statusBadge = l => statusOf(l) === "live" ? badge("accent", "Matching") : badge("", statusText(l));
+function summary(l) {
+  if (statusOf(l) === "draft") return "Not matching yet";
+  const n = shownIntros(l).filter(i => i.status !== "closed").length, w = pendingOf(l);
+  if (!n) return "No matches yet";
+  return `${n} match${n === 1 ? "" : "es"}${w ? `, ${w} waiting on you` : ""}`;
+}
+function lastAt(l) {
+  let t = 0;
+  for (const i of l.intros) for (const m of (i.thread || [])) t = Math.max(t, Date.parse(m.at) || 0);
+  return t + l.n;  // newer listings first, then their latest chat
+}
+function visibleListings() {
+  // A listing being drafted in the Concierge joins the column once its profile has been put together (revealDraft).
+  let ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id));
+  if (ui.filter !== "all") ls = ls.filter(l => statusOf(l) === ui.filter);
+  const by = {
+    needs: (a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n,
+    recent: (a, b) => lastAt(b) - lastAt(a),
+    title: (a, b) => titleOf(a).localeCompare(titleOf(b)),
+  }[ui.sort] || ((a, b) => b.n - a.n);
+  return ls.slice().sort(by);
+}
+// The people both said yes to (Found): each connected introduction, with the listing it came from.
+const foundAll = () => listings().flatMap(l => l.intros.filter(i => i.status === "connected").map(i => ({ ...i, listing: l })));
+const F = id => foundAll().find(i => i.intro_id === id);
+const nameOf = i => (i.view && i.view.fields && i.view.fields.first_name) || "Someone";
+const threadOf = i => i.thread || [];
+const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
+const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
+const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
+const beltCount = () => listings().filter(hasProfile).reduce((n, l) => n + pendingOf(l) + questionsOf(l).length, 0);
+const foundCount = () => foundAll().filter(foundDot).length;
+const msgTime = at => {
+  if (!at) return "";
+  const d = new Date(at), today = new Date();
+  if (isNaN(d)) return String(at);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+
+// One concierge log: everything the person's agent says (main_chat), and what each listing's own agent said that the
+// concierge didn't pass on itself, in the order said (chat_seq). A listing's opening line belongs to its own chat.
+function conciergeLog() {
+  if (!P) return [];
+  const seq = P.chat_seq || {}, out = [];
+  (P.main_chat || []).forEach((m, i) => out.push({ ...m, seq: (seq.main || [])[i] != null ? seq.main[i] : i, ord: i }));
+  for (const l of listings()) {
+    const s = (seq.listings || {})[l.id] || [];
+    (l.chat || []).forEach((m, i) => {
+      if ((i === 0 && m.from === "agent") || m.from === "main" || m.via === "main") return;
+      out.push({ ...m, seq: s[i] != null ? s[i] : Number.MAX_SAFE_INTEGER, lid: l.id, ord: 1e6 + i });
+    });
+  }
+  return out.sort((a, b) => a.seq - b.seq || a.ord - b.ord);   // (ord: their order; "at" is when, where a message has it)
+}
+const agentLines = () => conciergeLog().filter(m => m.from !== "me" && m.from !== "change").length;
+const conciergeBusy = () => !!(P && (P.main_busy || ui.cSending || listings().some(l => l.agent_busy)));
+const updating = () => listings().some(l => l.agent_busy) && !(P && P.main_busy) && !ui.cSending;
+const conciergeUnread = () => ui.cSeen === null ? 0 : Math.max(0, agentLines() - ui.cSeen);
+const conciergeVisible = () => isDesk() ? (ui.nav === "belong" && (!ui.page || ui.page === "profile") && ui.concierge.open) : ui.phone.screen === "chat" && ui.phone.chat === "main";
+
+// What the concierge is looking at: the open page or listing, so the person never has to name it. Every message to it
+// carries this (its context: "me", "new", one of their listing ids, or none).
+function cContext() {
+  if (ui.page === "profile") return { id: "me", label: "Your profile" };
+  if (ui.page || (isDesk() && ui.nav === "found")) return null;
+  if (!isDesk() && ui.phone.screen !== "chat" && ui.phone.screen !== "listing" && !ui.drafting) return null;
+  if (ui.drafting) return { id: ui.drafting.lid || "new", label: "New listing", isNew: true };
+  const l = isDesk() ? L(ui.selected) : L(ui.phone.lid || ui.selected);
+  return l && hasProfile(l) ? { id: l.id, label: titleOf(l) } : null;
+}
+const placeholderFor = ctx => !ctx ? "Message" : ctx.isNew ? "Describe your new listing" : ctx.id === "me" ? "Discuss your profile" : "Discuss this listing";
+
+// ---------- transport ----------
+const realTransport = {
+  async get(light) {
+    const r = await fetch("/me/phone" + (light ? "?light=1" : ""), { credentials: "same-origin", cache: "no-store" });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.replace(data.signin || "/"); return null; }
+    if (r.status === 429) return null;  // read again a moment later
+    if (!r.ok) throw new Error(data.error || "Belong couldn't be reached.");
+    return data;
+  },
+  async act(name, body) {
+    const r = await fetch("/me/do/" + encodeURIComponent(name), { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
+    if (!r.ok) return { error: data.error || "That didn't work. Try again." };
+    return data;
+  },
+};
+let transport = realTransport;
+
+function take(data, light) {
+  if (!data || !data.phone) return false;
+  if (data.version && data.version === version) return false;
+  const keep = light && P ? { suggestion: P.suggestion, opportunities: P.opportunities } : null;
+  P = data.phone; version = data.version || null;
+  if (keep) Object.assign(P, keep);
+  if (ui.cSeen === null) ui.cSeen = agentLines();
+  return true;
+}
+// One of the phone's actions; its answer is the new view. A refusal says why, in the person's words.
+// An action begun on another transport (the tour's, left meanwhile) counts for nothing here: its answer is dropped and
+// it is no longer among this page's requests on their way (startReal and useTour start those again from none).
+async function act(name, body, opts = {}) {
+  const mine = epoch;
+  pending++; if (opts.turn) turnPending++;
+  lastInput = now();
+  try {
+    const out = await transport.act(name, body || {});
+    if (mine !== epoch) return false;
+    if (out && out.error) { toast(out.error); return false; }
+    take(out);
+    return out || true;
+  } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); return false; }
+  finally { if (mine === epoch) { pending--; if (opts.turn) turnPending--; afterChange(); } }
+}
+function newEpoch() { epoch++; pending = 0; turnPending = 0; }
+function afterChange() {
+  if (!P) return;
+  const before = ui.lastAgentLines;
+  ui.lastAgentLines = agentLines();
+  if (before !== undefined && ui.lastAgentLines > before) pingConcierge();
+  checkDrafting();
+  flushHeld();
+  render();
+}
+
+// ---------- polling: matches arrive and agents answer while the page is open ----------
+let pollTimer = 0, lastInput = now(), polling = false, lastPoll = 0;
+function schedule() {
+  clearTimeout(pollTimer);
+  if (tourOn) return;
+  if (now() - lastInput > 30 * 60 * 1000) return;  // 30 minutes with nothing done: stop until they're back
+  const hidden = typeof document.hidden === "boolean" && document.hidden;
+  const ms = turnPending || (P && (P.main_busy || listings().some(l => l.agent_busy))) || (ui.drafting && ui.drafting.revealAt) ? 2500 : hidden ? 60000 : 5000;
+  pollTimer = setTimeout(poll, ms);
+}
+async function poll() {
+  if (tourOn || polling) return schedule();
+  polling = true; lastPoll = now();
+  try {
+    const hidden = typeof document.hidden === "boolean" && document.hidden;
+    const data = await transport.get(hidden);
+    if (!tourOn && take(data, hidden)) afterChange();
+  } catch (e) { /* the next one tries again */ }
+  finally { polling = false; schedule(); }
+}
+function wake() { lastInput = now(); if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
+
+// ---------- a new listing, drafted in the concierge ----------
+// The listing joins the column only once its profile exists (has_profile: what Start matching needs, the server's
+// rule). The first time it does, the page says it is putting the profile together for at least 1.5 seconds and until
+// this page's saves have finished, then the profile is there.
+const REVEAL_HOLD = 1500;
+function checkDrafting() {
+  const d = ui.drafting;
+  if (!d || !d.lid) return;
+  const l = L(d.lid);
+  if (!l) { ui.drafting = { lid: null }; return; }
+  if (hasProfile(l) && !d.revealAt) {
+    d.revealAt = now();
+    setTimeout(revealDraft, REVEAL_HOLD);
+  }
+}
+function revealDraft() {
+  const d = ui.drafting;
+  if (!d || !d.revealAt) return;
+  const l = L(d.lid);
+  if (!l) { ui.drafting = { lid: null }; render(); return; }
+  if (pending || (P && P.main_busy) || l.agent_busy) { setTimeout(revealDraft, 150); return; }
+  ui.drafting = null; ui.selected = l.id; ui.justShown = l.id; ui.editing = null;
+  if (!isDesk()) ui.phone = { screen: "listing", lid: l.id, back: { screen: "belong" } };
+  render();
+}
+const assembling = () => !!(ui.drafting && ui.drafting.revealAt);
+
+// ---------- shared pieces ----------
+const avatar = (name, cls = "") => `<span class="avatar${cls}" aria-hidden="true">${esc(String(name || "?").charAt(0).toUpperCase())}</span>`;
+const agentAvatar = big => `<span class="avatar ai" aria-hidden="true">${big ? CHAT : CHAT_S}</span>`;
+const firstName = () => String((P && P.name) || "").trim().split(/\s+/)[0] || "";
+
+function introCard(l, i, ctx) {
+  const f = (i.view && i.view.fields) || {};
+  const m = matchFacts(f, (f.kind || l.kind) === "dating"), { facts, wishes } = m;
+  // Under the name, what they're looking for: who they'd like to meet (dating), else what they show they're seeking.
+  const wants = m.wants || (hasValue(f.seeking) && !isDetail(f.seeking) ? val(f.seeking) : "");
+  let action = "", status = "";
+  if (i.status === "pending" && statusOf(l) !== "paused") {
+    action = `<div class="row" style="margin-top: var(--space-5)"><button class="btn secondary grow" data-primary id="${ctx}yes-${esc(i.intro_id)}" data-act="decide" data-id="${esc(i.intro_id)}" data-yes="1">Say yes</button><button class="btn secondary" id="${ctx}no-${esc(i.intro_id)}" data-act="decide" data-id="${esc(i.intro_id)}" data-yes="0">Not now</button></div>`;
+  } else if (i.status === "waiting") status = badge("", "Waiting on the other person");
+  else if (i.status === "closed") action = `<p class="body-s secondary" style="margin: var(--space-4) 0 0">Not this time.</p>`;
+  else if (i.status === "connected") {
+    status = badge("success", "Introduced");
+    action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" id="${ctx}open-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">Open chat</button>`;
+  }
+  // Saying yes gives the card a green outline (kept while waiting for them); once they say yes too, the card turns green.
+  // Not now blinks it red, then it fades away before it goes. The moment's animation keeps its place through a redraw
+  // (a negative delay).
+  const d = ui.deciding[i.intro_id] || null;
+  const said = i.status === "waiting" || i.status === "connected";
+  const cls = (said ? " said-yes" : "") + (i.status === "connected" ? " both-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
+  const delay = d ? ` style="animation-delay: -${Math.round(now() - d.at)}ms"` : "";
+  return `<div class="card sm intro${cls}" data-intro="${esc(i.intro_id)}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
+    <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>
+    ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${m.wants ? "Interested in: " : "Looking for "}${esc(wants)}</p>` : ""}
+    <div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>
+    ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${wishes.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>` : ""}
+    ${i.view && i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}${action}</div>`;
+}
+function broadenHtml(l) {
+  const q = (l.followups || []).find(x => x.question_id === "broaden");
+  if (!q) return `<p class="body-s secondary" style="margin:0">No matches yet.</p>`;
+  return `<div class="broaden"><p class="body-s" style="margin:0">${esc(q.question_text)}</p>
+    <p class="caption secondary" style="margin: var(--space-1) 0 var(--space-3)">People who are almost what you asked for. It's one-way: they aren't told about you.</p>
+    <div class="row"><button class="btn sm secondary" data-primary id="br-yes-${esc(l.id)}" data-act="answer" data-lid="${esc(l.id)}" data-q="broaden" data-yes="1">Yes, include them</button><button class="btn secondary sm" id="br-no-${esc(l.id)}" data-act="answer" data-lid="${esc(l.id)}" data-q="broaden" data-yes="0">No thanks</button></div></div>`;
+}
+function questionCard(l, q) {
+  const a = q.answer || { type: "yes_no" }, k = `${l.id}-${q.question_id}`;
+  let controls;
+  if (a.type === "age_range") {
+    const [lo, hi] = (l.wants && l.wants.default) || ["", ""];
+    controls = `<div class="row"><input class="input" id="fu-min-${esc(k)}" type="number" value="${esc(lo)}" min="18" max="99" aria-label="From age"><span class="body-s secondary">to</span><input class="input" id="fu-max-${esc(k)}" type="number" value="${esc(hi)}" min="18" max="99" aria-label="To age"></div>
+      <button class="btn secondary sm" style="margin-top: var(--space-3)" data-act="answer-ages" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}">Answer</button>`;
+  } else {
+    controls = `<div class="row"><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="1">Yes</button><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="0">No</button></div>
+      ${q.question_id === "also_offer" ? `<p class="caption tertiary" style="margin: var(--space-2) 0 0">If you say yes, your listing is updated to match. Nobody is told you were asked.</p>` : ""}`;
+  }
+  return `<div class="card sm intro question">${badge("accent", "Question from Belong")}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(q.question_text)}</h3>${controls}</div>`;
+}
+function matchesHtml(l, ctx) {
+  if (statusOf(l) === "draft") return `<div class="empty"><p class="body-s secondary">Matches show here once you start matching.</p></div>`;
+  const intros = shownIntros(l), qs = questionsOf(l);
+  return `${statusOf(l) === "paused" ? `<p class="body-s secondary paused-note">Paused, not matched. Turn it on from the gear.</p>` : ""}
+    ${qs.length ? `<div class="stack" style="margin-bottom: var(--space-4)">${qs.map(q => questionCard(l, q)).join("")}</div>` : ""}
+    ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}`;
+}
+
+// ---------- a profile: the listing's own, or the person's main profile (Your info) ----------
+function helloHtml() {
+  const [first, ...rest] = String((P && P.name) || "").trim().split(/\s+/);
+  return `<div class="hello-head"><span class="monogram lg" aria-hidden="true">${esc((first || "?").charAt(0).toUpperCase())}</span>
+      <div class="grow"><h3 class="hello-name">Hi, I'm <span class="drop">${esc(first)}</span>${rest.length ? " " + esc(rest.join(" ")) : ""}.</h3>
+        ${P && P.age_band ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(P.age_band).replace("-", "–"))}</div>` : ""}</div></div>`;
+}
+const ALWAYS_SHOWN = f => ["seeking", "offering"].includes(f.key) || (detailParts(f.key) && detailParts(f.key).about !== "me");
+function editorValue(f) {
+  const open = detailParts(f.key);
+  if (open && f.compare === "steps") return [].concat(f.value || []);
+  if (f.multi && f.options && f.options.length) return [].concat(f.value || []);
+  return Array.isArray(f.value) ? f.value.join(", ") : (f.value == null ? "" : String(f.value));
+}
+function fieldControl(f, e) {
+  const open = detailParts(f.key), label = esc(f.label);
+  if (open && f.compare === "steps") return `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
+      const on = [].concat(e.value || []).includes(o);
+      return `<button class="${on ? "on" : ""}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
+  if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) =>
+      `<button class="tag${[].concat(e.value || []).includes(o) ? " on" : ""}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`).join("")}</div>`;
+  if (f.options && f.options.length) return `<select class="select" id="edit-input" aria-label="${label}" data-on-change="edit-value"><option value="">Choose…</option>${f.options.map(o =>
+      `<option value="${esc(o)}" ${o === e.value ? "selected" : ""}>${esc(optionText(f.key, o))}</option>`).join("")}</select>`;
+  return `<input class="input" id="edit-input" aria-label="${label}" value="${esc(e.value)}"${f.multi ? ` placeholder="Separate with commas"` : ""} data-on-input="edit-value" data-on-key="edit-key">`;
+}
+function editorHtml(label, control, opts) {
+  const e = ui.editing;
+  const choice = opts.always ? `<span class="caption tertiary">Always shown, so the right person can find you</span>`
+    : opts.sensitive && opts.info ? `<span class="caption tertiary">Always hidden</span>`
+    : `<div class="segmented" role="group" aria-label="Shown or hidden">
+        <button id="vis-shown" class="${e.hidden ? "" : "on"}" aria-pressed="${!e.hidden}" data-act="edit-vis" data-h="0">Shown</button>
+        <button id="vis-hidden" class="hidden-choice${e.hidden ? " on" : ""}" aria-pressed="${e.hidden}" data-act="edit-vis" data-h="1">Hidden</button></div>`;
+  return `<div class="fact-edit" role="group" aria-label="Change ${esc(low(label))}">
+    <label class="label tertiary" for="edit-input">${esc(label)}</label>${control}
+    <div class="row">${choice}<span class="grow"></span>
+      ${opts.info ? `<button class="btn ghost sm danger-text" id="edit-remove" data-act="edit-remove">Remove</button>` : ""}
+      <button class="btn ghost sm" id="edit-cancel" data-act="edit-cancel">Cancel</button>
+      <button class="btn secondary sm" data-primary id="edit-done" data-act="edit-done">Done</button></div>
+    ${e.hidden ? `<div class="hidden-note">Used for matching, never shown</div>` : ""}</div>`;
+}
+function offersHtml(l) {
+  const offers = l.offers || [];
+  if (!offers.length) return "";
+  return `<div class="offers-band"><div class="offers" role="group" aria-label="Change these too">
+    <p class="label" style="margin:0">Change these too?</p>
+    <p class="caption secondary" style="margin: var(--space-1) 0 var(--space-2)">They still say what you just changed.</p>
+    ${offers.map(o => `<div class="offer"><div class="grow"><span class="caption tertiary">${esc(o.label)}</span><div class="body-s">${esc(o.after)}</div></div>
+      <button class="btn secondary sm" data-act="offers" data-lid="${esc(l.id)}" data-keys="${esc(o.key)}" aria-label="Change ${esc(low(o.label))} to ${esc(o.after)}">Change</button></div>`).join("")}
+    <div class="row" style="margin-top: var(--space-2)">${offers.length > 1 ? `<button class="btn secondary sm" data-act="offers" data-lid="${esc(l.id)}" data-keys="*">Change all</button>` : ""}
+      <button class="btn ghost sm" data-act="offers" data-lid="${esc(l.id)}" data-keys="">Leave as is</button></div></div></div>`;
+}
+function showRequestsHtml(l) {
+  const asked = l.show_requests || [];
+  if (!asked.length) return "";
+  return `<div class="offers-band">${asked.map(r => `<div class="offers" role="group"><div class="offer" style="border:0"><div class="grow body-s">Your AI asked to show ${esc(low(r.label))}.</div>
+      <button class="btn secondary sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="1">Show it</button>
+      <button class="btn ghost sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="0">Not now</button></div></div>`).join("")}</div>`;
+}
+function listingProfileHtml(l, top) {
+  const c = { draft: l.draft };
+  const fade = ui.justShown === l.id ? " drop-in" : "";
+  if (!l.draft) return `<div class="profile-top${fade}">${top || ""}<div class="hello">${helloHtml()}</div></div>`;
+  const fields = l.draft.fields || [], byKey = k => fields.find(f => f.key === k);
+  const e = ui.editing && ui.editing.lid === l.id ? ui.editing : null;
+  const on = k => e && e.key === k ? " on" : "";
+  const { hidden } = draftValues(c), items = checklist(c, l), { done, total } = progressOf(items);
+  const { sentences, facts } = profileWords(c, l);
+  const something = started(c);
+  const part = w => typeof w === "string" ? esc(w)
+    : w.blank ? `<span class="word blank" role="button" tabindex="0" data-act="ask" data-lid="${esc(l.id)}" data-n="${w.n}" data-on-key="part-key">${esc(w.text)}</span>`
+    : `<span class="word${on(w.key)}" role="button" tabindex="0" id="w-${esc(l.id)}-${esc(w.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(w.key)}" data-on-key="part-key" aria-label="Change ${esc(low(w.label))}: ${esc(w.text)}">${esc(w.text)}</span>`;
+  const ends = s => { const x = s[s.length - 1]; return typeof x !== "string" && x && /[.!?]$/.test(x.text); };
+  const sentence = s => s.map(part).join("") + (ends(s) ? "" : ".");
+  const wordKeys = new Set(sentences.flat().filter(w => w && typeof w !== "string" && !w.blank).map(w => w.key));
+  const editorFor = f => editorHtml(f.label, fieldControl(f, e), { always: ALWAYS_SHOWN(f) || f.locked, sensitive: f.sensitive });
+  const wordEdit = e && wordKeys.has(e.key) && byKey(e.key) && byKey(e.key).visibility !== "hidden" ? editorFor(byKey(e.key)) : "";
+  const factRow = w => { const f = byKey(w.key);
+    if (e && e.key === w.key && f && !wordKeys.has(w.key)) return editorFor(f);
+    const locked = !f || f.locked || f.fixed;
+    return `<div class="fact-row"><span class="label tertiary">${esc(w.label)}</span><span>${locked ? `<span class="fact">${esc(w.text)}</span>`
+      : `<button class="fact${on(w.key)}" id="fact-${esc(l.id)}-${esc(w.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(w.key)}" aria-label="Change ${esc(low(w.label))}: ${esc(w.text)}">${esc(w.text)}</button>`}</span></div>`; };
+  const hiddenRow = f => e && e.key === f.key ? editorFor(f)
+    : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
+  const entry = l.entry;
+  const ready = canSave(c, l), busy = l.agent_busy || pending > 0;
+  const draft = statusOf(l) === "draft";
+  return `<div class="profile-top${fade}">${top || ""}
+      ${entry && !entry.accepted ? `<div class="notice body-s" style="background: var(--accent-error-muted); padding: var(--space-3); border-radius: var(--radius-md)">${(entry.problems || []).map(esc).join("<br>")}</div>` : ""}
+      <div class="hello">${helloHtml()}${something && sentences.length ? `<p class="in-words">${sentences.map(sentence).join(" ")}</p>` : ""}${wordEdit}</div>
+      ${showRequestsHtml(l)}${offersHtml(l)}</div>
+    ${something && facts.length ? `<div class="profile-details${fade}"><div class="facts">${facts.map(factRow).join("")}</div></div>` : ""}
+    ${hidden.length ? `<div class="hidden-band${fade}"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
+        ${hidden.map(hiddenRow).join("")}
+        <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
+    ${draft ? `<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
+        <div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? Math.round(100 * done / total) : 0}%"></span></div></div>
+      <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span><button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Start matching</button></div></div>`
+      : l.unsaved ? `<div class="profile-details"><div class="row"><span class="caption secondary grow">Matching sees your changes once you save them.</span><button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
+}
+// The person's main profile (Your info): what's true about them everywhere; each new listing starts from it.
+function mainProfileHtml() {
+  const items = (P && P.info) || [];
+  const e = ui.editing && ui.editing.lid === "me" ? ui.editing : null;
+  const id = i => `${i.key}|${i.visibility}`;
+  const isEd = i => e && e.key === id(i);
+  const shown = items.filter(i => i.visibility !== "hidden"), hidden = items.filter(i => i.visibility === "hidden");
+  const city = shown.find(i => i.key === "city");
+  const sentence = city ? (isEd(city) ? "" : `<p class="in-words">I live in <span class="word" role="button" tabindex="0" id="w-me-city" data-act="edit-info" data-id="${esc(id(city))}" data-on-key="part-key" aria-label="Change ${esc(low(city.label))}: ${esc(val(city.values))}">${esc(val(city.values))}</span>.</p>`) : "";
+  const editorFor = i => editorHtml(i.label, `<input class="input" id="edit-input" aria-label="${esc(i.label)}" value="${esc(e.value)}" placeholder="Separate with commas" data-on-input="edit-value" data-on-key="edit-key">`,
+    { info: true, sensitive: i.sensitive });
+  const row = i => isEd(i) ? editorFor(i)
+    : `<div class="fact-row"><span class="label tertiary">${esc(i.label)}</span><span><button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></span></div>`;
+  const gender = P && P.gender ? `<div class="fact-row"><span class="label tertiary">Gender</span><span><span class="fact">${esc(GENDER_LABELS[P.gender] || P.gender)}</span></span></div>` : "";
+  const facts = shown.filter(i => i !== city || isEd(i));
+  return `<div class="profile-top"><div class="hello">${helloHtml()}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
+    <div class="profile-details"><div class="facts">${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
+      ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell the Concierge about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
+    ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
+      ${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
+      <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
+}
+
+function gearPop(l) {
+  if (!ui.gear) return "";
+  const st = statusOf(l);
+  if (ui.gearConfirm) return `<div class="gear-pop confirm" role="alertdialog" aria-labelledby="del-t" aria-describedby="del-n">
+      <span class="pop-label" id="del-t">Delete this listing?</span>
+      <p class="pop-note" id="del-n">${st === "live" ? "It stops being matched, and its matches and chats go." : st === "paused" ? "Its matches and chats go." : "The draft goes."} This can't be undone.</p>
+      <div class="pop-actions"><button class="btn secondary sm" id="del-cancel" data-act="del-cancel">Cancel</button>
+        <button class="btn destructive sm" id="del-go" data-act="del-go" data-lid="${esc(l.id)}">Delete</button></div></div>`;
+  const prefs = l.prefs || {};
+  const row = (id, label, note, checked, change, disabled) => `<label class="pop-row" for="${id}"><span class="pop-text"><span class="pop-label">${label}</span><span class="pop-note">${note}</span></span>
+      <input type="checkbox" class="switch" id="${id}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} data-on-change="${change}" data-lid="${esc(l.id)}"></label>`;
+  return `<div class="gear-pop" role="dialog" aria-label="Settings for ${esc(l.title)}">
+    ${row("gear-active", "Active", st === "draft" ? "Once you start matching" : st === "live" ? "Being matched" : "Paused, not matched", st === "live", "set-active", st === "draft")}
+    ${row("gear-close", "Close matches", "People who almost fit, both ways", !!prefs.notify_close, "set-close", false)}
+    <div class="pop-sep" role="separator"></div>
+    <button class="pop-row danger" id="gear-del" data-act="gear-del">${TRASH}<span>Delete listing</span></button></div>`;
+}
+
+// The concierge's log as bubbles: a listing's own agent says which listing it means.
+// A new listing opens with the Concierge offering its help: a moment of its writing, then the
+// question, in the chat where the listing was started (it stays there for the rest of the visit).
+const GREET_MS = 700, GREETING = "How can I assist?";
+const logKey = m => m.seq + ":" + m.ord + ":" + (m.lid || "");
+function greetingHtml(g) {
+  return now() - g.t < GREET_MS ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>`
+    : `<div class="bubble agent">${esc(GREETING)}</div>`;
+}
+// A new subject in the Concierge's chat (another listing, your own profile, a new listing, a suggestion) starts under a
+// thin line, so the topics read apart. With "Show relevant chat history only" on, the chat shows only what was about
+// the subject the Concierge is looking at now (that listing, your profile, the new listing), and needs no lines.
+const TOPIC_BREAK = `<hr class="topic-break">`;
+const subjectOf = m => m.lid || m.about || null;
+function aboutNow(m, ctx) {
+  if (!ctx) return true;
+  const s = subjectOf(m);
+  if (ctx.isNew) return s === "new" || s === "suggest" || (!!ui.drafting && !!ui.drafting.lid && s === ui.drafting.lid);
+  return s === ctx.id;
+}
+function conciergeBubbles() {
+  const ctx = cContext(), only = ui.cRelevant && !!ctx;
+  const log = conciergeLog().filter(m => !only || aboutNow(m, ctx));
+  let lastLid = null;
+  const out = log.map((m, n) => {
+    const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
+    const next = log[n + 1], runEnds = !next || (next.from === "me") !== (m.from === "me") || subjectOf(next) !== subject;
+    const time = runEnds && m.at ? `<span class="msg-time ${m.from === "me" ? "me" : ""}">${esc(msgTime(m.at))}</span>` : "";
+    if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>`; }
+    const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
+    lastLid = subject;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}`;
+  });
+  // each sits right after the message that was last when New listing was pressed (by that message, not by count), under
+  // a line of its own: a new listing is a new subject
+  for (const g of ui.greets.slice().reverse()) {
+    if (only && !(ctx && ctx.isNew)) continue;
+    const i = g.after === null ? 0 : log.findIndex(m => logKey(m) === g.after);
+    const at = i < 0 ? out.length : g.after === null ? 0 : i + 1;
+    out.splice(at, 0, (at > 0 && !only ? TOPIC_BREAK : "") + greetingHtml(g));
+  }
+  const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
+  const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
+    : updating() ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Updating your profile</div>`
+    : conciergeBusy() ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>` : "";
+  return out.join("") + sending + status;
+}
+function composerHtml(id, label, disabled) {
+  // The Concierge's composer has the "Show relevant chat history only" toggle above its Send button.
+  const send = `<button class="btn secondary" data-primary id="send-${esc(id)}" data-act="send" data-id="${esc(id)}" ${disabled ? "disabled" : ""}>Send</button>`;
+  const side = id === "main" ? `<div class="composer-side"><button class="icon-sq c-history" id="c-history" aria-pressed="${!!ui.cRelevant}" aria-label="Show relevant chat history only" title="Show relevant chat history only" data-act="c-history">${HISTORY}</button>${send}</div>` : send;
+  return `<div class="composer-bar"><textarea class="textarea" id="comp-${esc(id)}" rows="1" aria-label="${esc(label)}" placeholder="${esc(label)}"
+      data-on-input="draft" data-on-key="comp-key" data-id="${esc(id)}">${esc(ui.drafts[id] || "")}</textarea>
+    ${side}</div>`;
+}
+function messageRows(i) {
+  const t = threadOf(i), name = nameOf(i);
+  return t.map((m, n) => {
+    const prev = t[n - 1], next = t[n + 1];
+    const first = !prev || prev.mine !== m.mine, last = !next || next.mine !== m.mine;
+    const key = `${i.intro_id}:${n}`, open = ui.reactOpen === key;
+    const theirs = (m.reactions || []).find(r => !r.mine), mine = (m.reactions || []).find(r => r.mine);
+    const side = m.mine ? (theirs ? `<span class="reaction" aria-label="${esc(name)} reacted ${esc(theirs.emoji)}">${esc(theirs.emoji)}</span>` : "")
+      : `<button class="${mine ? "reaction mine" : "react-btn"}" id="rb-${esc(i.intro_id)}-${n}" aria-label="${mine ? `Your reaction ${esc(mine.emoji)}, change it` : "React to this message"}" aria-expanded="${open}" data-act="react-open" data-key="${esc(key)}">${mine ? esc(mine.emoji) : SMILE_PLUS}</button>`;
+    const picker = open && !m.mine ? `<div class="react-picker" role="menu" aria-label="Reactions">${REACTIONS.map((e, k) =>
+      `<button role="menuitem" id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
+    const av = m.mine ? "" : last ? avatar(name) : `<span class="avatar-space"></span>`;
+    const bubble = `<div class="bubble ${m.mine ? "me" : "them"}">${esc(m.text)}</div>`;
+    return `<div class="msg-row ${m.mine ? "me" : "them"}${first ? " first" : ""}${last ? " last" : ""}">${av}
+      <div class="msg-col"><div class="bubble-wrap">${m.mine ? side + bubble : bubble + side}${picker}</div>${last && m.at ? `<span class="msg-time">${esc(msgTime(m.at))}</span>` : ""}</div></div>`;
+  }).join("") + (ui.tSending[i.intro_id] ? `<div class="msg-row me first last"><div class="msg-col"><div class="bubble-wrap"><div class="bubble me">${esc(ui.tSending[i.intro_id])}</div></div></div></div>` : "")
+    + (i.typing ? `<div class="msg-row them first last">${avatar(name)}<div class="msg-col"><div class="bubble them typing" aria-label="${esc(name)} is writing"><span></span><span></span><span></span></div></div></div>` : "");
+}
+function threadHtml(i, where) {
+  const back = where === "phone" ? `<button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>` : "";
+  const head = where === "phone" ? `<div class="thread-head">${back}${avatar(nameOf(i))}<div class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span></div></div>` : "";
+  return `<div class="thread${where === "desk" ? " in-group-thread" : ""}">${head}<div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="log-${esc(i.intro_id)}" data-log>
+      <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
+}
+function personHtml(i) {
+  if (!i) return `<p class="empty-line">No one selected</p>`;
+  const f = (i.view && i.view.fields) || {}, mine = (i.listing.draft && i.listing.draft.fields) || [];
+  const labelOf = k => { const d = detailParts(k); if (d) return cap(d.name); const m = mine.find(x => x.key === k); return m ? m.label : cap(String(k).replace(/_/g, " ")); };
+  const rows = Object.entries(f).filter(([k]) => !["first_name", "headline", ...UNDERSTOOD].includes(k)).map(([k, v]) => {
+    const text = isDetail(v) ? detailValues((detailParts(k) || {}).about, v.values || []) : shownText(k, v);
+    return `<div class="fact-row"><span class="label tertiary">${esc(labelOf(k))}</span><span class="body-s">${esc(text)}</span></div>`; }).join("");
+  return `<div class="hello-head"><span class="monogram lg" aria-hidden="true">${esc(nameOf(i).charAt(0).toUpperCase())}</span><div class="grow"><p class="person-name">${esc(nameOf(i))}</p><span class="caption secondary">Matched for ${esc(low(titleOf(i.listing)))}</span></div></div>
+    <div class="facts" style="margin-top: var(--space-5)">${rows}</div>
+    ${i.view && i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}`;
+}
+
+function menuHtml(up) {
+  if (!ui.menu) return "";
+  const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"], ["tour", "Tour"]];
+  return `<div class="menu${up ? " up" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
+    ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
+    <button role="menuitem" class="sep" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
+}
+function userChip() {
+  return `<div class="user-foot"><button class="user-chip" id="user-chip" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" data-act="menu-toggle">
+      <span class="monogram" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>
+      <span class="grow user-text"><span class="label">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption tertiary">${esc(account.username)}</span>` : ""}</span>
+      <span class="chevron" aria-hidden="true" style="transform: rotate(-135deg); margin-top: 4px"></span></button>${menuHtml(true)}</div>`;
+}
+const PAGE_TITLES = { profile: "Profile", settings: "Settings", receipts: "Receipts" };
+function pageHtml(p) {
+  if (p === "profile") return `<div class="page-wrap"><div class="card md main-profile">${mainProfileHtml()}</div>
+      <p class="caption secondary" style="margin: var(--space-3) 0 0">Your first name and username are changed in Account.</p></div>`;
+  if (p === "settings") {
+    const s = (P && P.settings) || {}, t = (P && P.tab) || {};
+    const row = (id, label, note, checked, change) => `<label class="pop-row" for="${id}"><span class="pop-text"><span class="pop-label">${label}</span><span class="pop-note">${note}</span></span>
+      <input type="checkbox" class="switch" id="${id}" ${checked ? "checked" : ""} data-on-change="${change}"></label>`;
+    return `<div class="page-wrap"><div class="card pop-rows">
+      ${row("set-close", "Always include close matches", "New listings start with them on", !!s.always_close, "set-always-close")}
+      <div class="pop-sep" role="separator"></div>
+      ${row("set-suggest", "Suggestions", "One line below your listings", t.suggestions !== false, "set-suggestions")}
+      ${row("set-opps", "Opportunities", "Listings looking for what you could offer", !!t.opportunities, "set-opportunities")}</div></div>`;
+  }
+  if (p === "receipts") {
+    const rs = ((P && P.receipts) || []).slice().reverse();
+    return `<div class="page-wrap"><div class="card md">${rs.map(r => `<div class="receipt-row">${badge(r.result === "pass" ? "success" : "error", r.result === "pass" ? "Pass" : "Fail")}
+        <span class="grow">${esc(String(r.check || "").replace(/_/g, " "))}</span><span class="receipt" title="${esc(r.hash)}">${esc(String(r.hash || "").slice(0, 10))}…</span></div>`).join("")
+      || `<p class="body-s tertiary" style="margin:0">No receipts yet. Every check the Warden runs on your listings leaves one here.</p>`}</div></div>`;
+  }
+  return "";
+}
+function dialogHtml() {
+  if (ui.dialog !== "logout") return "";
+  return `<div class="dlg-scrim" data-act="dlg-scrim"><div class="card md dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" aria-describedby="dlg-n">
+    <h2 class="heading-m" id="dlg-t">Log out of Belong?</h2><p class="body-s secondary" id="dlg-n" style="margin: var(--space-2) 0 0">Your listings keep matching while you're away.</p>
+    <div class="pop-actions"><button class="btn secondary sm" id="dlg-cancel" data-act="dlg-cancel">Cancel</button><button class="btn secondary sm" id="dlg-go" data-act="logout">Log out</button></div></div></div>`;
+}
+const suggestionLine = cls => P && P.suggestion && (P.tab || {}).suggestions !== false && !P.offered_suggestion
+  ? `<p class="caption secondary ${cls}">${esc(cap(P.suggestion.seeking))} is wanted in ${esc(P.suggestion.city)}. <button class="text-btn" id="suggest-start" data-act="suggest">Start a listing</button></p>` : "";
+
+// ---------- the dashboard ----------
+const railCount = (n, what) => n ? `<span class="rail-count" aria-label="${n} ${what}">${n > 9 ? "9+" : n}</span>` : "";
+function isDark() { const t = document.documentElement.dataset.theme; return t ? t === "dark" : mm("(prefers-color-scheme: dark)"); }
+function deskHtml() {
+  const showConcierge = (ui.nav === "belong" && !ui.page) || ui.page === "profile";
+  return `<div class="desk-shell"><nav class="app-rail" aria-label="Main">${BICON}
+      <button id="nav-belong" class="rail-tab${ui.nav === "belong" ? " on" : ""}" aria-current="${ui.nav === "belong" ? "page" : "false"}" data-act="nav" data-to="belong">${railCount(beltCount(), "waiting on you")}<span class="logo-tab">Belong<span class="stop-t">.</span></span></button>
+      <button id="nav-found" class="rail-tab${ui.nav === "found" ? " on" : ""}" aria-current="${ui.nav === "found" ? "page" : "false"}" data-act="nav" data-to="found">${railCount(foundCount(), "unread")}<span class="logo-tab">Found<span class="stop-t">.</span></span></button>
+      <span class="grow"></span>
+      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button></nav>
+    <div class="desk-wrap"><main class="desk" id="desk">${(ui.nav === "found" ? paneFoundList() : paneListings()) + sep("listings")}
+      <div class="right-wrap">${ui.page ? pagePanel() : ui.nav === "found" ? foundGroup() : rightTop()}${showConcierge && ui.concierge.pinned ? conciergeHtml() : ""}</div></main></div></div>
+    ${showConcierge && !ui.concierge.pinned ? conciergeHtml() : ""}${dialogHtml()}`;
+}
+function sep(k) {
+  const [a, b] = LIMITS[k];
+  return `<div class="sep" id="sep-${k}" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the ${k} pane"
+    aria-valuemin="${a}" aria-valuemax="${b}" aria-valuenow="${layout.collapsed[k] ? 0 : layout.widths[k]}" data-down="sep" data-on-key="sep-key" data-k="${k}"></div>`;
+}
+function rail(k, label, dot) {
+  return `<section class="pane rail" id="pane-${k}" aria-label="${esc(label)}, collapsed"><button class="rail-btn" id="exp-${k}" aria-label="Expand ${esc(low(label))}" data-act="collapse" data-k="${k}">${k === "listings" ? CHEV_R : CHEV_L}<span class="rail-label">${esc(label)}</span>${dot ? '<span class="unread-dot" aria-label="needs you"></span>' : ""}</button></section>`;
+}
+const collapseBtn = (k, label) => `<button class="icon-sq" id="col-${k}" aria-label="Collapse ${esc(label)}" title="Collapse" data-act="collapse" data-k="${k}">${k === "listings" ? CHEV_L : CHEV_R}</button>`;
+function paneListings() {
+  if (layout.collapsed.listings) return rail("listings", "Listings", beltCount() > 0);
+  const ls = visibleListings();
+  const opt = (v, t, cur) => `<option value="${v}" ${cur === v ? "selected" : ""}>${t}</option>`;
+  return `<section class="pane pane-listings" id="pane-listings" data-pane="listings" aria-labelledby="h-listings">
+    <div class="pane-head"><h2 class="heading-s grow" id="h-listings" tabindex="-1">Your listings</h2><button class="icon-sq" id="new-listing" aria-label="New listing" title="New listing" data-act="new-listing">${PLUS}</button>${collapseBtn("listings", "listings")}</div>
+    <div class="pane-tools"><select class="select" id="f-filter" aria-label="Filter listings" data-on-change="filter">${opt("all", "All", ui.filter)}${opt("live", "Live", ui.filter)}${opt("draft", "Drafts", ui.filter)}${opt("paused", "Paused", ui.filter)}</select>
+      <select class="select" id="f-sort" aria-label="Sort listings" data-on-change="sort">${opt("needs", "Needs you first", ui.sort)}${opt("recent", "Recent activity", ui.sort)}${opt("title", "Title", ui.sort)}</select></div>
+    <div class="pane-body" data-scroll="listings-body">${ls.length ? `<ul class="rows" data-list aria-label="Your listings">${ls.map(l => `<li><button class="lrow${statusOf(l) === "paused" ? " paused" : ""}" data-item id="row-${esc(l.id)}" aria-current="${ui.selected === l.id && !ui.page && !ui.drafting}" data-act="select" data-id="${esc(l.id)}">
+        <span class="lrow-top"><span class="lrow-title">${esc(titleOf(l))}</span>${needsYou(l) ? '<span class="unread-dot" aria-label="needs you"></span>' : ""}</span>
+        <span class="lrow-meta"><span class="status-text">${statusText(l)}</span> · ${esc(summary(l))}</span></button></li>`).join("")}</ul>`
+      : `<p class="empty-line">${listings().some(hasProfile) ? "No listings here" : "No listings yet"}</p>`}
+      ${suggestionLine("suggest-line")}</div>
+    ${userChip()}</section>`;
+}
+function paneFoundList() {
+  if (layout.collapsed.listings) return rail("listings", "Your matches", foundCount() > 0);
+  const q = ui.search.trim().toLowerCase();
+  const fs = foundAll().filter(i => !q || nameOf(i).toLowerCase().includes(q))
+    .sort((a, b) => (foundDot(b) - foundDot(a)) || ((Date.parse((threadOf(b).slice(-1)[0] || {}).at) || 0) - (Date.parse((threadOf(a).slice(-1)[0] || {}).at) || 0)));
+  return `<section class="pane pane-listings" id="pane-listings" data-pane="listings" aria-labelledby="h-listings">
+    <div class="pane-head"><h2 class="heading-s grow" id="h-listings" tabindex="-1">Your matches</h2>${collapseBtn("listings", "your matches")}</div>
+    <div class="pane-tools"><input class="input" type="search" id="found-search" placeholder="Search" aria-label="Search people" value="${esc(ui.search)}" data-on-input="search"></div>
+    <div class="pane-body" data-scroll="listings-body">${fs.length ? `<ul class="rows" data-list aria-label="Found">${fs.map(i => {
+      const lt = threadOf(i).slice(-1)[0];
+      return `<li><button class="lrow" data-item id="frow-${esc(i.intro_id)}" aria-current="${ui.thread === i.intro_id && !ui.page}" data-act="open-chat" data-id="${esc(i.intro_id)}">
+        <span class="lrow-top">${avatar(nameOf(i))}<span class="lrow-title">${esc(nameOf(i))}</span>${foundDot(i) ? '<span class="unread-dot" aria-label="new messages"></span>' : ""}</span>
+        <span class="lrow-meta">${esc(lt ? (lt.mine ? "You: " : "") + lt.text : "You both said yes")}</span></button></li>`; }).join("")}</ul>`
+      : `<p class="empty-line">${q ? "No one by that name" : "No one yet"}</p>`}</div>${userChip()}</section>`;
+}
+function pagePanel() {
+  return `<section class="pane page-panel" id="pane-page" data-pane="listing" aria-labelledby="h-listing">
+    <div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
+      <h2 class="heading-s grow" id="h-listing" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>
+    <div class="pane-body" data-scroll="page-body" ${ui.page === "receipts" ? "data-keep" : ""}>${pageHtml(ui.page)}</div></section>`;
+}
+function newListingNote() {
+  return `<div class="pane-body"><div class="empty"><p class="eyebrow">New listing</p><p class="body-s secondary new-note">Your profile appears once the Concierge knows what you're looking for and where.</p>
+    ${assembling() ? `<div class="assembling" role="status" style="margin: var(--space-6) auto 0; max-width: max-content"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>` : ""}</div></div>`;
+}
+function rightTop() {
+  const l = !ui.drafting && L(ui.selected);
+  if (ui.drafting || !l || !hasProfile(l)) {
+    const body = ui.drafting ? newListingNote()
+      : `<div class="pane-body"><div class="empty"><p class="heading-m">What are you looking for?</p><p class="body-s secondary">Start a listing and tell the Concierge, in your own words.</p></div></div>`;
+    return `<div class="listing-group"><div class="group-head"><h2 class="heading-s grow" id="h-listing" tabindex="-1">${ui.drafting ? "New listing" : "Listing"}</h2></div>${body}</div>`;
+  }
+  const n = shownIntros(l).length;
+  const matches = `<section class="pane pane-listing in-group" id="pane-listing" data-pane="listing" aria-labelledby="h-matches">
+      <div class="sub-head"><h3 class="label grow" id="h-matches" tabindex="-1">Matches${n ? ` (${n})` : ""}</h3></div>
+      <div class="pane-body" data-scroll="listing-body">${matchesHtml(l, "d")}</div></section>`;
+  const profile = layout.collapsed.profile ? rail("profile", "Listing profile", false) : `<section class="pane pane-profile in-group" id="pane-profile" data-pane="profile" aria-labelledby="h-profile">
+      <div class="sub-head"><h3 class="label grow" id="h-profile" tabindex="-1">Listing profile</h3>${collapseBtn("profile", "the listing profile")}</div>
+      <div class="pane-body" data-scroll="profile-body">${listingProfileHtml(l, "")}</div></section>`;
+  return `<div class="listing-group">
+    <div class="group-head"><h2 class="heading-s grow" id="h-listing" tabindex="-1">${esc(titleOf(l))}</h2>${statusBadge(l)}
+      <button class="gear" id="gear-btn" aria-expanded="${ui.gear}" aria-label="Settings for ${esc(l.title)}" title="Settings" data-act="gear">${GEAR}</button>${gearPop(l)}</div>
+    <div class="right-row">${matches}${sep("profile")}${profile}</div></div>`;
+}
+function foundGroup() {
+  const i = ui.thread && F(ui.thread);
+  if (!i) return `<div class="listing-group"><div class="chat-empty">${foundAll().length ? "Choose someone from Your matches" : "People you've both said yes to show here."}</div></div>`;
+  const chat = `<section class="pane pane-listing in-group" id="pane-thread" data-pane="chats" aria-labelledby="h-chat">
+      <div class="sub-head"><h3 class="label grow" id="h-chat" tabindex="-1">Chat</h3></div>${threadHtml(i, "desk")}</section>`;
+  const person = layout.collapsed.person ? rail("person", "Their profile", false) : `<section class="pane pane-profile in-group" id="pane-person" data-pane="person" aria-labelledby="h-person">
+      <div class="sub-head"><h3 class="label grow" id="h-person" tabindex="-1">Their profile</h3>${collapseBtn("person", "their profile")}</div>
+      <div class="pane-body" data-scroll="person-body">${personHtml(i)}</div></section>`;
+  return `<div class="listing-group">
+    <div class="group-head">${avatar(nameOf(i))}<h2 class="heading-s" id="h-listing" tabindex="-1">${esc(nameOf(i))}</h2><span class="caption secondary grow">for ${esc(low(titleOf(i.listing)))}</span></div>
+    <div class="right-row">${chat}${sep("person")}${person}</div></div>`;
+}
+// The concierge: a row along the bottom (pinned), or a window that floats (unpinned). Either can be minimized.
+let pingAt = 0, pingTimer = 0;
+function pingConcierge() {
+  pingAt = now(); clearTimeout(pingTimer);
+  pingTimer = setTimeout(() => { const el = $("concierge"); if (el) el.classList.remove("c-ping"); }, 1900);
+}
+function conciergeHtml() {
+  const C = ui.concierge, log = conciergeLog(), lt = log[log.length - 1], unreadN = conciergeUnread();
+  const head = `<div class="c-head" ${C.pinned ? "" : `data-down="c-drag"`}>
+      ${agentAvatar(false)}<span class="grow c-title"><span class="heading-s">Concierge</span>${C.open ? ""
+        : `<span class="caption secondary c-peek">${esc(lt ? (lt.from === "me" ? "You: " : "") + lt.text : "")}</span>`}</span>
+      ${unreadN && !C.open ? '<span class="unread-dot" aria-label="new message"></span>' : ""}
+      <button class="icon-sq" id="c-pin" aria-pressed="${!C.pinned}" aria-label="${C.pinned ? "Unpin: float the Concierge" : "Pin the Concierge to the bottom"}" title="${C.pinned ? "Unpin" : "Pin"}" data-act="c-pin">${C.pinned ? UNPIN : PIN}</button>
+      <button class="icon-sq" id="c-min" aria-expanded="${C.open}" aria-label="${C.open ? "Minimize the Concierge" : "Open the Concierge"}" title="${C.open ? "Minimize" : "Open"}" data-act="c-min">${C.open ? DOWN : UP}</button></div>`;
+  const ctx = cContext();
+  const ctxRow = C.open && ctx ? `<div class="c-context" aria-live="polite"><span class="caption tertiary">Looking at</span><span class="c-ctx-chip" id="c-ctx">${esc(ctx.label)}</span></div>` : "";
+  const body = C.open ? `<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${ctxRow}${composerHtml("main", placeholderFor(ctx), !!(P && P.main_busy) || !!ui.cSending || assembling())}` : "";
+  const st = [];
+  if (!C.pinned && C.x != null) st.push(`left:${C.x}px`, `top:${C.y}px`, "right:auto", "bottom:auto");
+  if (C.open && C.pinned && C.h) st.push(`height:${C.h}px`);
+  if (C.open && !C.pinned && C.fw) st.push(`width:${C.fw}px`, `height:${C.fh}px`);
+  const grip = C.pinned && C.open ? `<div class="c-grip" id="c-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize the Concierge" data-down="c-grip" data-on-key="c-grip-key"></div>` : "";
+  const ping = now() - pingAt < 1800 ? " c-ping" : "";
+  const waiting = !C.open && unreadN ? " c-waiting" : "";
+  return `<section class="concierge ${C.pinned ? "c-dock" : "c-float"}${C.open ? " open" : ""}${ping}${waiting}" id="concierge" data-pane="concierge" aria-label="Concierge"${st.length ? ` style="${st.join(";")}"` : ""}>${grip}${head}${body}</section>`;
+}
+
+// ---------- the phone layout ----------
+function phoneHtml() {
+  const Ph = ui.phone, scr = Ph.screen;
+  if (scr === "chat") {
+    if (Ph.chat === "main") {
+      const ctx = cContext();
+      const head = `<div class="thread-head"><button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>${agentAvatar(true)}
+        <div class="grow"><span class="heading-s text-ai">Concierge</span>${ui.drafting ? `<span class="caption secondary">Your profile appears once the Concierge knows what you're looking for and where.</span>` : ctx ? `<span class="caption secondary">Looking at ${esc(ctx.label)}</span>` : ""}</div></div>`;
+      return `<div class="phone-app"><div class="pscreen flush" data-pane="phone"><div class="thread concierge">${head}<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${composerHtml("main", placeholderFor(ctx), !!(P && P.main_busy) || !!ui.cSending || assembling())}</div></div>${dialogHtml()}</div>`;
+    }
+    const i = F(Ph.chat);
+    if (i) return `<div class="phone-app"><div class="pscreen flush" data-pane="phone">${threadHtml(i, "phone")}</div>${dialogHtml()}</div>`;
+    ui.phone = { screen: "belong" };
+    return phoneHtml();
+  }
+  const onTab = scr === "belong" || scr === "found";
+  const mainDot = conciergeUnread() > 0;
+  const top = `<div class="ptop">${WORDMARK}${onTab ? "" : `<button class="home-btn" id="home-btn" aria-label="Home" title="Home" data-act="phone-go" data-screen="belong">${HOUSE}</button>`}
+    <button class="home-btn" id="agent-btn" aria-label="Concierge" title="Concierge" data-act="open-concierge">${CHAT}${mainDot ? '<span class="dot" aria-label="new message"></span>' : ""}</button>
+    <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></div>`;
+  let body = "";
+  if (scr === "belong") {
+    const ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id)).sort((a, b) => b.n - a.n);
+    body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Your listings</h2><button class="btn secondary sm" data-primary id="p-new" data-act="new-listing">New listing</button></div>
+      <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
+  } else if (scr === "found") {
+    const fs = foundAll();
+    body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Found</h2></div><div class="stack" id="found-list">${fs.map(i => { const lt = threadOf(i).slice(-1)[0];
+      return `<button class="found-card" id="fc-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">${avatar(nameOf(i))}
+        <span class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span><span class="caption secondary msg-preview">${esc(lt ? (lt.mine ? "You: " : "") + lt.text : "You both said yes")}</span></span>
+        ${foundDot(i) ? '<span class="unread-dot" aria-label="new messages"></span>' : ""}</button>`; }).join("") || `<p class="empty-line">No one yet</p>`}</div>`;
+  } else if (scr === "listing") {
+    const l = L(Ph.lid);
+    if (!l || !hasProfile(l)) { ui.phone = { screen: "belong" }; return phoneHtml(); }
+    const top2 = `<div class="listing-title-row"><h2 class="heading-m" id="h-phone" tabindex="-1">${esc(titleOf(l))}</h2>${statusBadge(l)}
+      <button class="gear" id="gear-btn" aria-expanded="${ui.gear}" aria-label="Settings for ${esc(l.title)}" title="Settings" data-act="gear">${GEAR}</button>${gearPop(l)}</div>`;
+    const lastAgent = conciergeLog().slice().reverse().find(m => m.from === "agent");
+    body = `${listingProfileHtml(l, top2)}${statusOf(l) !== "draft" ? `<div class="p-matches" style="margin-top: var(--space-4)">${matchesHtml(l, "p")}</div>` : ""}
+      <div class="peek-wrap"><button class="peek-bar" id="peek-${esc(l.id)}" data-act="open-concierge" aria-label="Open the Concierge">
+        <span class="row"><span class="eyebrow grow" style="color: var(--text-ai)">Concierge</span>${mainDot ? '<span class="unread-dot" aria-hidden="true"></span>' : ""}<span class="chevron" aria-hidden="true" style="transform: rotate(-135deg); margin-top: 4px"></span></span>
+        ${updating() ? `<span class="bubble agent working">Updating your profile</span>` : lastAgent ? `<span class="bubble agent">${esc(lastAgent.text)}</span>` : ""}</button></div>`;
+  } else if (scr === "page") {
+    body = `<h2 class="heading-s page-title" id="h-phone" tabindex="-1">${PAGE_TITLES[Ph.page] || ""}</h2>${pageHtml(Ph.page)}`;
+  }
+  const tabs = onTab ? `<nav class="tabbar" aria-label="Main">${[["belong", "Belong.", beltCount() > 0], ["found", "Found.", foundCount() > 0]].map(([id, label, dot]) =>
+    `<button id="tab-${id}" class="${scr === id ? "on" : ""}" aria-current="${scr === id ? "page" : "false"}" data-act="phone-go" data-screen="${id}"><span class="tab-label">${label}${dot ? '<span class="dot" aria-label="needs you"></span>' : ""}</span></button>`).join("")}</nav>` : "";
+  return `<div class="phone-app">${top}<div class="pscreen${scr === "listing" ? " with-peek" : ""}" data-pane="phone" data-scroll="phone-${scr}">${body}</div>${tabs}${dialogHtml()}</div>`;
+}
+function phoneCard(l) {
+  const n = shownIntros(l).length, open = ui.openMatches[l.id] !== undefined ? ui.openMatches[l.id] : pendingOf(l) > 0;
+  return `<div class="card md listing-card${statusOf(l) === "paused" ? " paused" : ""}">
+    <button class="listing-open" id="lc-${esc(l.id)}" data-act="phone-go" data-screen="listing" data-lid="${esc(l.id)}" aria-label="Open ${esc(l.title)}">
+      <span class="row"><span class="heading-m grow">${esc(titleOf(l))}</span>${statusBadge(l)}</span>
+      <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary(l))}</span><span class="caption text-accent">Edit</span></span></button>
+    ${statusOf(l) !== "draft" && n ? `<details class="matches" ${open ? "open" : ""} data-lid="${esc(l.id)}"><summary id="ms-${esc(l.id)}">Matches (${n})</summary>
+      <div class="stack" style="margin-top: var(--space-3)">${shownIntros(l).map(i => introCard(l, i, "p")).join("")}</div></details>` : ""}</div>`;
+}
+
+// ---------- render ----------
+const logCounts = {};
+function render() {
+  const app = $("app");
+  if (!app) return;
+  if (!P) { app.innerHTML = `<div class="loading" role="status">Loading</div>`; return; }
+  const ae = document.activeElement;
+  const fid = ae && ae.id && app.contains && app.contains(ae) ? ae.id : null;
+  let sel = null;
+  if (fid && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) { try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; } }
+  const scrolls = {};
+  if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => { scrolls[el.dataset.scroll] = { top: el.scrollTop, bottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24 }; });
+  if (!ui.drafting && (!ui.selected || !L(ui.selected) || !hasProfile(L(ui.selected)))) { const v = visibleListings(); ui.selected = v.length ? v[0].id : null; }
+  if (conciergeVisible()) ui.cSeen = agentLines();
+  if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
+  if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
+  app.innerHTML = isDesk() ? deskHtml() : phoneHtml();
+  applyWidths();
+  if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => {
+    const k = el.dataset.scroll, was = scrolls[k];
+    if (ui.resetScroll === k) { el.scrollTop = 0; return; }
+    if (el.hasAttribute && el.hasAttribute("data-log")) {
+      const n = el.childElementCount, grew = was && n > (logCounts[k] || 0); logCounts[k] = n;
+      el.scrollTop = !was || was.bottom || grew ? el.scrollHeight : was.top; keepBottom(el);
+    } else if (was) el.scrollTop = was.top;
+  });
+  ui.resetScroll = null; ui.justShown = null;
+  const target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
+  ui.focusNext = null;
+  if (target && target.focus) {
+    target.focus({ preventScroll: true });
+    if (sel && target.id === fid) { try { target.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } }
+  }
+  applyPrimary();
+  if (window.BelongTour && window.BelongTour.afterRender) window.BelongTour.afterRender();
+}
+const logObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => entries.forEach(e => { const el = e.target; if (el.dataset.atBottom === "1") el.scrollTop = el.scrollHeight; })) : null;
+function keepBottom(el) {
+  const mark = () => { el.dataset.atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24 ? "1" : "0"; };
+  mark(); if (el.addEventListener) el.addEventListener("scroll", mark, { passive: true }); if (logObserver) logObserver.observe(el);
+}
+// One coral button per screen: the first primary action in the focused pane (on the phone, the screen).
+function applyPrimary() {
+  if (!document.querySelectorAll) return;
+  document.querySelectorAll("[data-primary]").forEach(b => b.classList.add("secondary"));
+  if (tourOn) return;  // the tour's own controls carry the screen's one coral button
+  const scope = isDesk() ? document.querySelector(`[data-pane="${ui.focusPane}"]`) : document.querySelector('[data-pane="phone"]');
+  if (!scope) return;
+  const pick = Array.from(scope.querySelectorAll("[data-primary]")).find(b => !b.disabled && b.getClientRects().length);
+  if (pick) pick.classList.remove("secondary");
+}
+function fitWidths() {
+  const w = Object.assign({}, layout.widths), c = layout.collapsed;
+  const keys = ui.nav === "found" && !ui.page ? ["listings", "person"] : ui.page ? ["listings"] : ["listings", "profile"];
+  const avail = Math.min(window.innerWidth || 1440, 1920) - 44 - 16;
+  let over = keys.reduce((s, k) => s + (c[k] ? 44 : w[k]), 0) + 320 - avail;
+  for (const [k, min] of [["person", 240], ["profile", 300], ["listings", 220]]) {
+    if (over <= 0) break;
+    if (!keys.includes(k) || c[k]) continue;
+    const cut = Math.min(over, w[k] - min);
+    if (cut > 0) { w[k] -= cut; over -= cut; }
+  }
+  return { w, keys };
+}
+function applyWidths() {
+  if (!isDesk()) return;
+  const { w, keys } = fitWidths();
+  for (const k of keys) {
+    const el = $("pane-" + k);
+    if (el && el.style && !layout.collapsed[k]) el.style.width = w[k] + "px";
+    const sp = $("sep-" + k);
+    if (sp && sp.setAttribute) sp.setAttribute("aria-valuenow", layout.collapsed[k] ? 0 : w[k]);
+  }
+}
+
+// ---------- actions ----------
+function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; }
+function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
+// Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
+// choice go (and the card leave). Pressing again while that plays does nothing.
+const DECLINE_MS = 1000, YES_MS = 900;
+// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) drops any
+// Not now still waiting to go.
+function decide(id, yes) {
+  if (ui.deciding[id]) return;
+  const mine = ui.deciding[id] = { yes, at: now() };
+  render();
+  const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
+  if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
+  else setTimeout(async () => {
+    if (ui.deciding[id] !== mine) return;
+    const before = cardTops();
+    await act("decide", { intro_id: id, yes: false }); clear();
+    slideUp(before);
+  }, DECLINE_MS);
+}
+// Where each match card is on screen, so that when one leaves, the ones below it slide up into its place instead of
+// jumping there.
+function cardTops() {
+  const out = {};
+  for (const el of document.querySelectorAll(".intro[data-intro]")) {
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    if (r) out[el.getAttribute("data-intro") + "|" + (el.closest && el.closest("[data-pane]") ? el.closest("[data-pane]").getAttribute("data-pane") : "")] = r.top;
+  }
+  return out;
+}
+function slideUp(before) {
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const el of document.querySelectorAll(".intro[data-intro]")) {
+    const key = el.getAttribute("data-intro") + "|" + (el.closest && el.closest("[data-pane]") ? el.closest("[data-pane]").getAttribute("data-pane") : "");
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    if (!r || !(key in before)) continue;
+    const dy = before[key] - r.top;
+    if (Math.abs(dy) < 1) continue;
+    el.style.transition = "none"; el.style.transform = `translateY(${dy}px)`;
+    void el.offsetHeight;   // start from there
+    el.style.transition = "transform 320ms var(--ease-standard)"; el.style.transform = "";
+    el.addEventListener("transitionend", () => { el.style.transition = ""; }, { once: true });
+  }
+}
+function newListing() {
+  closeAll();
+  ui.drafting = { lid: null }; ui.parked = null; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
+  ui.concierge.open = true;
+  // the Concierge offers its help (once: pressing New listing again before answering doesn't ask twice)
+  const log = conciergeLog(), after = log.length ? logKey(log[log.length - 1]) : null, last = ui.greets[ui.greets.length - 1];
+  if (!last || last.after !== after) { ui.greets.push({ after, t: now() }); setTimeout(render, GREET_MS + 20); }
+  if (isDesk()) { ui.focusPane = "concierge"; ui.focusNext = "comp-main"; } else ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } };
+  render();
+}
+function openChat(id) {
+  const i = F(id); if (!i) return;
+  closeAll(); ui.page = null;
+  if (isDesk()) { ui.nav = "found"; ui.thread = id; ui.focusPane = "chats"; ui.focusNext = "comp-" + id; }
+  else ui.phone = { screen: "chat", chat: id, back: ui.phone.screen === "chat" ? ui.phone.back : Object.assign({}, ui.phone) };
+  markSeen(i); render();
+}
+function openConcierge() {
+  closeAll(); if (!isDesk()) unpark();
+  if (isDesk()) { ui.concierge.open = true; ui.focusNext = "comp-main"; }
+  else ui.phone = { screen: "chat", chat: "main", back: ui.phone.screen === "chat" ? ui.phone.back : Object.assign({}, ui.phone) };
+  ui.cSeen = agentLines(); render();
+}
+async function sendConcierge() {
+  const text = (ui.drafts.main || "").trim();
+  if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
+  const ctx = cContext(), before = ((P && P.main_chat) || []).length;
+  ui.drafts.main = ""; ui.cSending = text; ui.focusNext = "comp-main"; render();
+  const mine = epoch;
+  const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
+  if (mine !== epoch) return;
+  ui.cSending = null;
+  // A listing with no profile yet is on screen only while it is being drafted: whenever this reply started one
+  // (whatever was open, nothing included), the page follows it, unless it is already drafting another.
+  if (out && !(ui.drafting && ui.drafting.lid)) {
+    const started = ((P && P.main_chat) || []).slice(before).flatMap(m => Array.isArray(m.listings) ? m.listings : [])
+      .filter(id => { const l = L(id); return l && !hasProfile(l); });
+    if (started.length) {
+      if (!ui.drafting) { closeAll(); ui.page = null; ui.editing = null; ui.selected = null; ui.nav = "belong"; }
+      ui.drafting = { lid: started[started.length - 1] };
+    }
+  }
+  if (!out) ui.drafts.main = text;
+  checkDrafting(); ui.focusNext = "comp-main"; render();
+}
+async function sendThread(id) {
+  const text = (ui.drafts[id] || "").trim();
+  if (!text || ui.tSending[id]) return;
+  ui.drafts[id] = ""; ui.tSending[id] = text; ui.focusNext = "comp-" + id; render();
+  const mine = epoch;
+  const ok = await act("message", { intro_id: id, text });
+  if (mine !== epoch) return;
+  delete ui.tSending[id];
+  if (!ok) ui.drafts[id] = text;
+  markSeen(F(id)); ui.focusNext = "comp-" + id; render();
+}
+function startEdit(lid, key) {
+  const l = L(lid), f = l && l.draft && l.draft.fields.find(x => x.key === key);
+  if (!f || f.locked || f.fixed) return;
+  ui.editing = { lid, key, value: editorValue(f), hidden: f.visibility === "hidden" };
+  ui.focusNext = "edit-input"; render();
+}
+function startInfoEdit(id) {
+  const i = ((P && P.info) || []).find(x => `${x.key}|${x.visibility}` === id);
+  if (!i) return;
+  ui.editing = { lid: "me", key: id, value: (i.values || []).join(", "), hidden: i.visibility === "hidden", info: i };
+  ui.focusNext = "edit-input"; render();
+}
+function cancelEdit() {
+  const e = ui.editing; ui.editing = null;
+  ui.focusNext = e ? (e.lid === "me" ? `fact-me-${e.key}` : `fact-${e.lid}-${e.key}`) : null;
+  render();
+  if (e && !$(ui.focusNext || "")) { const w = $(`w-${e.lid}-${e.key}`); if (w && w.focus) w.focus(); }
+}
+// A change the person makes on a listing's profile: saved on that listing's draft only (never their main profile), and
+// told to their agent (keep_change), which brings the parts that still say the old thing in line; without a model
+// agent the page offers those parts (offers). Shown or hidden goes first, as on the phone.
+async function doneEdit() {
+  const e = ui.editing; if (!e) return;
+  if (e.lid === "me") return doneInfoEdit(e);
+  const l = L(e.lid), f = l && l.draft && l.draft.fields.find(x => x.key === e.key);
+  if (!f) { ui.editing = null; render(); return; }
+  const parse = v => Array.isArray(v) ? v : f.multi || Array.isArray(f.value) ? String(v).split(",").map(s => s.trim()).filter(Boolean) : String(v).trim();
+  const value = parse(e.value), vis = e.hidden ? "hidden" : "shown";
+  const visChanged = !ALWAYS_SHOWN(f) && !f.locked && vis !== f.visibility;
+  if (visChanged && vis === "shown" && f.sensitive && typeof window.confirm === "function"
+      && !window.confirm(`Show your ${low(f.label)} to matches? Sensitive details are safest hidden: hidden, they can still improve a match.`)) return;
+  const valChanged = hasValue(value) && JSON.stringify(value) !== JSON.stringify(f.value);
+  ui.editing = null; render();
+  const change = { lid: l.id, key: f.key, value: valChanged ? value : undefined, vis: visChanged ? vis : undefined, sensitive: f.sensitive };
+  if (!valChanged && !visChanged) return;
+  if (l.agent_busy) { ui.held = change; toast("Your change goes in once your agent has finished."); return; }
+  await keepChange(change);
+}
+async function keepChange(ch) {
+  if (ch.vis) {
+    if (!await act("visibility", { listing_id: ch.lid, visibility: { [ch.key]: ch.vis }, confirmed: ch.vis === "shown" && ch.sensitive ? [ch.key] : [] })) return;
+  }
+  if (ch.value !== undefined) {
+    const l = L(ch.lid); if (!l || !l.draft) return;
+    const d = clone(l.draft), f = d.fields.find(x => x.key === ch.key);
+    if (!f) return;
+    f.value = ch.value; f.enabled = true;
+    await act("save_draft", { listing_id: ch.lid, draft: draftBody(d) }, { turn: true });
+  }
+}
+function flushHeld() {
+  const h = ui.held; if (!h) return;
+  const l = L(h.lid);
+  if (!l) { ui.held = null; return; }
+  if (l.agent_busy || pending) return;
+  ui.held = null; keepChange(h);
+}
+async function doneInfoEdit(e) {
+  const i = e.info, values = String(e.value).split(",").map(s => s.trim()).filter(Boolean);
+  const vis = i.sensitive ? "hidden" : e.hidden ? "hidden" : "shown";
+  ui.editing = null; render();
+  if (!values.length) { await act("info_remove", { key: i.key, visibility: i.visibility }); return; }
+  if (JSON.stringify(values) !== JSON.stringify(i.values)) { if (!await act("info_edit", { key: i.key, visibility: i.visibility, values })) return; }
+  if (vis !== i.visibility) await act("info_visibility", { key: i.key, visibility: vis });
+}
+async function submitListing(lid) {
+  const l = L(lid); if (!l || !l.draft) return;
+  const d = l.draft, wasListed = l.listed;
+  const listing = { intent_text: d.intent_text, exactness: d.exactness,
+    fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
+  if (await act("submit", { listing_id: lid, listing })) {
+    const now2 = L(lid);
+    if (now2 && now2.entry && !now2.entry.accepted) { toast((now2.entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
+    if (now2 && now2.listed) toast(wasListed ? "Your changes are live." : "Your listing is live.");
+  }
+}
+function toggleTheme() {
+  const next = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = next; store.set("belong.theme", next);
+  ui.focusNext = "theme-btn"; render();
+}
+async function logout() {
+  ui.dialog = null; render();
+  store.del(LAYOUT_KEY);
+  try {
+    const r = await fetch("/me/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await r.json().catch(() => ({}));
+    location.replace(data.next || data.signin || "/");
+  } catch (e) { toast("Belong couldn't be reached. Try again."); }
+}
+function openPage(p) {
+  closeAll(); ui.editing = null;
+  if (p === "account") { location.assign("/account"); return; }
+  if (p === "tour") { if (window.BelongTour) window.BelongTour.start(); return; }
+  if (isDesk()) { ui.page = p; ui.focusPane = "listing"; ui.focusNext = "h-listing"; ui.resetScroll = "page-body"; render(); }
+  else phoneGo({ screen: "page", page: p });
+}
+function phoneGo(to) {
+  closeAll(); ui.editing = null;
+  if (to.screen !== "chat") park();
+  ui.phone = Object.assign({ back: ui.phone.screen === to.screen ? ui.phone.back : Object.assign({}, ui.phone) }, to);
+  if (to.screen === "listing") ui.selected = to.lid;
+  ui.focusNext = "h-phone"; ui.resetScroll = "phone-" + to.screen; render();
+}
+function phoneBack() { const b = ui.phone.back || { screen: "belong" }; ui.phone = Object.assign({}, b); if (ui.phone.screen !== "chat") park(); ui.focusNext = "h-phone"; render(); }
+// A draft being described, set aside while they look elsewhere: it comes back with the Concierge (or the Belong tab).
+function park() { if (ui.drafting && ui.drafting.lid) ui.parked = { lid: ui.drafting.lid }; ui.drafting = null; }
+function unpark() { if (!ui.drafting && ui.parked && L(ui.parked.lid) && !hasProfile(L(ui.parked.lid))) ui.drafting = { lid: ui.parked.lid }; ui.parked = null; }
+function toggleCollapse(k) {
+  layout.collapsed[k] = !layout.collapsed[k]; saveLayout();
+  ui.focusNext = layout.collapsed[k] ? "exp-" + k : "col-" + k; render();
+}
+
+// Every click a control can make: its data-act names one of these, with its data-* as arguments.
+const ACTS = {
+  // A draft being described goes aside while they look at Found, and comes back with the Belong tab.
+  "nav": el => { if (el.dataset.to === "belong") unpark(); else park();
+    ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
+  "new-listing": () => newListing(),
+  "select": el => select(el.dataset.id),
+  "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() ? "user-chip" : "menu-btn"); render(); },
+  "menu-item": el => openPage(el.dataset.page),
+  "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
+  "logout": () => logout(),
+  "dlg-cancel": () => { ui.dialog = null; render(); },
+  "dlg-scrim": (el, ev) => { if (ev.target === el) { ui.dialog = null; render(); } },
+  "theme": () => toggleTheme(),
+  "gear": () => { ui.gear = !ui.gear; ui.gearConfirm = false; ui.focusNext = ui.gear ? "gear-active" : "gear-btn"; render(); },
+  "gear-del": () => { ui.gearConfirm = true; ui.focusNext = "del-cancel"; render(); },
+  "del-cancel": () => { ui.gearConfirm = false; ui.focusNext = "gear-del"; render(); },
+  "del-go": async el => { const lid = el.dataset.lid; closeAll(); render(); if (await act("delete_listing", { listing_id: lid })) { toast("Listing deleted"); if (!isDesk()) ui.phone = { screen: "belong" }; ui.selected = null; render(); } },
+  "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
+  "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
+  "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
+    act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
+  "open-chat": el => openChat(el.dataset.id),
+  "open-concierge": () => openConcierge(),
+  "edit": el => startEdit(el.dataset.lid, el.dataset.key),
+  "edit-info": el => startInfoEdit(el.dataset.id),
+  "edit-vis": el => { if (!ui.editing) return; ui.editing.hidden = el.dataset.h === "1"; ui.focusNext = ui.editing.hidden ? "vis-hidden" : "vis-shown"; render(); },
+  "edit-step": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
+    const o = f.steps[+el.dataset.n], about = (detailParts(f.key) || {}).about, cur = [].concat(e.value || []);
+    e.value = about === "them" ? (cur.includes(o) ? cur.filter(x => x !== o) : f.steps.filter(x => cur.includes(x) || x === o)) : [o]; render(); },
+  "edit-chip": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
+    const o = f.options[+el.dataset.n], s = new Set([].concat(e.value || [])); s.has(o) ? s.delete(o) : s.add(o); e.value = [...s]; render(); },
+  "edit-cancel": () => cancelEdit(),
+  "edit-done": () => doneEdit(),
+  "edit-remove": async () => { const e = ui.editing; if (!e || !e.info) return; ui.editing = null; render(); await act("info_remove", { key: e.info.key, visibility: e.info.visibility }); },
+  "ask": el => { const l = L(el.dataset.lid), it = l && checklist({ draft: l.draft }, l)[+el.dataset.n]; if (!it) return;
+    ui.drafts.main = it.ask; ui.concierge.open = true;
+    if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: Object.assign({}, ui.phone) };
+    ui.focusNext = "comp-main"; render(); },
+  "submit": el => submitListing(el.dataset.lid),
+  "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
+    act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [] }); },
+  "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
+  "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),
+  "react-open": el => { const k = el.dataset.key; ui.reactOpen = ui.reactOpen === k ? null : k; const [cid, n] = k.split(":"); ui.focusNext = ui.reactOpen ? `rp-${cid}-${n}-0` : `rb-${cid}-${n}`; render(); },
+  "react": el => { ui.reactOpen = null; act("react", { intro_id: el.dataset.id, index: +el.dataset.n, emoji: REACTIONS[+el.dataset.e] }); },
+  "c-pin": () => { const C = ui.concierge; C.pinned = !C.pinned; C.open = true; C.x = C.y = null; saveLayout(); ui.focusNext = "c-pin"; render(); },
+  "c-min": () => { const C = ui.concierge; C.open = !C.open; saveLayout(); ui.focusNext = C.open ? "comp-main" : "c-min"; render(); },
+  "collapse": el => toggleCollapse(el.dataset.k),
+  "c-history": () => { ui.cRelevant = !ui.cRelevant; render(); },
+  "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
+  "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = "h-listing"; render(); },
+  "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),
+  "phone-back": () => phoneBack(),
+  "toast-act": () => { const fn = toastFn; hideToast(); if (fn) fn(); },
+  "toast-x": () => hideToast(),
+};
+// What a field does as it's typed into or changed.
+const INPUTS = {
+  "draft": el => { ui.drafts[el.dataset.id] = el.value; },
+  "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
+  "search": el => { ui.search = el.value; render(); },
+};
+const CHANGES = {
+  "filter": el => { ui.filter = el.value; render(); },
+  "sort": el => { ui.sort = el.value; render(); },
+  "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
+  "set-active": el => { ui.focusNext = "gear-active"; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
+  "set-close": el => { ui.focusNext = "gear-close"; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
+  // set_settings replaces every setting from what it is sent: the others go as they are.
+  "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: Object.assign({}, (P && P.settings) || {}, { always_close: el.checked, always_questions: el.checked }) }); },
+  "set-suggestions": el => { ui.focusNext = "set-suggest"; act("tab_settings", { settings: { ...((P && P.tab) || {}), suggestions: el.checked } }); },
+  "set-opportunities": el => { ui.focusNext = "set-opps"; act("tab_settings", { settings: { ...((P && P.tab) || {}), opportunities: el.checked } }); },
+};
+const KEYS = {
+  "comp-key": (el, e) => { if (e.key === "Enter" && !e.shiftKey && !composing(e)) { e.preventDefault(); el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id); } },
+  "edit-key": (el, e) => { if (composing(e)) return; if (e.key === "Enter") { e.preventDefault(); doneEdit(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelEdit(); } },
+  "part-key": (el, e) => { if (!composing(e) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } },
+  "sep-key": (el, e) => { const k = el.dataset.k;
+    if (e.key === "Enter") { e.preventDefault(); toggleCollapse(k); return; }
+    const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (!step || layout.collapsed[k]) return;
+    e.preventDefault(); layout.widths[k] = clampW(k, layout.widths[k] + (k === "listings" ? step : -step)); saveLayout(); applyWidths(); },
+  "c-grip-key": (el, e) => { const step = { ArrowUp: 24, ArrowDown: -24 }[e.key]; if (!step) return; e.preventDefault();
+    const c = $("concierge"), h = Math.round(Math.max(160, Math.min(window.innerHeight - 220, c.getBoundingClientRect().height + step)));
+    ui.concierge.h = h; c.style.height = h + "px"; saveLayout(); },
+};
+const DOWNS = {
+  "sep": (el, e) => {
+    const k = el.dataset.k;
+    if (layout.collapsed[k] || e.button !== 0) return;
+    e.preventDefault();
+    const pane = $("pane-" + k); if (!pane) return;
+    const x0 = e.clientX, w0 = pane.getBoundingClientRect().width, dir = k === "listings" ? 1 : -1;
+    el.setPointerCapture(e.pointerId); el.classList.add("drag"); document.body.classList.add("dragging");
+    const move = ev => { const w = clampW(k, w0 + dir * (ev.clientX - x0)); layout.widths[k] = w; pane.style.width = w + "px"; el.setAttribute("aria-valuenow", w); };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+      el.classList.remove("drag"); document.body.classList.remove("dragging"); saveLayout(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  },
+  "c-grip": (el, e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const c = $("concierge"), y0 = e.clientY, h0 = c.getBoundingClientRect().height;
+    el.setPointerCapture(e.pointerId); document.body.classList.add("dragging-y");
+    const move = ev => { const h = Math.round(Math.max(160, Math.min(window.innerHeight - 220, h0 + (y0 - ev.clientY)))); ui.concierge.h = h; c.style.height = h + "px"; };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); document.body.classList.remove("dragging-y"); saveLayout(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  },
+  "c-drag": (el, e) => {
+    if (e.button !== 0 || (e.target.closest && e.target.closest("button"))) return;
+    const c = $("concierge"); if (!c) return;
+    e.preventDefault();
+    const r0 = c.getBoundingClientRect(), dx = e.clientX - r0.left, dy = e.clientY - r0.top;
+    el.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const x = Math.max(8, Math.min(window.innerWidth - r0.width - 8, ev.clientX - dx)), y = Math.max(8, Math.min(window.innerHeight - 56, ev.clientY - dy));
+      ui.concierge.x = Math.round(x); ui.concierge.y = Math.round(y);
+      c.style.left = x + "px"; c.style.top = y + "px"; c.style.right = "auto"; c.style.bottom = "auto";
+    };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); saveLayout(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  },
+};
+const within = el => !!(el && el.closest && el.closest("#app, #toast"));
+document.addEventListener("click", e => {
+  lastInput = now();
+  const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
+  let again = false;
+  if (ui.reactOpen && !(t.closest && t.closest(".react-picker, .react-btn, .reaction"))) { ui.reactOpen = null; again = true; }
+  if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .user-chip"))) { ui.menu = false; again = true; }
+  if (ui.gear && !(t.closest && t.closest(".gear-pop, .gear"))) { ui.gear = false; ui.gearConfirm = false; again = true; }
+  if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
+  if (again && document.body.contains(t)) render();
+});
+document.addEventListener("input", e => { const el = e.target; if (el && el.dataset && INPUTS[el.dataset.onInput] && within(el)) INPUTS[el.dataset.onInput](el, e); });
+document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && CHANGES[el.dataset.onChange] && within(el)) CHANGES[el.dataset.onChange](el, e); });
+document.addEventListener("toggle", e => { const el = e.target; if (el && el.tagName === "DETAILS" && el.dataset && el.dataset.lid) ui.openMatches[el.dataset.lid] = el.open; }, true);
+document.addEventListener("pointerdown", e => { const el = e.target && e.target.closest ? e.target.closest("[data-down]") : null; if (el && within(el) && DOWNS[el.dataset.down]) DOWNS[el.dataset.down](el, e); });
+document.addEventListener("pointerup", () => {
+  const c = $("concierge"); if (!c || !c.classList || !c.classList.contains("c-float") || !c.classList.contains("open")) return;
+  const r = c.getBoundingClientRect(); if (Math.round(r.width) !== ui.concierge.fw || Math.round(r.height) !== ui.concierge.fh) { ui.concierge.fw = Math.round(r.width); ui.concierge.fh = Math.round(r.height); saveLayout(); }
+});
+document.addEventListener("keydown", e => {
+  lastInput = now();
+  const el = e.target;
+  if (el && el.dataset && KEYS[el.dataset.onKey] && within(el)) { KEYS[el.dataset.onKey](el, e); if (e.defaultPrevented) return; }
+  const inText = el && el.matches && el.matches("input, textarea, select, [contenteditable]");
+  if (e.key === "F6" && isDesk()) { e.preventDefault(); cyclePane(e.shiftKey ? -1 : 1); return; }
+  if (e.key === "Escape") {
+    if (ui.dialog) { ui.dialog = null; render(); return; }
+    if (ui.reactOpen) { const k = ui.reactOpen.split(":"); ui.reactOpen = null; ui.focusNext = `rb-${k[0]}-${k[1]}`; render(); return; }
+    if (ui.menu) { ui.menu = false; ui.focusNext = isDesk() ? "user-chip" : "menu-btn"; render(); return; }
+    if (ui.gear) { if (ui.gearConfirm) { ui.gearConfirm = false; ui.focusNext = "gear-del"; } else { ui.gear = false; ui.focusNext = "gear-btn"; } render(); return; }
+    if (ui.editing) { cancelEdit(); return; }
+  }
+  if (ui.dialog && e.key === "Tab") { const a = $("dlg-cancel"), b = $("dlg-go"); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
+  if (inText) return;
+  const list = el && el.closest && el.closest("[data-list]");
+  if (list && el.hasAttribute("data-item")) {
+    const items = Array.from(list.querySelectorAll("[data-item]")), i = items.indexOf(el);
+    let j = null;
+    if (e.key === "ArrowDown") j = Math.min(items.length - 1, i + 1); else if (e.key === "ArrowUp") j = Math.max(0, i - 1);
+    else if (e.key === "Home") j = 0; else if (e.key === "End") j = items.length - 1;
+    if (j !== null) { e.preventDefault(); items[j].focus(); }
+  }
+});
+function cyclePane(dir) {
+  const PANES = ui.page ? ["listings", "listing", "concierge"] : ui.nav === "found" ? ["listings", "chats", "person"] : ["listings", "listing", "profile", "concierge"];
+  const i = PANES.indexOf(ui.focusPane), next = PANES[(i + dir + PANES.length) % PANES.length];
+  ui.focusPane = next;
+  const el = next === "concierge" ? ($("comp-main") || $("c-min")) : next === "listing" ? ($("h-matches") || $("h-listing")) : next === "chats" ? $("comp-" + ui.thread) : ($("h-" + next) || $("exp-" + next));
+  if (el && el.focus) el.focus();
+  applyPrimary();
+}
+document.addEventListener("focusin", e => {
+  const p = e.target && e.target.closest && e.target.closest("[data-pane]");
+  if (p && p.dataset.pane !== "phone" && p.dataset.pane !== ui.focusPane) { ui.focusPane = p.dataset.pane; applyPrimary(); }
+});
+
+// ---------- toast ----------
+let toastTimer = 0, toastFn = null;
+function toast(text, action) {
+  const el = $("toast"); if (!el) return;
+  toastFn = action ? action.fn : null;
+  el.innerHTML = `<div class="toast-card"><span>${esc(text)}</span>${action ? `<button class="text-btn" id="toast-act" data-act="toast-act">${esc(action.label)}</button>` : ""}
+    <button class="x-btn" id="toast-x" aria-label="Dismiss" data-act="toast-x">${X_ICON}</button></div>`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
+}
+function hideToast() { const el = $("toast"); if (el) el.innerHTML = ""; toastFn = null; }
+
+// ---------- start ----------
+const theme = store.get("belong.theme");
+if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+if (window.matchMedia) { try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render()); } catch (e) { /* older browsers */ } }
+let lastDesk = isDesk(), raf = 0;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(() => {
+    const d = isDesk();
+    if (d !== lastDesk) { lastDesk = d; closeAll(); if (!d) ui.phone = ui.drafting ? { screen: "chat", chat: "main", back: { screen: "belong" } } : { screen: "belong" }; render(); }
+    else applyWidths();
+  });
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); else schedule(); });
+window.addEventListener("focus", wake);
+// Back from another page out of the browser's memory: nothing from before is kept on screen; it is read again.
+window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = null; version = null; render(); if (!tourOn) wake(); } });
+
+// The real account: its own view, matching while the page is open, and the first-visit greeting (app_opened).
+async function startReal(opened = true, first = null) {
+  tourOn = false; transport = realTransport; newEpoch();
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, phone: { screen: "belong" } });
+  closeAll(); render();
+  try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
+  ui.lastAgentLines = agentLines();
+  if (opened) await act("app_opened", {});
+  // A draft they were describing to the Concierge when the page was last open, with no profile yet: carry on with it.
+  const cur = L(P && P.current);
+  if (cur && !hasProfile(cur) && (cur.chat || []).some(m => m.from === "me" || m.from === "main")) ui.drafting = { lid: cur.id };
+  render(); schedule();
+  realTransport.account().then(a => { account = a; render(); }).catch(() => {});
+}
+realTransport.account = async () => {
+  const r = await fetch("/me/state", { credentials: "same-origin", cache: "no-store" });
+  const data = await r.json().catch(() => ({}));
+  return r.ok && data.account ? { username: data.account.username || null } : null;
+};
+async function mount() {
+  render();
+  // /tour-preview (on this computer only, server.tour_preview_on): the tour alone, with no account behind it.
+  if (location.pathname === "/tour-preview") {
+    await new Promise(r => setTimeout(r, 0));  // tour.js loads after this file
+    if (window.BelongTour) window.BelongTour.start();
+    return;
+  }
+  let data = null;
+  try { data = await realTransport.get(false); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
+  if (!data) return;
+  take(data);
+  ui.lastAgentLines = agentLines();
+  const fresh = !listings().length && !((P.main_chat || []).some(m => m.from === "me"));
+  let seen = false;
+  try { seen = !!(JSON.parse(store.get("belong.tour") || "{}") || {}).seen; } catch (e) { seen = false; }
+  // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
+  // opens their own Belong.
+  if (location.hash === "#tour" && window.BelongTour) {
+    history.replaceState(null, "", location.pathname + location.search);
+    window.BelongTour.start(); return;
+  }
+  if (fresh && !seen && window.BelongTour) { window.BelongTour.offer(); return; }
+  await startReal(true, data);
+}
+
+// What the tour (tour/tour.js) uses: it draws its own sample view with this page's code and a transport of its own
+// that changes only its copy in this browser. Leaving it starts the real account's page again.
+window.BelongApp = {
+  ui, render, act, toast, startReal,
+  get view() { return P; },
+  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
+  setView(view) { P = view; afterChange(); },
+  get transport() { return transport; },
+  isDesk, assembling,
+  get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
+  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ after: g.after, t: -1e9 })) }); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
+  // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
+  // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
+  rests(s) {
+    if (JSON.stringify(this.snapshot()) !== JSON.stringify(s)) return false;
+    if (ui.menu || ui.gear || ui.gearConfirm || ui.reactOpen != null || ui.editing != null || ui.dialog != null) return false;
+    if (ui.cSending || ui.held != null || ui.parked != null || Object.keys(ui.tSending).length) return false;
+    if (Object.values(ui.drafts).some(Boolean)) return false;
+    return !(ui.drafting && Object.keys(ui.drafting).some(k => k !== "lid"));
+  },
+  pingConcierge,
+};
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount); else mount();
+// The tour link followed on a page already open (the address changes without a reload): the same start.
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#tour" || !window.BelongTour) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!tourOn) window.BelongTour.start();
+});
+})();

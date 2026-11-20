@@ -38,7 +38,8 @@ from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
 from .schema import NEED_WHO_TO_MEET
-from .warden import (AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN, AI_PUZZLE_TEXT,
+from .warden import (AI_APP_NOTE, AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN,
+                     AI_PUZZLE_TEXT,
                      ai_card_uri)
 
 ASK = " Only after the person asked for this in this conversation."
@@ -141,10 +142,10 @@ TABLE = [
           "made: the parts (keys) to take, or none to let them go." + ASK,
           {"listing_id": _ID, "keys": {"type": "array", "items": {"type": "string"}, "maxItems": 40}},
           ("listing_id", "keys"), _OWN),
-    _tool("set_listing_options", "listings:write", "A listing's own choices: close matches, questions, verified "
-          "people only." + ASK,
-          {"listing_id": _ID, "close_matches": {"type": "boolean"}, "questions": {"type": "boolean"},
-           "verified_only": {"type": "boolean"}}, ("listing_id",), _OWN),
+    _tool("set_listing_options", "listings:write", "A listing's own choices: close matches (people who almost fit, "
+          "both ways: close matches and questions together), verified people only." + ASK,
+          {"listing_id": _ID, "close_matches": {"type": "boolean"}, "verified_only": {"type": "boolean"}},
+          ("listing_id",), _OWN),
     _tool("start_matching", "listings:write", "Start matching a listing (or save changes to a live one): only once it "
           "has what still_needed lists, then the Warden's entry check decides." + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS),
     _tool("pause_listing", "listings:write", "Pause or resume a live listing." + ASK,
@@ -162,11 +163,6 @@ TABLE = [
           meta=_CARD_AND_APP),
     _tool("match_card_refresh", "matches:read", "For the match card only: all the person's matches and live listings "
           "again, as their phone shows them now.", meta=_APP_ONLY),
-    _tool("compare", "matches:answer", "See what else you have in common with someone you're connected with: the "
-          "person's own hidden details (keys) to compare, once; only what both chose and both have is shown to "
-          "both." + ASK + NEVER_BY_OTHERS,
-          {"match_id": _ID, "keys": {"type": "array", "items": {"type": "string"}, "maxItems": 40}},
-          ("match_id", "keys"), _OTHERS),
     _tool("questions", "matches:read", "The questions Belong is asking the person about their listings.",
           {"listing_id": _ID}),
     _tool("answer_question", "matches:answer", "Answer one of Belong's questions for the person: yes or no, or an age "
@@ -185,10 +181,9 @@ TABLE = [
     _tool("react_to_message", "messages:send", "React to one of the other person's messages." + ASK,
           {"match_id": _ID, "index": {"type": "integer", "minimum": 0},
            "emoji": {"type": "string", "enum": list(REACTIONS)}}, ("match_id", "index", "emoji"), _OTHERS),
-    _tool("settings", "account:settings", "The person's account settings: always include close matches, always allow "
-          "questions, always verified people only." + ASK,
-          {"always_close": {"type": "boolean"}, "always_questions": {"type": "boolean"},
-           "always_verified": {"type": "boolean"}}, (), _OWN),
+    _tool("settings", "account:settings", "The person's account settings: always include close matches (new listings "
+          "start with close matches and questions on), always verified people only." + ASK,
+          {"always_close": {"type": "boolean"}, "always_verified": {"type": "boolean"}}, (), _OWN),
 ]
 BY_NAME = {t["name"]: t for t in TABLE}
 # The table while the ID check is off (switches.py): no tool offers or mentions verification. (tool, words taken out of
@@ -333,7 +328,7 @@ _FIELD = {"key": "key", "label": "label", "values": "value", "visibility": "visi
 def listing_item(l: dict) -> dict:
     item = _pick(l, {"listing_id": "id", "title": "title", "kind": "kind", "live": "listed", "active": "active",
                      "can_start_matching": "ready", "entry": "entry", "options": "prefs", "offers": "offers",
-                     "waiting_for_your_tap": "show_requests"})
+                     "waiting_for_your_tap": "show_requests", "made_in_app": "origin_app"})
     draft = l.get("draft")
     if not l.get("listed") and l.get("needs"):  # while it can't start: what it still needs (agent.still_needs)
         item.update(_pick(l, {"still_needed": "needs"}))
@@ -346,8 +341,7 @@ def listing_item(l: dict) -> dict:
 
 def match_item(listing: dict, i: dict) -> dict:
     out = {"match_id": i["intro_id"], "listing_id": listing["id"]}
-    out.update(_pick(i, {"state": "status", "close": "close", "held": "held", "compared": "reveal_chosen",
-                         "in_common": "reveal_result"}))
+    out.update(_pick(i, {"state": "status", "close": "close", "held": "held"}))
     out.update(_pick(i.get("view") or {}, {"other_shown": "fields", "reason": "reason", "verified": "verified"}))
     return out
 
@@ -381,19 +375,26 @@ def _intro(view, match_id):
                  if i.get("intro_id") == match_id), (None, None))
 
 
+def _app_note(view: dict) -> dict:
+    """The fixed note that this person also uses Belong's Concierge in the app (TRUST.md #133), only when their view
+    says so (used_app); never anything said there."""
+    return {"app_note": AI_APP_NOTE} if view.get("used_app") is True else {}
+
+
 def project(tool: str, view: dict, args: dict) -> dict:
     """The reply for a tool, from the view alone (PROJECT in the design): pure, renames and drops, never adds."""
     listings = view.get("listings") or []
     if tool == "account":
         out = _pick(view, {"first_name": "name", "age_band": "age_band", "gender": "gender", "verified": "id_verified",
                            "plan": "plan", "prices": "prices", "settings": "settings"})
-        return {**out, "note": AI_NOTE if view.get("verify", True) is not False else AI_NOTE_PLAIN}
+        return {**out, "note": AI_NOTE if view.get("verify", True) is not False else AI_NOTE_PLAIN, **_app_note(view)}
     if tool == "receipts":
         start = args.get("from", 0)
         return {"receipts": [r for r in view.get("receipts") or [] if r.get("seq", 0) >= start]}
     if tool == "listings":
         want = args.get("listing_id")
-        return {"listings": [listing_item(l) for l in listings if want is None or l.get("id") == want]}
+        return {"listings": [listing_item(l) for l in listings if want is None or l.get("id") == want],
+                **_app_note(view)}
     if tool in ("save_listing", "set_visibility", "offers"):
         return {"listing": listing_item(_listing(view, args["listing_id"]))}
     if tool == "set_listing_options":
@@ -419,10 +420,6 @@ def project(tool: str, view: dict, args: dict) -> dict:
         listing, i = _intro(view, args["match_id"])
         out = {"answered": True} if tool == "answer" else {}
         return {**out, "match": match_item(listing, i)} if i is not None else out
-    if tool == "compare":
-        _, i = _intro(view, args["match_id"])
-        return {"match": {"match_id": i["intro_id"], **_pick(i, {"compared": "reveal_chosen",
-                                                                 "in_common": "reveal_result"})}}
     if tool == "questions":
         return {"questions": [{"listing_id": l["id"], "question_id": q["question_id"], "question": q["question_text"],
                                "answer_type": q["answer"]["type"]}
@@ -454,7 +451,7 @@ RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong match",
 # The phone's own actions the tools call, and no others: whatever table of actions it is handed, a Tools keeps only
 # these, so no tool can reach one that isn't here (paying, a plan, the ID check, sign-up, log-out or delete among them;
 # TRUST.md #108).
-TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "reveal", "set_active",
+TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "set_active",
                           "set_prefs", "settings", "submit"})
 
 
@@ -606,8 +603,8 @@ class Tools:
             act["offers"](s, {**body, "listing_id": args["listing_id"], "keys": args["keys"]})
         elif tool == "set_listing_options":
             current = _listing(view, args["listing_id"]).get("prefs") or {}
-            prefs = {"notify_close": args.get("close_matches", current.get("notify_close") is True),
-                     "notify_questions": args.get("questions", current.get("notify_questions") is True),
+            both = args.get("close_matches", current.get("notify_close") is True)  # one switch: both flags
+            prefs = {"notify_close": both, "notify_questions": both,
                      "verified_only": args.get("verified_only", current.get("verified_only") is True)}
             act["set_prefs"](s, {**body, "listing_id": args["listing_id"], "prefs": prefs})
         elif tool == "start_matching":
@@ -630,8 +627,6 @@ class Tools:
             act["delete_listing"](s, {**body, "listing_id": args["listing_id"]})
         elif tool == "answer":
             act["decide"](s, {**body, "intro_id": args["match_id"], "yes": args["answer"] == "yes"})
-        elif tool == "compare":
-            act["reveal"](s, {**body, "intro_id": args["match_id"], "keys": args["keys"]})
         elif tool == "answer_question":
             act["answer"](s, {**body, "question_id": args["question_id"], "answer": args["answer"],
                               "listing_id": args["listing_id"]})
@@ -645,8 +640,7 @@ class Tools:
             act["react"](s, {**body, "intro_id": args["match_id"], "index": args["index"], "emoji": args["emoji"]})
         elif tool == "settings":
             current = view.get("settings") or {}
-            merged = {k: args.get(k, current.get(k) is True) for k in ("always_close", "always_questions",
-                                                                       "always_verified")}
+            merged = {k: args.get(k, current.get(k) is True) for k in ("always_close", "always_verified")}
             act["settings"](s, {**body, "settings": merged})
         return None
 

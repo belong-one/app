@@ -50,7 +50,7 @@ class Board:
         return self.w.details_in_use(self.board).vocabulary()
 
     def audit(self, *lists) -> list:
-        return leak_report(self.board, [], [], [], [], [], set(), {}, K_CROWD, 3, details_lists=list(lists))["findings"]
+        return leak_report(self.board, [], [], [], [], set(), K_CROWD, 3, details_lists=list(lists))["findings"]
 
 
 TEMPO = detail("tempo", "unhurried")

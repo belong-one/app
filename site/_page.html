@@ -85,6 +85,7 @@
   .glance tbody tr:nth-child(odd) > * { background: var(--surface-raised); }
 
 </style>
+<meta name="belong-app" content="{{app}}">
 </head>
 <body>
 <header class="site-top">
@@ -92,7 +93,7 @@
     <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26"></a>
     <nav aria-label="Site">
       <a href="use.html" aria-current="page">Usage</a>
-      <a href="signin.html">Sign in</a>
+      <a href="signin.html" id="nav-signin">Sign in</a>
     </nav>
   </div>
 </header>
@@ -104,12 +105,23 @@
       <div class="grid three">
         <div class="card way">
           <svg viewBox="0 0 56 56" aria-hidden="true">
+            <rect class="ink" x="3" y="8" width="50" height="38" rx="4"/>
+            <path class="ink" d="M3 17h50"/>
+            <rect class="fill-person" x="9" y="23" width="12" height="17" rx="2"/>
+            <rect class="fill-ai" x="25" y="23" width="22" height="7" rx="3"/>
+          </svg>
+          <h2>Web app</h2>
+          <p>Belong in your browser, on any computer.</p>
+          <a class="go link" href="{{app}}/">Open Belong</a>
+        </div>
+        <div class="card way">
+          <svg viewBox="0 0 56 56" aria-hidden="true">
             <rect class="ink" x="15" y="4" width="26" height="48" rx="5"/>
             <rect class="fill-ai" x="20" y="14" width="13" height="7" rx="3"/>
             <rect class="fill-person" x="23" y="25" width="13" height="7" rx="3"/>
             <rect class="fill-ai" x="20" y="36" width="9" height="7" rx="3"/>
           </svg>
-          <h2>Belong. App</h2>
+          <h2>Mobile app</h2>
           <p>Belong's own agent, on your phone.</p>
           <div class="stores go">
         <a class="store" href="https://apps.apple.com/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span><small>Download on the</small>App Store</span></a>
@@ -124,16 +136,6 @@
           <h2>BYOA<small>(Bring Your Own Agent)</small></h2>
           <p>Add Belong to Claude, ChatGPT or any AI with connectors.</p>
           <a class="go link" href="#connect-from-an-ai-assistant">Connect your AI</a>
-        </div>
-        <div class="card way">
-          <svg viewBox="0 0 56 56" aria-hidden="true">
-            <rect class="ink" x="3" y="14" width="40" height="30" rx="4"/>
-            <path class="ink" d="M4 17l19 14 19-14"/>
-            <rect class="fill-ai" x="34" y="6" width="19" height="13" rx="4"/>
-          </svg>
-          <h2><!--#verify-->Email or SMS<!--#/verify--><!--#noverify-->Email<!--#/noverify--></h2>
-          <p>Write to Belong's agent from your inbox<!--#verify--> or phone<!--#/verify-->.</p>
-          <a class="go link" href="mailto:belong@belong.one">belong@belong.one</a>
         </div>
       </div>
       <div class="card devs">
@@ -274,5 +276,19 @@
   </div>
 </footer>
 <!--#include _glide.html-->
+<script>
+  /* Signed in at the account site already? The nav's Sign in becomes Account. Only asks the app's whoami, which
+     answers this site's own address alone; nothing is read or kept here. */
+  (async () => {
+    const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
+    if (!m || !a) return;
+    try {
+      const r = await fetch(m.content + "/auth/whoami", { credentials: "include" });
+      if (!r.ok) return;
+      const me = await r.json();
+      if (me && me.signed_in) { a.textContent = "Account"; a.href = m.content + "/"; }
+    } catch (_) { /* the app is unreachable: keep Sign in */ }
+  })();
+</script>
 </body>
 </html>

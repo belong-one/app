@@ -46,7 +46,6 @@ AIs.
 <!--#verify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, verified or not, where each stands. |<!--#/verify--><!--#noverify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, where each stands. |<!--#/noverify-->
 | `match` | `matches:read` | One match. |
 | `answer` | `matches:answer` | Yes or no to a match. |
-| `compare` | `matches:answer` | With someone you're connected with: see what else you have in common, from hidden details you both choose. |
 | `questions` | `matches:read` | The questions Belong is asking about your listings. |
 | `answer_question` | `matches:answer` | Answers one: yes or no, or an age range. |
 | `connections` | `matches:read` | The people you and they have both said yes to. |

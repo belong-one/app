@@ -77,7 +77,7 @@ class SignInPages(_PhonePage, unittest.TestCase):
         self.assertIn("never anything about your device", html)
         self.assertNotIn("this account is deleted when you log out", html)  # it has a passkey
         bare = self.page({"A": self.kept()}, 'menuGo("A", "settings"); var out = phone("A");')["out"]
-        self.assertIn("Without a passkey or a confirmed email address, this account is deleted when you log out.", bare)
+        self.assertIn("Without a passkey or a confirmed address, this account is deleted when you log out.", bare)
         plain = self.page({"A": self.account}, 'menuGo("A", "settings"); var out = phone("A");')["out"]
         for text in ("Add a passkey", "Log out of every device", "Delete account"):
             self.assertNotIn(text, plain)

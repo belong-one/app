@@ -363,7 +363,7 @@ class Matching(unittest.TestCase):
         # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
         w, board = world()
         honest = w.exit_introduction(P("a", "b"), board)
-        self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+        self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], set(), K_CROWD, 15,
                                     held_pairs={honest.intro_id: [T]})["ok"])
         def unpairable():
             w2, board2 = Warden(Clock(), key=b"test-key"), Marketboard()
@@ -379,7 +379,7 @@ class Matching(unittest.TestCase):
         with mock.patch("belong.warden.could_pair", lambda x, xp, y, yp: True):
             forced = w2.exit_introduction(P("a", "b"), board2)
         self.assertIsNotNone(forced)
-        report = leak_report(board2, [forced.to_dict()], [], [], [], [], set(), {}, K_CROWD, 15,
+        report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
                              held_pairs={forced.intro_id: [T]})
         self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
 
@@ -475,7 +475,7 @@ class Matching(unittest.TestCase):
 
 class Audit(unittest.TestCase):
     def report(self, board, intros=(), connections=frozenset(), **kw):
-        return leak_report(board, list(intros), [], [], [], [], set(connections), {}, K_CROWD, 15, **kw)
+        return leak_report(board, list(intros), [], [], [], set(connections), K_CROWD, 15, **kw)
 
     def test_the_audit_finds_a_non_holder_paired_and_passes_an_honest_match(self):
         w, board = world()
@@ -572,7 +572,7 @@ class Phones(unittest.TestCase):
     def test_a_yes_the_warden_didnt_count_reads_as_waiting_everywhere(self):
         # TRUST.md #92: losing a badge changes nothing anyone sees. A yes the Warden didn't count reads on both phones,
         # in Found and in mail exactly like a yes still waiting for the other person, never as connected.
-        from tests.test_mail import confirmed
+        from tests.test_channel import confirmed
 
         def run(lose: bool, answers=("A", "B")):
             s = self.session()
@@ -581,7 +581,7 @@ class Phones(unittest.TestCase):
             s.verify("B", "Bo", 30, "man")
             for slot, address in (("A", "ana@example.com"), ("B", "bo@example.com")):
                 confirmed(s, slot, address)
-                s.set_email_prefs(slot, {"updates": True})
+                s.set_channel_prefs(slot, {"updates": True})
             la, lb = self.listed(s, "A", "Ana"), self.listed(s, "B", "Bo")
             number, code = self.issued(s)
             _, more = s.badges.invite_new("s|issuer", number, "More", s._real_now())
@@ -603,7 +603,7 @@ class Phones(unittest.TestCase):
                 mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
                 item = next(i for i in mine["intros"] if i["intro_id"] == iid)
                 seen[slot] = {k: v for k, v in item.items() if k != "held"}  # B's own holding differs, A's doesn't
-            kinds = [m["kind"] for m in s.mail.sent]
+            kinds = [m["kind"] for m in s.channel.sent]
             return s, iid, seen, kinds
 
         s, iid, seen, kinds = run(False)
@@ -835,11 +835,11 @@ class ExitsAndAudit(unittest.TestCase):
             self.assertIsNone(w.exit_badge_offer(bad))
 
     def test_audit_a16_rebuilds_the_shapes_itself(self):
-        ok = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+        ok = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
                          badge_replies=[{"kind": "counts", "reply": {"badges": [self.ROW]}},
                                         {"kind": "offer", "reply": self.OFFER}])
         self.assertTrue(ok["ok"], ok["findings"])
-        bad = leak_report(Marketboard(), [], [], [], [], [], set(), {}, K_CROWD, 15,
+        bad = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
                           badge_replies=[{"kind": "counts", "reply": {"badges": [{**self.ROW, "holders": "6"}]}},
                                          {"kind": "offer", "reply": {**self.OFFER, "holder": "x"}}])
         self.assertEqual([f["audit"] for f in bad["findings"]].count("A16"), 2, bad["findings"])
@@ -955,7 +955,7 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual(line(t), [{"number": number, "name": "Kiln circle"}])
         s.badge_leave("A", number)
         self.assertEqual(line(t), [])
-        s.slots["A"].front = "email"
+        s.slots["A"].front = "channel"
         self.assertEqual(line(t), [])
 
     def test_a_taken_over_listing_keeps_its_holders_only(self):
@@ -976,10 +976,10 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual(next(l for l in s.slots[slot].listings).badge, 4242424)
         self.assertEqual(live.holders_only, "")  # synthetic listings never ask for a badge themselves
 
-    def test_email_only_and_taken_over_people_hold_no_badges(self):
+    def test_channel_only_and_taken_over_people_hold_no_badges(self):
         s = self.session()
         number, code = Phones.issued(None, s)
-        s.slots["A"].front = "email"
+        s.slots["A"].front = "channel"
         self.assertFalse(s.phone_state("A")["badges"]["can_hold"])
         with self.assertRaisesRegex(DemoError, "app"):
             s.badge_preview("A", code)
@@ -1033,7 +1033,7 @@ class PhonePage(unittest.TestCase):
 
 
 class DashboardPage(unittest.TestCase):
-    """badges.html (run with node): a badge's controls and label from its status and end date."""
+    """badges.js (run with node): a badge's controls and label from its status and end date."""
 
     def test_a_future_end_date_leaves_a_badge_live(self):
         from tests.test_demo import _Node
@@ -1044,7 +1044,7 @@ class DashboardPage(unittest.TestCase):
           console.log(JSON.stringify([badgeState({status: "live", ends_on: null}, t),
             badgeState({status: "live", ends_on: "2027-06-30"}, t), badgeState({status: "live", ends_on: t}, t),
             badgeState({status: "ended", ends_on: "2026-11-10"}, t), badgeState({status: "revoked"}, t)]));""",
-                          page="badges.html")
+                          page="badges.js")
         self.assertEqual(out, [{"live": True, "state": "Live"}, {"live": True, "state": "Live until 2027-06-30"},
                                {"live": False, "state": "Ends 2026-11-17"}, {"live": False, "state": "Ended"},
                                {"live": False, "state": "Revoked"}])
@@ -1113,9 +1113,9 @@ class Dashboard(Served):
 
     def confirm(self, slot, address):
         with self.session.lock:
-            self.session.set_email(slot, address)
-            said = [m["body"] for m in self.session.mail.mailbox(address) if m["direction"] == "in"]
-            self.session.confirm_email(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+            self.session.set_channel_address(slot, address)
+            said = [m["body"] for m in self.session.channel.inbox(address) if m["direction"] == "in"]
+            self.session.confirm_channel(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
             self.session.persist_accounts()
 
     def test_an_unverified_account_is_told_to_get_verified_first(self):
@@ -1126,7 +1126,7 @@ class Dashboard(Served):
         self.assertEqual(b.post("/api/get_verified", {"slot": "A", "via": "payment"})[0], 200)
         status, out = b.get("/api/badges?phone=A")
         self.assertEqual(status, 403)
-        self.assertIn("passkey or confirm your email", out["error"])
+        self.assertIn("Add a passkey or a password first", out["error"])
         self.confirm(slot, "odile@example.test")
         self.assertEqual(b.get("/api/badges?phone=A"), (200, {"badges": []}))
         self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 401)  # another browser, no session
@@ -1186,7 +1186,7 @@ class Dashboard(Served):
                                              "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
         number = out["number"]
         for address in ("", "someone.else@example.test"):
-            status, out = b.post("/api/email_address", {"slot": "A", "address": address})
+            status, out = b.post("/api/channel_address", {"slot": "A", "address": address})
             self.assertEqual((status, out.get("error")), (400, server_demo.ISSUER_REACH), address)
         status, out = b.post("/api/account/logout", {"slot": "A"})
         self.assertEqual((status, out["account_deleted"]), (200, False))
@@ -1197,7 +1197,7 @@ class Dashboard(Served):
             seated = self.session.seat(account)
             self.session.badges.end(account, number, self.session._real_now())
             self.session.badges.daily(self.session._real_now())
-            self.session.set_email(seated, "")
+            self.session.set_channel_address(seated, "")
 
     def test_the_presenter_runs_the_badge_batch_and_a_phone_page_cant(self):
         b, slot = self.issuer()
@@ -1237,11 +1237,16 @@ class Dashboard(Served):
 
     def test_the_page_is_served(self):
         b = self.browser()
-        status, page = b.get("/badges")
+        status, page = b.get("/demo/badges")
         self.assertEqual(status, 200)
         self.assertIn("Badge dashboard", page)
-        self.assertIn("Memo (optional)", page)
-        self.assertEqual(page.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
+        self.assertIn("script-src 'self';", b.last_headers["Content-Security-Policy"])  # its script is a file
+        self.assertIn('<script src="/demo/badges.js"></script>', page)
+        status, script = b.get("/demo/badges.js")
+        self.assertEqual(status, 200)
+        self.assertIn("Memo (optional)", script)
+        self.assertEqual(script.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
+        self.assertNotRegex(script, r"\son[a-z]+=")  # no inline handlers, which that policy wouldn't run
 
     def test_without_kept_accounts_it_says_so(self):
         with mock.patch.object(server, "SESSION", DemoSession(seed=7, agent=None, people=30)):

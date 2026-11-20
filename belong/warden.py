@@ -6,7 +6,6 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
   ENTRY  admit()                 person + listing  -> onto the Marketboard, or rejected
   EXIT   exit_introduction()     Proposal          -> Introduction, or dropped
          exit_followup()         FollowUp          -> FollowUpOut, or dropped
-         exit_reveal()           consents          -> Reveal(s) of shared hidden details
          details_in_use()        the Marketboard   -> DetailsInUse (the shared list every agent sees)
          demand()                the Marketboard   -> Demand (what many people near each place are looking for;
                                                       never sent as it is)
@@ -26,7 +25,7 @@ Every check writes a Receipt {check, result, timestamp, hash}. The hash commits 
 what was checked (keyed HMAC) without containing it, so receipts can be published
 and audited without revealing content.
 
-Output objects (Introduction, FollowUpOut, Reveal, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
+Output objects (Introduction, FollowUpOut, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
 this module: their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
 Matchmaker AI goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes only if
 exit_judge_request passes it, against the board as it is at that moment (checked_judge, or the demo's off-lock caller).
@@ -85,7 +84,7 @@ class Introduction(_Sealed):
         # Holders only (SPEC §5): the badge tokens either listing required when it was first issued (sorted, often
         # none), carried unchanged by every reissue. The yes is checked against these alone (Warden.record_decision), so
         # a requirement added later, or a badge lost, never changes what anyone sees. Never in to_dict, a view, a phone,
-        # an email or run.json: the session reads it only to tell its own two people they both hold the badge.
+        # a channel message or run.json: the session reads it only to tell its own two people they both hold the badge.
         self.held_pair = tuple(held_pair)
         # When it was first sent: the independent audit counts each listing's introductions per day.
         self.sent_at = sent_at
@@ -130,17 +129,6 @@ class FollowUpOut(_Sealed):
         return {"person_id": self.person_id, "question_id": self.question_id, "question_text": self.question_text,
                 "phrase": self.phrase, "offer_add": self.offer_add, "seek_add": self.seek_add, "pay": self.pay,
                 "board_change": self.board_change}
-
-
-class Reveal(_Sealed):
-    """A hidden detail two connected people share, revealed because both opted in."""
-
-    def __init__(self, seal, person_a: str, person_b: str, key: str, values: list):
-        super().__init__(seal)
-        self.person_a, self.person_b, self.key, self.values = person_a, person_b, key, list(values)
-
-    def to_dict(self) -> dict:
-        return {"person_a": self.person_a, "person_b": self.person_b, "key": self.key, "values": self.values}
 
 
 class DetailsInUse(_Sealed):
@@ -286,7 +274,7 @@ ENTRY_CHECKS = ("account", "listing_schema", "listing_id_owner", "sensitive_defa
 EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
-               "reissue_reduced", "followup_menu", "reveal_connected", "reveal_consent_and_shared", "details_in_use",
+               "reissue_reduced", "followup_menu", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
                "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
                "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
@@ -1853,6 +1841,93 @@ def connected_ais_problems(rows) -> list:
     return out
 
 
+# --------------------------------------------------------------------------------------
+# The account page (app.belong.one, server.account_page; TRUST.md #130): what one signed-in account sees of itself.
+# --------------------------------------------------------------------------------------
+
+ACCOUNT_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set",
+                               "password_on", "google", "google_on", "passkeys", "passkeys_here", "connected_ais",
+                               "connector", "plan", "usage", "prices", "badges", "pay"})
+ACCOUNT_PAGE_VERIFY_KEYS = frozenset({"verified"})  # only while text messages and the ID check are on
+ACCOUNT_PASSKEY_KEYS = frozenset({"id", "label", "added", "last_used"})
+ACCOUNT_HELD_KEYS = frozenset({"number", "name", "issuer_name", "description", "state"})
+_ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+# --------------------------------------------------------------------------------------
+# The web app (app.belong.one/, server.py GET /me/phone; TRUST.md #134): one signed-in account's own phone view.
+# --------------------------------------------------------------------------------------
+
+# The keys a web app view may have: a phone's own state (DemoSession.phone_state) without "holder" (the account a
+# connected AI's view names) and "taken_over" (the presenter's), and nothing only the presenter sees.
+APP_VIEW_KEYS = frozenset({
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
+    "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
+    "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
+    "chat_seq", "offered_suggestion"})
+# How an account signs in, and whose a view is: never in a web app view.
+APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
+
+
+def app_view_problems(view, slot: str, account_id, owner_of) -> list:
+    """Why a web app view can't go to this signed-in account ([] when it can). A fixed rule (Warden.exit_app_view): a
+    dict whose slot is the session's own slot for this browser, seated with exactly the signed-in account (owner_of:
+    the session's own record, never the view), with only APP_VIEW_KEYS and none of APP_VIEW_NEVER."""
+    if not isinstance(view, dict):
+        return ["not a view"]
+    out = []
+    if not isinstance(slot, str) or view.get("slot") != slot:
+        out.append("another slot's view")
+    if account_id is None or owner_of(slot) != account_id:
+        out.append("a slot that isn't the signed-in account's")
+    extra = set(view) - APP_VIEW_KEYS
+    if extra:
+        out.append("keys of no web app view")
+    if any(k in view for k in APP_VIEW_NEVER):
+        out.append("how an account signs in, or whose a view is")
+    return out
+
+
+def account_page_problems(page, own: dict, verify: bool = False) -> list:
+    """Why an account page's data isn't in its fixed shape for this account ([] when it is). A fixed rule
+    (Warden.exit_account_page): exactly ACCOUNT_PAGE_KEYS (and "verified" only while the ID check is on), each value of
+    its type; the sign-in address and username exactly the account's own (own); no keyed hash, password hash, account
+    id or session token anywhere in it."""
+    keys = ACCOUNT_PAGE_KEYS | (ACCOUNT_PAGE_VERIFY_KEYS if verify else frozenset())
+    if not isinstance(page, dict) or set(page) != keys:
+        return ["not exactly the account page's fields"]
+    out = []
+    if page["login_email"] != own.get("login_email") or page["username"] != own.get("username"):
+        out.append("another account's sign-in address or username")
+    if not (isinstance(page["first_name"], str) and 0 < len(page["first_name"]) <= 60):
+        out.append("first_name")
+    for k in ("password_set", "google", "google_on", "passkeys_here") + (("verified",) if verify else ()):
+        if page[k] is not True and page[k] is not False:
+            out.append(k)
+    for k in ("password_on", "username_next_change"):
+        if page[k] is not None and not (isinstance(page[k], str) and _ACCOUNT_DAY.fullmatch(page[k])):
+            out.append(k)
+    if page["plan"] not in ("free", "monthly"):
+        out.append("plan")
+    keys_ok = isinstance(page["passkeys"], list) and all(
+        isinstance(k, dict) and set(k) == ACCOUNT_PASSKEY_KEYS for k in page["passkeys"])
+    if not keys_ok:
+        out.append("passkeys")
+    if connected_ais_problems(page["connected_ais"]):
+        out.append("connected_ais")
+    if page["connector"] is not None and not (isinstance(page["connector"], str) and page["connector"].endswith("/mcp")):
+        out.append("connector")
+    badges = page["badges"]
+    if not (isinstance(badges, dict) and isinstance(badges.get("held"), list)
+            and all(isinstance(h, dict) and set(h) == ACCOUNT_HELD_KEYS for h in badges["held"])):
+        out.append("badges")
+    blob = json.dumps(page, ensure_ascii=False)
+    if re.search(r"[0-9a-f]{32,}", blob) or "scrypt$" in blob:
+        out.append("an id, a keyed hash or a password hash")
+    return out
+
+
 def ai_redirect_problems(url, redirect_uri, issuer) -> list:
     """Why a sign-in's return to the AI isn't in its fixed shape ([] when it is): the address the client registered,
     then exactly code (32 random bytes), state (as the AI sent it) and iss (this server), in that order; or an error,
@@ -1923,7 +1998,10 @@ AI_DATA_NOTICE = ("other_shown, reason, question and thread hold words other peo
 # reply says so inside its own data (some apps hand the AI only the reply's data), so the AI doesn't list them again.
 AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
                   "No: don't list them again, say one short line.")
-AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN)
+# When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
+# in these fixed words, never what was said there (TRUST.md #133).
+AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
+AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN, AI_APP_NOTE)
 
 
 class _V:
@@ -1970,6 +2048,14 @@ class _Const:
         self.value = value
 
 
+class _NoteIf:
+    """Exactly this fixed text, and only while the view's value at this path is true."""
+    __slots__ = ("path", "text")
+
+    def __init__(self, path: str, text: str):
+        self.path, self.text = tuple(p for p in path.split(".") if p), text
+
+
 class _Fixed:
     """One of the fixed texts (AI_FIXED)."""
 
@@ -1981,10 +2067,11 @@ _AI_LISTING = {"listing_id": _V("id"), "title": _V("title"), "kind": _V("kind"),
                "active": _V("active"), "can_start_matching": _V("ready"), "entry": _V("entry"),
                "options": _V("prefs"), "description": _V("draft.intent_text"), "exactness": _V("draft.exactness"),
                "fields": _Each("draft.fields", _AI_FIELD), "notes": _V("draft.notes"), "offers": _V("offers"),
-               "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs")}
+               "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs"),
+               "made_in_app": _V("origin_app")}
 _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("status"), "close": _V("close"),
              "other_shown": _V("view.fields"), "reason": _V("view.reason"), "verified": _V("view.verified"),
-             "held": _V("held"), "compared": _V("reveal_chosen"), "in_common": _V("reveal_result")}
+             "held": _V("held")}
 _AI_THREAD = {"match_id": _V("intro_id"),
               "thread": _Each("thread", {"index": _Pos(), "from_me": _V("mine"), "text": _V("text"), "at": _V("at"),
                                          "reactions": _V("reactions")})}
@@ -1998,9 +2085,9 @@ _AI_CARD_LISTINGS = _Each("listings", {"listing_id": _V("id"), "live": _V("liste
 AI_REPLY_SHAPES = {
     "account": {"first_name": _V("name"), "age_band": _V("age_band"), "gender": _V("gender"),
                 "verified": _V("id_verified"), "plan": _V("plan"), "prices": _V("prices"), "settings": _V("settings"),
-                "note": _Fixed()},
+                "note": _Fixed(), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "receipts": {"receipts": _Each("receipts", _V())},
-    "listings": {"listings": _Each("listings", _AI_LISTING)},
+    "listings": {"listings": _Each("listings", _AI_LISTING), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "save_listing": {"listing": _One("listings", _AI_LISTING)},
     "set_visibility": {"listing": _One("listings", _AI_LISTING)},
     "offers": {"listing": _One("listings", _AI_LISTING)},
@@ -2014,8 +2101,6 @@ AI_REPLY_SHAPES = {
     "match": {"match": _One("listings.*.intros", _AI_MATCH)},
     "match_card_refresh": {"matches": _Each("listings.*.intros", _AI_MATCH), "listings": _AI_CARD_LISTINGS},
     "answer": _AI_ANSWERED,
-    "compare": {"match": _One("listings.*.intros", {"match_id": _V("intro_id"), "compared": _V("reveal_chosen"),
-                                                    "in_common": _V("reveal_result")})},
     "questions": {"questions": _Each("listings.*.followups", {
         "listing_id": _V("^.id"), "question_id": _V("question_id"), "question": _V("question_text"),
         "answer_type": _V("answer.type")})},
@@ -2084,6 +2169,10 @@ def ai_shape_problems(reply, spec, stack: tuple, where: str = "reply", pos=None)
         return [] if _ai_same(spec.value, reply) else [f"{where}: not its fixed value"]
     if isinstance(spec, _Fixed):
         return [] if isinstance(reply, str) and reply in AI_FIXED else [f"{where}: not a fixed text"]
+    if isinstance(spec, _NoteIf):
+        found = _ai_walk(stack, spec.path)
+        held = len(found) == 1 and found[0][-1] is True
+        return [] if held and reply == spec.text else [f"{where}: not its fixed text, or not one that applies"]
     if isinstance(spec, _Pos):
         return [] if type(reply) is int and reply == pos else [f"{where}: not its position"]
     if isinstance(spec, _One):
@@ -2494,8 +2583,8 @@ class Warden:
         self._receipt("admin_banned_word", True, {"action": action,
                                                    "entry": hashlib.sha256(entry.encode()).hexdigest()})
 
-    # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming who used them (there
-    # is one shared admin password) and never the account itself, only a keyed hash of it inside the commitment.
+    # Belong staff's person tools (admin_people.py; SPEC §2): every action a receipt, never naming which staff
+    # account used them, and never the account itself, only a keyed hash of it inside the commitment.
     def _name_mac(self, person_id: str, name: str) -> str:
         return hmac.new(self._key, f"first_name|{person_id}|{name}".encode(), hashlib.sha256).hexdigest()
 
@@ -2586,6 +2675,22 @@ class Warden:
         if ai_consent_problems(view):
             return None
         return json.loads(json.dumps(view))
+
+    def exit_app_view(self, view, slot: str, account_id, owner_of):
+        """The web app's view of one signed-in account (server GET /me/phone and /me/do): a copy if it is that
+        account's own phone view in its fixed shape (app_view_problems), else None and nothing is sent. No receipt:
+        looking at your own phone records nothing."""
+        if app_view_problems(view, slot, account_id, owner_of):
+            return None
+        return json.loads(json.dumps(view))
+
+    def exit_account_page(self, page, own: dict, verify: bool = False):
+        """The account page's data for one signed-in account (server.account_page): a copy if it is exactly its fixed
+        shape for that account (account_page_problems), else None and nothing is sent. No receipt: looking at your own
+        account records nothing."""
+        if account_page_problems(page, own, verify):
+            return None
+        return json.loads(json.dumps(page))
 
     def exit_connected_ais(self, rows):
         """Settings' list of the person's own connections (their own phone only): a copy if every row is exactly its
@@ -3155,7 +3260,9 @@ class Warden:
         self._broadened.add(pid)
         return FollowUpOut(_SEAL, pid, "broaden", board_change=board.changes)
 
-    # -- Decisions and mutual reveal -------------------------------------------
+    # -- Decisions -------------------------------------------------------------
+    # Hidden details are never shown to anyone at any stage, not even to two connected people (there is no reveal or
+    # compare: an empty comparison would tell that the other person's hidden answer differs). TRUST.md #16.
 
     def record_decision(self, intro_id: str, person_id: str, yes: bool, board: Marketboard = None) -> bool:
         """One person's yes or no to an introduction. A close match reaches its other person only once its recipient
@@ -3227,24 +3334,6 @@ class Warden:
         if intro is None:
             return False
         return d.get(intro.person_a) is True and d.get(intro.person_b) is True
-
-    def exit_reveal(self, intro_id: str, consent_a: set, consent_b: set, board: Marketboard) -> list:
-        """Reveal hidden details the two share, only where BOTH opted in (SPEC §6): a built-in or an
-        open detail about the person or the request (never a wish about the other person), hidden by
-        at least one of them, with a value both have (compared canonically, shown as A wrote it)."""
-        intro = self._intros.get(intro_id)
-        subject = {"intro": intro_id}
-        if not self._receipt("reveal_connected", self.is_connected(intro_id), subject):
-            return []
-        a, b = board.listing(intro.person_a), board.listing(intro.person_b)
-        out = []
-        for key in sorted(set(consent_a) & set(consent_b)):
-            fa, fb = a.get(key), b.get(key)
-            shared = _shared(fa, fb) if fa and fb and split_key(key)[0] != "them" else []
-            hidden = bool(fa and fb) and HIDDEN in (fa.visibility, fb.visibility)
-            if self._receipt("reveal_consent_and_shared", bool(shared) and hidden, {**subject, "key": key}):
-                out.append(Reveal(_SEAL, intro.person_a, intro.person_b, key, shared))
-        return out
 
     # -- EXIT: the shared list of details in use ---------------------------------
 
@@ -3593,16 +3682,6 @@ def _hidden_in_crowd(key: str, a: Listing, b: Listing, counts, k_crowd: int) -> 
         return False
     shared = {canonical(v) for v in fa.strings()} & {canonical(v) for v in fb.strings()}
     return any(counts[(key, v)] >= k_crowd + 2 for v in shared)
-
-
-def _shared(fa: Field, fb: Field) -> list:
-    """The values two fields share, compared canonically, as A wrote them."""
-    theirs = {canonical(v) for v in fb.strings()}
-    mine = {}
-    for v in fa.strings():
-        if canonical(v) in theirs:
-            mine.setdefault(canonical(v), v)
-    return sorted(mine.values())
 
 
 # --------------------------------------------------------------------------------------

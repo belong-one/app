@@ -76,3 +76,26 @@ def roommates_board(w=None, extra_a=(), extra_b=()):
     assert w.admit(person("pa"), a, board).accepted
     assert w.admit(person("pb"), b, board).accepted
     return w, board
+
+
+def profile_from_listings(s, slot: str, *listing_ids) -> None:
+    """The person puts what their listings say about them (where they live, their employer...: your_info.rows_of) on
+    their main profile themselves, through info_edit, each value on the side it is on there. A listing never writes to
+    the main profile by itself (TRUST.md #46); tests that need a profile like their listings set it this way."""
+    from belong import your_info
+    st = s.slots[slot]
+    mine = [st.listing(l) for l in listing_ids] if listing_ids else list(st.listings)
+    groups = {}
+    for l in mine:
+        rows = your_info.rows_of(l.draft)
+        if l.id in s.board:
+            rows += your_info.rows_of_listing(s.board.listing(l.id))
+        for r in rows:
+            vis = HIDDEN if r.get("visibility") == HIDDEN else SHOWN
+            values = r["value"] if isinstance(r["value"], list) else [r["value"]]
+            got = groups.setdefault((r["key"], vis), [])
+            got += [v for v in values if isinstance(v, str) and v and v not in got]
+    for (key, vis), values in groups.items():
+        item = your_info.find(st.info, key)
+        have = your_info.values_at(item, vis) if item else []
+        s.edit_info(slot, key, vis, have + [v for v in values if v not in have])

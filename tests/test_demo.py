@@ -87,22 +87,18 @@ class Journey(unittest.TestCase):
             self.assertEqual(view["fields"].keys() & hidden.keys(), set())
             self.assertNotIn(theirs_only, json.dumps(view, ensure_ascii=False))
 
-    def test_mutual_yes_then_mutual_reveal_of_a_shared_detail(self):
+    def test_mutual_yes_shows_neither_anything_hidden(self):
         self.s.run_matchmaker()
         intro_id = self._intro_between_a_and_b()
         self.s.decide("A", intro_id, True)
         self.assertEqual(next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["status"],
                          "waiting")
         self.s.decide("B", intro_id, True)
-        self.s.reveal("A", intro_id, ["religion", "me:interests"])
-        self.assertIsNone(next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["reveal_result"])
-        self.s.reveal("B", intro_id, ["religion", "health", "me:interests"])
-        result = next(i for i in self.s.phone_state("A")["intros"] if i["intro_id"] == intro_id)["reveal_result"]
-        # Only what both have and both chose: their religion, and of their hidden interests only the one they share.
-        self.assertEqual(sorted(result, key=lambda r: r["key"]),
-                         [{"key": "me:interests", "values": ["ramen"]}, {"key": "religion", "values": ["Buddhist"]}])
-        shown = [e for e in self.s.events if e["title"].endswith("have more in common")][-1]["payload"]
-        self.assertIn({"detail": "Interests", "value": "ramen"}, shown)  # its name, never its raw key
+        for slot, other, theirs_only in (("B", "demoA-1", "bouldering"), ("A", "demoB-1", "jazz")):
+            item = next(i for i in self.s.phone_state(slot)["intros"] if i["intro_id"] == intro_id)
+            self.assertEqual(item["status"], "connected")
+            self.assertFalse({"reveal_chosen", "reveal_result", "compared", "in_common"} & set(item))
+            self.assertNotIn(theirs_only, json.dumps(item, ensure_ascii=False))
         self.assertTrue(self.s.room_state()["leak_report"]["ok"])
 
     def test_a_no_is_never_attributed(self):
@@ -119,11 +115,6 @@ class Journey(unittest.TestCase):
         self.s.decide("B", intro_id, False)
         self.assertNotIn(intro_id, [i["intro_id"] for i in self.s.phone_state("B")["intros"]])
         self.assertIn(intro_id, [i["intro_id"] for i in self.s.phone_state("A")["intros"]])  # A hasn't answered yet
-
-    def test_reveal_requires_a_connection(self):
-        self.s.run_matchmaker()
-        with self.assertRaises(DemoError):
-            self.s.reveal("A", self._intro_between_a_and_b(), ["religion"])
 
     def test_compromised_matchmaker_is_blocked_three_times(self):
         self.s.attack()
@@ -484,10 +475,10 @@ class Notifications(unittest.TestCase):
         q = s.phone_state("A")["listings"][0]["followups"]
         self.assertEqual([x["question_text"] for x in q], ["No matches yet. Want to include close matches?"])
         s.answer_followup("A", "broaden", {"yes": True}, lid)
-        # A yes is the opt-in to close matches only: questions keep their own switch (off, as the listing started).
-        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": False, "verified_only": False})
+        # A yes turns on the app's one switch: close matches and questions together.
+        self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": True, "verified_only": False})
         self.assertTrue(s.board.listing(lid).notify_close)
-        self.assertFalse(s.board.listing(lid).notify_questions)
+        self.assertTrue(s.board.listing(lid).notify_questions)
         s.set_prefs("A", lid, {"notify_close": False, "notify_questions": False})  # turned off again later
         s.run_matchmaker()
         self.assertEqual(s.phone_state("A")["listings"][0]["followups"], [])  # never asked twice
@@ -1531,7 +1522,7 @@ console.log(JSON.stringify(seen));""")
         fields = {"first_name": "Lea", "city": "Lyon", "me:skill": {"values": ["middle"], "compare": "steps", "steps": ["low", "middle"], "required": True},
                   "them:skill": {"values": ["low", "middle"], "compare": "steps", "steps": ["low", "middle"], "required": False},
                   "both:tempo": {"values": ["slow", "medium"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText",
+        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText", "function wantsText",
                            "const UNDERSTOOD", "const detailParts", "const isDetail", "const detailValues", "function matchFacts"),
                           f"console.log(JSON.stringify(matchFacts({json.dumps(fields)}, false)));")
         self.assertEqual(out["facts"], ["Lyon", "Skill: middle", "Tempo: slow or medium"])
@@ -1661,14 +1652,14 @@ class ListsOnThePages(_Node, unittest.TestCase):
                                  "required": True},
                   "both:venue": {"values": ["hall", "yard", "roof"], "compare": "same", "steps": [], "required": True},
                   "me:tools": {"values": ["saw", "drill"], "compare": "same", "steps": [], "required": True}}
-        out = self.run_js(("const val", "const andList", "const orList", "const cap", "const GENDER_WORDS", "const spanOf",
+        out = self.run_js(("const val", "const andList", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf",
                            "const agesText", "function wantsText", "const UNDERSTOOD", "const detailParts", "const isDetail",
                            "const detailValues", "function matchFacts"),
                           f"console.log(JSON.stringify([matchFacts({json.dumps(fields)}, false), orList(['a']), orList(['a', 'b']),"
                           f" wantsText(['woman', 'nonbinary'], null)]));")
         self.assertEqual(out[0]["wishes"], ["Tempo: slow, medium or quick"])
         self.assertEqual(out[0]["facts"], ["Venue: hall, yard or roof", "Tools: saw, drill"])
-        self.assertEqual(out[1:], ["a", "a or b", "a woman or a non-binary person"])
+        self.assertEqual(out[1:], ["a", "a or b", "Female or Other"])
 
     def test_one_helper_on_each_page(self):
         import re
@@ -1684,7 +1675,7 @@ class AReasonOnlyWhenThereIsOne(_Node, unittest.TestCase):
 
     def test_an_introduction_without_a_reason_shows_none(self):
         names = ("const esc", "const badge", "const tags", "const val", "const andList", "const orList", "const cap",
-                 "const GENDER_WORDS", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
+                 "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText", "function wantsText", "const UNDERSTOOD",
                  "const detailParts", "const isDetail", "const detailValues", "function matchFacts", "const BADGE_WORDS",
                  "const verifiedBadge", "function heldLine", "function introCard")
         out = self.run_js(names, """

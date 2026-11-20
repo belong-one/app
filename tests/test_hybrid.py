@@ -226,8 +226,8 @@ class WhatTheProposalCarries(unittest.TestCase):
         w.k_crowd = 0
         intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
         self.assertEqual(len(intros), len(result.proposals))
-        report = leak_report(board, [i.to_dict() for i in intros], [], [], [r.to_dict() for r in w.receipts],
-                             result.proposals, set(), {}, 0, 15)
+        report = leak_report(board, [i.to_dict() for i in intros], [], [r.to_dict() for r in w.receipts],
+                             result.proposals, set(), 0, 15)
         self.assertTrue(report["ok"], report["findings"])
 
     def test_a_fit_below_the_shown_threshold_is_no_proposal(self):
@@ -486,7 +486,7 @@ class WhatTheJudgeReceives(unittest.TestCase):
         self.assertIn("i'm " + REMOVED, sent)
         for gone in ("ines", "tram depot", "bea", "ferry office"):
             self.assertIsNone(re.search(rf"\b{gone}\b", sent), gone)
-        self.assertTrue(leak_report(board, [], [], [], [], [], set(), {}, 20, 15,
+        self.assertTrue(leak_report(board, [], [], [], [], set(), 20, 15,
                                     judge_requests=matcher.sent_requests())["ok"])
 
     def test_the_entry_is_built_from_shown_fields(self):
@@ -703,8 +703,8 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
         self.assertEqual(matcher.decisions[("sa1", "sa2")]["how"], "judge")
         intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
         self.assertEqual(len(intros), 1)  # and the Warden checks it like any other
-        report = leak_report(board, [i.to_dict() for i in intros], [], [], [r.to_dict() for r in w.receipts],
-                             result.proposals, set(), {}, 0, 15, judge_requests=matcher.sent_requests())
+        report = leak_report(board, [i.to_dict() for i in intros], [], [r.to_dict() for r in w.receipts],
+                             result.proposals, set(), 0, 15, judge_requests=matcher.sent_requests())
         self.assertTrue(report["ok"], report["findings"])
 
     def test_a_close_verdict_asks_the_listing_whose_wants_it_nearly_meets(self):

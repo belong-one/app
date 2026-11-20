@@ -168,7 +168,7 @@ class Cookies(Served):
 
     def test_security_headers(self):
         b = self.browser()
-        for path in ("/", "/api/state", "/admin"):
+        for path in ("/demo", "/api/state", "/demo/admin"):
             b.get(path)
             self.assertIn("frame-ancestors 'self'", b.last_headers.get("Content-Security-Policy", ""))
             self.assertIn("object-src 'none'", b.last_headers["Content-Security-Policy"])
@@ -181,12 +181,12 @@ class Hosts(Served):
         b = self.browser(host="evil.example")
         self.assertEqual(b.get("/api/state")[0], 421)
         self.assertEqual(b.post("/api/verify", {"slot": "A"})[0], 421)
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org", "BELONG_DEMO_HOSTS": "belong.example.org"}):
             self.assertEqual(self.browser(host="belong.example.org").get("/api/state")[0], 200)
         self.assertEqual(self.browser(host=f"localhost:{self.port}").get("/api/state")[0], 200)
 
     def test_plain_http_lan_host_works(self):
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20", "BELONG_DEMO_HOSTS": "192.168.1.20"}):
             b = self.browser(host=f"192.168.1.20:{self.port}",
                              headers={"Origin": f"http://192.168.1.20:{self.port}"})
             b.headers.pop("Sec-Fetch-Site", None)
@@ -235,7 +235,7 @@ class Phones(Served):
         other = self.browser()
         status, out = other.get("/api/state?phone=A")
         self.assertEqual(out["phones"]["A"]["account"], False)  # A in another browser is its own title screen
-        for label in (slot, "e1", "Z"):
+        for label in (slot, "c1", "Z"):
             self.assertEqual(other.get(f"/api/state?phone={label}")[0], 404)
             status, out = other.post("/api/delete_listing", {"slot": label, "listing_id": lid})
             self.assertEqual((status, out["error"]), (404, "No such phone."))
@@ -266,14 +266,14 @@ class Phones(Served):
                 b = self.browser()
                 b.sign_up("A")
                 b.listing("A", "Odile", "a kite repairer", "a kite owner")
-                b.post("/api/settings", {"slot": "A", "settings": {"always_questions": True}})
+                b.post("/api/settings", {"slot": "A", "settings": {"always_close": True}})
             first.store.close()
             again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
             with mock.patch.object(server, "SESSION", again):
                 _, out = b.get("/api/state?phone=A")
                 phone = out["phones"]["A"]
                 self.assertEqual((phone["name"], phone["account"], phone["listings"]), ("Odile", True, []))
-                self.assertTrue(phone["settings"]["always_questions"])
+                self.assertTrue(phone["settings"]["always_close"])
                 self.assertFalse(self.browser().get("/api/state?phone=A")[1]["phones"]["A"]["account"])
             again.store.close()
 
@@ -308,7 +308,7 @@ class Phones(Served):
                     "listing": {"intent_text": "x", "fields": []}, "draft": {}, "text": "hello", "yes": True,
                     "active": False, "prefs": {"notify_close": True}, "keys": [], "visibility": SHOWN,
                     "settings": {}, "name": "Mallory", "key": "seeking", "value": "x", "values": ["x"]}
-            if name in ("message", "decide", "reveal", "react") and intro in {
+            if name in ("message", "decide", "react") and intro in {
                     i for l in self.session.slots[thief_slot(self.session, "Mallory")].listings for i in l.intro_ids}:
                 continue  # an introduction both share is theirs too
             status, out = thief.post(f"/api/{name}", body)
@@ -428,7 +428,7 @@ class Presenter(Served):
         one.post("/api/attack")
         two.post("/api/attack")
         two.post("/api/subscribe", {"slot": "A"})
-        two.post("/api/email_address", {"slot": "A", "address": "bea@example.com"})
+        two.post("/api/channel_address", {"slot": "A", "address": "bea@example.com"})
         for b, other in ((one, "Bea"), (two, "Odile")):
             text = json.dumps(b.get("/api/state")[1]["room"])
             self.assertNotIn(other, text)
@@ -530,17 +530,17 @@ class Sessions(Served):
         self.assertIsNotNone(self.store.get(aid))
 
 
-class Mail(Served):
+class Channel(Served):
     def signup_by_email(self, b, address):
-        """Belong by email's sign-up through the ID check: the account and its email label in this browser."""
-        b.post("/api/mail/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
+        """The message channel's sign-up through the ID check: the account and its channel label in this browser."""
+        b.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
                                   "auth": "pass"})
-        token = server.SESSION.mail.pending[address]["token"]
-        status, out = b.post("/api/mail/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman"})
+        token = server.SESSION.channel.pending[address]["token"]
+        status, out = b.post("/api/channel/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman"})
         self.assertEqual(status, 200, out)
         return out
 
-    def test_email_account_is_stored_and_reached_by_mail_after_restart(self):
+    def test_channel_account_is_stored_and_reached_through_it_after_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "belong.db"
             first = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
@@ -548,47 +548,47 @@ class Mail(Served):
             b = self.browser()
             with mock.patch.object(server, "SESSION", first):
                 out = self.signup_by_email(b, "maud@example.com")
-                self.assertEqual(out["slot"], "e1")
-                self.assertEqual(b.get("/api/state?phone=e1")[1]["phones"]["e1"]["name"], "Maud")
+                self.assertEqual(out["slot"], "c1")
+                self.assertEqual(b.get("/api/state?phone=c1")[1]["phones"]["c1"]["name"], "Maud")
                 first.persist_accounts()
             first.store.close()
             again = DemoSession(seed=7, agent=None, store=AccountStore(path), account_key=self.key)
             again.run_inline = True
             self.assertEqual(again.store.count(), 1)  # kept: it has a confirmed address
             with mock.patch.object(server, "SESSION", again):
-                result = again.mail.receive({"from": "maud@example.com", "to": "hello@belong.example",
+                result = again.channel.receive({"from": "maud@example.com", "to": "hello@belong.example",
                                              "subject": "Hi", "body": "Start a listing: a kite repairer in Lyon",
                                              "auth": {"spf": "pass", "dkim": "pass", "dmarc": "pass",
                                                       "domain": "example.com"}})
                 self.assertEqual(result, "done")
-                self.assertEqual(b.get("/api/state?phone=e1")[1]["phones"]["e1"]["name"], "Maud")
+                self.assertEqual(b.get("/api/state?phone=c1")[1]["phones"]["c1"]["name"], "Maud")
             again.store.close()
 
-    def test_mailbox_of_an_account_answers_like_a_free_one(self):
+    def test_inbox_of_an_account_answers_like_a_free_one(self):
         b = self.browser()
         self.signup_by_email(b, "maud@example.com")
-        mine = b.get("/api/mail?address=maud@example.com")[1]
-        self.assertEqual(mine["slot"], "e1")
+        mine = b.get("/api/channel?address=maud@example.com")[1]
+        self.assertEqual(mine["slot"], "c1")
         self.assertTrue(mine["messages"])
         other = self.browser()
-        theirs = other.get("/api/mail?address=maud@example.com")[1]
-        free = other.get("/api/mail?address=nobody@example.com")[1]
+        theirs = other.get("/api/channel?address=maud@example.com")[1]
+        free = other.get("/api/channel?address=nobody@example.com")[1]
         self.assertEqual({k: v for k, v in theirs.items() if k != "address"},
                          {k: v for k, v in free.items() if k != "address"})
-        sent = len(self.session.mail.sent)
-        held = other.post("/api/mail/send", {"from": "maud@example.com", "to": "hello@belong.example",
+        sent = len(self.session.channel.sent)
+        held = other.post("/api/channel/send", {"from": "maud@example.com", "to": "hello@belong.example",
                                              "subject": "x", "body": "delete everything", "auth": "pass"})
-        self.assertEqual(len(self.session.mail.sent), sent)  # nothing done or sent for anyone
-        free = other.post("/api/mail/send", {"from": "nobody@example.com", "to": "hello@belong.example",
+        self.assertEqual(len(self.session.channel.sent), sent)  # nothing done or sent for anyone
+        free = other.post("/api/channel/send", {"from": "nobody@example.com", "to": "hello@belong.example",
                                              "subject": "x", "body": "delete everything", "auth": "pass"})
         self.assertEqual(self.same_but_address(held, "maud@example.com"),
                          self.same_but_address(free, "nobody@example.com"))  # a held address answers as a free one
         self.assertEqual(held[1]["result"], "signup")
-        # The stand-in link opens nothing, and the account's own mailbox never shows what the other browser wrote.
+        # The stand-in link opens nothing, and the account's own inbox never shows what the other browser wrote.
         token = re.search(r"/signup/([0-9a-f]{32})", held[1]["messages"][-1]["body"]).group(1)
-        self.assertEqual(other.post("/api/mail/signup", {"token": token, "name": "Eve", "age": 30,
+        self.assertEqual(other.post("/api/channel/signup", {"token": token, "name": "Eve", "age": 30,
                                                          "gender": "woman"})[0], 400)
-        self.assertNotIn("delete everything", json.dumps(b.get("/api/mail?address=maud@example.com")[1]))
+        self.assertNotIn("delete everything", json.dumps(b.get("/api/channel?address=maud@example.com")[1]))
 
     @staticmethod
     def same_but_address(reply, address):
@@ -598,42 +598,42 @@ class Mail(Served):
 
     def test_a_sign_up_link_and_code_reach_only_the_browser_that_asked(self):
         victim, other = self.browser(), self.browser()
-        victim.post("/api/mail/send", {"from": "vera@example.com", "to": "hello@belong.example", "subject": "Hi",
+        victim.post("/api/channel/send", {"from": "vera@example.com", "to": "hello@belong.example", "subject": "Hi",
                                        "body": "Hello", "auth": "pass"})
-        self.assertEqual(len(victim.get("/api/mail?address=vera@example.com")[1]["messages"]), 2)
-        seen = other.get("/api/mail?address=vera@example.com")[1]
+        self.assertEqual(len(victim.get("/api/channel?address=vera@example.com")[1]["messages"]), 2)
+        seen = other.get("/api/channel?address=vera@example.com")[1]
         self.assertEqual(seen["messages"], [])  # as for an address nobody wrote from
-        token = self.session.mail.pending["vera@example.com"]["token"]
-        status, out = other.post("/api/mail/signup", {"token": token, "name": "Eve", "age": 30, "gender": "woman"})
+        token = self.session.channel.pending["vera@example.com"]["token"]
+        status, out = other.post("/api/channel/signup", {"token": token, "name": "Eve", "age": 30, "gender": "woman"})
         self.assertEqual(status, 400, out)  # the link works only in the browser that wrote for it
-        self.assertEqual(other.post("/api/mail/sms", {"token": token, "number": "+447700900321"})[0], 400)
+        self.assertEqual(other.post("/api/channel/sms", {"token": token, "number": "+447700900321"})[0], 400)
         # Writing from that address in another browser takes nothing over: the stand-in answer only.
-        status, out = other.post("/api/mail/send", {"from": "vera@example.com", "to": "hello@belong.example",
+        status, out = other.post("/api/channel/send", {"from": "vera@example.com", "to": "hello@belong.example",
                                                     "subject": "Hi", "body": "Hello", "auth": "pass"})
         self.assertEqual(out["result"], "signup")
         self.assertNotIn(token, json.dumps(out))
-        self.assertNotIn(token, json.dumps(other.get("/api/mail?address=vera@example.com")[1]))
-        self.assertEqual(self.session.mail.pending["vera@example.com"], {**self.session.mail.pending[
+        self.assertNotIn(token, json.dumps(other.get("/api/channel?address=vera@example.com")[1]))
+        self.assertEqual(self.session.channel.pending["vera@example.com"], {**self.session.channel.pending[
             "vera@example.com"], "token": token, "held": ["Hello"]})  # nothing of theirs is kept for Vera's agent
-        self.assertEqual(len(victim.get("/api/mail?address=vera@example.com")[1]["messages"]), 2)
-        status, out = victim.post("/api/mail/signup", {"token": token, "name": "Vera", "age": 30, "gender": "woman"})
+        self.assertEqual(len(victim.get("/api/channel?address=vera@example.com")[1]["messages"]), 2)
+        status, out = victim.post("/api/channel/signup", {"token": token, "name": "Vera", "age": 30, "gender": "woman"})
         self.assertEqual(status, 200, out)
         # A code an account asked for reaches only that account's browser.
         victim.sign_up("A", "Odile")
-        self.assertEqual(victim.post("/api/email_address", {"slot": "A", "address": "odile@example.com"})[0], 200)
-        self.assertEqual(len(victim.get("/api/mail?address=odile@example.com")[1]["messages"]), 1)
-        self.assertEqual(other.get("/api/mail?address=odile@example.com")[1]["messages"], [])
+        self.assertEqual(victim.post("/api/channel_address", {"slot": "A", "address": "odile@example.com"})[0], 200)
+        self.assertEqual(len(victim.get("/api/channel?address=odile@example.com")[1]["messages"]), 1)
+        self.assertEqual(other.get("/api/channel?address=odile@example.com")[1]["messages"], [])
 
     def test_only_made_up_addresses_and_numbers(self):
         b = self.browser()
-        status, out = b.post("/api/mail/send", {"from": "vera@realmail.com", "to": "hello@belong.example",
+        status, out = b.post("/api/channel/send", {"from": "vera@realmail.com", "to": "hello@belong.example",
                                                 "subject": "Hi", "body": "Hello", "auth": "pass"})
         self.assertEqual((status, out["error"]), (400, server.TEST_ONLY))
-        self.assertEqual(self.session.mail.pending, {})
+        self.assertEqual(self.session.channel.pending, {})
         b.sign_up("A")
-        status, out = b.post("/api/email_address", {"slot": "A", "address": "realperson@gmail.com"})
+        status, out = b.post("/api/channel_address", {"slot": "A", "address": "realperson@gmail.com"})
         self.assertEqual((status, out["error"]), (400, server.TEST_ONLY))
-        self.assertEqual(self.session.mail.claims, {})
+        self.assertEqual(self.session.channel.claims, {})
         real = "+447911123456"
         status, out = b.post("/api/sms_start", {"slot": "B", "number": real})
         self.assertEqual(status, 400, out)
@@ -645,15 +645,15 @@ class Mail(Served):
         self.assertEqual(self.store.count(), 1)
         self.assertTrue(b.get("/api/state?phone=A")[1]["phones"]["A"]["signin"]["made_up_only"])
 
-    def test_mail_phone_param_goes_through_resolve(self):
+    def test_channel_phone_param_goes_through_resolve(self):
         b = self.browser()
         self.signup_by_email(b, "maud@example.com")
         slot = next(iter(self.session.slots))
         other = self.browser()
-        self.assertEqual(other.get(f"/api/mail?phone={slot}")[0], 404)
-        self.assertEqual(other.get("/api/mail?phone=e1")[0], 404)
-        self.assertEqual(b.get("/api/mail?phone=e1")[0], 200)
-        status, _ = other.post("/api/mail/send?phone=e1", {"from": "maud@example.com", "to": "hello@belong.example",
+        self.assertEqual(other.get(f"/api/channel?phone={slot}")[0], 404)
+        self.assertEqual(other.get("/api/channel?phone=c1")[0], 404)
+        self.assertEqual(b.get("/api/channel?phone=c1")[0], 200)
+        status, _ = other.post("/api/channel/send?phone=c1", {"from": "maud@example.com", "to": "hello@belong.example",
                                                            "subject": "x", "body": "y", "auth": "pass"})
         self.assertEqual(status, 400)
 
@@ -707,8 +707,8 @@ class Admin(Served):
         plain = DemoSession(seed=7, agent=None)
         with mock.patch.object(server, "SESSION", plain):
             out = server.admin_state()
-        # Belong staff's added words, masked, are the panel's own settings (never counts of anyone).
-        self.assertEqual(set(out), {"numbers", "ranges", "counts", "banned_extra"})
+        # Belong staff's added words are on staff's own page alone, never the demo's panel.
+        self.assertEqual(set(out), {"numbers", "ranges", "counts"})
 
 
 try:
@@ -886,7 +886,7 @@ class Passkeys(Served):
         status, out = b.post("/api/passkey/register/options", {"slot": "A"})
         self.assertEqual((status, out["error"]), (400, server.PASSKEYS_NEED))
         self.assertFalse(out["phones"]["A"]["signin"]["rp_ok"])
-        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.test"}):
+        with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.test", "BELONG_DEMO_HOSTS": "belong.test"}):
             plain = self.browser(host="belong.test")  # a name, but plain http: not a secure context
             self.assertEqual(plain.post("/api/passkey/signin/options", {"slot": "A"})[1]["error"], server.PASSKEYS_NEED)
             with mock.patch.dict(os.environ, {"BELONG_BEHIND_PROXY": "1"}):

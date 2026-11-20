@@ -279,7 +279,7 @@ class TheAuditOfTheQuestion(unittest.TestCase):
         honest = dict(s.outputs["asks"][0])
 
         def found(ask):
-            return [x for x in leak_report(s.board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["findings"]]
+            return [x for x in leak_report(s.board, [], [], [], [], set(), K_CROWD, 15, asks=[ask])["findings"]]
         self.assertEqual(found(honest), [])
         self.assertTrue(found({**honest, "many": True, "seeking": WANTED}))  # three people aren't a crowd
         self.assertTrue(found({**honest, "many": True, "seeking": None}))
@@ -300,7 +300,7 @@ class TheAuditOfTheQuestion(unittest.TestCase):
         self.assertTrue(s.slots["A"].person.verified)  # the person asked here is verified
 
         def a14(ask, board=s.board):
-            return [x for x in leak_report(board, [], [], [], [], [], set(), {}, K_CROWD, 15, asks=[ask])["findings"]
+            return [x for x in leak_report(board, [], [], [], [], set(), K_CROWD, 15, asks=[ask])["findings"]
                     if x["audit"] == "A14"]
         self.assertEqual(a14(honest), [])
         self.assertTrue(a14({**honest, "backing": []}))
@@ -337,7 +337,7 @@ class TheirOwnScope(unittest.TestCase):
                                  "details": [{"name": "level", "include": ["beginner"], "exclude": []}]})
         self.assertEqual(len(problems), 6)
         self.assertEqual(preferences.scope_words(scope),
-                         "Only pottery; ages 30-34; only women; online only; within 10 km; level: only beginner.")
+                         "Only pottery; ages 30-34; gender Female; online only; within 10 km; level: only beginner.")
         self.assertEqual(preferences.scope_from_model({"max_km": True})[1], ["a distance is a number of km from 1 to 1000"])
 
     def test_every_filter_reads_only_what_the_other_listing_shows(self):
@@ -512,8 +512,8 @@ verify("A").then(() => console.log(JSON.stringify({{ out: phone("A") }})));""")[
     def test_hidden_close_matches_leave_the_list_and_its_count(self):
         state = json.loads(json.dumps(self.on))
         mine = state["phones"]["A"]["listings"][0]
-        mine["intros"] = [{"intro_id": "x1", "status": "pending", "close": True, "reveal_chosen": False,
-                           "reveal_result": None, "view": {"fields": {"first_name": "Noor"}, "reason": ""}}]
+        mine["intros"] = [{"intro_id": "x1", "status": "pending", "close": True,
+                           "view": {"fields": {"first_name": "Noor"}, "reason": ""}}]
         self.assertIn("Noor", self.page(state, "var out = phone('A');"))
         state["phones"]["A"]["view"] = {**preferences.default_view(), "hide": ["close_matches"]}
         hidden = self.page(state, "var out = phone('A');")

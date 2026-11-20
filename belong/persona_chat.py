@@ -58,8 +58,11 @@ def context(name: str, my_shown: dict, request: str, their_view: dict) -> dict:
             "request": request, "about_them": _facts(fields), "reason": their_view.get("reason", "")}
 
 
-def reply(llm, ctx: dict, thread: list, me: str, reactions, rng) -> tuple:
-    """(reply text, reaction or "") for the synthetic person `me`, given the conversation so far."""
+def reply(llm, ctx: dict, thread: list, me: str, reactions, rng, real: bool = False) -> tuple:
+    """(reply text, reaction or "") for the synthetic person `me`, given the conversation so far. Never in a session of
+    real accounts (real): a real person's messages never go to a model as someone else's chat (TRUST.md #132)."""
+    if real:
+        raise ValueError("Simulated replies are for the demo's synthetic people only.")
     if llm is not None and hasattr(llm, "chat_json"):
         system = SYSTEM.format(reactions=" ".join(reactions), **ctx)
         messages = [{"role": "assistant" if m["from"] == me else "user", "content": m["text"]} for m in thread]

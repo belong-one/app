@@ -253,6 +253,7 @@ ACTIONS = {
     "end_plan": lambda s, b: s.end_plan(b.get("slot")),
     "new_listing": lambda s, b: s.new_listing(b.get("slot")),
     "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
+    "set_birthday": lambda s, b: s.set_birthday(b.get("slot"), b.get("birthday")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
     "set_active": lambda s, b: s.set_active(b.get("slot"), b.get("listing_id"), b.get("active")),
     # "close": the app's one switch, close matches and questions together; "prefs": each flag (the demo's tests).
@@ -331,7 +332,8 @@ APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
-    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask"})
+    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
+    "set_birthday"})
 
 
 class AppLimits(connected.Limits):

@@ -634,7 +634,10 @@ function mainProfileHtml() {
   const gender = P && P.gender ? `<div class="fact-row"><span class="label tertiary">Gender</span><span><span class="fact">${esc(GENDER_LABELS[P.gender] || P.gender)}</span></span></div>` : "";
   // Their own birthday (an account fact only their own view carries; matches see the age band alone).
   const born = P && P.birthday ? String(P.birthday).split("-").map(Number) : null;
-  const birthday = born ? `<div class="fact-row"><span class="label tertiary">Birthday</span><span><span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></span></div>` : "";
+  // An unverified account kept from before birthdays adds its own once (set_birthday), so its age band keeps up.
+  const addBirthday = !born && !tourOn && P && P.account && !P.id_verified;
+  const birthday = born ? `<div class="fact-row"><span class="label tertiary">Birthday</span><span><span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></span></div>`
+    : addBirthday ? `<div class="fact-row"><label class="label tertiary" for="me-birthday">Birthday</label><span class="row"><input class="input" id="me-birthday" type="date" autocomplete="bday" value="${esc(ui.birthday || "")}" data-on-input="birthday" data-on-change="birthday"><button class="btn secondary sm" id="me-birthday-save" data-act="save-birthday">Save</button></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
   return `<div class="profile-top"><div class="hello">${helloHtml()}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
     <div class="profile-details"><div class="facts">${gender}${birthday}${facts.filter(i => i !== city).map(row).join("")}</div>
@@ -1282,6 +1285,7 @@ const ACTS = {
   "gear": () => { ui.gear = !ui.gear; ui.gearConfirm = false; ui.focusNext = ui.gear ? "gear-active" : "gear-btn"; render(); },
   "gear-del": () => { ui.gearConfirm = true; ui.focusNext = "del-cancel"; render(); },
   "del-cancel": () => { ui.gearConfirm = false; ui.focusNext = "gear-del"; render(); },
+  "save-birthday": async () => { const v = $("me-birthday") && $("me-birthday").value; if (!v) { toast("Please enter your birthday."); return; } if (await act("set_birthday", { birthday: v })) { ui.birthday = ""; toast("Birthday saved"); } },
   "del-go": async el => { const lid = el.dataset.lid; closeAll(); render(); if (await act("delete_listing", { listing_id: lid })) { toast("Listing deleted"); if (!isDesk()) ui.phone = { screen: "belong" }; ui.selected = null; render(); } },
   "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
   "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
@@ -1327,10 +1331,12 @@ const INPUTS = {
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },
+  "birthday": el => { ui.birthday = el.value; },
 };
 const CHANGES = {
   "filter": el => { ui.filter = el.value; render(); },
   "sort": el => { ui.sort = el.value; render(); },
+  "birthday": el => { ui.birthday = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "set-active": el => { ui.focusNext = "gear-active"; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
   "set-close": el => { ui.focusNext = "gear-close"; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },

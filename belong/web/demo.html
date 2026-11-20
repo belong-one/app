@@ -602,8 +602,9 @@ const SCENARIOS = {
 };
 
 let S = null;               // last state from the server
-// A preset's birthday for its example age, as a date input holds it (YYYY-MM-DD, the local date): that age today.
-const birthdayAt = age => { const d = new Date(); d.setFullYear(d.getFullYear() - age); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// A preset's birthday for its example age, as a date input holds it (YYYY-MM-DD): that age today and on 1 January, the
+// day its age band is read as of.
+const birthdayAt = age => `${new Date().getFullYear() - age}-01-01`;
 // Their own birthday as the browser writes dates (only their own phone is ever sent it).
 const birthdayText = v => { const [y, m, d] = String(v || "").split("-").map(Number); return y ? new Date(y, m - 1, d).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : ""; };
 let scenario = "blank";

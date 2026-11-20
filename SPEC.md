@@ -30,8 +30,10 @@ age band and its gender (sign-up asks the first name, a birthday of someone 18 t
 listing's "Interested in" the same, with Anyone for all three: `schema.GENDER_LABELS`). These are account facts: no agent ever asks for them, and a listing that
 carries the gender detail takes it from the account; no open detail may state a gender, and signing in again
 never changes them. The birthday is a private account fact: only the age band worked out from it as of today's real
-date (`schema.age_band_on`) is ever used, so the band moves on when a birthday passes (`DemoSession.refresh_age_bands`,
-once a real day, through the Warden's re-check of every live listing); the birthday itself is never on a listing, never
+date (`schema.age_band_on`: the band of their age on 1 January, so bands move for everyone on that one day and never on
+a birthday, whose month and day the change would give away) is ever used (`DemoSession.refresh_age_bands`, once a real
+day, through the Warden's re-check of every live listing; an account kept from before birthdays adds its own once,
+`DemoSession.set_birthday`); the birthday itself is never on a listing, never
 sent to an agent or the Matchmaker, and only its own person's phone shows it (TRUST.md #137). Each person has an AI
 agent (their own if Belong-certified, or one Belong provides). The agent helps the
 person write an **intent** in plain text and a **listing** of details, each marked

@@ -138,7 +138,7 @@ def age_band_index(age: int) -> int:
     raise ValueError(f"age out of range: {age}")
 
 
-# A birthday (SPEC §2): what sign-up asks instead of an age, so the age band stays current as birthdays pass. A private
+# A birthday (SPEC §2): what sign-up asks instead of an age, so the age band stays current as the years pass. A private
 # account fact: only the age band worked out from it (age_band_on, as of the day it is read) is ever used, shown or sent.
 # One written form, a calendar date as a date input sends it; dates are worked on as (year, month, day) tuples, so
 # this module needs no date library.
@@ -173,13 +173,15 @@ def age_on(born: tuple, today: tuple) -> int:
 
 def age_band_on(birthday, today) -> Optional[str]:
     """The age band of someone born on birthday, as of today (both YYYY-MM-DD): the one rule every module reads a band
-    from a birthday by. None when either isn't a date or the age is under YOUNGEST; an age past OLDEST is the last
-    band."""
+    from a birthday by. The band is that of their age on the first day of today's year, so every band moves on the same
+    day for everyone (1 January) and never on the person's own birthday: the day a band changes says nothing about the
+    month and day they were born (TRUST.md #137). None when either isn't a date or their age today is under YOUNGEST
+    (someone YOUNGEST today who wasn't yet on 1 January is in the first band); an age past OLDEST is the last band."""
     born, now = calendar_date(birthday), calendar_date(today)
-    if born is None or now is None:
+    if born is None or now is None or age_on(born, now) < YOUNGEST:
         return None
-    age = age_on(born, now)
-    return AGE_BANDS[age_band_index(min(age, OLDEST))] if age >= YOUNGEST else None
+    age = max(age_on(born, (now[0], 1, 1)), YOUNGEST)
+    return AGE_BANDS[age_band_index(min(age, OLDEST))]
 
 
 def birthday_problem(birthday, today) -> Optional[str]:

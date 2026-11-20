@@ -4584,14 +4584,9 @@ def _real_world(seed: int):
 
 
 def born(age: int) -> str:
-    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date, half a year from either
-    birthday, so the age band it gives holds however long a probe runs."""
-    t = datetime.now(timezone.utc).date()
-    try:
-        d = t.replace(year=t.year - age)
-    except ValueError:  # 29 February
-        d = t.replace(year=t.year - age, day=28)
-    return (d - timedelta(days=182)).isoformat()
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date and was on 1 January,
+    the day the age band is read as of (schema.age_band_on), so the band it gives holds all year."""
+    return f"{datetime.now(timezone.utc).year - age:04d}-01-01"
 
 
 def _solve_puzzle(p: dict) -> str:

@@ -41,7 +41,7 @@ import time
 import unicodedata
 from datetime import date
 
-from .schema import AGE_BANDS, GENDERS, age_band_index
+from .schema import GENDERS, age_band_on
 from .stripe_api import CHECKOUT_HOSTS, VERIFY_HOSTS, SandboxOnly, StripeError, stripe_url
 
 IDENTITY_PER_DAY = 5  # ID check sessions one account (or one sign-up's browser) may start a day, whatever pays
@@ -111,9 +111,8 @@ def plain_number(number) -> str | None:
 def facts_from_report(report: dict, today: date) -> tuple:
     """The only facts Belong takes from a verified report: (age band, gender or None, document text, birthday). The
     birthday is the document's date of birth (YYYY-MM-DD), kept as the account's own and never shown or sent (only the
-    age band worked out from it is); the age band from it on today's real date (under 18 refused, over 99 counts as
-    99); the sex on the document (female ->
-    woman, male -> man, anything else -> None: the person chooses); and the document's country, type and number in
+    age band worked out from it is); the age band from it on today's real date (schema.age_band_on; under 18
+    refused, over 99 counts as 99); the sex on the document (female -> woman, male -> man, anything else -> None: the person chooses); and the document's country, type and number in
     one form, which the caller turns into a keyed hash and never keeps. Name, address, files, place of birth and expiry
     are never read. PayError when the report can't verify anyone."""
     doc = report.get("document") if isinstance(report, dict) else None
@@ -124,9 +123,9 @@ def facts_from_report(report: dict, today: date) -> tuple:
         raise PayError(CHECK_FAILED)
     if age < 18:
         raise PayError(UNDER_18)
-    band = AGE_BANDS[age_band_index(min(age, 99))]
     dob = doc["dob"]
     born = f"{dob['year']:04d}-{dob['month']:02d}-{dob['day']:02d}"
+    band = age_band_on(born, today.isoformat())
     sex = doc.get("sex")
     gender = {"female": "woman", "male": "man"}.get(sex) if isinstance(sex, str) else None
     number = plain_number(doc.get("number"))

@@ -65,13 +65,41 @@ GOOGLE_COLORS = {"#EA4335", "#4285F4", "#FBBC05", "#34A853"}
 NOTIFY = "--notify: #ff0000"
 HEX = re.compile(r"(?<![&\w])#[0-9a-fA-F]{3,8}(?![\w-])")
 FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(", re.I)
-NAMED = re.compile(r"(?<![\w.#$-])(?:white|black|gray|grey|silver|red|green|blue|yellow|orange|purple|pink|brown|navy)"
-                   r"(?![\w-])", re.I)
+# Every color CSS names (its full list of named colors, and the system colors, which follow the browser's theme, not
+# the page's).
+CSS_NAMED = """
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
+cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray
+darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue
+firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew
+hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
+mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred
+midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple
+rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue
+slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
+yellowgreen
+""".split()
+SYSTEM_COLORS = """
+canvas canvastext linktext visitedtext activetext buttonface buttontext buttonborder field fieldtext highlight
+highlighttext selecteditem selecteditemtext mark marktext graytext accentcolor accentcolortext
+""".split()
+NAMED = re.compile(r"(?<![\w.#$-])(?:%s)(?![\w-])" % "|".join(CSS_NAMED + SYSTEM_COLORS), re.I)
 # The properties that paint a color (a mask's black is coverage, not a color anyone sees).
 PAINTS = re.compile(r"(?<![\w-])((?:background(?:-color|-image)?|color|fill|stroke|stop-color|caret-color|accent-color|"
                     r"outline(?:-color)?|border(?:-(?:top|right|bottom|left|block|inline))?(?:-color)?|box-shadow|"
                     r"text-shadow|text-decoration(?:-color)?|column-rule(?:-color)?|--[\w-]+)\s*:\s*)([^;{}<>\"'`]*)")
-SVG_PAINT = re.compile(r'\b(fill|stroke|stop-color|color)="([^"]*)"')
+SVG_PAINT = re.compile(r"""\b(fill|stroke|stop-color|color)=(["'])(.*?)\2""")
+# A color a script sets: a style property, a canvas's paint, a custom property set from script, or an object's color
+# key (a style object, a chart's options); the quoted value is what is painted (a cssText is read as CSS, above).
+SCRIPT_PAINT = re.compile(r"""(?:\.style\.(?!cssText\b)[\w$]+\s*=|\b(?:fillStyle|strokeStyle|shadowColor)\s*=|"""
+                          r"""\bsetProperty\(\s*(?P<q0>['"`])[^'"`]*(?P=q0)\s*,|"""
+                          r"""(?<![\w$-])['"]?(?:color|background(?:Color)?|fill|stroke|stopColor|borderColor|"""
+                          r"""outlineColor|caretColor|accentColor|textShadow|boxShadow)['"]?\s*:)\s*"""
+                          r"""(?P<q>['"`])(?P<value>[^'"`]*)(?P=q)""")
 
 
 def literal_colors(path: Path) -> list[str]:
@@ -91,7 +119,9 @@ def literal_colors(path: Path) -> list[str]:
     found = [m.group(0) for m in HEX.finditer(text)] + [m.group(0) for m in FUNCTION.finditer(text)]
     for _, value in PAINTS.findall(text):
         found += NAMED.findall(value)
-    for _, value in SVG_PAINT.findall(text):
+    for m in SCRIPT_PAINT.finditer(text):
+        found += NAMED.findall(m.group("value"))
+    for _, _, value in SVG_PAINT.findall(text):
         if not (re.fullmatch(r"none|currentColor|transparent|url\(#[\w-]+\)|\$\{[^}]*\}|", value)
                 or HEX.fullmatch(value) or FUNCTION.match(value)):  # (a hex or a function is counted above)
             found.append(value)
@@ -186,6 +216,12 @@ class ThePagesFollowTheTheme(unittest.TestCase):
             "a { color: #fff; }": 1, "a { background: rgba(0, 0, 0, .5); }": 1, "a { background: white; }": 1,
             "a { border: 1px solid black; }": 1, '<path fill="#123456"/>': 1, '<path fill="red"/>': 1,
             "ctx.fillStyle = '#abcdef';": 1, "a { --x: hsl(0 0% 50%); }": 1,
+            "el.style.background = 'white';": 1, "ctx.fillStyle = 'black';": 1, "ctx.strokeStyle = `teal`;": 1,
+            "<path fill='white'/>": 1, "a { color: whitesmoke; }": 1, "a { color: lightgray; }": 1,
+            "a { background: crimson; }": 1, "a { border-color: darkgray }": 1, "x = {color: 'white'}": 1,
+            "a { fill: teal }": 1, "x = {backgroundColor: \"rebeccapurple\"}": 1, "a { color: canvastext; }": 1,
+            "el.style.setProperty('--ground', 'ivory');": 1, "el.style.cssText = 'color: white';": 1,
+            "el.style.color = 'var(--text-primary)';": 0, 'badge("olive", "Sent")': 0, '<div class="field">': 0,
             "a { white-space: nowrap; }": 0, "a { mask-image: linear-gradient(transparent, black); }": 0,
             "/* on white */ a { color: var(--text-primary); }": 0, "a { --notify: #ff0000; }": 0,
             '<a href="#top">x</a> TRUST.md &#130;': 0, '<path fill="currentColor"/>': 0,

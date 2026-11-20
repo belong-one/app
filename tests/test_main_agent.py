@@ -31,6 +31,7 @@ from tests.test_opportunities import live, seed, session as opp_session, tell
 from tests.test_said_wishes import must, rows_of
 from tests.test_persona_chat import climbers
 from types import SimpleNamespace as NS
+from tests.helpers import born
 
 
 class MainStub:
@@ -57,8 +58,8 @@ class MainStub:
 def two_people(agent=None) -> DemoSession:
     s = DemoSession(seed=7, agent=agent)
     s.run_inline = True
-    s.verify("A", "Ines", 34, "woman")
-    s.verify("B", "Tomas", 36, "man")
+    s.verify("A", "Ines", born(34), "woman")
+    s.verify("B", "Tomas", born(36), "man")
     return s
 
 

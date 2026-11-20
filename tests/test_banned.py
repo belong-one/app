@@ -20,6 +20,7 @@ from belong import attest, badges, banned, server
 from belong.demo import DemoError, DemoSession
 from belong.schema import SHOWN
 from tests.test_usernames import kept_session, open_sms
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 LEET = {"o": "0", "e": "3", "a": "4", "s": "5", "t": "7", "b": "8", "i": "1", "l": "1"}
@@ -221,7 +222,7 @@ class Uses(unittest.TestCase):
         self.s.get_verified(slot)  # the ID check's re-check of every live listing
         self.assertIn(lid, self.s.board)
         self.assertTrue(self.s.board.listing(lid).active)
-        self.s.verify(slot, "Zorbatine", 34, "woman")  # signing in again with the same name
+        self.s.verify(slot, "Zorbatine", born(34), "woman")  # signing in again with the same name
         self.assertIn(lid, self.s.board)
         self.assertIsNotNone(mine)
 

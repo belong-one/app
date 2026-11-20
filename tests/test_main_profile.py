@@ -10,11 +10,12 @@ from belong import agent
 from belong.agent_llm import build_draft, profile_so_far
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN
+from tests.helpers import born
 
 
 def person(s):
     s.run_inline = True
-    s.verify("A", "Aino", 36, "woman")
+    s.verify("A", "Aino", born(36), "woman")
     s.edit_info("A", "city", SHOWN, ["Tallinn"])
     s.edit_info("A", "country", SHOWN, ["Estonia"])
     s.edit_info("A", "neighborhood", HIDDEN, ["Kalamaja"])

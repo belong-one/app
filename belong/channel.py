@@ -509,7 +509,7 @@ class Channel:
         asks = (", and a code by text message (or an ID check, if you'd like to be verified). " if self.s.verify_on
                 else ". ")
         return ("To use the message channel, first sign up: "
-                f"{SIGNUP_LINK}{token}\n\nIt asks your first name, your age and your gender"
+                f"{SIGNUP_LINK}{token}\n\nIt asks your first name, your birthday and your gender"
                 + asks +
                 "Until it's done, nothing you send goes live and nobody is matched with you. What "
                 "you wrote is kept for your agent until then.\n\nIf you didn't write to Belong, "
@@ -612,7 +612,7 @@ class Channel:
         text messages are off: signup's proof). Raises ChannelError otherwise."""
         self._signup_token(token, owners)
 
-    def signup(self, token, name, age, gender, number=None, code=None, owners=None, username=None,
+    def signup(self, token, name, birthday, gender, number=None, code=None, owners=None, username=None,
                proof=None) -> str:
         """The sign-up link's page: the same sign-up as the app's. With a phone number and the code sms_start sent for
         this link, an unverified account through the text message door (sign_up); without, the account straight
@@ -636,12 +636,12 @@ class Channel:
             self.s.slots[slot].front = "channel"
             try:
                 if not self.s.verify_on:
-                    self.s.sign_up(slot, "proof_of_work", name, age, gender, proof, asker=f"channel:{token}",
+                    self.s.sign_up(slot, "proof_of_work", name, birthday, gender, proof, asker=f"channel:{token}",
                                    username=username)
                 elif number is None:
-                    self.s.verify(slot, name, age, gender, username=username)
+                    self.s.verify(slot, name, birthday, gender, username=username)
                 else:
-                    self.s.sign_up(slot, "sms", name, age, gender, {"number": number, "code": code},
+                    self.s.sign_up(slot, "sms", name, birthday, gender, {"number": number, "code": code},
                                    asker=f"channel:{token}", username=username)
             except DemoError:
                 del self.s.slots[slot]

@@ -81,7 +81,7 @@ sent. Off unless BELONG_CHANNEL=on (switches.channel_on): while off, every route
                                         (with ?phone=, only as that phone's confirmed address)
   POST /api/channel/sms                 {token, number}: the sign-up link's code by text message (simulated: the
                                         answer is {code, note}, and no text message is sent)
-  POST /api/channel/signup              {token, name, age, gender}: the sign-up link's page, through the ID check; or
+  POST /api/channel/signup              {token, name, birthday, gender}: the sign-up link's page, through the ID check; or
                                         with {number, code}, an unverified account through the text message door;
                                         while text messages are off, with {proof: {challenge, counter}} from
   POST /api/channel/puzzle              {token}: the sign-up link's compute puzzle (only while they are off; then
@@ -235,7 +235,7 @@ APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True)
 # action -> function(session, body)
 ACTIONS = {
     "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("age"), b.get("gender"),
+    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("birthday"), b.get("gender"),
                                     b.get("channel_address"), b.get("username")),
     # The door (doors.py): a sign-up code by text message (simulated: the reply carries the code), an unverified
     # account through it, and the ID check that makes an account verified (simulated payment, or included with Monthly).
@@ -243,7 +243,7 @@ ACTIONS = {
     # While text messages are off (switches.py): a compute puzzle for a new account, solved by the page and sent with
     # sign_up's "proof_of_work".
     "signup_puzzle": lambda s, b: s.signup_puzzle(b.get("slot")),
-    "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("age"), b.get("gender"),
+    "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("birthday"), b.get("gender"),
                                       b.get("proof"), b.get("channel_address"), username=b.get("username")),
     # The account's own username (usernames.py), chosen or changed in Settings: kept accounts only.
     "set_username": lambda s, b: s.set_username(b.get("slot"), b.get("username")),
@@ -528,7 +528,7 @@ def channel_post(session: DemoSession, name: str, body: dict, phone=None, who=No
                 if body.get("username") is not None and isinstance(body.get("token"), str) and not CHECKS.allow(
                         who.peer, "t:" + hashlib.sha256(body["token"].encode()).hexdigest()):
                     raise Refused(429, usernames.Checks.REFUSED)
-        slot = session.channel.signup(body.get("token"), body.get("name"), body.get("age"), body.get("gender"),
+        slot = session.channel.signup(body.get("token"), body.get("name"), body.get("birthday"), body.get("gender"),
                                    body.get("number"), body.get("code"), owners, username=body.get("username"),
                                    proof=body.get("proof"))
         with session.lock:
@@ -1087,7 +1087,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
                 asker: str = None) -> dict:
     """POST /auth/signup: a new account. The puzzle (or, with text messages on, the text code) first, so nothing about
     the address is looked at without it; then every rule that doesn't depend on whose address it is (its shape, the
-    password's rules, the first name, age 18+, gender and username), so a wrong field gets the same answer whether or
+    password's rules, the first name, a birthday of someone 18 or over, gender and username), so a wrong field gets the same answer whether or
     not the address has an account; then whether the address is free (said only TAKEN_PER_DAY times a day to one
     connection, and spending the puzzle, so one solved puzzle asks about one address at most); then the password hashed
     and DemoSession.sign_up on APP (the caps on new accounts), with the sign-in name and password kept with it. A
@@ -1131,7 +1131,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             raise Refused(400, problems[0])
     with session.lock:  # the same checks sign_up makes, here before anything about the address is looked at
         try:
-            session._stated(body.get("name"), body.get("age"), body.get("gender"))
+            session._stated(body.get("name"), body.get("birthday"), body.get("gender"))
             session._username_ok(body.get("username"))
         except DemoError as e:
             raise Refused(400, str(e))
@@ -1155,7 +1155,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         slot = session.new_slot_id()
         session.slots[slot] = _Slot(slot)
         try:
-            session.sign_up(slot, door, body.get("name"), body.get("age"), body.get("gender"), proof,
+            session.sign_up(slot, door, body.get("name"), body.get("birthday"), body.get("gender"), proof,
                             asker=asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32],
                             username=body.get("username"), front=front)
             account_id = session.account_of[slot]
@@ -3577,7 +3577,8 @@ class _Handler(BaseHTTPRequestHandler):
             if name == "verify":
                 try:
                     who.may_open_account()
-                    first, band, gender = session._stated(body.get("name"), body.get("age"), body.get("gender"))
+                    first, band, gender, _ = session._stated(body.get("name"), body.get("birthday"),
+                                                             body.get("gender"))
                     username = session._username_ok(body.get("username"))
                     address = (body.get("channel_address") or "").strip() or None
                     session._address_ok(address)  # only while the message channel is on, and only an address
@@ -3755,10 +3756,10 @@ class _Handler(BaseHTTPRequestHandler):
         session.slots[slot] = _Slot(slot)
         try:
             if name == "sign_up":
-                session.sign_up(slot, body.get("door"), body.get("name"), body.get("age"), body.get("gender"),
+                session.sign_up(slot, body.get("door"), body.get("name"), body.get("birthday"), body.get("gender"),
                                 body.get("proof"), body.get("channel_address"), asker=asker, username=body.get("username"))
             elif name == "verify":
-                session.verify(slot, body.get("name"), body.get("age"), body.get("gender"),
+                session.verify(slot, body.get("name"), body.get("birthday"), body.get("gender"),
                                body.get("channel_address"), body.get("username"))
             elif name == "signup_puzzle":
                 return session.signup_puzzle()

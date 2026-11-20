@@ -99,3 +99,15 @@ def profile_from_listings(s, slot: str, *listing_ids) -> None:
         item = your_info.find(st.info, key)
         have = your_info.values_at(item, vis) if item else []
         s.edit_info(slot, key, vis, have + [v for v in values if v not in have])
+
+
+def born(age: int) -> str:
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date, half a year from
+    either birthday, so the age band it gives holds however long a test runs."""
+    from datetime import datetime, timedelta, timezone
+    t = datetime.now(timezone.utc).date()
+    try:
+        d = t.replace(year=t.year - age)
+    except ValueError:  # 29 February
+        d = t.replace(year=t.year - age, day=28)
+    return (d - timedelta(days=182)).isoformat()

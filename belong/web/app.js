@@ -632,9 +632,12 @@ function mainProfileHtml() {
   const row = i => isEd(i) ? editorFor(i)
     : `<div class="fact-row"><span class="label tertiary">${esc(i.label)}</span><span><button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></span></div>`;
   const gender = P && P.gender ? `<div class="fact-row"><span class="label tertiary">Gender</span><span><span class="fact">${esc(GENDER_LABELS[P.gender] || P.gender)}</span></span></div>` : "";
+  // Their own birthday (an account fact only their own view carries; matches see the age band alone).
+  const born = P && P.birthday ? String(P.birthday).split("-").map(Number) : null;
+  const birthday = born ? `<div class="fact-row"><span class="label tertiary">Birthday</span><span><span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
   return `<div class="profile-top"><div class="hello">${helloHtml()}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
-    <div class="profile-details"><div class="facts">${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
+    <div class="profile-details"><div class="facts">${gender}${birthday}${facts.filter(i => i !== city).map(row).join("")}</div>
       ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell the Concierge about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
     ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
       ${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}

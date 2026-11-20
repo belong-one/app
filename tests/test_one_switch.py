@@ -14,6 +14,7 @@ from belong import connected, main_agent
 from belong.demo import DemoSession
 from belong.server import ACTIONS
 from tests.test_demo import lonely
+from tests.helpers import born
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
 
@@ -35,7 +36,7 @@ class OneSwitch(unittest.TestCase):
 
     def test_the_setting_starts_new_listings_with_both_on(self):
         s = DemoSession(seed=7, agent=None, people=30)
-        s.verify("A", "Mia", 30, "woman")
+        s.verify("A", "Mia", born(30), "woman")
         ACTIONS["settings"](s, {"slot": "A", "settings": {"always_close": True}})
         self.assertEqual(s.phone_state("A")["settings"]["always_questions"], True)
         s.new_listing("A")
@@ -56,7 +57,7 @@ class OneSwitch(unittest.TestCase):
         tool = next(t for t in main_agent.MAIN_TOOLS if t["name"] == "set_settings")
         self.assertNotIn("always_questions", tool["input_schema"]["properties"])
         s = DemoSession(seed=7, agent=None, people=30)
-        s.verify("A", "Mia", 30, "woman")
+        s.verify("A", "Mia", born(30), "woman")
         s._main_set_settings("A", s.generation, {"always_close": True, "opportunities": None}, [], [], [], "")
         self.assertEqual((s.slots["A"].settings["always_close"], s.slots["A"].settings["always_questions"]),
                          (True, True))

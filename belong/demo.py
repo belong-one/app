@@ -107,7 +107,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
 from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_span_choice, canonical,
+                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, display_form, field_to_json, is_detail_key, name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
@@ -506,6 +506,12 @@ class _Slot:
         # Whether their gender is one they chose themselves because their ID document gave none (payments.py): shown
         # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
         self.gender_stated = False
+        # Their birthday (YYYY-MM-DD), as they typed it at sign-up or as their ID check read it: a private account fact
+        # that only ever gives their age band (schema.age_band_on, on today's real date: refresh_age_bands). Never on
+        # the person on the board, never on a listing, never sent to an agent, the Matchmaker or anyone else; only their
+        # own phone shows it. None for an account kept before birthdays (its stored age band stands) and for synthetic
+        # people.
+        self.birth_date = None
         self.listings: list[_Listing] = []
         self.current = None  # id of the listing being edited
         self.receipts = []
@@ -1333,31 +1339,35 @@ class DemoSession:
             raise DemoError(usernames.NOT_AVAILABLE)
         return username
 
-    @staticmethod
-    def _stated(name, age, gender, current: str = None) -> tuple:
-        """(first name, age band, gender) from what sign-up asks, or DemoError: a first name, an age from 18 to 99 and
-        one of schema.GENDERS (the form's Male, Female or Other). current: the account's first name when signing in
-        again, which isn't judged again unchanged (_name_holds checks a new or changed name only)."""
+    def _stated(self, name, birthday, gender, current: str = None) -> tuple:
+        """(first name, age band, gender, birthday) from what sign-up asks, or DemoError: a first name, a birthday
+        (YYYY-MM-DD, as a date input sends it) of someone 18 to 99 on today's real date (schema.birthday_problem), and
+        one of schema.GENDERS (the form's Male, Female or Other). The age band is worked out from the birthday
+        (schema.age_band_on). current: the account's first name when signing in again, which isn't judged again
+        unchanged (_name_holds checks a new or changed name only)."""
         name = (name or "").strip()[:30] if isinstance(name, str) or name is None else ""
-        try:
-            age = int(age)
-        except (TypeError, ValueError):
-            raise DemoError("Please enter your age as a number.")
+        birthday = birthday.strip()[:10] if isinstance(birthday, str) else None
+        today = self._real_now()[:10]
+        if not birthday:
+            raise DemoError("Please enter your birthday.")
         if not name:
             raise DemoError("Please enter your first name.")
         if name != current:
             DemoSession._name_holds(name)
-        if not 18 <= age <= 99:
-            raise DemoError("You must be 18 or older.")
+        problem = birthday_problem(birthday, today)
+        if problem:
+            raise DemoError(problem)
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
-        return name, AGE_BANDS[age_band_index(age)], gender
+        return name, age_band_on(birthday, today), gender, birthday
 
     def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
-                      address=None, door_key=None, id_key=None, bind=None, username=None) -> None:
+                      address=None, door_key=None, id_key=None, bind=None, username=None, birth_date=None) -> None:
         """Make the phone's account with these facts, log what Belong received, and greet them. With kept accounts
         (attach_store), the account is created in the store first: refused there (a number, client user or document
-        already held), nothing is opened. bind: holds the door's and document's keys once it is made."""
+        already held), nothing is opened. bind: holds the door's and document's keys once it is made. birth_date: their
+        birthday, kept on the account alone (the log and everything else get only the age band)."""
+        st.birth_date = birth_date
         if self.store is not None and not st.taken_over:
             facts = self._facts(st, person, name, door_key, id_key)
             try:
@@ -1365,6 +1375,7 @@ class DemoSession:
             except UsernameTaken:
                 raise DemoError(usernames.TAKEN_JUST_NOW)
             except StoreError:
+                st.birth_date = None
                 raise DemoError("That can't open an account. Try another way to sign up.")
             self.seats[account_id], self.account_of[slot] = slot, account_id
         if bind is not None:
@@ -1385,10 +1396,11 @@ class DemoSession:
         if slot in self.account_of:
             st.persisted = self.account_facts(st)
 
-    def verify(self, slot: str, name: str, age, gender=None, address=None, username=None) -> None:
+    def verify(self, slot: str, name: str, birthday, gender=None, address=None, username=None) -> None:
         """The demo's sign-up form (SPEC §2): the account opened straight through the simulated ID check (schema.ID_CHECK),
-        so it is verified at once. Belong receives three facts: that they're verified, their age band and their gender
-        (one of schema.GENDERS: the form's Male, Female or Other). Their first name is what they type. The age band and
+        so it is verified at once. Belong receives three facts: that they're verified, their birthday (kept on the account
+        alone: only the age band worked out from it is ever used) and their gender (one of schema.GENDERS: the form's
+        Male, Female or Other). Their first name is what they type. The age band and
         gender are account facts from then on: no agent asks for them, and no listing can say otherwise
         (Warden.kyc_problems). An address given at sign-up is theirs for the message channel once they confirm
         it (channel.Channel.set_address; SPEC §6.3), and only while the channel is on. The doors (sign_up) open an unverified account instead, and get_verified
@@ -1398,13 +1410,14 @@ class DemoSession:
         self._address_ok(address)
         if st.taken_over:
             raise DemoError("This person already has an account.")  # their age band is on their live listing
-        name, band, gender = self._stated(name, age, gender, st.name if st.person is not None else None)
+        name, band, gender, born = self._stated(name, birthday, gender, st.name if st.person is not None else None)
         if st.person is not None:
             # Signing in again: the account's facts are its own from the first time on, held to every live listing, so
-            # a sign-in that gives another age band or gender changes nothing and is refused. A first name typed
-            # differently goes through update_profile, which the Warden re-checks on live listings.
-            if (band, gender) != (st.person.age_band, st.person.gender):
-                raise DemoError("Your age band and gender come from your account when you signed up, and can't "
+            # a sign-in that gives another birthday (or, for an account kept before birthdays, another age band) or
+            # gender changes nothing and is refused. A first name typed differently goes through update_profile, which
+            # the Warden re-checks on live listings.
+            if (born if st.birth_date else band, gender) != (st.birth_date or st.person.age_band, st.person.gender):
+                raise DemoError("Your birthday and gender come from your account when you signed up, and can't "
                                 "change.")
             if name != st.name:
                 self.update_profile(slot, name)
@@ -1423,7 +1436,7 @@ class DemoSession:
                            name, f"Identity check for {self._phone(slot)}",
                            f"Paid ${self.plan_numbers['verification_fee_usd']} (simulated). The KYC provider saw the ID "
                            "document. Belong received only these three facts:", address, id_key=key, bind=bind,
-                           username=username)
+                           username=username, birth_date=born)
 
     def _address_ok(self, address) -> None:
         """An address typed at sign-up for the message channel: only while it is on (switches.channel_on; refused as
@@ -1470,11 +1483,11 @@ class DemoSession:
             raise DemoError(str(e))
         return {"code": code, "note": SMS_NOTE}
 
-    def sign_up(self, slot: str, door: str, name, age, gender, proof=None, address=None, asker: str = None,
+    def sign_up(self, slot: str, door: str, name, birthday, gender, proof=None, address=None, asker: str = None,
                 username=None, front: str = None) -> None:
         """Open an unverified account through the door new accounts open through (SPEC §2, doors.py;
         schema.SIGN_UP_DOORS): "sms" (proof: number, code, from sms_start), checked once; any other door, the ways
-        accounts were opened before included, is refused. They state their first name, age and gender: account facts
+        accounts were opened before included, is refused. They state their first name, birthday and gender: account facts
         from then on exactly as the ID check's are (never asked again, held to every listing by Warden.kyc_problems),
         only stated, not checked; the ID check can replace them later (get_verified). The door is kept on the account and
         never shown to anyone; what proves it (a number) only as a keyed hash. asker: the message channel's sign-up link
@@ -1488,7 +1501,7 @@ class DemoSession:
             raise DemoError("Choose a way to sign up.")
         if front is not None and front not in accounts.FRONTS:
             raise DemoError("Choose a way to sign up.")
-        name, band, gender = self._stated(name, age, gender)  # before the door's proof is used up
+        name, band, gender, born = self._stated(name, birthday, gender)  # before the door's proof is used up
         username = self._username_ok(username)  # so is the username
         try:
             key = self.doors.check(door, proof, asker or slot, self._real_now(), self.sign_up_doors)
@@ -1502,17 +1515,17 @@ class DemoSession:
                            "Through one of Belong's doors, not verified. Belong keeps the three facts as they stated "
                            "them, unchecked:" if self.verify_on else
                            "Through the compute puzzle. Belong keeps the facts as they stated them:", address, door_key=key,
-                           bind=lambda: self.doors.bind(door, key, st.person_id), username=username)
+                           bind=lambda: self.doors.bind(door, key, st.person_id), username=username, birth_date=born)
 
     # The ways a phone (or a connected AI) may ask for verification: the paid ID check, or the one included with
     # Monthly. Belong staff's verification by hand is no phone's to ask for (staff_verify: no phone action names it).
     VERIFY_VIA = ("payment", "monthly")
 
-    def get_verified(self, slot: str, via: str = "payment", document=None, age=None, gender=None) -> None:
+    def get_verified(self, slot: str, via: str = "payment", document=None, birthday=None, gender=None) -> None:
         """The ID check for an unverified account (SPEC §2, simulated: no payment is taken and no document read): paid
         for (plans "verification_fee_usd") or included with Monthly (via "monthly"); any other via is refused. One
         verified account per identity document (document: what the simulated check reads; a document of their own when
-        None). The check's age band and gender (age, gender: what the document says; theirs as stated when None)
+        None). The check's birthday and gender (birthday, gender: what the document says; theirs as stated when None)
         replace the stated ones, and every live listing is re-checked by the Warden with them (_become_verified).
         Verification is never taken away by a plan ending; only Belong staff can remove it, by hand
         (remove_verification)."""
@@ -1526,7 +1539,8 @@ class DemoSession:
             raise DemoError("Your account is already verified.")
         if via == "monthly" and st.plan != "monthly":
             raise DemoError("The ID check is included with Monthly; otherwise it's paid for.")
-        band = st.person.age_band if age is None else self._stated(st.name, age, GENDERS[0])[1]
+        born = st.birth_date if birthday is None else self._stated(st.name, birthday, GENDERS[0], st.name)[3]
+        band = st.person.age_band if birthday is None else age_band_on(born, self._real_now()[:10])
         gender = st.person.gender if gender is None else gender
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
@@ -1543,23 +1557,41 @@ class DemoSession:
         fee = self.plan_numbers["verification_fee_usd"]
         self._become_verified(slot, st, band, gender, "id_check", f"{st.name} verified their account",
                               ("Included with Monthly." if via == "monthly" else f"Paid ${fee} (simulated).")
-                              + " The KYC provider saw the ID document. Belong received only these three facts:")
+                              + " The KYC provider saw the ID document. Belong received only these three facts:",
+                              birth_date=born)
 
-    def _become_verified(self, slot: str, st: _Slot, band: str, gender: str, by: str, title: str, how: str) -> None:
+    def _become_verified(self, slot: str, st: _Slot, band: str, gender: str, by: str, title: str, how: str,
+                         birth_date=None) -> None:
         """Every step that follows verification, the same whoever verified the account (the ID check, or Belong staff by
         hand): the person verified with these facts, every draft brought in line, and every live listing re-checked by
         the Warden (Warden.recheck_account: receipted, never held back by the daily update limit), its introductions
         reissued (a reissue that no longer fits is reduced). A listing the Warden refuses with the new facts comes off
         the board, its draft kept on a new listing. by: "id_check" or "staff", kept on the account alone (matches see
-        the same "Verified" either way)."""
+        the same "Verified" either way). birth_date: the check's birthday (kept on the account alone), or None to keep
+        theirs."""
         before = st.person
         st.person = replace(before, verified=True, age_band=band, gender=gender)
         st.verified_by = by
+        if birth_date is not None:
+            st.birth_date = birth_date
         # one receipt, the same for both ways (how only inside its commitment), so the public log can't tell them apart
         account_id = self.account_of.get(slot)
         self.warden.record_verified(self._staff_ref(account_id) if account_id else None, by)
         st.receipts += [self.warden.receipts[-1].to_dict()]
         self._event("in", title, how, payload={"verified": True, "age_band": band, "gender": gender}, slots=[slot])
+        refused = self._facts_changed(slot, st, before, "re-checked with their verified facts")
+        if refused:
+            raise DemoError(f"Your account is verified, but {len(refused)} live listing(s) no longer passed the "
+                            "Warden's checks with your verified facts and came off the board: "
+                            + "; ".join(refused[0].problems) + ".")
+
+    def _facts_changed(self, slot: str, st: _Slot, before: Person, words: str) -> list:
+        """After an account fact changed (verification, or an age band a birthday moved on: refresh_age_bands): every
+        draft brought in line and every live listing re-checked by the Warden with the person as they are now
+        (Warden.recheck_account: receipted, never held back by the daily update limit), its introductions reissued (a
+        reissue that no longer fits is reduced). A listing the Warden refuses comes off the board, its draft kept on a
+        new listing. words: what the log says was done. The Warden's results that refused, in order."""
+        band, gender = st.person.age_band, st.person.gender
         if (band, gender) != (before.age_band, before.gender):
             for mine in st.listings:
                 if mine.draft:
@@ -1582,14 +1614,40 @@ class DemoSession:
                 refused.append(result)
                 self.warden.withdraw(st.person, mine.id, self.board)
                 self._relist(st, mine)
-            self._event("in" if result.accepted else "blocked", f"{st.name}'s listing re-checked with their verified "
-                        "facts", "Re-checked by the Warden; the daily update limit doesn't apply." if result.accepted
+            self._event("in" if result.accepted else "blocked", f"{st.name}'s listing {words}",
+                        "Re-checked by the Warden; the daily update limit doesn't apply." if result.accepted
                         else "; ".join(result.problems) + " It's off the board.",
                         receipts=self._receipts_since(start, slot), slots=[slot])
-        if refused:
-            raise DemoError(f"Your account is verified, but {len(refused)} live listing(s) no longer passed the "
-                            "Warden's checks with your verified facts and came off the board: "
-                            + "; ".join(refused[0].problems) + ".")
+        return refused
+
+    def refresh_age_bands(self) -> int:
+        """Each account's age band as of today's real date (never the demo's clock), worked out from its birthday
+        (schema.age_band_on): once a birthday moves someone into the next band, their person, drafts and live listings
+        take it through the same Warden-checked path as any change of an account fact (_facts_changed). At most once a
+        real day; an account with no birthday (kept before birthdays, or synthetic) keeps its band. Their own receipts
+        and main chat get the Warden's word for a listing it refused. How many accounts changed band. Lock held."""
+        today = self._real_now()[:10]
+        if getattr(self, "_bands_day", None) == today:
+            return 0
+        self._bands_day = today
+        changed = 0
+        for slot, st in list(self.slots.items()):
+            if st.person is None or not st.birth_date:
+                continue
+            band = age_band_on(st.birth_date, today)
+            if band is None or band == st.person.age_band:
+                continue
+            before = st.person
+            st.person = replace(before, age_band=band)
+            refused = self._facts_changed(slot, st, before, "re-checked with their age band")
+            if refused:
+                st.main_chat.append({"from": "agent", "text": f"{len(refused)} live listing(s) no longer passed the "
+                                     "Warden's checks with your new age band and came off the board: "
+                                     + "; ".join(refused[0].problems) + "."})
+            changed += 1  # a kept account's new band is written by persist_accounts' next save
+        if changed:
+            self.changes += 1
+        return changed
 
     # -- the ID check and payments through Stripe (payments.py; SPEC §2). Lock held for each. --------------------------
 
@@ -1626,7 +1684,8 @@ class DemoSession:
                 st.gender_stated = bool(facts.get("gender_stated"))
                 try:
                     self._become_verified(slot, st, facts["age_band"], facts["gender"], "id_check",
-                                          f"{st.name} verified their account", payments.VERIFIED_HOW)
+                                          f"{st.name} verified their account", payments.VERIFIED_HOW,
+                                          birth_date=facts.get("birth_date"))
                 except DemoError as e:  # verified all the same; a listing the Warden refused came off the board
                     st.main_chat.append({"from": "agent", "text": str(e)})
                 st.persisted = self.account_facts(st)
@@ -1666,7 +1725,7 @@ class DemoSession:
 
     def open_signup(self, slot: str, facts: dict, row: dict, gender: str, stated: bool) -> str:
         """A new account straight through Stripe's ID check (payments.py), opened only from its own browser: the first
-        name, username and channel address it typed (held in memory meanwhile), the age band and gender from its document (or the
+        name, username and channel address it typed (held in memory meanwhile), the birthday, age band and gender from its document (or the
         gender it chose, kept as stated), and the document's keyed hash. Refused if the document is taken or held.
         Returns the account id."""
         st = self._slot(slot)
@@ -1684,7 +1743,8 @@ class DemoSession:
         self._open_account(slot, st, Person(id=st.person_id, verified=True, age_band=row["age_band"],
                                             created_at=self.clock.now(), gender=gender, door=ID_CHECK),
                            facts["name"], f"Identity check for {self._phone(slot)}", payments.VERIFIED_HOW,
-                           facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"))
+                           facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"),
+                           birth_date=row.get("birth_date"))
         account_id = self.account_of[slot]
         if stated:
             self.store.mark_gender_stated(account_id)
@@ -1934,7 +1994,8 @@ class DemoSession:
         if self.real:  # no message channel here: what the store holds stays as it is
             kept = getattr(st, "kept_channel", None) or (None, False, False)
             mine, confirmed = {"address": kept[0], "on": kept[1], "updates": kept[2]}, bool(kept[0])
-        return {"first_name": name, "age_band": person.age_band, "gender": person.gender, "door": person.door,
+        return {"first_name": name, "age_band": person.age_band, "birth_date": st.birth_date, "gender": person.gender,
+                "door": person.door,
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
                              **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS},
@@ -1961,7 +2022,11 @@ class DemoSession:
             return None
         sid = self.new_slot_id()
         st = _Slot(sid)
-        st.person = Person(id=st.person_id, verified=bool(row["verified"]), age_band=row["age_band"],
+        # Its age band as of today from its birthday (an account kept before birthdays keeps its stored band): it has no
+        # listings yet, so nothing else needs bringing in line, and persist_accounts writes the band back.
+        st.birth_date = row.get("birth_date") or None
+        band = age_band_on(st.birth_date, self._real_now()[:10]) if st.birth_date else None
+        st.person = Person(id=st.person_id, verified=bool(row["verified"]), age_band=band or row["age_band"],
                            created_at=self.clock.now(), gender=row["gender"], door=row["door"],
                            held=self._held_of(account_id))  # as the last batch left them
         st.name, st.plan, st.front = row["first_name"], row["plan"], row["front"]
@@ -4125,8 +4190,10 @@ class DemoSession:
         """quiet: the automatic run. It only leaves a trace in the presenter's log when something
         happens: a new introduction or question, or one the Warden held back. Returns whether it
         sent anything (then there may be more waiting for the next run). Then whoever has message updates on is
-        sent what their phone now shows (channel.Channel.sync; only while the message channel is on)."""
+        sent what their phone now shows (channel.Channel.sync; only while the message channel is on). First, once a
+        real day, every age band a birthday has moved on (refresh_age_bands), so matching reads the bands as of today."""
         try:
+            self.refresh_age_bands()
             return self._run_matchmaker(quiet)
         finally:
             self.channel.sync()
@@ -5979,6 +6046,8 @@ class DemoSession:
                            "verification_usd": None if self._check_covered(slot, st)
                            else self.plan_numbers["verification_fee_usd"]},
                 "age_band": st.person.age_band if st.person else None,
+                # Their own birthday, for their own phone alone (only the age band worked out from it is used anywhere).
+                "birthday": st.birth_date if st.person else None,
                 "gender": st.person.gender if st.person else None,  # an account fact, like the age band
                 # Whether that gender is one they chose because their ID document gave none (stated, not checked).
                 "gender_stated": bool(st.person and st.gender_stated),
@@ -6157,6 +6226,7 @@ class DemoSession:
                              agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,
+                             birthdays=self._birthday_audit(),
                              real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
                                    "seated": {self.slots[s].person.id for s in self.account_of
                                               if s in self.slots and self.slots[s].person}} if self.real else None)
@@ -6183,6 +6253,13 @@ class DemoSession:
                 "outputs": [self.events, [r.to_dict() for r in self.warden.receipts],
                             [self._phone_view(st, slot, False) for slot, st in self.slots.items()],
                             [r.get("reply") for r in self.ai_replies], [c.get("result") for c in self.ai_calls]]}
+
+    def _birthday_audit(self) -> dict:
+        """What the audit's birthday check reads (leaks A28): the account store's connection (its own SQL reads every
+        kept account's birthday), and each seated person's birthday, by person."""
+        people = {st.person.id: st.birth_date for st in self.slots.values() if st.person is not None and st.birth_date}
+        return {"db": self.store._db if self.store is not None else None,
+                "lock": self.store._lock if self.store is not None else None, "people": people}
 
     def _username_audit(self):
         """What the audit's username check reads (leaks A17): the account store's connection, read by its own SQL, and

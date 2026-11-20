@@ -20,6 +20,7 @@ from belong import accounts, server
 from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "Quillmoor Ltd"  # a hidden value of one browser's listing, which no other browser may ever see
@@ -71,7 +72,7 @@ class Browser:
         number = number or f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"  # set aside for fiction
         status, out = self.post("/api/sms_start", {"slot": label, "number": number})
         assert status == 200, out
-        status, out = self.post("/api/sign_up", {"slot": label, "door": "sms", "name": name, "age": 34,
+        status, out = self.post("/api/sign_up", {"slot": label, "door": "sms", "name": name, "birthday": born(34),
                                                  "gender": "woman",
                                                  "proof": {"number": number, "code": out["door"]["code"]}})
         assert status == 200, out
@@ -536,7 +537,7 @@ class Channel(Served):
         b.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
                                   "auth": "pass"})
         token = server.SESSION.channel.pending[address]["token"]
-        status, out = b.post("/api/channel/signup", {"token": token, "name": "Maud", "age": 41, "gender": "woman"})
+        status, out = b.post("/api/channel/signup", {"token": token, "name": "Maud", "birthday": born(41), "gender": "woman"})
         self.assertEqual(status, 200, out)
         return out
 
@@ -586,7 +587,7 @@ class Channel(Served):
         self.assertEqual(held[1]["result"], "signup")
         # The stand-in link opens nothing, and the account's own inbox never shows what the other browser wrote.
         token = re.search(r"/signup/([0-9a-f]{32})", held[1]["messages"][-1]["body"]).group(1)
-        self.assertEqual(other.post("/api/channel/signup", {"token": token, "name": "Eve", "age": 30,
+        self.assertEqual(other.post("/api/channel/signup", {"token": token, "name": "Eve", "birthday": born(30),
                                                          "gender": "woman"})[0], 400)
         self.assertNotIn("delete everything", json.dumps(b.get("/api/channel?address=maud@example.com")[1]))
 
@@ -604,7 +605,7 @@ class Channel(Served):
         seen = other.get("/api/channel?address=vera@example.com")[1]
         self.assertEqual(seen["messages"], [])  # as for an address nobody wrote from
         token = self.session.channel.pending["vera@example.com"]["token"]
-        status, out = other.post("/api/channel/signup", {"token": token, "name": "Eve", "age": 30, "gender": "woman"})
+        status, out = other.post("/api/channel/signup", {"token": token, "name": "Eve", "birthday": born(30), "gender": "woman"})
         self.assertEqual(status, 400, out)  # the link works only in the browser that wrote for it
         self.assertEqual(other.post("/api/channel/sms", {"token": token, "number": "+447700900321"})[0], 400)
         # Writing from that address in another browser takes nothing over: the stand-in answer only.
@@ -616,7 +617,7 @@ class Channel(Served):
         self.assertEqual(self.session.channel.pending["vera@example.com"], {**self.session.channel.pending[
             "vera@example.com"], "token": token, "held": ["Hello"]})  # nothing of theirs is kept for Vera's agent
         self.assertEqual(len(victim.get("/api/channel?address=vera@example.com")[1]["messages"]), 2)
-        status, out = victim.post("/api/channel/signup", {"token": token, "name": "Vera", "age": 30, "gender": "woman"})
+        status, out = victim.post("/api/channel/signup", {"token": token, "name": "Vera", "birthday": born(30), "gender": "woman"})
         self.assertEqual(status, 200, out)
         # A code an account asked for reaches only that account's browser.
         victim.sign_up("A", "Odile")
@@ -638,7 +639,7 @@ class Channel(Served):
         status, out = b.post("/api/sms_start", {"slot": "B", "number": real})
         self.assertEqual(status, 400, out)
         self.assertIn("made-up number", out["error"])
-        status, out = b.post("/api/sign_up", {"slot": "B", "door": "sms", "name": "Bea", "age": 30, "gender": "woman",
+        status, out = b.post("/api/sign_up", {"slot": "B", "door": "sms", "name": "Bea", "birthday": born(30), "gender": "woman",
                                               "proof": {"number": real, "code": "123456"}})
         self.assertEqual(status, 400, out)
         self.assertIn("made-up number", out["error"])
@@ -667,7 +668,7 @@ class Limits(Served):
         c = self.browser()
         number = "+12025550142"
         code = c.post("/api/sms_start", {"slot": "A", "number": number})[1]["door"]["code"]
-        status, out = c.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Cleo", "age": 30,
+        status, out = c.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Cleo", "birthday": born(30),
                                               "gender": "woman", "proof": {"number": number, "code": code}})
         self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
         self.assertEqual(self.store.count(), 2)

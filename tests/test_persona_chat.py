@@ -9,16 +9,17 @@ from belong.demo import PERSONA_REPLIES, REACTIONS, DemoSession
 from belong.persona_chat import context
 from belong.schema import HIDDEN, SHOWN
 from tests.test_demo import fill
+from tests.helpers import born
 
 
 def climbers(s: DemoSession):
     """Two phones, each drafted by the rule-based agent in words on the demo's shared list of details in use
     ("a climbing partner", a level, free time, interests), each with hidden details of their own."""
-    s.verify("A", "Yuki", 27, "woman")
+    s.verify("A", "Yuki", born(27), "woman")
     s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
                          "climber and I'm into bouldering and ramen.")
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["ramen"]}))
-    s.verify("B", "Ren", 29, "man")
+    s.verify("B", "Ren", born(29), "man")
     s.agent_message("B", "Looking for a climbing partner at Osaka gyms. I'm free weekends, I'm an intermediate "
                          "climber and I also like jazz and ramen.")
     s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist", "health": "ADHD"}))

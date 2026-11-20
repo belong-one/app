@@ -26,6 +26,7 @@ from tests.test_accounts import by_text, session as account_session
 from tests.test_demo import _Page
 from tests.test_main_agent import MainStub, answer_greeting, two_people
 from tests.test_opportunities import WANTED, f, live, seed, session, tell
+from tests.helpers import born
 
 
 def asked_session(wanters=K_CROWD + 2, extra=(), **kw) -> DemoSession:
@@ -53,14 +54,14 @@ def counted(s, person="demoA") -> tuple:
 class FirstSignIn(unittest.TestCase):
     def test_the_first_sign_in_greets_them_and_asks_about_them(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         p = s.phone_state("A")
         self.assertEqual(p["main_chat"], [{"from": "agent", "text": main_agent.greeting("Ines"), "greeting": True}])
         self.assertTrue(p["greeted"])
         for words in ("where you live", "what you do", "hobbies", "skills", "languages",
                       "as much or as little as you want to share", "Your info, which only you can see"):
             self.assertIn(words, p["main_chat"][0]["text"])
-        s.verify("A", "Ines", 34, "woman")  # signing in again doesn't greet again
+        s.verify("A", "Ines", born(34), "woman")  # signing in again doesn't greet again
         self.assertEqual(len(s.phone_state("A")["main_chat"]), 1)
 
     def test_signing_up_through_a_door_greets_them_the_same_way(self):
@@ -468,7 +469,7 @@ console.log(JSON.stringify({{ out }}));""")["out"]
     def test_the_first_sign_in_opens_the_agent(self):
         s = DemoSession(seed=7, agent=None)
         before = json.loads(json.dumps(s.state()))
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         after = json.loads(json.dumps(s.state()))
         out = self.run_page(f"""S = {json.dumps(before)}; api = async () => {{ S = {json.dumps(after)}; return true; }};
 verify("A").then(() => console.log(JSON.stringify({{ out: phone("A") }})));""")["out"]

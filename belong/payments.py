@@ -15,7 +15,8 @@ selfie into Stripe's ID page, never into Belong.
 
 What Belong reads back, and only after checking the object is the row's own (its Stripe id, ref and metadata), in
 sandbox mode, and paid or verified: of a Checkout, its status, payment status, mode, amount, currency, subscription
-and customer; of an ID check, only the date of birth (to an age band, 18 or over), the sex on the document (female or
+and customer; of an ID check, only the date of birth (kept as the account's birthday, which only ever gives its age band; 18 or
+over), the sex on the document (female or
 male; anything else and the person chooses their gender, kept as stated) and the document's number, country and type,
 which become a keyed hash (one verified account per document) and are never kept (facts_from_report). Then Stripe
 redacts the session, and the sweep checks that it did.
@@ -108,8 +109,10 @@ def plain_number(number) -> str | None:
 
 
 def facts_from_report(report: dict, today: date) -> tuple:
-    """The only facts Belong takes from a verified report: (age band, gender or None, document text). The age from the
-    date of birth on today's real date (under 18 refused, over 99 counts as 99); the sex on the document (female ->
+    """The only facts Belong takes from a verified report: (age band, gender or None, document text, birthday). The
+    birthday is the document's date of birth (YYYY-MM-DD), kept as the account's own and never shown or sent (only the
+    age band worked out from it is); the age band from it on today's real date (under 18 refused, over 99 counts as
+    99); the sex on the document (female ->
     woman, male -> man, anything else -> None: the person chooses); and the document's country, type and number in
     one form, which the caller turns into a keyed hash and never keeps. Name, address, files, place of birth and expiry
     are never read. PayError when the report can't verify anyone."""
@@ -122,6 +125,8 @@ def facts_from_report(report: dict, today: date) -> tuple:
     if age < 18:
         raise PayError(UNDER_18)
     band = AGE_BANDS[age_band_index(min(age, 99))]
+    dob = doc["dob"]
+    born = f"{dob['year']:04d}-{dob['month']:02d}-{dob['day']:02d}"
     sex = doc.get("sex")
     gender = {"female": "woman", "male": "man"}.get(sex) if isinstance(sex, str) else None
     number = plain_number(doc.get("number"))
@@ -130,7 +135,7 @@ def facts_from_report(report: dict, today: date) -> tuple:
     if number is None or not (isinstance(country, str) and _COUNTRY.fullmatch(country)) or kind not in DOCUMENT_TYPES:
         raise PayError(CHECK_FAILED)
     text = f"stripe|{country}|{kind}|{number}"
-    return band, gender, text[:64]
+    return band, gender, text[:64], born
 
 
 # -- a new account's typed facts, in memory only -------------------------------------------------------------------------
@@ -417,7 +422,7 @@ class Payments:
             self._fail(row, CHECK_FAILED)
             return {"error": CHECK_FAILED}
         try:
-            band, gender, text = facts_from_report(report, self._today())
+            band, gender, text, born = facts_from_report(report, self._today())
         except PayError as e:
             self._fail(row, str(e))
             return {"error": str(e)}
@@ -430,11 +435,12 @@ class Payments:
             return {"error": TAKEN}
         # The derived facts only, on a row that can't be applied yet (a new account's, or no sex on the document).
         if row["account_id"] is None or gender is None:
-            self.store.advance(row["ref"], "open", "verified", self._now(), age_band=band, gender=gender,
-                               id_key=id_key)
+            self.store.advance(row["ref"], "open", "verified", self._now(), age_band=band, birth_date=born,
+                               gender=gender, id_key=id_key)
             row = self.store.payment(row["ref"])
             return {"signup": True} if row["account_id"] is None else {"needs": "gender"}
-        return self._apply_identity(row, "open", {"age_band": band, "gender": gender, "gender_stated": False,
+        return self._apply_identity(row, "open", {"age_band": band, "birth_date": born, "gender": gender,
+                                                  "gender_stated": False,
                                                   "id_key": id_key}, event_id)
 
     @classmethod
@@ -465,7 +471,8 @@ class Payments:
         """A verified row whose facts are complete but not applied yet: a new account's (only its browser opens it)."""
         if row["account_id"] is None:
             return {"signup": True}
-        return self._apply_identity(row, "verified", {"age_band": row["age_band"], "gender": row["gender"],
+        return self._apply_identity(row, "verified", {"age_band": row["age_band"], "birth_date": row.get("birth_date"),
+                                                      "gender": row["gender"],
                                                       "gender_stated": False, "id_key": row["id_key"]}, event_id)
 
     def _fail(self, row: dict, why) -> None:
@@ -494,7 +501,8 @@ class Payments:
         row = self.store.open_identity_for(account_id) if account_id else None
         if row is None or row["state"] != "verified" or row["gender"] is not None:
             raise PayError(NOTHING)
-        return self._apply_identity(row, "verified", {"age_band": row["age_band"], "gender": gender,
+        return self._apply_identity(row, "verified", {"age_band": row["age_band"], "birth_date": row.get("birth_date"),
+                                                      "gender": gender,
                                                       "gender_stated": True, "id_key": row["id_key"]})
 
     # -- the return page ---------------------------------------------------------------------------------------------

@@ -183,9 +183,16 @@ Audits:
   A27 what a person's own     everything a person's own model agent was handed holds nothing hidden of anyone else (read
       agent was sent          as A26 reads it: their own hidden details, sensitive ones included, are theirs to send),
                               and no other account's username or sign-in address
+  A28 birthdays               no account's birthday (read from the store with its own SQL, and each seated person's) in
+                              any way a date is written (2001-02-03, 20010203, 02/03/2001, 3/2/2001, 03.02.2001,
+                              February 3, 2001, 3 February 2001) in anything the Warden let out, anything asked of the
+                              Matchmaker AI, any receipt, presenter line or staff reply, anything a person's own model
+                              agent or their own AI was sent, or any channel message; and in what a person received
+                              (phones, the web app, account pages) only their own
 """
 from __future__ import annotations
 
+import calendar
 import hashlib
 import hmac
 import json
@@ -546,7 +553,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
-                agent_accounts=None) -> dict:
+                agent_accounts=None, birthdays=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -598,7 +605,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
     their drafts, the messages in their chats} (A26). agent_sent: everything a person's own model agent was handed, as
     {"person": whose turn, "method", "sent"} (A27); agent_accounts: {person id: {"username", "login_email"}} of the
-    accounts seated (A27).
+    accounts seated (A27). birthdays: {"db": the account store's connection or None, "lock": its lock, "people":
+    {person id: birthday} of the people seated} (A28); None without accounts.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -934,6 +942,19 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     # A27: what a person's own agent was sent: nothing hidden of anyone else, no other account's sign-in
     for problem in _agent_sent_problems(listings, agent_sent or (), own_words or {}, agent_accounts or {}):
         find("A27", problem)
+
+    # A28: an account's birthday never leaves the account (only the age band worked out from it does)
+    if birthdays is not None:
+        for problem in _birthday_problems(birthdays, {
+                "introduction": introductions, "followup": followups, "shared list": details_lists,
+                "suggestion": suggestions, "opportunity": opportunities, "ask": asks,
+                "judge request": judge_requests or (), "wire request": wire_requests or (),
+                "receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
+                "badge reply": badge_replies or (), "connected AI reply": ai_replies or (),
+                "connected AI call": [c.get("result") if isinstance(c, dict) else c for c in ai_calls or ()],
+                "agent request": [r.get("sent") if isinstance(r, dict) else r for r in agent_sent or ()],
+                "channel message": (channel or {}).get("messages", [])}, received or ()):
+            find("A28", problem)
 
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
@@ -2879,8 +2900,8 @@ _S_MARKERS = re.compile(r"checkout\.stripe\.com|verify\.stripe\.com|\bcs_test_[A
 _S_KINDS = {"fee", "monthly", "identity", "signup_fee"}
 _S_STATES = {"creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired", "canceled"}
 _S_COLUMNS = {"ref", "account_id", "browser_hash", "kind", "stripe_id", "customer_id", "covers", "amount_cents",
-              "currency", "state", "tries", "counted_vr", "age_band", "gender", "id_key", "redact_due", "redact_next",
-              "created_on", "done_on"}
+              "currency", "state", "tries", "counted_vr", "age_band", "birth_date", "gender", "id_key", "redact_due",
+              "redact_next", "created_on", "done_on"}
 _S_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _S_DUE = {"redact", "redact_poll", "cancel", "delete_customer", "expire"}
 # An ID check under way (creating, open, or verified waiting for its last step) older than this many days is one nothing
@@ -3002,6 +3023,8 @@ def stripe_kept_problems(stripe: dict) -> list:
             due = db.execute("SELECT stripe_id, action, next_on FROM stripe_due").fetchall()
             holds = db.execute("SELECT id_key, until FROM id_holds").fetchall()
             people = db.execute("SELECT verified, gender_stated, age_band, id_key FROM accounts").fetchall()
+            acols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+            born = [r[0] for r in db.execute("SELECT birth_date FROM accounts")] if "birth_date" in acols else []
         if cols != _S_COLUMNS:
             out.append("the payments table doesn't hold exactly its columns")
         for r in rows:
@@ -3025,12 +3048,14 @@ def stripe_kept_problems(stripe: dict) -> list:
                     str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \
                     (date.fromisoformat(stripe["today"]) - date.fromisoformat(r["created_on"])).days > _S_UNDER_WAY_DAYS:
                 out.append(f"{label}: an ID check still under way after {_S_UNDER_WAY_DAYS} days")
-            derived = [r.get("age_band"), r.get("gender"), r.get("id_key")]
+            derived = [r.get("age_band"), r.get("birth_date"), r.get("gender"), r.get("id_key")]
             if any(x is not None for x in derived):
                 if state != "verified" or kind != "identity":
-                    out.append(f"{label}: keeps an age band, gender or document hash past its verified state")
+                    out.append(f"{label}: keeps an age band, birth date, gender or document hash past its verified "
+                               "state")
                 elif not (r.get("age_band") in AGE_BANDS and r.get("gender") in (*GENDERS, None)
-                          and _HEX64.fullmatch(str(r.get("id_key")))):
+                          and _HEX64.fullmatch(str(r.get("id_key")))
+                          and (r.get("birth_date") is None or _S_DAY.fullmatch(str(r["birth_date"])))):
                     out.append(f"{label}: a derived fact outside its shape")
             for key in ("browser_hash", "covers"):
                 v = r.get(key)
@@ -3058,6 +3083,20 @@ def stripe_kept_problems(stripe: dict) -> list:
             if stated not in (0, 1) or (stated == 1 and verified != 1) or band not in AGE_BANDS or \
                     not (key is None or _HEX64.fullmatch(str(key))):
                 out.append("an account's gender_stated, age band or document hash is outside its shape")
+        today = stripe.get("today")
+        for b in born:
+            if b is None:
+                continue
+            if not (_S_DAY.fullmatch(str(b)) and _S_DAY.fullmatch(str(today))):
+                out.append("an account's birth date isn't a day")
+                continue
+            try:
+                d, t = date.fromisoformat(b), date.fromisoformat(today)
+            except ValueError:
+                out.append("an account's birth date isn't a day")
+                continue
+            if t.year - d.year - ((t.month, t.day) < (d.month, d.day)) < 18:
+                out.append("an account's birth date is of someone under 18")
     for n, obj in enumerate(stripe.get("outputs") or ()):
         for text in _strings(obj):
             if _S_MARKERS.search(text):
@@ -3115,6 +3154,70 @@ def _signin_secret_problems(where: dict, outputs: dict) -> list:
     return out
 
 
+_A28_DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def _a28_forms(day: str) -> set:
+    """The ways a date is written, case folded: ISO, compact, US and day-first with slashes or dots, with and without
+    leading zeros, and in words."""
+    m = _A28_DAY.fullmatch(str(day)[:10])
+    if m is None:
+        return set()
+    y, mo, d = m.groups()
+    month = int(mo)
+    if not 1 <= month <= 12:
+        return set()
+    name, mi, di = calendar.month_name[month], str(month), str(int(d))  # the month's name from the standard library
+    out = {f"{y}-{mo}-{d}", f"{y}{mo}{d}", f"{y}/{mo}/{d}", f"{y}.{mo}.{d}"}
+    for a, b in ((mo, d), (mi, di), (d, mo), (di, mi)):
+        out |= {f"{a}/{b}/{y}", f"{a}.{b}.{y}", f"{a}-{b}-{y}"}
+    out |= {f"{name} {di}, {y}", f"{name} {di} {y}", f"{di} {name} {y}", f"{name[:3]} {di}, {y}", f"{di} {name[:3]} {y}"}
+    return {f.casefold() for f in out}
+
+
+def _a28_found(text: str, forms: set) -> bool:
+    """A form of a date in text, standing on its own (not inside a longer run of letters and digits, a hash's say)."""
+    for f in forms:
+        start = text.find(f)
+        while start >= 0:
+            end = start + len(f)
+            if not (start > 0 and text[start - 1].isalnum()) and not (end < len(text) and text[end].isalnum()):
+                return True
+            start = text.find(f, start + 1)
+    return False
+
+
+def _birthday_problems(where: dict, outputs: dict, received) -> list:
+    """A28. Every birthday an account holds (the store's own SQL) and each seated person's: none in any output, and in
+    what a person received only their own."""
+    people = {pid: str(b) for pid, b in (where.get("people") or {}).items() if isinstance(b, str) and b}
+    days = set(people.values())
+    db, lock = where.get("db"), where.get("lock") or _NoLock()
+    if db is not None:
+        with lock:
+            cols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+            if "birth_date" in cols:
+                days |= {str(r[0]) for r in db.execute("SELECT birth_date FROM accounts WHERE birth_date IS NOT NULL")}
+    forms = {d: _a28_forms(d) for d in days}
+    forms = {d: f for d, f in forms.items() if f}
+    if not forms:
+        return []
+    out = []
+    for kind, items in outputs.items():
+        for n, obj in enumerate(items or ()):
+            blob = "\n".join(_strings(obj)).casefold()
+            if any(_a28_found(blob, f) for f in forms.values()):
+                out.append(f"{kind} {n}: carries an account's birthday")
+    for n, r in enumerate(received):
+        if not isinstance(r, dict):
+            continue
+        own = people.get(r.get("person"))
+        blob = "\n".join(_strings(r.get("reply"))).casefold()
+        if any(d != own and _a28_found(blob, f) for d, f in forms.items()):
+            out.append(f"{r.get('where') or f'received item {n}'}: another account's birthday reached {r.get('person')}")
+    return out
+
+
 def _real_board_problems(board, real: dict) -> list:
     out = []
     if real.get("personas"):
@@ -3136,8 +3239,8 @@ def _real_board_problems(board, real: dict) -> list:
 # The keys a web app view may have (server's GET /me/phone, after Warden.exit_app_view): its own copy, never the
 # Warden's. Never "holder", "taken_over" or anything only the presenter sees.
 _A26_KEYS = frozenset({
-    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
-    "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "birthday",
+    "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
     "chat_seq", "offered_suggestion"})

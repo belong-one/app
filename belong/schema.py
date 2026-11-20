@@ -15,7 +15,9 @@ import this one. It defines:
   - the fixed sensitive-word check (SENSITIVE_WORDS), the contact rules (CONTACT_RULES), and the rule
     against claiming what the ID check or Belong vouches for (vouching_problems, shown_claim_problems), in a shown
     first name too, and the badge's own words (BADGE: what the Warden stamps on every match, never a person);
-  - the crowd size k (K_CROWD) and the per-person listing cap, shared by the Warden, matching and the audit.
+  - the crowd size k (K_CROWD) and the per-person listing cap, shared by the Warden, matching and the audit;
+  - a birthday's one written form and the age band it gives as of a day (calendar_date, age_band_on,
+    birthday_problem), so sign-up, accounts and the ID check work out bands the same way.
 
 Some read helpers read a value the same way everywhere it matters: a place name, how someone will meet
 (in person or online), how far they'll travel, the ages a dating listing asks for, and the distance
@@ -134,6 +136,64 @@ def age_band_index(age: int) -> int:
         if lo <= age <= hi:
             return i
     raise ValueError(f"age out of range: {age}")
+
+
+# A birthday (SPEC §2): what sign-up asks instead of an age, so the age band stays current as birthdays pass. A private
+# account fact: only the age band worked out from it (age_band_on, as of the day it is read) is ever used, shown or sent.
+# One written form, a calendar date as a date input sends it; dates are worked on as (year, month, day) tuples, so
+# this module needs no date library.
+BIRTHDAY_FORM = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+YOUNGEST, OLDEST = 18, 99  # the ages sign-up takes (an age past OLDEST later still reads as the last band)
+_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _leap(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def calendar_date(value) -> Optional[tuple]:
+    """A real calendar date written YYYY-MM-DD (anything after the tenth character, a time, is let go), as (year,
+    month, day), or None."""
+    if not isinstance(value, str):
+        return None
+    m = BIRTHDAY_FORM.fullmatch(value[:10])
+    if m is None:
+        return None
+    y, mo, d = (int(x) for x in m.groups())
+    if not (1 <= mo <= 12 and y >= 1):
+        return None
+    last = 29 if mo == 2 and _leap(y) else _MONTH_DAYS[mo - 1]
+    return (y, mo, d) if 1 <= d <= last else None
+
+
+def age_on(born: tuple, today: tuple) -> int:
+    """Whole years from born to today (a birthday on 29 February counts from 1 March in other years)."""
+    return today[0] - born[0] - ((today[1], today[2]) < (born[1], born[2]))
+
+
+def age_band_on(birthday, today) -> Optional[str]:
+    """The age band of someone born on birthday, as of today (both YYYY-MM-DD): the one rule every module reads a band
+    from a birthday by. None when either isn't a date or the age is under YOUNGEST; an age past OLDEST is the last
+    band."""
+    born, now = calendar_date(birthday), calendar_date(today)
+    if born is None or now is None:
+        return None
+    age = age_on(born, now)
+    return AGE_BANDS[age_band_index(min(age, OLDEST))] if age >= YOUNGEST else None
+
+
+def birthday_problem(birthday, today) -> Optional[str]:
+    """Why a birthday typed at sign-up can't be taken as of today, or None: a real date, not in the future, YOUNGEST
+    or older and no older than OLDEST."""
+    born, now = calendar_date(birthday), calendar_date(today)
+    if born is None or now is None or born > now:
+        return "Please enter your birthday."
+    age = age_on(born, now)
+    if age < YOUNGEST:
+        return "You must be 18 or older."
+    if age > OLDEST:
+        return "Please enter your birthday."
+    return None
 
 
 @dataclass(frozen=True)

@@ -32,6 +32,7 @@ from belong.warden import verify_chain
 from tests.helpers import gender_of
 from tests.test_accounts import by_text
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, oa_text, reply, text
+from tests.helpers import born
 
 PAUSED_FREE = plans.NOTICE[("free", "paused")]
 
@@ -102,7 +103,7 @@ class FreeAllowance(unittest.TestCase):
 
     def test_the_rule_based_agent_counts_by_estimate_and_pauses_at_the_allowance(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         self.small(s)
         st = s.slots["A"]
         s.new_listing("A")
@@ -139,7 +140,7 @@ class FreeAllowance(unittest.TestCase):
         """The demo's clock moves on with every Matchmaker run, which any phone (or the connector) can start; the day
         an allowance counts in is a real one, so a day of runs leaves a paused account paused."""
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         st = s.slots["A"]
         st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free")
         s.new_listing("A")
@@ -152,7 +153,7 @@ class FreeAllowance(unittest.TestCase):
 
     def test_the_notice_comes_once_a_day_and_a_jump_past_both_says_only_that_they_paused(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         st = s.slots["A"]
         chat = []
         allowance, warn = plans.daily_tokens(s.plan_numbers, "free"), plans.warn_at(s.plan_numbers, "free")
@@ -168,7 +169,7 @@ class FreeAllowance(unittest.TestCase):
     def test_a_model_agents_own_usage_is_what_counts(self):
         client = ScriptedClient(reply(text("Where in Ghent?"), used=(1200, 80)), reply(text("Not yet."), used=(300, 20)))
         s = session(ClaudeAgent(client=client))
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         s.new_listing("A")
         s.agent_message("A", "Looking for a sourdough baking partner.")
         self.assertEqual(s.slots["A"].used, 1600)
@@ -179,7 +180,7 @@ class FreeAllowance(unittest.TestCase):
         from belong.agent_llm import build_draft
         client = ScriptedClient()  # any call would fail: nothing scripted
         s = session(ClaudeAgent(client=client))
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         mine = s.slots["A"].listing(s.new_listing("A"))
         mine.draft, problems, _ = build_draft(SOFA, "Noor", s.slots["A"].person.age_band)
         self.assertEqual(problems, [])
@@ -197,8 +198,8 @@ class FreeAllowance(unittest.TestCase):
 
     def test_one_persons_pause_is_theirs_alone(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
-        s.verify("B", "Ravi", 41, "man")
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
+        s.verify("B", "Ravi", born(41), "man")
         s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 10 ** 6
         s.new_listing("B")
         s.agent_message("B", "Looking for a chess partner in Leeds.")  # B's agent carries on
@@ -207,7 +208,7 @@ class FreeAllowance(unittest.TestCase):
 
     def test_matching_answers_messages_and_settings_carry_on_while_paused(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         lid = s.new_listing("A")
         s.agent_message("A", "Looking for a sourdough baking partner in Ghent on Sundays.")
         st = s.slots["A"]
@@ -252,7 +253,7 @@ class Monthly(unittest.TestCase):
 
     def test_a_verified_account_subscribes_without_a_second_check(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         checks = len([e for e in s.events if "verified their account" in e["title"]])
         s.subscribe("A")
         self.assertEqual(len([e for e in s.events if "verified their account" in e["title"]]), checks)
@@ -269,7 +270,7 @@ class OwnPhoneOnly(unittest.TestCase):
 
     def test_the_phone_gets_its_own_plan_usage_and_verification_and_nobody_elses(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         by_text(s, "B")
         s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 4321
         s.subscribe("A")
@@ -313,7 +314,7 @@ class AdminNumbers(unittest.TestCase):
 
     def test_a_lower_allowance_applies_at_once(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         s.slots["A"].usage_day, s.slots["A"].used = s.wall.now()[:10], 5_000
         self.assertFalse(s._paused(s.slots["A"]))
         s.set_plan_numbers({"free_tokens_per_day": 5_000})
@@ -326,7 +327,7 @@ class AdminNumbers(unittest.TestCase):
 
     def test_back_to_free_past_its_allowance_says_they_paused(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         s.subscribe("A")
         st = s.slots["A"]
         st.usage_day, st.used = s.wall.now()[:10], plans.daily_tokens(s.plan_numbers, "free") + 10_000
@@ -338,7 +339,7 @@ class AdminNumbers(unittest.TestCase):
 
     def test_counts_only_never_a_person(self):
         s = session()
-        s.verify("A", "Noor", 36, gender_of("Noor"))
+        s.verify("A", "Noor", born(36), gender_of("Noor"))
         by_text(s, "B", name="Odile")
         s.subscribe("A")
         state = s.admin_state()

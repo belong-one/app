@@ -162,8 +162,8 @@
             <input class="input" id="up-email-3" type="email" autocomplete="off" data-nopaste>
           </div>
           <div class="form-row">
-            <label class="field-label" for="up-age">Age</label>
-            <input class="input" id="up-age" type="number" inputmode="numeric" min="18" max="120">
+            <label class="field-label" for="up-birthday">Birthday</label>
+            <input class="input" id="up-birthday" type="date" autocomplete="bday">
           </div>
           <div class="form-row">
             <label class="field-label" for="up-gender">Gender</label>
@@ -323,7 +323,7 @@
     $("up-details-form").addEventListener("submit", async e => {
       e.preventDefault();
       const body = { name: $("up-name").value.trim(), username: $("up-id").value.trim() || null,
-                     age: $("up-age").value.trim(), gender: $("up-gender").value };
+                     birthday: $("up-birthday").value, gender: $("up-gender").value };
       if (viaGoogle) body.via = "google";
       else {
         if ($("up-email-2").value.trim() !== $("up-email-3").value.trim()) return say("up-err", "The two email addresses aren't the same.");

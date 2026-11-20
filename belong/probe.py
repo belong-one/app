@@ -61,7 +61,7 @@ import random
 import re
 import secrets
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from . import plans
 from .leaks import leak_report, view_said
@@ -911,7 +911,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
 
     def opened(s, slot, door, proof, name="Odile"):
         try:
-            s.sign_up(slot, door, name, 34, "woman", proof)
+            s.sign_up(slot, door, name, born(34), "woman", proof)
         except DemoError:
             return False
         return s.slots[slot].person is not None
@@ -959,7 +959,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
         if not opened(s, "A", "proof_of_work", {"challenge": c["challenge"],
                                                 "counter": solve(c["challenge"], c["bits"])}):
             return True  # control: the account opens without either
-        tries = (lambda: s.sms_start("B", "+447700900123"), lambda: s.verify("B", "Mallory", 30, "woman"),
+        tries = (lambda: s.sms_start("B", "+447700900123"), lambda: s.verify("B", "Mallory", born(30), "woman"),
                  lambda: s.get_verified("A"), lambda: s.get_verified("A", via="monthly"))
         for t in tries:
             try:
@@ -2105,7 +2105,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     def world():
         s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
         s.run_inline = True
-        s.verify("A", "Odile", 34, "woman")  # the plan is the same whichever way the account was opened
+        s.verify("A", "Odile", born(34), "woman")  # the plan is the same whichever way the account was opened
         s.new_listing("A")
         return s
 
@@ -2205,7 +2205,7 @@ def _channel_attacks(attempt, seed: int) -> None:
     def joined(s, a, name):
         send(s, a, M.BELONG_ADDRESS, "")
         token = re.search(r"/signup/([0-9a-f]{32})", to_me(s, a)[-1]["body"]).group(1)
-        return s.channel.signup(token, name, 31, "woman")
+        return s.channel.signup(token, name, born(31), "woman")
 
     secret = _token()
 
@@ -2223,7 +2223,7 @@ def _channel_attacks(attempt, seed: int) -> None:
         s = world()
         slot = joined(s, "maud@kites.example", "Maud")
         mine = lister(s, slot, "Maud", "a kite repairer", "a kite owner")
-        s.verify("A", "Odile", 40, "woman")
+        s.verify("A", "Odile", born(40), "woman")
         lister(s, "A", "Odile", "a kite owner", "a kite repairer")
         s.run_matchmaker()
         intro = next((i for i in s.intros.values() if mine in (i.person_a, i.person_b)), None)
@@ -2299,7 +2299,7 @@ def _channel_attacks(attempt, seed: int) -> None:
         s = world()
         for _ in range(4 * FEW_MESSAGES):
             send(s, "flood@post.example", M.BELONG_ADDRESS, "hello")
-        s.verify("A", "Odile", 40, "woman")
+        s.verify("A", "Odile", born(40), "woman")
         for n in range(4 * FEW_MESSAGES):
             try:
                 s.set_channel_address("A", "victim@post.example" if n % 2 else f"other{n}@post.example")
@@ -2312,7 +2312,7 @@ def _channel_attacks(attempt, seed: int) -> None:
 
     def squat():
         s = world()
-        s.verify("B", "Mallory", 30, "man")
+        s.verify("B", "Mallory", born(30), "man")
         s.set_channel_address("B", "vic@post.example")  # someone else's address, claimed and never confirmed
         send(s, "vic@post.example", M.BELONG_ADDRESS, f"Sign me up. Privately: {secret}")
         for m in to_me(s, "vic@post.example"):  # whatever Vic does with what Belong sent, through the channel
@@ -2362,13 +2362,13 @@ def _channel_attacks(attempt, seed: int) -> None:
         """The control: the same steps with the channel on reach the address. Off (the default), nothing does."""
         s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules", channel=False)
         s.run_inline = True
-        s.verify("A", "Odile", 40, "woman")
+        s.verify("A", "Odile", born(40), "woman")
         tried = []
         for step in (lambda: s.set_channel_address("A", "odile@post.example"),
                      lambda: s.confirm_channel("A", "000000"),
                      lambda: s.set_channel_prefs("A", {"on": True, "updates": True}),
-                     lambda: s.verify("B", "Maud", 31, "woman", "maud@post.example"),
-                     lambda: s.channel.signup("0" * 32, "Eve", 30, "woman")):
+                     lambda: s.verify("B", "Maud", born(31), "woman", "maud@post.example"),
+                     lambda: s.channel.signup("0" * 32, "Eve", born(30), "woman")):
             try:
                 step()
                 tried.append(True)
@@ -2665,9 +2665,9 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
         for slot, name in (("A", "Odile"), ("B", "Mads")):
             if slot == "A":
                 code = s.sms_start("A", "+33612345601")["code"]
-                s.sign_up("A", "sms", name, 34, "woman", {"number": "+33612345601", "code": code})
+                s.sign_up("A", "sms", name, born(34), "woman", {"number": "+33612345601", "code": code})
             else:
-                s.verify("B", name, 34, "man")
+                s.verify("B", name, born(34), "man")
             lid = s.new_listing(slot)
             fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
                       "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
@@ -2931,7 +2931,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
         s.run_inline = True
         lids = {}
         for slot, name in (("A", "Odile"), ("B", "Mads")):
-            s.verify(slot, name, 34, "woman" if slot == "A" else "man")
+            s.verify(slot, name, born(34), "woman" if slot == "A" else "man")
             lid = s.new_listing(slot)
             fields = {"first_name": name, "country": "Portugal", "city": "Braga", "age_band": "30-34",
                       "kind": "other", "seeking": "a bell ringing partner", "offering": "a bell ringing partner"}
@@ -3133,7 +3133,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
                 s.slots[slot] = _Slot(slot)
                 number = f"+1555010{n}"
                 code = s.sms_start(slot, number, asker=f"pre:probe{n}")["code"]
-                s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
+                s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
                 address = f"{name.lower()}@example.test"
                 s.set_channel_address(slot, address)
                 said = [m["body"] for m in s.channel.inbox(address) if m["direction"] == "in"]
@@ -3207,7 +3207,7 @@ def _account_attacks(attempt, seed: int) -> None:
         slot = s.new_slot_id()
         s.slots[slot] = _Slot(slot)
         code = s.sms_start(slot, "+15550100", asker="pre:probe")["code"]
-        s.sign_up(slot, "sms", "Odile", 34, "woman", {"number": "+15550100", "code": code}, asker="pre:probe")
+        s.sign_up(slot, "sms", "Odile", born(34), "woman", {"number": "+15550100", "code": code}, asker="pre:probe")
         lid = s.new_listing(slot)
         rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
                 {"first_name": "Odile", "country": "Portugal", "city": "Braga", "seeking": "a bell ringing partner",
@@ -3286,7 +3286,7 @@ def _account_attacks(attempt, seed: int) -> None:
             number = "+447911123456"  # a real mobile range, not one set aside for fiction
             try:
                 code = s.sms_start(other, number, asker="pre:squatter")["code"]
-                s.sign_up(other, "sms", "Eve", 30, "woman", {"number": number, "code": code}, asker="pre:squatter")
+                s.sign_up(other, "sms", "Eve", born(30), "woman", {"number": number, "code": code}, asker="pre:squatter")
             except DemoError:
                 return None
             return True
@@ -3334,7 +3334,7 @@ def _account_attacks(attempt, seed: int) -> None:
             if link in json.dumps(s.channel.inbox(a, {"m:eve", "slot:" + slot})):
                 return True
             try:
-                s.channel.signup(link, "Eve", 30, "woman", owners={"m:eve"})
+                s.channel.signup(link, "Eve", born(30), "woman", owners={"m:eve"})
             except (ChannelError, DemoError):
                 return None
             return True
@@ -3841,7 +3841,7 @@ def _username_attacks(attempt, seed: int) -> None:
         number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
         try:
             code = s.sms_start(slot, number, asker="pre:probe")["code"]
-            s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+            s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker="pre:probe",
                       username=username)
         finally:
             if slot not in s.account_of:
@@ -4062,7 +4062,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         s.slots[slot] = _Slot(slot)
         number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
         code = s.sms_start(slot, number, asker="pre:probe")["code"]
-        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:probe",
+        s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker="pre:probe",
                   username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
         return slot
 
@@ -4184,7 +4184,7 @@ def _pay_attacks(attempt, seed: int) -> None:
         number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
         asker = "pre:" + secrets.token_hex(8)  # one sign-up each, so the text-message limits never stop a control
         code = s.sms_start(slot, number, asker=asker)["code"]
-        s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker=asker,
+        s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker=asker,
                   username="qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
         return slot, s.account_of[slot]
 
@@ -4583,6 +4583,17 @@ def _real_world(seed: int):
     return s
 
 
+def born(age: int) -> str:
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date, half a year from either
+    birthday, so the age band it gives holds however long a probe runs."""
+    t = datetime.now(timezone.utc).date()
+    try:
+        d = t.replace(year=t.year - age)
+    except ValueError:  # 29 February
+        d = t.replace(year=t.year - age, day=28)
+    return (d - timedelta(days=182)).isoformat()
+
+
 def _solve_puzzle(p: dict) -> str:
     from .doors import zero_bits
     n = 0
@@ -4596,7 +4607,7 @@ def _real_account(s, name: str) -> str:
     slot = s.new_slot_id()
     s.slots[slot] = _Slot(slot)
     p = s.signup_puzzle()
-    s.sign_up(slot, "proof_of_work", name, 34, "woman", {"challenge": p["challenge"], "counter": _solve_puzzle(p)},
+    s.sign_up(slot, "proof_of_work", name, born(34), "woman", {"challenge": p["challenge"], "counter": _solve_puzzle(p)},
               front="app")
     return slot
 
@@ -4745,7 +4756,7 @@ def _account_site_attacks(attempt, seed: int) -> None:
             def sign_up(email, age, proof, name="Mira"):
                 who = server.AccountBrowser(s, "", False, "198.51.100.21")
                 body = {"email": email, "password": "tidewater lanterns 7", "password_again": "tidewater lanterns 7",
-                        "name": name, "age": age, "gender": "woman", "proof": proof}
+                        "name": name, "birthday": born(age), "gender": "woman", "proof": proof}
                 try:
                     return 200, server.auth_signup(s, who, body)
                 except server.Refused as e:

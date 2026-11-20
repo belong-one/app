@@ -1,20 +1,61 @@
-# Every pull request and every push to main: all tests, then the 300-person simulation with its
-# leak audit (exit 1 on any leak). A merge to main then deploys the app to the VM and publishes the website to
-# belong-one/website (belong.one), only if both pass.
+# One test run per change. A pull request runs the quick set: every test but the few marked full_only
+# (tests/helpers.py), split into six shares that run side by side, and the 300-person simulation with its leak audit,
+# with the rules and with a hostile stand-in Matchmaker AI (exit 1 on any leak). A merge to main then deploys the app to
+# the VM and publishes the website to belong-one/website (belong.one) straight away, without testing again. The full
+# suite, on both Pythons, runs every night and on demand (Actions > Tests and deploy > Run workflow), and always
+# before a public launch.
 name: Tests and deploy
 
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 3 * * *"  # the full suite, nightly (03:00 UTC)
+  workflow_dispatch:      # the full suite, on demand
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  quick:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
+      matrix:
+        share: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"  # the VM's (Debian 12); the nightly run adds 3.13
+      - name: The package passkeys use (Debian 12's version, the VM's)
+        # tests/test_passkeys.py asserts it is importable when CI is set, so the passkey tests never skip here.
+        run: python3 -m pip install "cryptography==38.0.4"
+      - name: The quick set, share ${{ matrix.share }} of 6 (they fail on any leak)
+        env:
+          BELONG_QUICK: "1"
+        run: python3 tools/test_shard.py 6 ${{ matrix.share }}
+
+  leaks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: 300-person simulation and leak audit
+        run: python3 -m belong run
+      - name: The same with a hostile stand-in Matchmaker AI (no network)
+        run: python3 -m belong run --matcher hostile
+
+  full:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
       matrix:
         python: ["3.11", "3.13"]  # the VM's (Debian 12) and the one we develop on
     steps:
@@ -23,15 +64,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: The package passkeys use (Debian 12's version on 3.11, the VM's)
-        # tests/test_passkeys.py asserts it is importable when CI is set, so the passkey tests never skip here.
         run: python3 -m pip install "${{ matrix.python == '3.11' && 'cryptography==38.0.4' || 'cryptography' }}"
       - name: All tests (they fail on any leak)
         run: python3 -m unittest -v
       - name: 300-person simulation and leak audit
         run: python3 -m belong run
+      - name: The same with a hostile stand-in Matchmaker AI (no network)
+        run: python3 -m belong run --matcher hostile
 
   deploy:
-    needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VM_HOST != ''
     runs-on: ubuntu-latest
     concurrency: deploy
@@ -54,10 +95,9 @@ jobs:
   # belong-one/website, whose GitHub Pages serves them at belong.one (Settings > Pages there: the main branch, the
   # domain belong.one). This repo stays private. The one setting is the secret WEBSITE_DEPLOY_KEY, whose public half
   # is a deploy key that can write to that one repo only; until it is set, the job says so and stops. Each publish
-  # replaces the repo with one commit, made as the work account under GitHub's no-reply address. Like the app, only a
-  # main that passed every test goes out.
+  # replaces the repo with one commit, made as the work account under GitHub's no-reply address. Like the app, it goes
+  # out on every merge to main; its tests ran on the pull request.
   site:
-    needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency: website

@@ -143,6 +143,8 @@ class DeletingEndsConnectionsAndQueuesStripe(unittest.TestCase):
         due = dict(s.store.stripe_due(s._real_now()))
         self.assertEqual(due[sub], "cancel")
         self.assertIn("delete_customer", due.values())
+        with s.payments._sweeping:  # the sweep a deletion starts on its own thread, finished first: one running
+            pass                    # would make this one a no-op, and the queue might not be read yet
         s.payments.sweep()
         self.assertEqual(fake.subscriptions[sub]["status"], "canceled")
         self.assertEqual(fake.customers, {})

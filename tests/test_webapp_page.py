@@ -16,6 +16,7 @@ from pathlib import Path
 
 from belong import probe
 from belong.schema import HIDDEN, SHOWN
+from tests.helpers import full_only
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -394,6 +395,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertIn("Dara", out["after"])
         self.assertEqual(out["tourPref"], {"seen": True, "muted": False})
 
+    @full_only
     def test_every_way_of_playing_a_step_closes_the_welcome_or_last_card(self):
         # The welcome card and the last step's card are what the tour shows between steps: however a step starts
         # (Start the tour, the legend's Play, a step in its list, or BelongTour's own calls), the
@@ -578,6 +580,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertLess(out["back"][1], 20)
         self.assertEqual(out["back"][2:], [0, 0])
 
+    @full_only
     def test_play_and_a_step_in_the_list_play_on_to_the_end_and_there_is_no_play_all(self):
         # The owner's choice: Play is Play all. After one entry, Play goes on through the rest; so does a step chosen in
         # the list, and Resume after a pause.
@@ -672,6 +675,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertFalse(out["late"])  # an answer for a copy that was let go changes nothing
         self.assertTrue(out["sendable"])
 
+    @full_only
     def test_each_step_plays_from_its_checkpoint_whatever_was_changed_between(self):
         out = self.run_page("""
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
@@ -706,6 +710,7 @@ class TheTour(_Page, unittest.TestCase):
         self.assertFalse(out["lena"])  # Not now (the step before) took her off, as the story has it
         self.assertEqual(out["sent"], [])
 
+    @full_only
     def test_start_the_tour_plays_every_step_in_order_to_the_end_card(self):
         # Start the tour is the only press: every step plays, in the legend's order, and the last step's card ends it.
         for width in (1440, 375):
@@ -725,6 +730,7 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertIn("4 of 4", out["legend"])
                 self.assertEqual(out["leave"], "Finish")
 
+    @full_only
     def test_a_step_starts_from_the_screen_as_it_is_unless_the_person_changed_it(self):
         # A step that starts where the step before left off is not redrawn (no flash between steps); one the person
         # changed something on since (a menu opened, words typed, another page) is put back to its checkpoint first.
@@ -756,6 +762,7 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["moved"], 1, out)
                 self.assertEqual(out["missed"], [])
 
+    @full_only
     def test_a_play_taken_over_mid_step_never_presses_on_the_newer_ones_screen(self):
         # The person presses a legend entry while Start the tour is playing a step (the pointer on its way, words being
         # typed), or while that entry is still being replayed up to its first step (then another): every older play stops
@@ -823,6 +830,7 @@ class TheTour(_Page, unittest.TestCase):
   out.thread = (lucia.thread || []).map(m => [m.mine, m.text]);
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
 
+    @full_only
     def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
         for width in (1440, 375):
             with self.subTest(width=width):

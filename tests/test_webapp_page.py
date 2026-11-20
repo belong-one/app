@@ -727,8 +727,8 @@ class TheTour(_Page, unittest.TestCase):
         self.assertEqual(out["missed"], [])
 
     def test_the_pointer_circles_the_shown_then_the_hidden_details_on_their_words_and_presses_nothing(self):
-        # 1b, as a presenter would: off screen at first, a loop around the shown details on "shown", one around the
-        # hidden details on "hidden", then it rests on the hidden details; nothing is pressed.
+        # 1b, as a presenter would: on the shown details at first (never the hidden ones), a loop around the shown details
+        # on "shown", one around the hidden details on "hidden", then it rests on the hidden details; nothing is pressed.
         out = self.run_page(self.LAYOUT + """
   boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
   boxes[".main-profile .hidden-band"] = { left: 300, top: 400, right: 900, bottom: 520 };
@@ -741,17 +741,78 @@ class TheTour(_Page, unittest.TestCase):
   for (let n = 0; n < 300 && T.steps[T.current] === "1b"; n++) { await env.advance(20); out.track.push([n * 20, pos()]); }
   await env.advance(20000); await p;""", self.empty, seen=False)
         track = out["track"]
-        self.assertTrue(all(p is None for t, p in track if t < 1000), track[:60])   # off screen before "shown"
+        hidden_box = (300, 400, 900, 520)
+        on = lambda p, b: p and b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3]
+        self.assertFalse(any(on(p, hidden_box) for t, p in track if t < 1000), track[:60])   # not on the hidden ones yet
+        self.assertTrue(on([p for t, p in track if 600 <= t < 1000][-1], (300, 200, 900, 360)))   # but on the shown ones
         def loop(t0, t1, box):
             pts = [p for t, p in track if t0 <= t < t1 and p]
             self.assertTrue(len(pts) > 10, (t0, t1))
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]
             # it goes all the way around the box: past each of its edges
             self.assertTrue(min(xs) < box[0] and max(xs) > box[2] and min(ys) < box[1] and max(ys) > box[3], (box, pts))
-        loop(1100, 2100, (300, 200, 900, 360))
-        loop(2100, 3300, (300, 400, 900, 520))
-        self.assertEqual([p for t, p in track if p][-1], [600, 460])   # then it rests on the hidden details
+        loop(900, 2450, (300, 200, 900, 360))
+        loop(2450, 4300, (300, 400, 900, 520))
+        # then it rests on the hidden details (a resting hand drifts a few pixels) until the part ends and it rides out
+        # with the page's zoom
+        rest = [p for t, p in track if 4400 <= t < 5000 and p and abs(p[0] - 600) <= 8 and abs(p[1] - 460) <= 8]
+        self.assertTrue(rest, [p for t, p in track if 4400 <= t < 5000])
         self.assertEqual(out["clicked"], 0)
+
+    def test_the_pointer_never_jumps_or_vanishes_and_drifts_while_resting(self):
+        # One hand on one mouse, through the whole tour on the dashboard (with the camera zooming): once on screen the
+        # pointer never disappears, every move is a glide (no leap between two frames), and at rest it isn't frozen.
+        out = self.run_page(self.LAYOUT + """
+  const W0 = W();
+  boxes[".main-profile"] = { left: 200, top: 120, right: 1000, bottom: 700 };
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 300, top: 400, right: 900, bottom: 520 };
+  boxes["#concierge"] = { left: 200, top: 600, right: 1000, bottom: 880 };
+  boxes["button, input, textarea, .fact, .chip, [id]"] = { left: 500, top: 300, right: 560, bottom: 330 };
+  const pos = () => { const c = env.el("tour-cursor"); if (!c) return null;
+    const m = (c.style.transform || "").match(/-?[0-9.]+/g); return [c.style.opacity, m ? +m[0] : null, m ? +m[1] : null]; };
+  env.click("tour-start"); env.click("tour-play");
+  out.leaps = []; out.vanished = 0; out.zoomed = false; let prev = null, seen = false, rest = [], at2a = null;
+  for (let n = 0; n < 9000 && !env.page().includes("Start using Belong"); n++) {
+    await env.advance(20);
+    if (env.el("app").style.transform) out.zoomed = true;
+    const p = pos(); if (!p) continue;
+    if (p[0] === "1") seen = true; else if (seen) out.vanished++;
+    if (prev && seen && Math.hypot(p[1] - prev[1], p[2] - prev[2]) > 150) out.leaps.push([T.steps[T.current], prev, p]);
+    // 2a opens with a wait before its first move: the hand only rests there, so any movement is its drift
+    if (T.steps[T.current] === "2a" && at2a === null) at2a = n;
+    if (at2a !== null && n - at2a >= 50 && n - at2a < 110) rest.push([p[1], p[2]]);
+    prev = p;
+  }
+  out.done = env.page().includes("Start using Belong");
+  out.restSpots = new Set(rest.map(r => r.join(","))).size;
+  out.restSpread = rest.length ? Math.max(...rest.map(r => r[0])) - Math.min(...rest.map(r => r[0])) + Math.max(...rest.map(r => r[1])) - Math.min(...rest.map(r => r[1])) : -1;""", self.empty, seen=False)
+        self.assertTrue(out["done"])
+        self.assertTrue(out["zoomed"])
+        self.assertEqual(out["vanished"], 0)
+        self.assertEqual(out["leaps"], [])
+        self.assertGreater(out["restSpots"], 10)        # alive, not frozen
+        self.assertTrue(0 < out["restSpread"] <= 24, out["restSpread"])   # but only a few pixels: a resting hand
+
+    def test_the_pointer_starts_over_with_the_tour_and_stays_inside_a_resized_window(self):
+        out = self.run_page(self.LAYOUT + """
+  boxes[".main-profile"] = { left: 200, top: 120, right: 1000, bottom: 700 };
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 900, top: 600, right: 1400, bottom: 860 };
+  const c = () => env.el("tour-cursor"), xy = () => (c().style.transform.match(/-?[0-9.]+/g) || []).map(Number);
+  const p = T.playGroup(0);
+  for (let n = 0; n < 2000 && !(T.steps[T.current] === "1b" && xy()[0] > 1000); n++) await env.advance(20);
+  out.before = xy();
+  for (const k of Object.keys(boxes)) delete boxes[k];   // nothing to point at past the narrower window's edge
+  env.resize(375, 812); await env.advance(20);
+  out.after = xy(); out.inside = out.after[0] <= 375 && out.after[1] <= 812;
+  // from the menu's Tour item: again from the start, with no pointer left over on the welcome card
+  env.click("tour-pause"); await env.advance(50);
+  await T.start(); await env.advance(50);
+  out.leftOver = !!c() && c().style.opacity === "1";""", self.empty, seen=False)
+        self.assertGreater(out["before"][0], 375)   # it was past where the narrower window ends
+        self.assertTrue(out["inside"], out["after"])
+        self.assertFalse(out["leftOver"])
 
     def test_each_part_of_the_list_ends_zoomed_back_out_before_the_next_begins(self):
         out = self.run_page("""
@@ -797,18 +858,18 @@ class TheTour(_Page, unittest.TestCase):
         for storage in ("ok", "throws"):
             with self.subTest(storage=storage):
                 out = self.run_page("""env.click("tour-mute"); await env.advance(10);
-  out.label = env.el("tour-mute").textContent;
+  out.label = [env.el("tour-mute").getAttribute("aria-label"), env.el("tour-mute").getAttribute("aria-pressed"), !!env.el("tour-mute").querySelector("svg"), env.el("tour-mute").textContent.trim()];
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);
   out.audios = env.audios.length;
   out.pref = (() => { try { return env.storage.getItem("belong.tour"); } catch (e) { return null; } })();""",
                                     self.empty, seen=False, storage=storage)
                 if storage == "ok":
-                    self.assertEqual(out["label"], "Unmute")
+                    self.assertEqual(out["label"], ["Mute", "true", True, ""])   # an icon, its name for screen readers, pressed
                     self.assertEqual(out["audios"], 0)
                     self.assertEqual(json.loads(out["pref"])["muted"], True)
                 else:
                     # Nothing can be remembered: the tour still runs (and, unable to recall a mute, plays its voice).
-                    self.assertIn(out["label"], ("Mute", "Unmute"))
+                    self.assertEqual(out["label"][0], "Mute")
 
     def test_start_plays_the_intro_then_the_tour_waits_for_play(self):
         out = self.run_page("""

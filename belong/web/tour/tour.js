@@ -17,6 +17,8 @@ const setPref = (k, v) => { const p = prefs(); p[k] = v; try { window.localStora
 const svg = (d, s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const CHECK = svg('<path d="M20 6 9 17l-5-5"/>', 12);
 const MIN = svg('<path d="M5 12h14"/>', 14), MAX = svg('<path d="m18 15-6-6-6 6"/>', 14);
+const SPEAKER = '<path d="M11 5 6 9H3v6h3l5 4z"/>';
+const SOUND = svg(SPEAKER + '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>', 16), SILENT = svg(SPEAKER + '<path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>', 16);
 
 let data = null;        // tour.json
 let state = null;       // the tour's own phone view (the only thing its actions change)
@@ -177,6 +179,7 @@ ${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></sp
   }).join("");
   // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
+      <button class="icon-sq" id="tour-mute" aria-label="Mute" aria-pressed="${muted}" data-tour="mute">${muted ? SILENT : SOUND}</button>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
     <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
     <div class="t-actions">${running ? `<button class="btn sm" id="tour-pause" data-tour="pause">Pause</button>`
@@ -184,7 +187,6 @@ ${n === cur ? `<span class="t-seek" aria-hidden="true"><span id="tour-seek"></sp
       : current < 0 && !$("tour-card") ? `<button class="btn sm" id="tour-play" data-tour="play">Play</button>`
       : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play next step</button>`}
       ${current < 0 && !running && !$("tour-card") ? "" : `<button class="btn secondary sm" id="tour-all" data-tour="all" ${running || current === last ? "disabled" : ""}>Play all</button>`}
-      <button class="btn ghost sm" id="tour-mute" aria-pressed="${muted}" data-tour="mute">${muted ? "Unmute" : "Mute"}</button>
       <button class="btn ghost sm" id="tour-leave" data-tour="leave">${lastDone ? "Finish" : "Skip tour"}</button></div>`;
 }
 function drawLegend() {
@@ -224,8 +226,75 @@ const POINTER = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 2.5
 function cursor() {
   let c = $("tour-cursor");
   if (!c) { c = document.createElement("div"); c.id = "tour-cursor"; c.className = "tour-cursor"; c.setAttribute("aria-hidden", "true"); c.innerHTML = POINTER;
-    c.style.transform = `translate(${(window.innerWidth || 800) / 2}px, ${(window.innerHeight || 600) / 2}px)`; document.body.appendChild(c); }
+    c.style.transition = "opacity var(--duration-base)";   // its moves are drawn frame by frame below, never a CSS jump
+    Object.assign(hand, { x: (window.innerWidth || 800) / 2, y: (window.innerHeight || 600) / 2, shown: false, moving: 0, rest: clock() });
+    c.style.opacity = "0"; document.body.appendChild(c); drawHand(hand.x, hand.y); }
   return c;
+}
+// One hand on one mouse: the pointer never vanishes and reappears somewhere else. Once on screen it stays for the rest of
+// the tour; every move is a glide from where it is, along a slight arc, quicker for short moves; it rides along with the
+// page while the camera zooms; and while nothing happens it drifts a few pixels, as a resting hand does. With reduced
+// motion it steps straight to each place (the CSS's own slide) and holds still.
+const hand = { x: 0, y: 0, shown: false, moving: 0, rest: 0 };   // where the hand means to be, drift aside; moving: the move drawing it
+let drawn = { x: 0, y: 0 }, drifting = false, moveSeq = 0;          // where it is drawn now
+// A move owns the hand while it draws; when it ends (or a newer play cuts it off) the hand is where it was drawn, and a
+// move that a newer one has taken over leaves the hand to that one.
+const takeHand = () => (hand.moving = ++moveSeq);
+// The hand comes to rest where it is drawn now, its drift starting again from nothing (pause, play starting again).
+const restHand = () => { if (hand.shown && !hand.moving) { hand.x = drawn.x; hand.y = drawn.y; hand.rest = clock(); } };
+const dropHand = id => { if (hand.moving !== id) return; hand.x = drawn.x; hand.y = drawn.y; hand.moving = 0; hand.rest = clock(); };
+const stillMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const easeInOut = p => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
+// It is always drawn inside the window: never off past an edge (a narrowed window, a move under way when it changed).
+function drawHand(x, y) {
+  const W = window.innerWidth || 800, H = window.innerHeight || 600;
+  x = Math.min(W - 12, Math.max(6, x)); y = Math.min(H - 12, Math.max(6, y));
+  const c = $("tour-cursor"); drawn = { x, y }; if (c) c.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+function showHand() { const c = cursor(); if (!hand.shown) { hand.shown = true; hand.rest = clock(); c.style.opacity = "1"; } startDrift(); }
+function startDrift() {
+  if (drifting || fast || stillMotion() || typeof requestAnimationFrame !== "function") return;
+  drifting = true;
+  const tick = () => {
+    if (!hand.shown || !active || !$("tour-cursor")) { drifting = false; return; }
+    if (!hand.moving && running) {   // paused, between plays: the hand holds still where it is
+      const t = clock(), amp = Math.min(1, (t - hand.rest) / 1200);   // eases in after each move, so nothing jumps
+      const ox = 4 * Math.sin(t / 560) + 2.5 * Math.sin(t / 870 + 1.3), oy = 3.5 * Math.sin(t / 640 + 2.1) + 2 * Math.sin(t / 410 + 0.4);
+      drawHand(hand.x + amp * ox, hand.y + amp * oy);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+// The hand glides from where it is drawn now to (x, y). A newer play taking over stops it where it is.
+async function glide(x, y, g0 = gen) {
+  showHand();
+  const x0 = drawn.x, y0 = drawn.y, dx = x - x0, dy = y - y0, d = Math.hypot(dx, dy);
+  const id = takeHand();
+  try {
+    if (d < 1) return;
+    if (fast || stillMotion()) { drawHand(x, y); if (!fast) await sleep(650); return; }
+    const ms = Math.min(900, 280 + d * 0.45);
+    const bow = Math.min(60, d * 0.12) * (dx >= 0 ? 1 : -1);   // a wrist's arc, not a ruler's line
+    const qx = x0 + dx / 2 - (dy / d) * bow, qy = y0 + dy / 2 + (dx / d) * bow, t0 = clock();
+    for (;;) {
+      const e = easeInOut(Math.min(1, (clock() - t0) / ms)), u = 1 - e;
+      drawHand(u * u * x0 + 2 * u * e * qx + e * e * x, u * u * y0 + 2 * u * e * qy + e * e * y);
+      if (e >= 1 || gen !== g0) return;
+      await sleep(16);
+    }
+  } finally { dropHand(id); }
+}
+// Where the page's zoom is this moment, mid-transition included.
+function camNow(fallback) {
+  try {
+    if (typeof getComputedStyle !== "function") return fallback;
+    const m = getComputedStyle($("app")).transform;
+    if (!m || m === "none") return { s: 1, x: 0, y: 0 };
+    const v = m.match(/-?[0-9.e]+/g).map(Number);
+    if (v.length >= 6) return { s: v[0], x: v[4], y: v[5] };
+  } catch (e) { /* no layout here */ }
+  return fallback;
 }
 // The legend stays where it is (the owner's choice): top right until the person drags it, then where they put it, for the
 // rest of the tour. It never moves or shrinks by itself; it only stays wholly inside the window (after a resize or a
@@ -248,19 +317,38 @@ function placeLegend() {
 let cam = { s: 1, x: 0, y: 0 }, camLock = null;   // camLock: the part (and part of the list) the camera has framed
 const CAM_MS = 600;
 const GAP_STEP = 900, GAP_PART = 1600;   // the pause after a step, and after the last step of a part of the list
+let camGen = 0;
 function setCam(c) {
   const app = $("app"); if (!app || !app.style) return;
+  // The hand stays on the same spot of the page while the page zooms under it (only the newest zoom moves it).
+  // A move under way when the zoom starts (or one made during it) has the hand: the ride picks it up again from where the
+  // hand is once that move lets go, never from a spot it held before.
+  const from = camNow(cam), mine = ++camGen;
+  let ride = hand.shown && !hand.moving ? { px: (hand.x - from.x) / from.s, py: (hand.y - from.y) / from.s } : null;
+  const rideTo = m => {
+    if (!hand.shown || mine !== camGen) return;
+    if (hand.moving) { ride = null; return; }
+    if (!ride) { ride = { px: (hand.x - m.x) / m.s, py: (hand.y - m.y) / m.s }; return; }
+    hand.x = ride.px * m.s + m.x; hand.y = ride.py * m.s + m.y; if (!drifting || !running) drawHand(hand.x, hand.y);
+  };
   cam = c; if (c.s === 1) camLock = null;
   const on = c.s !== 1 || c.x || c.y;
   Object.assign(app.style, { transformOrigin: "0 0", transition: fast ? "none" : `transform ${CAM_MS}ms var(--ease-standard)`,
     transform: on ? `translate(${c.x}px, ${c.y}px) scale(${c.s})` : "" });
   if (document.documentElement && document.documentElement.classList) document.documentElement.classList.toggle("tour-zoomed", !!on);
-  // The ring rides along every frame while the page zooms, then settles where its target ends up.
+  // The ring and the hand ride along every frame while the page zooms, then settle where their targets end up.
   if (!fast && typeof requestAnimationFrame === "function") {
-    const until = Date.now() + CAM_MS + 50;
-    const follow = () => { placeRing(); if (Date.now() < until) requestAnimationFrame(follow); };
+    const t0 = clock();
+    const follow = () => {
+      placeRing();
+      const p = (clock() - t0) / CAM_MS;
+      if (p >= 1) { rideTo(c); if (p < 1.1) requestAnimationFrame(follow); return; }
+      const e = easeInOut(p);   // where the CSS's own zoom is, when the page can't say
+      rideTo(camNow({ s: from.s + (c.s - from.s) * e, x: from.x + (c.x - from.x) * e, y: from.y + (c.y - from.y) * e }));
+      requestAnimationFrame(follow);
+    };
     requestAnimationFrame(follow);
-  }
+  } else rideTo(c);
 }
 function zoomOut() { if (cam.s !== 1 || cam.x || cam.y) setCam({ s: 1, x: 0, y: 0 }); }
 // Zoom so el fills at most `share` of the window (never past `most`), centered on it, never showing past the page's edge.
@@ -287,7 +375,7 @@ async function zoomOn(el, most = 1.5, share = 0.6) {
 // Only on the phone's layout: on the dashboard the camera shows things, and scrolling a zoomed page would pan it under the
 // pointer.
 function bringIn(el, where) { if (!onPhone()) return; try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
-async function pointAt(el) {
+async function pointAt(el, press = true) {
   if (fast || !el || !el.getBoundingClientRect) return;
   bringIn(el, "center");
   // Something inside the part a step is about (a detail on the profile, the Concierge's box): the camera frames that part
@@ -299,12 +387,12 @@ async function pointAt(el) {
   if (camLock && camLock.endsWith("|" + groupOf(current)) && inView) { /* fixed */ }
   else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
-  const r = el.getBoundingClientRect(), c = cursor();
-  c.style.opacity = "1";
-  c.style.transform = `translate(${Math.round(r.left + r.width / 2)}px, ${Math.round(r.top + r.height / 2)}px)`;
-  await sleep(700);
+  const r = el.getBoundingClientRect();
+  await glide(r.left + r.width / 2, r.top + r.height / 2);
+  await sleep(press ? 140 : 0);   // a beat on the target before the press
+  if (!press) return;
   const ripple = document.createElement("div"); ripple.className = "tour-ripple";
-  ripple.style.left = Math.round(r.left + r.width / 2) + "px"; ripple.style.top = Math.round(r.top + r.height / 2) + "px";
+  ripple.style.left = Math.round(hand.x) + "px"; ripple.style.top = Math.round(hand.y) + "px";
   document.body.appendChild(ripple); setTimeout(() => ripple.remove(), 600);
   await sleep(200);
 }
@@ -380,41 +468,37 @@ async function run(a, g0) {
     if (!el) return miss(JSON.stringify(a.circle));
     if (fast) return;
     const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (still) { await pointAt(el); pointed = null; return; }
+    if (still) { await pointAt(el, false); pointed = null; return; }
     bringIn(el, "nearest");
-    const c = cursor(), W = window.innerWidth, H = window.innerHeight, ms = a.ms || 800;
+    const W = window.innerWidth, H = window.innerHeight;
     const r = el.getBoundingClientRect(), pad = 14;
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rx = r.width / 2 + pad, ry = r.height / 2 + pad;
     const a0 = Math.PI * 1.15, turn = Math.PI * 2 * 1.08;   // starts upper left, goes clockwise a little past the start
+    // a steady hand's pace whatever the size: about 1.6 px a millisecond around the loop
+    const ms = a.ms || Math.min(1300, Math.max(700, (turn / (Math.PI * 2)) * Math.PI * Math.sqrt((rx * rx + ry * ry) / 2) * 2 / 1.6));
+    const easeSine = p => (1 - Math.cos(Math.PI * p)) / 2;
     const at = th => {
       const wob = 1 + 0.035 * Math.sin(th * 3 + 0.6);   // a hand's loop, not a compass's
-      const x = Math.min(W - 12, Math.max(6, cx + Math.cos(th) * rx * wob)), y = Math.min(H - 12, Math.max(6, cy + Math.sin(th) * ry * wob));
-      return `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      return [Math.min(W - 12, Math.max(6, cx + Math.cos(th) * rx * wob)), Math.min(H - 12, Math.max(6, cy + Math.sin(th) * ry * wob))];
     };
-    if (c.style.opacity === "0" || !c.style.opacity) {
-      c.style.transition = "opacity var(--duration-base)"; c.style.transform = at(a0); c.style.opacity = "1"; await sleep(150);
-    } else { c.style.transition = "transform 260ms var(--ease-standard), opacity var(--duration-base)"; c.style.transform = at(a0); await sleep(260); }
-    stopIfOld(g0, "circle");
-    c.style.transition = "opacity var(--duration-base)";
-    const t0 = clock();
+    await glide(...at(a0), g0); stopIfOld(g0, "circle");
+    const t0 = clock(), id = takeHand();
     try {
       for (;;) {
-        const p = Math.min(1, (clock() - t0) / ms), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-        c.style.transform = at(a0 + turn * e);
+        const p = Math.min(1, (clock() - t0) / ms);
+        drawHand(...at(a0 + turn * easeSine(p)));
         if (p >= 1) break;
         await sleep(16); stopIfOld(g0, "circle");
       }
-    } finally { c.style.transition = ""; }
+    } finally { dropHand(id); }
     return;
   }
-  // The pointer leaves the screen for a while (fades out where it is) until a step points it at something again.
-  if (a.cursor === "hide") { const c = $("tour-cursor"); if (c) c.style.opacity = "0"; return; }
   // The pointer goes to something and rests there without pressing it (what the narration has just come to).
   if (a.point) {
     let el = findRing(a.point);
     for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, "point"); el = findRing(a.point); }
     if (!el) return miss(JSON.stringify(a.point));
-    await pointAt(el); pointed = null; stopIfOld(g0, "point");
+    await pointAt(el, false); pointed = null; stopIfOld(g0, "point");
     return;
   }
   const id = a.click || a.type;
@@ -516,7 +600,8 @@ async function playStep(i, my) {
 async function playGroup(g, from = -1) {
   const my = ++gen;
   closeCard();
-  paused = null; running = true; drawLegend();
+  restHand(); paused = null; running = true; drawLegend();
+  if (hand.shown) startDrift();
   try {
     for (;;) {
       for (const id of data.legend[g].steps) {
@@ -541,14 +626,13 @@ function playIntro() {
   const my = gen;
   playAudio(data.intro.audio).then(() => { if (my === gen && !running) drawLegend(); });
 }
-// Pause: the play stops where it is (its voice too), the camera zooms back out and the pointer goes; Resume plays that
+// Pause: the play stops where it is (its voice too), the camera zooms back out and the pointer holds still where it is; Resume plays that
 // step again from its checkpoint, and on through the tour if it was playing all.
 function pause() {
   if (!running) return;
   const step = current, all = playAll;
   gen++; running = false; playAll = false; stopAudio(); settle(); pointed = null;
-  zoomOut();
-  const c = $("tour-cursor"); if (c) c.style.opacity = "0";
+  restHand(); zoomOut();
   paused = step >= 0 ? { step, all } : null;
   drawLegend(); placeRing();
 }
@@ -600,6 +684,7 @@ function fresh() {
 async function begin(welcome) {
   await load();
   gen++; stopAudio(); closeCard();
+  { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; }
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
@@ -626,6 +711,7 @@ let deskWas = null, relayout = 0;
 window.addEventListener("resize", () => {
   if (!active) return;
   zoomOut();
+  if (hand.shown) { drawHand(drawn.x, drawn.y); if (!hand.moving) { hand.x = drawn.x; hand.y = drawn.y; } }   // back inside the window
   placeRing();
   clearTimeout(relayout);
   relayout = setTimeout(() => {

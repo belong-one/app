@@ -232,7 +232,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
-  resetScroll: null, justShown: null, drafting: null, parked: null, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
 };
 let pending = 0;       // this page's own requests on their way
@@ -652,6 +652,14 @@ function gearPop(l) {
 }
 
 // The concierge's log as bubbles: a listing's own agent says which listing it means.
+// A new listing opens with the Concierge offering its help: a moment of its writing, then the
+// question, in the chat where the listing was started (it stays there for the rest of the visit).
+const GREET_MS = 700, GREETING = "How can I assist?";
+const logKey = m => m.seq + ":" + m.at + ":" + (m.lid || "");
+function greetingHtml(g) {
+  return now() - g.t < GREET_MS ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>`
+    : `<div class="bubble agent">${esc(GREETING)}</div>`;
+}
 function conciergeBubbles() {
   const log = conciergeLog();
   let lastLid = null;
@@ -660,12 +668,17 @@ function conciergeBubbles() {
     const about = m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = m.lid || null;
     return `${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>`;
-  }).join("");
+  });
+  // each sits right after the message that was last when New listing was pressed (by that message, not by count)
+  for (const g of ui.greets.slice().reverse()) {
+    const i = g.after === null ? 0 : log.findIndex(m => logKey(m) === g.after);
+    out.splice(i < 0 ? out.length : g.after === null ? 0 : i + 1, 0, greetingHtml(g));
+  }
   const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
     : updating() ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Updating your profile</div>`
     : conciergeBusy() ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>` : "";
-  return out + sending + status;
+  return out.join("") + sending + status;
 }
 function composerHtml(id, label, disabled) {
   return `<div class="composer-bar"><textarea class="textarea" id="comp-${esc(id)}" rows="1" aria-label="${esc(label)}" placeholder="${esc(label)}"
@@ -1013,6 +1026,9 @@ function newListing() {
   closeAll();
   ui.drafting = { lid: null }; ui.parked = null; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
   ui.concierge.open = true;
+  // the Concierge offers its help (once: pressing New listing again before answering doesn't ask twice)
+  const log = conciergeLog(), after = log.length ? logKey(log[log.length - 1]) : null, last = ui.greets[ui.greets.length - 1];
+  if (!last || last.after !== after) { ui.greets.push({ after, t: now() }); setTimeout(render, GREET_MS + 20); }
   if (isDesk()) { ui.focusPane = "concierge"; ui.focusNext = "comp-main"; } else ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } };
   render();
 }
@@ -1437,7 +1453,7 @@ window.BelongApp = {
   get transport() { return transport; },
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling(); },
-  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search }); },
+  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ after: g.after, t: -1e9 })) }); },
   restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null }); ui.lastAgentLines = agentLines(); render(); },
   // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
   // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).

@@ -91,6 +91,27 @@ class TheDashboard(_Page, unittest.TestCase):
     def tearDownClass(cls):
         cls.s.store.close()
 
+    def test_a_new_listing_opens_with_the_concierge_offering_help_once(self):
+        # Pressing New listing: a moment of the Concierge writing, then its question, once however often it's pressed,
+        # and still there above what the person writes next.
+        out = self.run_page("""
+  const log = () => { const el = env.ctx.document.querySelector("#concierge [data-log], [data-log]"); return el ? el.innerHTML : ""; };
+  const before = (log().match(/How can I assist[?]/g) || []).length;
+  env.click("new-listing"); await env.advance(100);
+  out.writing = log().includes("Your agent is writing"); out.early = log().includes("How can I assist?");
+  await env.advance(800);
+  out.asked = (log().match(/How can I assist[?]/g) || []).length - before;
+  env.click("new-listing"); await env.advance(900);
+  out.again = (log().match(/How can I assist[?]/g) || []).length - before;
+  { const v = JSON.parse(JSON.stringify(env.view())); v.phone.main_chat.push({ from: "me", text: "Someone to cook with" }); v.version = "v9"; v.phone.chat_seq = Object.assign({}, v.phone.chat_seq, { main: [...v.phone.chat_seq.main, 9e15] }); env.onAct = () => { env.view = () => v; return { body: v }; }; }
+  env.type("comp-main", "Someone to cook with"); env.click("send-main"); await env.advance(50);
+  const h = log(); out.order = h.includes("Someone to cook with") && h.indexOf("How can I assist?") < h.indexOf("Someone to cook with");""", self.ada)
+        self.assertTrue(out["writing"])
+        self.assertFalse(out["early"])
+        self.assertEqual(out["asked"], 1)
+        self.assertEqual(out["again"], 1)
+        self.assertTrue(out["order"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]

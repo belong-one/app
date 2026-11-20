@@ -322,6 +322,23 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .listing-group .sep:hover, .listing-group .sep.drag { background: var(--accent-muted); }
 .pane-listing .card.intro { background: var(--phone-bg); border: 1px solid var(--border-subtle); }
 .card.intro.selected { border-color: var(--border-accent); }
+/* A match card answers back: green once the person says yes (and while it waits and once introduced), a red blink and a
+   fade when they choose Not now. */
+.card.intro.said-yes, .card.intro.yes-now { border-color: var(--text-success); background-image: linear-gradient(var(--accent-success-muted), var(--accent-success-muted)); }
+.card.intro.yes-now { animation: intro-yes 700ms var(--ease-standard) both; }
+@keyframes intro-yes { 0% { box-shadow: 0 0 0 0 var(--accent-success-muted); } 40% { box-shadow: 0 0 0 6px var(--accent-success-muted); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.card.intro.deciding-no { animation: intro-no 1000ms var(--ease-standard) both; pointer-events: none; }
+@keyframes intro-no {
+  0%, 30%, 60% { border-color: var(--text-error); background-image: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)); }
+  15%, 45% { border-color: var(--border-subtle); background-image: none; }
+  70% { opacity: 1; transform: none; border-color: var(--text-error); background-image: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)); }
+  100% { opacity: 0; transform: scale(0.98); border-color: var(--text-error); background-image: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card.intro.yes-now { animation: none; }
+  .card.intro.deciding-no { animation: intro-fade 1000ms linear both; }
+  @keyframes intro-fade { 0%, 60% { opacity: 1; border-color: var(--text-error); } 100% { opacity: 0; border-color: var(--text-error); } }
+}
 .paused-note { margin: 0 0 var(--space-4); }
 .in-group-thread { flex: 1; min-height: 0; }
 .person-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.2; letter-spacing: var(--tracking-tight); }
@@ -455,8 +472,11 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-legend { --t-fill: var(--sf-ember-700); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tour-legend { --t-fill: var(--sf-ember-300); } }
 :root[data-theme="dark"] .tour-legend { --t-fill: var(--sf-ember-300); }
+.tour-legend .t-steps li + li { margin-top: 3px; }   /* rows apart, so finished ones never run together */
 .tour-legend .t-step { position: relative; overflow: hidden; }
-.tour-legend .t-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--t-fill); pointer-events: none; }
+.tour-legend .t-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--t-fill); pointer-events: none; border-radius: inherit; }
+/* a finished entry keeps a quiet tint of it; only the one playing is solid */
+.tour-legend .t-step.done:not([aria-current="step"]) .t-fill { opacity: 0.35; }
 .tour-legend .t-name { position: relative; }
 .tour-legend .t-step.done, .tour-legend .t-step[aria-current="step"] { color: var(--text-primary); }
 .tour-legend .t-step[aria-current="step"] { font-weight: 600; background: color-mix(in srgb, var(--t-fill) 22%, transparent); }
@@ -496,3 +516,11 @@ html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
 }
 /* The tour's cursor glides the same for everyone (owner, 2026-11-19). */
 @media (prefers-reduced-motion: reduce) { .tour-cursor { transition: transform 650ms var(--ease-standard) !important; } }
+/* The tour's sound and captions buttons, at the right end of the legend's row of buttons; captions bottom center, as a
+   film's. */
+.tour-legend .t-media { margin-left: auto; display: inline-flex; gap: 2px; }
+.tour-caption { position: fixed; z-index: 46; left: 50%; transform: translateX(-50%); bottom: max(24px, env(safe-area-inset-bottom, 0px));
+                max-width: min(720px, calc(100vw - 160px)); padding: var(--space-2) var(--space-4); border-radius: var(--radius-md);
+                background: color-mix(in srgb, var(--sf-black) 78%, transparent); color: var(--sf-white);
+                font: var(--text-body-l); text-align: center; pointer-events: none; text-wrap: balance; }
+@media (max-width: 599px) { .tour-caption { bottom: 68px; max-width: calc(100vw - 32px); font: var(--text-body-m); } }

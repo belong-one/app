@@ -232,7 +232,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
 };
 let pending = 0;       // this page's own requests on their way
@@ -476,7 +476,13 @@ function introCard(l, i, ctx) {
     status = badge("success", "Introduced");
     action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" id="${ctx}open-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">Open chat</button>`;
   }
-  return `<div class="card sm intro">${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
+  // Saying yes turns the card green (and it stays green while waiting and once introduced); Not now blinks it red, then
+  // it fades away before it goes. The moment's animation keeps its place through a redraw (a negative delay).
+  const d = ui.deciding[i.intro_id] || null;
+  const said = i.status === "waiting" || i.status === "connected";
+  const cls = (said ? " said-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
+  const delay = d ? ` style="animation-delay: -${Math.round(now() - d.at)}ms"` : "";
+  return `<div class="card sm intro${cls}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${m.wants ? "Interested in: " : "Looking for "}${esc(wants)}</p>` : ""}
     <div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>
@@ -1022,6 +1028,19 @@ function applyWidths() {
 // ---------- actions ----------
 function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; }
 function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
+// Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
+// choice go (and the card leave). Pressing again while that plays does nothing.
+const DECLINE_MS = 1000, YES_MS = 900;
+// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) drops any
+// Not now still waiting to go.
+function decide(id, yes) {
+  if (ui.deciding[id]) return;
+  const mine = ui.deciding[id] = { yes, at: now() };
+  render();
+  const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
+  if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
+  else setTimeout(async () => { if (ui.deciding[id] !== mine) return; await act("decide", { intro_id: id, yes: false }); clear(); }, DECLINE_MS);
+}
 function newListing() {
   closeAll();
   ui.drafting = { lid: null }; ui.parked = null; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
@@ -1209,7 +1228,7 @@ const ACTS = {
   "gear-del": () => { ui.gearConfirm = true; ui.focusNext = "del-cancel"; render(); },
   "del-cancel": () => { ui.gearConfirm = false; ui.focusNext = "gear-del"; render(); },
   "del-go": async el => { const lid = el.dataset.lid; closeAll(); render(); if (await act("delete_listing", { listing_id: lid })) { toast("Listing deleted"); if (!isDesk()) ui.phone = { screen: "belong" }; ui.selected = null; render(); } },
-  "decide": el => act("decide", { intro_id: el.dataset.id, yes: el.dataset.yes === "1" }),
+  "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
   "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
     act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
@@ -1452,9 +1471,9 @@ window.BelongApp = {
   setView(view) { P = view; afterChange(); },
   get transport() { return transport; },
   isDesk, assembling,
-  get busy() { return pending > 0 || !!ui.cSending || assembling(); },
+  get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ after: g.after, t: -1e9 })) }); },
-  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null }); ui.lastAgentLines = agentLines(); render(); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
   // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
   // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
   rests(s) {

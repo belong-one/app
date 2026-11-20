@@ -13,10 +13,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fill = (t, v) => String(t || "").replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 const PREF = "belong.tour";
 const prefs = () => { try { return JSON.parse(window.localStorage.getItem(PREF) || "{}") || {}; } catch (e) { return {}; } };
-const setPref = (k, v) => { const p = prefs(); p[k] = v; try { window.localStorage.setItem(PREF, JSON.stringify({ seen: !!p.seen, muted: !!p.muted })); } catch (e) { /* fine without */ } };
+const setPref = (k, v) => { const p = prefs(); p[k] = v; try { window.localStorage.setItem(PREF, JSON.stringify({ seen: !!p.seen, muted: !!p.muted, ...(p.captions !== undefined ? { captions: !!p.captions } : {}) })); } catch (e) { /* fine without */ } };
 const svg = (d, s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const MIN = svg('<path d="M5 12h14"/>', 14), MAX = svg('<path d="m18 15-6-6-6 6"/>', 14);
 const SPEAKER = '<path d="M11 5 6 9H3v6h3l5 4z"/>';
+const CC = svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M17 10.2a2.2 2.2 0 1 0 0 3.6"/>', 16);
 const SOUND = svg(SPEAKER + '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>', 16), SILENT = svg(SPEAKER + '<path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>', 16);
 
 let data = null;        // tour.json
@@ -181,14 +182,41 @@ function legendHtml() {
   }).join("");
   // Playing: the first button pauses. Paused part-way: it resumes from the step it was on.
   return `<div class="t-head" data-tour-drag="1"><span class="label grow">Belong Tour</span><span class="caption tertiary">${Math.max(0, cur + 1)} of ${data.legend.length}</span>
-      <button class="icon-sq" id="tour-mute" aria-label="Mute" aria-pressed="${muted}" data-tour="mute">${muted ? SILENT : SOUND}</button>
       <button class="icon-sq" id="tour-min" aria-label="${minimized ? "Show the tour" : "Minimize the tour"}" data-tour="min">${minimized ? MAX : MIN}</button></div>
     <ol class="t-steps">${rows}</ol>${line ? `<p class="t-said" role="status">${esc(line)}</p>` : ""}
     <div class="t-actions">${running ? `<button class="btn sm" id="tour-pause" data-tour="pause">Pause</button>`
       : paused ? `<button class="btn sm" id="tour-resume" data-tour="resume">Resume</button>`
       : current < 0 && !$("tour-card") ? `<button class="btn sm" id="tour-play" data-tour="play">Play</button>`
       : `<button class="btn${$("tour-card") ? " secondary" : ""} sm" id="tour-next" data-tour="next" ${current === last ? "disabled" : ""}>Play</button>`}
-      <button class="btn ghost sm" id="tour-leave" data-tour="leave">${lastDone ? "Finish" : "Skip tour"}</button></div>`;
+      <button class="btn ghost sm" id="tour-leave" data-tour="${lastDone ? "leave" : "skip"}">${lastDone ? "Finish" : "Skip"}</button>${mediaHtml()}</div>`;
+}
+// ---------- sound and captions: their two buttons sit bottom right; captions show bottom center, a sentence at a time ----------
+// Captions are on when the person turns them on, when they mute the voice (it turns them on), or when the browser won't
+// play the voice at all (unless they've turned captions off themselves).
+let soundBlocked = false, speaking = null, silent = null;   // speaking: the line being said now (playAudio)
+const captionsOn = () => { const p = prefs(); return p.captions === true || (p.captions !== false && (soundBlocked || !!p.muted)); };
+// (they sit at the right end of the legend's row of buttons)
+const mediaHtml = () => { const muted = !!prefs().muted, cc = captionsOn();
+  return `<span class="t-media" role="group" aria-label="Sound and captions"><button class="icon-sq" id="tour-cc" aria-label="Captions" aria-pressed="${cc}" data-tour="cc">${CC}</button><button class="icon-sq" id="tour-mute" aria-label="Mute" aria-pressed="${muted}" data-tour="mute">${muted ? SILENT : SOUND}</button></span>`; };
+function drawMedia() { if ($("tour-legend")) drawLegend(); else drawCaption(); }
+const sayOf = id => { const st = steps().find(x => x.audio === id); return st ? st : data.intro && data.intro.audio === id ? data.intro : null; };
+const durOf = id => { const st = sayOf(id); return (st && st.dur) || 5; };
+// The sentence being said now: the line split at its sentence ends, chosen by how far through the line the voice is.
+function captionNow() {
+  if (!speaking || !captionsOn()) return "";
+  const st = sayOf(speaking.id), text = st && st.said; if (!text) return "";
+  const parts = text.match(/[^.!?…]+(?:[.!?…]+["”’]?|$)\s*/g) || [text];
+  const f = lineFrac(speaking);
+  let at = 0; const total = parts.reduce((t, x) => t + x.length, 0);
+  for (const x of parts) { at += x.length; if (at / total >= Math.min(1, f) - 1e-9) return x.trim(); }
+  return parts[parts.length - 1].trim();
+}
+function drawCaption() {
+  const text = captionNow();
+  let el = $("tour-caption");
+  if (!text) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "tour-caption"; el.className = "tour-caption"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }   // (screen readers hear each step's line already)
+  if (el.textContent !== text) el.textContent = text;
 }
 function drawLegend() {
   let el = $("tour-legend");
@@ -196,6 +224,7 @@ function drawLegend() {
   el.classList.toggle("min", minimized);
   el.innerHTML = legendHtml();
   for (const f of el.querySelectorAll(".t-fill")) f.style.width = f.getAttribute("data-fill") + "%";
+  drawCaption();
   showProgress();
   placeLegend();
 }
@@ -233,7 +262,7 @@ function showProgress() {
 }
 // (it keeps going after the play stops until the fill has caught up, so a finished entry ends full)
 function seekLoop() {
-  showProgress();
+  showProgress(); drawCaption();
   const behind = current >= 0 && Math.abs(progress() - shownFrac) > 0.001;
   if (active && typeof requestAnimationFrame === "function" && (running || behind)) requestAnimationFrame(seekLoop); else seeking = false;
 }
@@ -250,6 +279,24 @@ function card(kind) {
   document.body.appendChild(el);
   const b = el.querySelector(".btn"); if (b && b.focus) b.focus();
   if ($("tour-legend")) drawLegend();
+}
+// Skip asks first (Finish, at the end, doesn't); the tour holds still while it asks, and plays on if they stay.
+let skipWas = null;
+function askSkip() {
+  if ($("tour-confirm")) return;
+  skipWas = running ? { step: current } : null;
+  if (running) pause();
+  const el = document.createElement("div"); el.id = "tour-confirm"; el.className = "tour-welcome";
+  el.innerHTML = `<div class="card md" role="alertdialog" aria-modal="true" aria-labelledby="tour-confirm-t">
+    <p class="body-l" id="tour-confirm-t" style="margin:0">Are you sure you want to skip the tour and head to your new dashboard?</p>
+    <div class="row"><button class="btn" id="tour-skip-go" data-tour="leave">Skip the tour</button><button class="btn ghost" id="tour-skip-stay" data-tour="stay">Keep watching</button></div></div>`;
+  document.body.appendChild(el);
+  const b = $("tour-skip-stay"); if (b && b.focus) b.focus();
+}
+function stay() {
+  const el = $("tour-confirm"); if (el) el.remove();
+  const was = skipWas; skipWas = null;
+  if (was && paused) { const p = paused; playAll = true; playGroup(groupOf(p.step), p.step); }
 }
 function closeCard() { const el = $("tour-card"); if (el) { el.remove(); if ($("tour-legend")) drawLegend(); } }
 
@@ -451,9 +498,43 @@ function placeRing() {
   Object.assign(ring.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px" });
   placeLegend();
 }
-// A voice stopped mid-word (pause, skip, a step pressed) fades out over a moment instead of cutting off with a click.
+// One line being said: out loud, or silently for its own length (muted, or a browser that won't play it) so its captions
+// can be read and the tour keeps its pace. Muting or unmuting part-way switches between the two at the same point of the
+// line; stopping (pause, skip, a step pressed) ends it, the voice fading out over a moment instead of cutting off.
+function finishLine(m) {
+  if (m.done === null) return;
+  clearTimeout(m.timer); m.timer = null;
+  if (m.audio) { if (audio === m.audio) audio = null; fadeOut(m.audio); m.audio = null; }
+  if (speaking === m) speaking = null;
+  if (silent === m.stop) silent = null;
+  const d = m.done; m.done = null; drawCaption(); d();
+}
+const lineFrac = m => m.audio && m.audio.duration > 0 && isFinite(m.audio.duration) ? m.audio.currentTime / m.audio.duration
+  : Math.min(1, (clock() - m.t0) / (durOf(m.id) * 1000));
+function quietLine(m, f) {   // silently, from fraction f of the line
+  if (m.audio) { if (audio === m.audio) audio = null; fadeOut(m.audio); m.audio = null; }
+  clearTimeout(m.timer);
+  m.t0 = clock() - f * durOf(m.id) * 1000;
+  m.timer = setTimeout(() => finishLine(m), Math.max(0, (1 - f) * durOf(m.id) * 1000));
+  drawCaption();
+}
+function voiceLine(m, f) {   // out loud, from fraction f of the line
+  clearTimeout(m.timer); m.timer = null;
+  const a = new Audio(`/tour/voice/${m.id}.mp3`); audio = m.audio = a;
+  a.addEventListener("ended", () => { if (m.audio === a) finishLine(m); });
+  // The browser won't play it: captions come on by themselves, and the line goes on silently from where it was.
+  const blocked = () => { if (m.audio !== a) return; soundBlocked = true; drawMedia(); quietLine(m, f); };
+  a.addEventListener("error", blocked);
+  if (f > 0) a.addEventListener("loadedmetadata", () => { try { if (a.duration > 0) a.currentTime = f * a.duration; } catch (e) { /* from the start */ } });
+  const p = a.play(); if (p && p.catch) p.catch(blocked);
+  drawCaption();
+}
 function stopAudio() {
-  const a = audio; audio = null;
+  const m = speaking;
+  if (m) finishLine(m);
+  else if (audio) { fadeOut(audio); audio = null; }
+}
+function fadeOut(a) {
   if (!a) return;
   const halt = () => { try { a.pause(); } catch (e) { /* gone */ } };
   if (a.paused || typeof setInterval !== "function") return halt();
@@ -462,13 +543,19 @@ function stopAudio() {
 }
 function playAudio(id) {
   stopAudio();
-  if (fast || prefs().muted || typeof Audio !== "function") return Promise.resolve();
+  if (fast) return Promise.resolve();
   return new Promise(done => {
-    const a = new Audio(`/tour/voice/${id}.mp3`); audio = a;
-    const end = () => { if (audio === a) audio = null; done(); };
-    a.addEventListener("ended", end); a.addEventListener("error", end);
-    const p = a.play(); if (p && p.catch) p.catch(end);
+    const m = speaking = { id, t0: clock(), done, timer: null, audio: null };
+    m.stop = () => finishLine(m); silent = m.stop;
+    if (prefs().muted || typeof Audio !== "function") quietLine(m, 0); else voiceLine(m, 0);
   });
+}
+// Muting or unmuting part-way through a line: it carries on from the same point, silently or out loud.
+function soundChanged() {
+  const m = speaking; if (!m || m.done === null) return;
+  const f = lineFrac(m);
+  if (prefs().muted) { if (m.audio) quietLine(m, f); }
+  else if (!m.audio && typeof Audio === "function" && f < 0.97) voiceLine(m, f);
 }
 
 // ---------- running a step: from its checkpoint, the pointer pressing and typing as a person would ----------
@@ -649,6 +736,8 @@ async function playStep(i, my) {
 async function playGroup(g, from = -1) {
   const my = ++gen;
   closeCard();
+  // Starting at a later entry counts the ones before it as seen: their fills read full.
+  steps().forEach((_, n) => { if (groupOf(n) < g) played.add(n); });
   restHand(); paused = null; running = true; drawLegend(); startSeek();
   if (hand.shown) startDrift();
   try {
@@ -698,8 +787,16 @@ function onClick(e) {
   else if (what === "resume" && paused) { const p = paused; playAll = true; playGroup(groupOf(p.step), p.step); }
   else if (what === "next") { playAll = true; playGroup(nextGroup()); }
   else if (what === "jump") { stopAudio(); playAll = true; playGroup(+el.dataset.n); }
-  else if (what === "mute") { setPref("muted", !prefs().muted); if (prefs().muted) stopAudio(); drawLegend(); }
+  else if (what === "mute") {
+    // Muting turns captions on (and the line goes on silently, so they can be read); unmuting leaves captions as they are.
+    const m = !prefs().muted; setPref("muted", m);
+    if (m) setPref("captions", true);
+    soundChanged(); drawMedia();
+  }
+  else if (what === "cc") { setPref("captions", !captionsOn()); drawMedia(); }
   else if (what === "min") { minimized = !minimized; drawLegend(); }
+  else if (what === "skip") askSkip();
+  else if (what === "stay") stay();
   else if (what === "leave") leave();
 }
 function onDown(e) {
@@ -745,7 +842,7 @@ async function begin(welcome) {
 function leave() {
   gen++; running = false; playAll = false; stopAudio(); settle();
   setCam({ s: 1, x: 0, y: 0 });
-  for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring"]) { const el = $(id); if (el) el.remove(); }
+  for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm"]) { const el = $(id); if (el) el.remove(); }
   setPref("seen", true);
   active = false;
   App().startReal(true);
@@ -773,7 +870,7 @@ window.addEventListener("resize", () => {
   }, 120);
 });
 // What a step points at can move as the page settles (a box growing, a pane sliding): the ring follows it.
-setInterval(() => { if (active && running) placeRing(); if (active) showProgress(); }, 250);
+setInterval(() => { if (active && running) placeRing(); if (active) { showProgress(); drawCaption(); } }, 250);
 
 window.BelongTour = {
   // A new account's first visit: the tour, with its welcome card.

@@ -11,7 +11,7 @@
     {"id": "1a", "audio": "1a", "line": "Your profile is your basic information. Every listing you make can pull from it, and each gets its own profile you can tweak without touching this one.", "ring": ".main-profile", "outline": false,
      "do": [{"click": "user-chip"}, {"click": "mi-profile"}, {"wait": 1200}, {"click": "fact-me-me:pets|shown"}, {"type": "edit-input", "text": "Two cats", "replace": true}, {"click": "edit-done"}],
      "phone_do": [{"click": "menu-btn"}, {"click": "mi-profile"}, {"wait": 1200}, {"click": "fact-me-me:pets|shown"}, {"type": "edit-input", "text": "Two cats", "replace": true}, {"click": "edit-done"}]},
-    {"id": "1b", "audio": "1b", "line": "Each detail is shown or hidden. Hidden details help find better matches but are never shown to anyone.", "ring": ".main-profile .hidden-band", "outline": false, "do": [{"cursor": "hide"}, {"wait": 3200}, {"point": ".main-profile .hidden-band"}]},
+    {"id": "1b", "audio": "1b", "line": "Each detail is shown or hidden. Hidden details help find better matches but are never shown to anyone.", "ring": ".main-profile .hidden-band", "outline": false, "do": [{"cursor": "hide"}, {"at": 1100}, {"circle": ".main-profile .profile-details"}, {"at": 2050}, {"circle": ".main-profile .hidden-band"}, {"at": 4450}, {"point": ".main-profile .hidden-band"}]},
     {"id": "2a", "audio": "2a", "line": "Start a listing by telling the Concierge what you're looking for.", "ring": "#concierge",
      "do": [{"wait": 2500}, {"click": "new-listing"}, {"type": "comp-main", "turn": 0}, {"click": "send-main"}, {"idle": true}],
      "phone_ring": [".thread.concierge .chat-pane", "#p-new"],

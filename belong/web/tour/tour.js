@@ -25,6 +25,8 @@ let fast = false;       // replaying to a checkpoint: no cursor, no waiting
 let fastBy = -1;        // the play (gen) whose replay that is
 let running = false, gen = 0, playAll = false, current = -1, played = new Set(), lastDone = false;
 let checkpoints = {};   // step index -> { state, seq, ui, desk }
+const clock = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+let stepT0 = 0;         // when the step playing now began (its narration's clock when there is no voice)
 let audio = null, timers = [], legendPos = null, minimized = false, paused = null;  // paused: { step, all } while paused part-way
 let missed = [];        // anything a step could not find to press or type into: said out loud (console), never skipped quietly
 const App = () => window.BelongApp;
@@ -356,6 +358,55 @@ async function run(a, g0) {
     await sleep(fast ? 0 : 600);
     return;
   }
+  // "at": the moment in the step's narration (ms) the next action waits for, so the pointer moves on the word it goes
+  // with. It follows the voice's own clock while one plays (a slow load holds it back with the voice), else the time
+  // since the step began.
+  if (a.at !== undefined) {
+    if (fast) return;
+    for (let n = 0; n < 600; n++) {
+      const since = clock() - stepT0, ct = audio && typeof audio.currentTime === "number" ? audio.currentTime * 1000 : null;
+      const t = ct === null ? since : ct > 0 ? ct : since > a.at + 1500 ? since : 0;
+      if (t >= a.at) return;
+      await sleep(Math.max(10, Math.min(50, a.at - t))); stopIfOld(g0, "at");
+    }
+    return;
+  }
+  // The pointer draws a loop around something, as a presenter would with their hand: it fades in at the loop's start
+  // (or glides there if it is already on screen), goes once around a little past where it began, and stays there.
+  // With reduced motion it just points.
+  if (a.circle) {
+    let el = findRing(a.circle);
+    for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, "circle"); el = findRing(a.circle); }
+    if (!el) return miss(JSON.stringify(a.circle));
+    if (fast) return;
+    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still) { await pointAt(el); pointed = null; return; }
+    bringIn(el, "nearest");
+    const c = cursor(), W = window.innerWidth, H = window.innerHeight, ms = a.ms || 800;
+    const r = el.getBoundingClientRect(), pad = 14;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rx = r.width / 2 + pad, ry = r.height / 2 + pad;
+    const a0 = Math.PI * 1.15, turn = Math.PI * 2 * 1.08;   // starts upper left, goes clockwise a little past the start
+    const at = th => {
+      const wob = 1 + 0.035 * Math.sin(th * 3 + 0.6);   // a hand's loop, not a compass's
+      const x = Math.min(W - 12, Math.max(6, cx + Math.cos(th) * rx * wob)), y = Math.min(H - 12, Math.max(6, cy + Math.sin(th) * ry * wob));
+      return `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    };
+    if (c.style.opacity === "0" || !c.style.opacity) {
+      c.style.transition = "opacity var(--duration-base)"; c.style.transform = at(a0); c.style.opacity = "1"; await sleep(150);
+    } else { c.style.transition = "transform 260ms var(--ease-standard), opacity var(--duration-base)"; c.style.transform = at(a0); await sleep(260); }
+    stopIfOld(g0, "circle");
+    c.style.transition = "opacity var(--duration-base)";
+    const t0 = clock();
+    try {
+      for (;;) {
+        const p = Math.min(1, (clock() - t0) / ms), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        c.style.transform = at(a0 + turn * e);
+        if (p >= 1) break;
+        await sleep(16); stopIfOld(g0, "circle");
+      }
+    } finally { c.style.transition = ""; }
+    return;
+  }
   // The pointer leaves the screen for a while (fades out where it is) until a step points it at something again.
   if (a.cursor === "hide") { const c = $("tour-cursor"); if (c) c.style.opacity = "0"; return; }
   // The pointer goes to something and rests there without pressing it (what the narration has just come to).
@@ -444,6 +495,7 @@ async function playStep(i, my) {
     if (!alive(my) || !el || !el.getBoundingClientRect || (camLock && camLock.endsWith("|" + groupOf(i)))) return;
     await zoomOn(el, 1.6, 0.9); if (cam.s > 1) camLock = key;
   };
+  stepT0 = clock();
   for (const a of doOf(s)) { if (!alive(my)) return; await run(a, my); placeRing(); if (a.click) await frame(); }
   await focus();
   await voice;

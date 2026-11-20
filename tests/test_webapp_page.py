@@ -726,21 +726,31 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue(out["done"])   # Resume plays on to the end, as Start the tour did
         self.assertEqual(out["missed"], [])
 
-    def test_the_pointer_is_off_the_hidden_details_until_the_narration_comes_to_them(self):
-        # 1b: the pointer fades out as the step begins and comes to rest on the hidden details later, without pressing.
-        out = self.run_page("""
-  const T = env.ctx.window.BelongTour;
-  env.click("tour-start"); env.click("tour-play");
-  for (let n = 0; n < 600 && T.steps[T.current] !== "1b"; n++) await env.advance(50);
-  const c = () => env.el("tour-cursor"), t0 = Date.now(); out.early = []; out.late = null; out.clicked = 0;
-  env.ctx.document.addEventListener("click", () => out.clicked++, true);
-  for (let n = 0; n < 120 && T.steps[T.current] === "1b"; n++) {
-    await env.advance(50);
-    const op = c() ? c().style.opacity : "0";
-    if (n * 50 < 3000) out.early.push(op); else if (op === "1") out.late = op;
-  }""", self.empty, seen=False)
-        self.assertTrue(out["early"] and all(op == "0" for op in out["early"]), out["early"])
-        self.assertEqual(out["late"], "1")
+    def test_the_pointer_circles_the_shown_then_the_hidden_details_on_their_words_and_presses_nothing(self):
+        # 1b, as a presenter would: off screen at first, a loop around the shown details on "shown", one around the
+        # hidden details on "hidden", then it rests on the hidden details; nothing is pressed.
+        out = self.run_page(self.LAYOUT + """
+  boxes[".main-profile .profile-details"] = { left: 300, top: 200, right: 900, bottom: 360 };
+  boxes[".main-profile .hidden-band"] = { left: 300, top: 400, right: 900, bottom: 520 };
+  const pos = () => { const c = env.el("tour-cursor"); if (!c || c.style.opacity === "0") return null;
+    const m = (c.style.transform || "").match(/-?[0-9.]+/g); return m ? [+m[0], +m[1]] : null; };
+  const p = T.playGroup(0);
+  for (let n = 0; n < 1200 && T.steps[T.current] !== "1b"; n++) await env.advance(20);
+  out.clicked = 0; env.ctx.document.addEventListener("click", () => out.clicked++, true);
+  out.track = [];
+  for (let n = 0; n < 300 && T.steps[T.current] === "1b"; n++) { await env.advance(20); out.track.push([n * 20, pos()]); }
+  await env.advance(20000); await p;""", self.empty, seen=False)
+        track = out["track"]
+        self.assertTrue(all(p is None for t, p in track if t < 1000), track[:60])   # off screen before "shown"
+        def loop(t0, t1, box):
+            pts = [p for t, p in track if t0 <= t < t1 and p]
+            self.assertTrue(len(pts) > 10, (t0, t1))
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            # it goes all the way around the box: past each of its edges
+            self.assertTrue(min(xs) < box[0] and max(xs) > box[2] and min(ys) < box[1] and max(ys) > box[3], (box, pts))
+        loop(1100, 2100, (300, 200, 900, 360))
+        loop(2100, 3300, (300, 400, 900, 520))
+        self.assertEqual([p for t, p in track if p][-1], [600, 460])   # then it rests on the hidden details
         self.assertEqual(out["clicked"], 0)
 
     def test_each_part_of_the_list_ends_zoomed_back_out_before_the_next_begins(self):

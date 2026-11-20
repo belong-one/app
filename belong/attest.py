@@ -101,10 +101,10 @@ POLICY = {
                   "from (simulated; a keyed hash of the number kept, one account per number; a number is never a way "
                   "to sign in)", "accounts opened before through a registered AI client or a compute puzzle keep "
                   "their door; neither opens an account now"],
-        "verified": "after the ID check (simulated), one verified account per identity document; the check's age band "
+        "verified": "after the ID check (simulated), one verified account per identity document; the check's birthday "
                     "and gender replace the stated ones, and every live listing is re-checked with them",
-        "facts": "age band and gender: stated at sign-up, or the ID check's once verified; every listing is held to "
-                 "them",
+        "facts": "age band (worked out from the birthday, which is never shown or sent) and gender: stated at "
+                 "sign-up, or the ID check's once verified; every listing is held to them",
     },
     # Usernames (usernames.py) and words that aren't allowed (banned.py; SPEC §2).
     "usernames": {
@@ -226,7 +226,8 @@ ACCOUNTS_WITHOUT_VERIFY = {
               "accounts opened before through a text message code or a registered AI client keep their door"],
     "verified": "none: no ID check runs, no account is verified and no Verified mark is shown; verification stored "
                 "before is kept untouched and unused",
-    "facts": "age band and gender: stated at sign-up; every listing is held to them",
+    "facts": "age band (worked out from the birthday, which is never shown or sent) and gender: stated at sign-up; "
+             "every listing is held to them",
 }
 PERSON_ACTIONS_WITHOUT_VERIFY = ("set a Free account's own daily allowance; a receipt, and the person's own receipts "
                                  "and chat say so")

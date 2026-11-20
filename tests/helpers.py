@@ -99,3 +99,10 @@ def profile_from_listings(s, slot: str, *listing_ids) -> None:
         item = your_info.find(st.info, key)
         have = your_info.values_at(item, vis) if item else []
         s.edit_info(slot, key, vis, have + [v for v in values if v not in have])
+
+
+def born(age: int) -> str:
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date and was on 1 January,
+    the day the age band is read as of (schema.age_band_on), so the band it gives holds all year."""
+    from datetime import datetime, timezone
+    return f"{datetime.now(timezone.utc).year - age:04d}-01-01"

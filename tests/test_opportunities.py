@@ -26,6 +26,7 @@ from tests.helpers import gender_on, profile_from_listings
 from tests.test_agent_llm import ScriptedClient, reply, text
 from tests.test_demo import _Page
 from types import SimpleNamespace as NS
+from tests.helpers import born
 
 CITY, COUNTRY = "Ghent", "Belgium"
 WANTED, THEY_ARE = "a bookbinding teacher", "a bookbinding student"
@@ -75,7 +76,7 @@ def session(items=CRAFT, wanters=K_CROWD + 2) -> DemoSession:
     s.run_inline = True
     seed(s, wanters, "wr")
     s.clock.advance(days=1)  # the next day: the Warden's Demand (built once a day) counts them
-    s.verify("A", "Ines", 34, "woman")
+    s.verify("A", "Ines", born(34), "woman")
     return s
 
 
@@ -262,7 +263,7 @@ class YourInfo(unittest.TestCase):
                            {"name": "income", "values": ["high"], "hidden": False}], words="Saved it all!")
         s = DemoSession(seed=7, agent=agent)
         s.run_inline = True
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         tell(s)
         info = {i["key"]: i for i in s.slots["A"].info}
         self.assertEqual(info["me:craft"]["values"], ["bookbinding"])
@@ -276,7 +277,7 @@ class YourInfo(unittest.TestCase):
     def test_the_rule_based_agent_reads_the_chat_too(self):
         s = DemoSession(seed=7, agent=None)
         s.run_inline = True
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         s.info_message("A", "Nothing much to say.")
         self.assertEqual(s.phone_state("A")["info_chat"][-1]["text"], your_info.NOTHING_ADDED)
         with self.assertRaises(DemoError):
@@ -547,7 +548,7 @@ class Limits(unittest.TestCase):
         self.assertEqual({p: s.warden._approaches_today(p) for p in shown}, {p: 1 for p in shown})
         # A listing at its daily limit isn't shown to anyone else.
         s.warden.approach_limit = 1
-        s.verify("B", "Bo", 30, "man")
+        s.verify("B", "Bo", born(30), "man")
         live(s, "B")
         tell(s, "B")
         s.set_tab("B", {"opportunities": True})

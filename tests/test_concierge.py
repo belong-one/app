@@ -12,13 +12,14 @@ from belong import main_agent
 from belong.demo import DemoError, DemoSession
 from tests.test_main_agent import MainStub
 from tests.test_opportunities import CITY, WANTED, live, session as opp_session, tell
+from tests.helpers import born
 
 
 def people(agent=None) -> DemoSession:
     s = DemoSession(seed=7, agent=agent, people=30)
     s.run_inline = True
-    s.verify("A", "Aino", 36, "woman")
-    s.verify("B", "Tomas", 36, "man")
+    s.verify("A", "Aino", born(36), "woman")
+    s.verify("B", "Tomas", born(36), "man")
     for slot in ("A", "B"):
         s.slots[slot].greeted = False  # past the first sign-in's greeting
     return s

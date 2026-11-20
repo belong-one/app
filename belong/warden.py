@@ -1861,8 +1861,8 @@ _ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 # The keys a web app view may have: a phone's own state (DemoSession.phone_state) without "holder" (the account a
 # connected AI's view names) and "taken_over" (the presenter's), and nothing only the presenter sees.
 APP_VIEW_KEYS = frozenset({
-    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "gender",
-    "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "birthday",
+    "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
     "chat_seq", "offered_suggestion"})

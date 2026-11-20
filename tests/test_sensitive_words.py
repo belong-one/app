@@ -18,6 +18,7 @@ from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, SHOWN, canonical
 from tests.helpers import detail, fld, listing, person, warden
 from tests.test_demo import fill
+from tests.helpers import born
 
 # (message, the sensitive word in it, the hidden built-in it is recorded under, if any)
 CASES = [
@@ -143,7 +144,7 @@ class TheOfflineAgent(unittest.TestCase):
 
     def test_in_the_demo_a_both_answer_with_a_sensitive_fact(self):
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Sam", 33, "man")
+        s.verify("A", "Sam", born(33), "man")
         s.agent_message("A", "Looking for a partner in Berlin.")
         s.agent_message("A", "both, I'm Muslim")
         listings = s.phone_state("A")["listings"]
@@ -262,7 +263,7 @@ class OnlyWordsItRecognizes(unittest.TestCase):
         activity is written as itself, and only that."""
         s = DemoSession(seed=7, agent=None)
         words = agent.words_in_use(s.details_in_use())
-        s.verify("A", "Sam", 33, "man")
+        s.verify("A", "Sam", born(33), "man")
         s.agent_message("A", "Looking for a pottery partner in Osaka.")
         chat = lambda: [m["text"] for m in s.phone_state("A")["listings"][0]["chat"]]
         kind = lambda: (s.phone_state("A")["listings"][0]["draft"] or {}).get("kind")

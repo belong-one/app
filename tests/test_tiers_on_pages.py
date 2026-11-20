@@ -17,6 +17,7 @@ from belong import clients, doors, plans, server
 from belong.demo import SMS_NOTE, DemoSession
 from belong.schema import BADGE, DOORS, ID_CHECK, SHOWN
 from tests.test_demo import _Page
+from tests.helpers import born
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
 PAGE = (WEB / "demo.html").read_text()
@@ -38,7 +39,7 @@ def session() -> DemoSession:
 def stated(s: DemoSession, slot: str, name: str) -> None:
     """An account through the text message door: not verified."""
     code = s.sms_start(slot, NUMBER[slot])["code"]
-    s.sign_up(slot, "sms", name, 34, "woman", {"number": NUMBER[slot], "code": code})
+    s.sign_up(slot, "sms", name, born(34), "woman", {"number": NUMBER[slot], "code": code})
 
 
 def go_live(s: DemoSession, slot: str, name: str) -> str:
@@ -91,7 +92,7 @@ class SignUp(OnThePhone):
         door = s.sms_start("A", NUMBER["A"])
         answer = {**state(s), "door": door}
         out = self.phone(state(session()), f"""
-local.A.signin = true; Object.assign(local.A.form, {{ name: "Ines", age: "34", gender: "woman", number: "{NUMBER['A']}" }});
+local.A.signin = true; Object.assign(local.A.form, {{ name: "Ines", birthday: "1992-04-07", gender: "woman", number: "{NUMBER['A']}" }});
 renderPhone("A");
 await sendCode("A");
 var out = phone("A");
@@ -111,17 +112,17 @@ await createAccount("A");""", answer)
                          {"door": "sms", "name": "Ines", "gender": "woman",
                           "proof": {"number": NUMBER["A"], "code": door["code"]}})
         # What the page sends is what the server takes: an account, not verified.
-        s.sign_up("A", sent["door"], sent["name"], sent["age"], sent["gender"], sent["proof"], sent.get("channel_address"))
+        s.sign_up("A", sent["door"], sent["name"], sent["birthday"], sent["gender"], sent["proof"], sent.get("channel_address"))
         self.assertEqual((s.slots["A"].person.verified, s.slots["A"].person.door), (False, "sms"))
 
     def test_no_code_is_asked_for_before_the_rest_is_filled_in(self):
-        out = self.phone(state(session()), 'local.A.signin = true; Object.assign(local.A.form, { name: "Ines", age: "34" }); '
+        out = self.phone(state(session()), 'local.A.signin = true; Object.assign(local.A.form, { name: "Ines", birthday: "1992-04-07" }); '
                                            'renderPhone("A"); await sendCode("A");')
         self.assertEqual(out["calls"], [])
 
     def test_or_straight_through_the_id_check_with_its_three_facts(self):
         out = self.phone(state(session()), """
-local.A.signin = true; Object.assign(local.A.form, { name: "Ines", age: "34", gender: "woman" }); renderPhone("A");
+local.A.signin = true; Object.assign(local.A.form, { name: "Ines", birthday: "1992-04-07", gender: "woman" }); renderPhone("A");
 signupWay("A", "verified"); var out = phone("A"); verify("A");""")
         page = out["out"]
         # Nearly text-free (the owner's choice): no note above the form and no "demo" reminder; the trust page says
@@ -231,7 +232,7 @@ class Badges(OnThePhone):
 
     def test_the_badge_is_on_the_match_found_and_the_chat(self):
         s = session()
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         go_live(s, "A", "Ines")
         stated(s, "B", "Noor")
         go_live(s, "B", "Noor")
@@ -352,7 +353,7 @@ process.stdout.write(JSON.stringify([sms, sent, verified, paid]));""" % SMS_NOTE
         self.assertRegex(sms, r'type="submit" disabled>Create account')
         self.assertIn(SMS_NOTE, sent)
         self.assertIn('id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"', sent)
-        self.assertIn("Belong gets only that you're verified, your age band and your gender.", verified)
+        self.assertIn("Belong gets only that you're verified, your birthday and your gender.", verified)
         self.assertNotIn("id-number", verified)
         # The ID check's fee, as on the phone (the session's own number, from the inbox), simulated as it says.
         self.assertIn("Get verified for $3</button>", paid)

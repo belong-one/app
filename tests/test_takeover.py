@@ -19,11 +19,12 @@ from belong.schema import HIDDEN, SHOWN
 from belong.sim import run
 from belong.synth import generate
 from tests.test_demo import fill
+from tests.helpers import born
 
 
 def climber_a(s: DemoSession) -> None:
     """Person A looks for a climbing partner in Osaka; the Matchmaker introduces synthetic climbers."""
-    s.verify("A", "Yuki", 27, "woman")
+    s.verify("A", "Yuki", born(27), "woman")
     s.agent_message("A", "Looking for a climbing partner in Osaka on weekends. I'm an intermediate climber, "
                          "into bouldering and ramen.")
     s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}))
@@ -122,7 +123,7 @@ class TakeOver(unittest.TestCase):
         pid = next(p for p in self.s.personas if p in self.s.board)
         slot = self.s.take_over(pid)
         with self.assertRaises(DemoError):
-            self.s.verify(slot, "Someone", 60, "nonbinary")  # their age band is on their live listing
+            self.s.verify(slot, "Someone", born(60), "nonbinary")  # their age band is on their live listing
 
     def test_introductions_already_sent_to_them_come_with_the_phone(self):
         climber_a(self.s)
@@ -205,7 +206,7 @@ class CloseMatchToSomeoneTakenOver(unittest.TestCase):
                                    {"first_name": name, "country": "Japan", "city": "Tokyo",
                                     "seeking": "an air conditioner repair technician",
                                     "offering": "an air conditioner repair customer"}.items()]}, pid)
-        s.verify("B", "Ken", 42, "man")
+        s.verify("B", "Ken", born(42), "man")
         ken = s.new_listing("B")
         s.submit("B", {"intent_text": "I'm a repairman in Tokyo looking for repair jobs.", "exactness": 0.6,
                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in

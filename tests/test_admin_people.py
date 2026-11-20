@@ -22,6 +22,7 @@ from belong.schema import SHOWN
 from belong.warden import ADMIN_PERSON_KEYS, admin_person_problems
 
 from tests.test_signin import Browser
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -40,7 +41,7 @@ def opened(s, name="Odile", username=None, age=34):
     s.slots[slot] = _Slot(slot)
     number = f"+1{200 + secrets.randbelow(800)}55501{secrets.randbelow(100):02d}"
     code = s.sms_start(slot, number, asker="pre:test")["code"]
-    s.sign_up(slot, "sms", name, age, "woman", {"number": number, "code": code}, asker="pre:test",
+    s.sign_up(slot, "sms", name, born(age), "woman", {"number": number, "code": code}, asker="pre:test",
               username=username or "qz7_" + "".join(secrets.choice("ghjkmnpqrstvwxyz") for _ in range(10)))
     return slot
 
@@ -276,7 +277,7 @@ class Tools(unittest.TestCase):
         # Opened through the ID check itself: never removed (the Warden lets such an account in only verified).
         vslot = self.s.new_slot_id()
         self.s.slots[vslot] = _Slot(vslot)
-        self.s.verify(vslot, "Ines", 41, "woman", username="Ines_41")
+        self.s.verify(vslot, "Ines", born(41), "woman", username="Ines_41")
         with self.assertRaises(DemoError):
             self.s.remove_verification(self.s.account_of[vslot], id_check_confirmed=True)
         self.assertTrue(self.s.slots[vslot].person.verified)

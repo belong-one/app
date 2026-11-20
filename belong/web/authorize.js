@@ -168,7 +168,7 @@
 
   async function signUp(e) {
     if (e) e.preventDefault();
-    const typed = { name: $("name").value.trim(), age: $("age").value.trim(), gender,
+    const typed = { name: $("name").value.trim(), birthday: $("birthday").value, gender,
                     username: $("uname").value.trim() || null };
     if (viaGoogle) typed.via = "google";
     else {

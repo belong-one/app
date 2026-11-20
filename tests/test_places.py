@@ -16,6 +16,7 @@ from belong.places import canonical_place, country, distance_km, km_between, pla
 from belong.schema import HIDDEN, km_apart
 from belong.warden import reason_text
 from tests.helpers import detail, fld, listing, person, warden
+from tests.helpers import born
 
 
 def at(text, where=None):
@@ -345,7 +346,7 @@ class AModelAgentsSaveNeverGuessesACountry(unittest.TestCase):
         self.assertFalse(agent.country_follows_city(chose, {"city": HIDDEN, "country": "shown"}))  # their own choice
         from belong.demo import DemoSession
         s = DemoSession(seed=7, agent=None)
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         s.agent_message("A", "Looking for a chess partner, weekday evenings.")
         mine = s.slots["A"].listing()
         mine.draft = copy.deepcopy(draft)  # as a model agent's save left it

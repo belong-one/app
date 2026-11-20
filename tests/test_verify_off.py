@@ -28,6 +28,7 @@ from belong.leaks import leak_report
 from belong.schema import BADGE, K_CROWD, SHOWN
 from belong.warden import AI_NOTE, AI_NOTE_PLAIN, Clock
 from tests.test_tiers_on_pages import CARD, CHANNEL_PAGE, PRIMARY, OnThePhone, go_live, node, state
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -56,7 +57,7 @@ def session(verify=False, store=False, people=60) -> DemoSession:
 def puzzle_up(s: DemoSession, slot: str, name: str, age=34, gender="woman") -> None:
     """An account through the compute puzzle, the way every page opens one while text messages are off."""
     c = s.signup_puzzle(slot)
-    s.sign_up(slot, "proof_of_work", name, age, gender, {"challenge": c["challenge"],
+    s.sign_up(slot, "proof_of_work", name, born(age), gender, {"challenge": c["challenge"],
                                                          "counter": doors.solve(c["challenge"], c["bits"])})
 
 
@@ -121,20 +122,20 @@ class SigningUp(unittest.TestCase):
         with self.assertRaises(DemoError):
             s.sms_start("B", "+447700900123")  # no code is made, nothing is sent
         with self.assertRaises(DemoError):
-            s.sign_up("B", "sms", "Noor", 30, "woman", {"number": "+447700900123", "code": "123456"})
+            s.sign_up("B", "sms", "Noor", born(30), "woman", {"number": "+447700900123", "code": "123456"})
         with self.assertRaises(DemoError):
-            s.verify("B", "Noor", 30, "woman")  # straight through the ID check
+            s.verify("B", "Noor", born(30), "woman")  # straight through the ID check
         self.assertIsNone(s.slots["B"].person)
 
     def test_one_puzzle_opens_one_account_and_an_unsolved_one_none(self):
         s = session()
         c = s.signup_puzzle("A")
         with self.assertRaises(DemoError):
-            s.sign_up("A", "proof_of_work", "Ines", 34, "woman", {"challenge": c["challenge"], "counter": "x"})
+            s.sign_up("A", "proof_of_work", "Ines", born(34), "woman", {"challenge": c["challenge"], "counter": "x"})
         proof = {"challenge": c["challenge"], "counter": doors.solve(c["challenge"], c["bits"])}
-        s.sign_up("A", "proof_of_work", "Ines", 34, "woman", proof)
+        s.sign_up("A", "proof_of_work", "Ines", born(34), "woman", proof)
         with self.assertRaises(DemoError):
-            s.sign_up("B", "proof_of_work", "Noor", 30, "woman", dict(proof))
+            s.sign_up("B", "proof_of_work", "Noor", born(30), "woman", dict(proof))
 
     def test_with_the_switch_on_the_text_message_is_the_door_and_no_puzzle_is_handed_out(self):
         s = session(verify=True)
@@ -142,7 +143,7 @@ class SigningUp(unittest.TestCase):
             s.signup_puzzle("A")
         c = s.doors.pow.challenge(s._real_now())
         with self.assertRaises(DemoError):
-            s.sign_up("A", "proof_of_work", "Ines", 34, "woman",
+            s.sign_up("A", "proof_of_work", "Ines", born(34), "woman",
                       {"challenge": c["challenge"], "counter": doors.solve(c["challenge"], c["bits"])})
 
     def test_nothing_verifies_an_account_and_stored_verification_is_kept(self):
@@ -196,7 +197,7 @@ class VerifiedPeopleOnly(unittest.TestCase):
 
     def test_with_it_on_the_listing_may_ask_for_it(self):
         s = session(verify=True)
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         lid = s.new_listing("A")
         s.set_prefs("A", lid, {"verified_only": True})
         self.assertTrue(s.slots["A"].listing(lid).prefs["verified_only"])
@@ -224,9 +225,9 @@ class WhatAPhoneIsSent(unittest.TestCase):
         self.assertEqual([c for c in sent if "verif" in c], [])
         self.assertTrue(any(r["check"] == "verified_badge" for r in s.slots["A"].receipts))
         on = session(verify=True)
-        on.verify("A", "Ines", 34, "woman")
+        on.verify("A", "Ines", born(34), "woman")
         go_live(on, "A", "Ines")
-        on.verify("B", "Noor", 34, "woman")
+        on.verify("B", "Noor", born(34), "woman")
         go_live(on, "B", "Noor")
         on.run_matchmaker()
         self.assertTrue(any(r["check"] == "verified_badge" for r in on.phone_state("A")["receipts"]))
@@ -241,9 +242,9 @@ class WhatAPhoneIsSent(unittest.TestCase):
 
     def test_with_it_on_the_phone_shows_them(self):
         s = session(verify=True)
-        s.verify("A", "Ines", 34, "woman")
+        s.verify("A", "Ines", born(34), "woman")
         go_live(s, "A", "Ines")
-        s.verify("B", "Noor", 34, "woman")
+        s.verify("B", "Noor", born(34), "woman")
         go_live(s, "B", "Noor")
         s.run_matchmaker()
         phone = s.phone_state("A")
@@ -299,7 +300,7 @@ class ByChannel(unittest.TestCase):
             s.channel.sms_start(token, "+447700900123")
         s.channel.puzzle_for(token)
         c = s.signup_puzzle()
-        slot = s.channel.signup(token, "Ren", 29, "man",
+        slot = s.channel.signup(token, "Ren", born(29), "man",
                              proof={"challenge": c["challenge"], "counter": doors.solve(c["challenge"], c["bits"])})
         self.assertEqual(s.slots[slot].person.door, "proof_of_work")
         send(s, reply_address(s, REN, "l"), "start")
@@ -438,7 +439,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(unknown, 404)
         off_only = [("/api/signup_puzzle", {"slot": "A"}), ("/api/channel/puzzle", {"token": "x"})]
         on_only = [("/api/sms_start", {"slot": "A", "number": "+447700900123"}),
-                   ("/api/verify", {"slot": "A", "name": "Ines", "age": 34, "gender": "woman"}),
+                   ("/api/verify", {"slot": "A", "name": "Ines", "birthday": born(34), "gender": "woman"}),
                    ("/api/get_verified", {"slot": "A"}), ("/api/pay_gender", {"slot": "A", "gender": "woman"}),
                    ("/api/channel/sms", {"token": "x", "number": "+447700900123"}),
                    ("/oauth/flow/sms_start", {"request": "x", "number": "+447700900123"}),
@@ -487,7 +488,7 @@ class OnThePhoneOff(OnThePhone):
         self.assertIs(st["phones"]["A"]["verify"], False)
         answer = {**st, "puzzle": {"challenge": "b1." + "0" * 32 + ".4.20261118T091000Z." + "0" * 64, "bits": 4}}
         out = self.phone(st, """
-local.A.signin = true; Object.assign(local.A.form, { name: "Ines", age: "34", gender: "woman" }); renderPhone("A");
+local.A.signin = true; Object.assign(local.A.form, { name: "Ines", birthday: "1992-04-07", gender: "woman" }); renderPhone("A");
 var out = phone("A");
 await createAccount("A");""", answer)
         page = out["out"]
@@ -579,7 +580,7 @@ class Pages(unittest.TestCase):
         for a in accounts:
             self.assertEqual(set(a), {"door", "plan"})
         on = session(verify=True)
-        on.verify("A", "Ines", 34, "woman")
+        on.verify("A", "Ines", born(34), "woman")
         go_live(on, "A", "Ines")
         self.assertIn("verified_only", on.room_state()["inside"][0]["account"])
 

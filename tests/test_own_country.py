@@ -13,6 +13,7 @@ from belong.agent_llm import ClaudeAgent, build_draft
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoSession
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, oa_text, oa_tool, reply, text, tool
+from tests.helpers import born
 
 SHARED = ("Kingston", "Richmond", "Valencia", "Córdoba", "San Jose")
 
@@ -311,7 +312,7 @@ class ThroughTheApp(unittest.TestCase):
     def session(_self, agent_):
         s = DemoSession(seed=7, agent=agent_)
         s.run_inline = True
-        s.verify("A", "Mika", 31, "woman")
+        s.verify("A", "Mika", born(31), "woman")
         return s
 
     def test_the_openai_agent(self):

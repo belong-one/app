@@ -23,6 +23,7 @@ from belong.sim import run
 from belong.synth import generate
 from tests.helpers import gender_on, detail, warden
 from tests.test_demo import fill
+from tests.helpers import born
 
 
 class DatingWording(unittest.TestCase):
@@ -578,7 +579,7 @@ class TheReportedCase(unittest.TestCase):
 
     def introduced(self, message):
         s = DemoSession(seed=7, agent=None)
-        s.verify("B", "Mika", 31, "woman")
+        s.verify("B", "Mika", born(31), "woman")
         s.agent_message("B", message)
         s.submit("B", fill(s.slots["B"].draft))
         self.assertTrue(s.slots["B"].entry["accepted"])

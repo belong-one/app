@@ -4,7 +4,8 @@ What Belong keeps about an account, in one SQLite database that only the server'
 the files 0600):
 
   accounts   a random id that never leaves this module and the session that seats it (never a URL, an event, a
-             receipt or a reply); the first name, age band, gender, door, verified or not, plan, settings and the
+             receipt or a reply); the first name, birthday (a private fact that only ever gives the age band: schema.age_band_on;
+             None for an account kept before birthdays), age band, gender, door, verified or not, plan, settings and the
              message channel's confirmed address; the phone number or AI client user that opened it, and the identity document
              that verified it, only as keyed hashes (HMAC with the account key, which is kept apart from the database).
              Dates to the day only. No IP address and no browser details, ever.
@@ -34,7 +35,8 @@ the files 0600):
              did.
   payments   one row per payment through Stripe (payments.py has the flows): a random ref (the only thing Stripe and
              return addresses carry), its kind, state, amount and day, the Stripe ids only while they are needed, and
-             on an ID check waiting for its last step only its age band, gender and the document's keyed hash. Gone
+             on an ID check waiting for its last step only its birthday (the document's date of birth), age band, gender and
+             the document's keyed hash. Gone
              with the account. Whether an account's gender was chosen by its person because the document gave none
              (gender_stated) is a column of the account's.
   stripe_events, stripe_due, id_holds
@@ -73,7 +75,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = "6"
+from .schema import calendar_date
+
+SCHEMA_VERSION = "7"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -132,7 +136,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   login_email         TEXT,
   login_key           TEXT,
   google_key          TEXT,
-  staff               INTEGER NOT NULL DEFAULT 0
+  staff               INTEGER NOT NULL DEFAULT 0,
+  birth_date          TEXT
 );
 CREATE TABLE IF NOT EXISTS username_holds (
   name_hash  TEXT PRIMARY KEY,
@@ -259,6 +264,7 @@ CREATE TABLE IF NOT EXISTS payments (
   tries        INTEGER NOT NULL DEFAULT 0,
   counted_vr   TEXT,
   age_band     TEXT,
+  birth_date   TEXT,
   gender       TEXT,
   id_key       TEXT,
   redact_due   INTEGER NOT NULL DEFAULT 0,
@@ -279,7 +285,7 @@ CREATE TABLE IF NOT EXISTS id_holds (id_key TEXT PRIMARY KEY, until TEXT NOT NUL
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
-FACTS = ("first_name", "age_band", "gender", "door", "door_key", "verified", "id_key", "plan", "settings",
+FACTS = ("first_name", "age_band", "birth_date", "gender", "door", "door_key", "verified", "id_key", "plan", "settings",
          "channel_address", "channel_on", "channel_updates", "front", "verified_by")
 # How a verified account was verified: the ID check (paid, included with Monthly, or the ID check door), or by hand by
 # Belong staff (their person tools). On the account alone; matches see the same "Verified" either way.
@@ -290,7 +296,7 @@ PAY_KINDS = ("fee", "monthly", "identity", "signup_fee")
 PAY_STATES = ("creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired",
               "canceled")
 PAY_FINAL = frozenset({"applied", "spent", "ended", "failed", "expired", "canceled"})
-PAY_COLUMNS = frozenset({"stripe_id", "customer_id", "age_band", "gender", "id_key", "redact_due", "redact_next",
+PAY_COLUMNS = frozenset({"stripe_id", "customer_id", "age_band", "birth_date", "gender", "id_key", "redact_due", "redact_next",
                          "done_on", "account_id", "tries", "counted_vr"})
 DUE_ACTIONS = ("redact", "redact_poll", "cancel", "delete_customer", "expire")
 REF = re.compile(r"[0-9a-f]{32}")
@@ -331,7 +337,11 @@ _STEPS = (
     (4, (("unreachable_since", "TEXT"),)),
     (5, (("password_hash", "TEXT"), ("password_on", "TEXT"), ("login_email", "TEXT"), ("login_key", "TEXT"),
          ("google_key", "TEXT"), ("staff", "INTEGER NOT NULL DEFAULT 0"))),
+    (7, (("birth_date", "TEXT"),)),
 )
+# Version 7 also gave a payments row its own birth_date (an ID check waiting for its last step keeps the document's
+# date of birth, as it keeps its age band): added in place, like the accounts' columns.
+PAY_STEPS = (("birth_date", "TEXT"),)
 # Version 6 gave the message channel's columns (channel.py) and its way in their own names, keeping what they hold:
 # old name -> new name, and the front of an account opened through it -> "channel".
 RENAMED = (("email", "channel_address"), ("email_on", "channel_on"), ("email_updates", "channel_updates"))
@@ -450,6 +460,10 @@ class AccountStore:
                     if name not in have:
                         self._db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {kind}")
                         have.add(name)
+            paid = {r["name"] for r in self._db.execute("PRAGMA table_info(payments)")}
+            for name, kind in PAY_STEPS:
+                if name not in paid:
+                    self._db.execute(f"ALTER TABLE payments ADD COLUMN {name} {kind}")
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")
@@ -530,7 +544,10 @@ class AccountStore:
             raise StoreError("That account can't be kept.")
         verified = bool(facts["verified"])
         by = facts.get("verified_by") if facts.get("verified_by") in VERIFIED_BY else "id_check"
-        return (str(facts["first_name"]), str(facts["age_band"]), str(facts["gender"]), facts["door"],
+        born = facts.get("birth_date")
+        if born is not None and calendar_date(born) is None:
+            raise StoreError("That account can't be kept.")
+        return (str(facts["first_name"]), str(facts["age_band"]), born, str(facts["gender"]), facts["door"],
                 facts.get("door_key"), int(verified), facts.get("id_key"), facts["plan"],
                 json.dumps(settings, sort_keys=True), facts.get("channel_address") or None, int(bool(facts.get("channel_on"))),
                 int(bool(facts.get("channel_updates"))), facts["front"], by if verified else None)
@@ -551,10 +568,10 @@ class AccountStore:
                     raise StoreError("That can't open an account.")
                 try:
                     self._db.execute(
-                        "INSERT INTO accounts(id, user_handle, first_name, age_band, gender, door, door_key, verified, "
+                        "INSERT INTO accounts(id, user_handle, first_name, age_band, birth_date, gender, door, door_key, verified, "
                         "id_key, plan, settings, channel_address, channel_on, channel_updates, front, verified_by, created_on, "
                         "updated_on, username, username_key) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (account_id, secrets.token_bytes(32), *self._row_args(facts), _day(now), _day(now), username,
                          name_key))
                 except sqlite3.IntegrityError:
@@ -750,7 +767,7 @@ class AccountStore:
         """An account's facts as they are now: only ever an UPDATE of a row that is there, so a late save never brings
         a deleted account back. Whether the row was there. StoreError on a held door key, document or address."""
         try:
-            cur = self._write("UPDATE accounts SET first_name=?, age_band=?, gender=?, door=?, door_key=?, verified=?, "
+            cur = self._write("UPDATE accounts SET first_name=?, age_band=?, birth_date=?, gender=?, door=?, door_key=?, verified=?, "
                               "id_key=?, plan=?, settings=?, channel_address=?, channel_on=?, channel_updates=?, front=?, "
                               "verified_by=?, updated_on=? WHERE id=?", (*self._row_args(facts), _day(now), account_id))
         except sqlite3.IntegrityError:
@@ -906,7 +923,7 @@ class AccountStore:
             if row is not None and row["kind"] == "identity" and (sets.get("stripe_id") or row["stripe_id"]):
                 sets.setdefault("redact_due", 1)
         if from_state == "verified" and to_state != "verified":
-            sets.update(age_band=None, gender=None, id_key=None)
+            sets.update(age_band=None, birth_date=None, gender=None, id_key=None)
         names = ", ".join(f"{k}=?" for k in sets)
         cur = self._db.execute(f"UPDATE payments SET state=?{', ' + names if names else ''} WHERE ref=? AND state=?",
                                (to_state, *sets.values(), ref, from_state))
@@ -982,7 +999,8 @@ class AccountStore:
         (False, its state)); with facts carrying an id_key, the document checked free (another account's, or held:
         the row fails and is due for redaction: (False, "document")); the account's verified facts or plan written;
         the row advanced (and its covering row to covers_to); event_id recorded. (True, to_state) when this call won.
-        facts: {"age_band", "gender", "gender_stated", "id_key"} from payments.facts_from_report."""
+        facts: {"age_band", "birth_date", "gender", "gender_stated", "id_key"} from payments.facts_from_report (the
+        birth date the document's; None leaves the account's as it is)."""
         today = _day(now)
         with self._lock:
             self._today = today
@@ -1003,10 +1021,10 @@ class AccountStore:
                     return False, "document"
                 if target is not None and facts is not None:
                     cur = self._db.execute(
-                        "UPDATE accounts SET verified=1, verified_by='id_check', age_band=?, gender=?, gender_stated=?, "
-                        "id_key=?, updated_on=? WHERE id=?",
-                        (facts["age_band"], facts["gender"], int(bool(facts.get("gender_stated"))), facts["id_key"],
-                         today, target))
+                        "UPDATE accounts SET verified=1, verified_by='id_check', age_band=?, "
+                        "birth_date=COALESCE(?, birth_date), gender=?, gender_stated=?, id_key=?, updated_on=? WHERE id=?",
+                        (facts["age_band"], facts.get("birth_date"), facts["gender"],
+                         int(bool(facts.get("gender_stated"))), facts["id_key"], today, target))
                     if cur.rowcount != 1:
                         raise StoreError("No such account.")
                 if target is not None and plan is not None:

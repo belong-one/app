@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from belong import google_signin, server, signin
 from tests.oauth_helpers import RFC_JWK, sign
 from tests.test_account_site import SITE, Site
+from tests.helpers import born
 
 CLIENT = "client-a.apps.googleusercontent.com"
 
@@ -101,7 +102,7 @@ class OverHttp(Site):
         self.assertEqual(site.post("/auth/pending", {})[1], {"pending": True})
         status, p = site.post("/auth/puzzle", {"for": "signup"})
         from tests.test_account_site import solve
-        status, out = site.post("/auth/signup", {"via": "google", "name": "Ada", "age": 31, "gender": "woman",
+        status, out = site.post("/auth/signup", {"via": "google", "name": "Ada", "birthday": born(31), "gender": "woman",
                                                  "proof": solve(p["puzzle"])})
         self.assertEqual((status, out), (200, {"next": "/"}))
         posted = self.google.posted[-1][1]
@@ -124,7 +125,7 @@ class OverHttp(Site):
         site.jar = dict(b.jar)
         status, p = site.post("/auth/puzzle", {"for": "signup"})
         from tests.test_account_site import solve
-        status, out = site.post("/auth/signup", {"via": "google", "name": "Ada", "age": 31, "gender": "woman",
+        status, out = site.post("/auth/signup", {"via": "google", "name": "Ada", "birthday": born(31), "gender": "woman",
                                                  "proof": solve(p["puzzle"])})
         self.assertEqual(status, 200, out)
         page = self.page(site.jar).get("/me/state")[1]["account"]

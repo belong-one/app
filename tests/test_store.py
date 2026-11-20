@@ -18,6 +18,7 @@ from unittest import mock
 from belong import accounts, server
 from belong.accounts import AccountStore, KeyMismatch, Limits, StoreError, parse_cookies
 from belong.demo import DemoError, DemoSession, RealClock
+from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = "2026-11-15T10:00:00Z"
@@ -50,7 +51,7 @@ def sign_up_sms(s, number="+15550100", name="Odile"):
     slot = s.new_slot_id()
     s.slots[slot] = _Slot(slot)
     code = s.sms_start(slot, number, asker="pre:test")["code"]
-    s.sign_up(slot, "sms", name, 34, "woman", {"number": number, "code": code}, asker="pre:test")
+    s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker="pre:test")
     return slot, s.account_of[slot]
 
 

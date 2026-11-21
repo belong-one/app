@@ -84,6 +84,17 @@ class TheTurn(unittest.TestCase):
         self.assertEqual(stub.listing[0]["conversation"], [{"role": "assistant", "content": "Hi Maya, I'm your agent."}])
         self.assertEqual(wrote["title"], "Someone to watch movies with")  # a live listing keeps its name
 
+    def test_on_a_listing_a_save_to_your_info_goes_to_that_listing_as_the_live_concierge_does(self):
+        lid = SAMPLE["listings"][0]["id"]
+        stub = Stub([("update_info", {"items": [{"name": "trade", "values": ["glassblowing"], "hidden": True}],
+                                      "remove": []})])
+        out = tour_agent.turn(stub, sample(), "I blow glass for a living, keep that hidden", lid)
+        self.assertEqual([x["text"] for x in stub.listing], ["I blow glass for a living, keep that hidden"])
+        self.assertEqual([e["op"] for e in out["effects"]], ["listing"])
+        self.assertEqual(out["effects"][0]["id"], lid)
+        out = tour_agent.turn(stub, sample(), "I blow glass for a living, keep that hidden", "me")
+        self.assertEqual([e["op"] for e in out["effects"]], ["info"])  # on their profile: Your info
+
     def test_pause_delete_info_settings_and_a_match_come_back_as_changes(self):
         stub = Stub([("set_listing_active", {"listing_id": "t-movies", "active": False}),
                      ("answer_match", {"intro_id": "i-lena", "yes": False}),

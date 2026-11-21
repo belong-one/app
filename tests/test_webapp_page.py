@@ -138,6 +138,32 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertTrue(out["above"])
         self.assertFalse(out["last"])
 
+    def test_what_started_a_listing_shows_with_that_listings_history(self):
+        # Said before the listing existed (about a new listing), answered by the reply that opened it: with "Show
+        # relevant chat history only" on that listing, both are its history; a new-listing talk that opened nothing
+        # stays out.
+        view = json.loads(json.dumps(self.ada))
+        lid = view["listings"][0]["id"]
+        chat, seqs = view["main_chat"], view["chat_seq"]["main"]
+        add = [{"from": "me", "text": "Someone to sketch buildings with", "about": "new"},
+               {"from": "agent", "text": "Which city are you in?", "about": "new"},
+               {"from": "me", "text": "Lisbon please", "about": "new"},
+               {"from": "agent", "text": "I started your sketching listing.", "about": "new", "listings": [lid]},
+               {"from": "me", "text": "Thinking of a pottery class", "about": "new"},
+               {"from": "agent", "text": "Where would you like it?", "about": "new"}]
+        top = max(seqs or [0])
+        chat.extend(add)
+        seqs.extend(top + 10 + n for n in range(len(add)))
+        out = self.run_page(f"""
+  const log = () => {{ const el = env.ctx.document.querySelector("[data-log]"); return el ? el.innerHTML : ""; }};
+  env.click("row-{lid}"); await env.advance(50);
+  env.click("c-history"); await env.advance(50);
+  out.h = log();""", view)
+        for said in ("Someone to sketch buildings with", "Which city are you in?", "Lisbon please",
+                     "I started your sketching listing."):
+            self.assertIn(said, out["h"], said)
+        self.assertNotIn("Thinking of a pottery class", out["h"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]

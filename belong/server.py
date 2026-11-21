@@ -2528,10 +2528,14 @@ class _Handler(BaseHTTPRequestHandler):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
-                signed = who.resolve("me").kind == "account"
+                found = who.resolve("me")
+                signed = found.kind == "account"
+                # Staff or not decides only whether the website's account menu offers Belong's staff page; this
+                # browser's own account alone, never anyone else's.
+                staff = bool(signed and APP.store is not None and APP.store.is_staff(found.account))
                 rp = who.rp
-            return self._json(200, {"signed_in": signed, "google": GOOGLE is not None, "verify": APP.verify_on,
-                                    "passkeys": bool(passkeys.available() and rp is not None)})
+            return self._json(200, {"signed_in": signed, "staff": staff, "google": GOOGLE is not None,
+                                    "verify": APP.verify_on, "passkeys": bool(passkeys.available() and rp is not None)})
         if path == "/auth/google/start":
             return self._google_start()
         if path == "/auth/google/callback":
@@ -2752,6 +2756,19 @@ class _Handler(BaseHTTPRequestHandler):
                 with APP.lock:
                     asker = "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
                     return self._json(200, {"code": APP.sms_start(None, body.get("number"), asker=asker)["code"]})
+            if name == "logout":
+                # The website's account menu: this browser's own session ends (as the account page's Log out), and
+                # nothing else; signed out already, nothing to do.
+                with APP.lock:
+                    found = who.resolve("me")
+                    if found.kind == "account" and APP.store is not None:
+                        APP.store.end_session(found.token)
+                        APP.challenges.forget(binding=accounts.token_hash(found.token))
+                        who.sign_out("me")
+                        APP.release(found.account)
+                        APP.changes += 1
+                        APP.persist_accounts()
+                return self._json(200, {"signed_in": False})
             if name in ("passkey/options", "passkey/finish"):
                 if not passkeys.available():
                     raise Refused(503, PASSKEYS_OFF)
@@ -3026,7 +3043,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._redirect(fail)
         key = APP._account_key or b""
         gk = signin.google_key(key, sub)
-        back = flow.get("flow") or "/"
+        back = flow.get("flow") or site_origin() + "/"  # signed in: back to the website, its menu now the account's
         with APP.lock:
             who = self._browser(APP)
             account_id = APP.store.find_by_google(gk)

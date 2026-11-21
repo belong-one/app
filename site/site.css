@@ -35,6 +35,27 @@ p, li { text-wrap: pretty; }
 .site-top nav a:hover { color: var(--text-primary); }
 .site-top nav a[aria-current="page"] { color: var(--text-primary); border-bottom-color: var(--border-accent); }
 @media (max-width: 640px) { .site-top nav { gap: var(--space-4); } }
+/* Signed in: the account menu in Sign in's place (_account-menu.html), the web app's menu button and dropdown. */
+.site-top nav { align-items: center; }
+.acct { position: relative; }
+.menu-btn { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: inline-flex; flex-direction: column;
+  justify-content: center; align-items: center; gap: 4px; cursor: pointer; border-radius: var(--radius-md); }
+.menu-btn span { display: block; width: 16px; height: 2px; background: var(--text-primary); border-radius: 1px;
+  transition: transform var(--duration-base) var(--ease-standard), opacity var(--duration-base); }
+.menu-btn:hover { background: var(--surface-raised); }
+.menu-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.menu-btn[aria-expanded="true"] span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
+.menu-btn[aria-expanded="true"] span:nth-child(2) { opacity: 0; }
+.menu-btn[aria-expanded="true"] span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
+.acct-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; min-width: 200px;
+  background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md); padding: var(--space-1) 0; }
+.site-top nav .acct-menu a, .acct-menu button { all: unset; box-sizing: border-box; display: block; width: 100%;
+  padding: var(--space-3) var(--space-4); cursor: pointer; font: var(--text-body-s); color: var(--text-primary); }
+.site-top nav .acct-menu a:hover, .acct-menu a:focus-visible, .acct-menu button:hover, .acct-menu button:focus-visible {
+  background: var(--surface-raised); }
+.acct-menu button.sep { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); color: var(--text-secondary); }
+@media (prefers-reduced-motion: reduce) { .menu-btn span { transition: none; } }
 
 /* ---------- Sections ---------- */
 .section { padding: var(--space-24) 0; }

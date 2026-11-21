@@ -1,0 +1,49 @@
+<script>
+  /* Signed in at the account site? The nav's Sign in becomes the account menu: Profile, Web app, Badges, Admin (staff
+     accounts only) and Log out. Only asks the app's whoami, which answers this site's own address alone (signed in
+     or not, staff or not); nothing is read or kept here. Log out ends this browser's session at the app. */
+  (async () => {
+    const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
+    if (!m || !a) return;
+    const APP = m.content;
+    let me;
+    try {
+      const r = await fetch(APP + "/auth/whoami", { credentials: "include" });
+      if (!r.ok) return;
+      me = await r.json();
+    } catch (_) { return; /* the app is unreachable: keep Sign in */ }
+    if (!me || !me.signed_in) return;
+    const wrap = document.createElement("div");
+    wrap.className = "acct";
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "menu-btn"; btn.id = "acct-btn";
+    btn.setAttribute("aria-label", "Menu"); btn.setAttribute("aria-haspopup", "true"); btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", "acct-menu");
+    btn.innerHTML = "<span></span><span></span><span></span>";
+    const menu = document.createElement("div");
+    menu.className = "acct-menu"; menu.id = "acct-menu"; menu.hidden = true;
+    const items = [["Profile", APP + "/account"], ["Web app", APP + "/"], ["Badges", APP + "/badges"]];
+    if (me.staff) items.push(["Admin", APP + "/staff"]);
+    for (const [label, href] of items) {
+      const link = document.createElement("a");
+      link.href = href; link.textContent = label;
+      menu.append(link);
+    }
+    const out = document.createElement("button");
+    out.type = "button"; out.className = "sep"; out.id = "acct-logout"; out.textContent = "Log out";
+    menu.append(out);
+    wrap.append(btn, menu);
+    a.replaceWith(wrap);
+    const show = open => { menu.hidden = !open; btn.setAttribute("aria-expanded", String(open)); };
+    btn.addEventListener("click", e => { e.stopPropagation(); show(menu.hidden); if (!menu.hidden) menu.querySelector("a").focus(); });
+    document.addEventListener("click", e => { if (!wrap.contains(e.target)) show(false); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { show(false); btn.focus(); } });
+    out.addEventListener("click", async () => {
+      try {
+        await fetch(APP + "/auth/logout", { method: "POST", credentials: "include",
+                                            headers: { "Content-Type": "application/json" }, body: "{}" });
+      } catch (_) { /* reload all the same: the menu shows what the app says */ }
+      location.reload();
+    });
+  })();
+</script>

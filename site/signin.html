@@ -243,9 +243,10 @@
     const APP = document.querySelector('meta[name="belong-app"]').content;
     const $ = id => document.getElementById(id);
     const say = (id, text) => { const el = $(id); el.textContent = text || ""; el.hidden = !text; };
-    // A tour link (app/#tour) that came here to sign in goes on to the tour; only that one fixed name is carried.
-    const AFTER = location.hash === "#tour" ? "/#tour" : "/";
-    const home = () => location.assign(APP + AFTER);
+    // Signed in, back to the website's landing page, its menu now the account's (_account-menu.html); a tour link
+    // (app/#tour) that came here to sign in goes on to the tour, the one fixed name carried.
+    const AFTER = location.hash === "#tour" ? APP + "/#tour" : "./";
+    const home = () => location.assign(AFTER);
     async function call(path, body, err) {
       try {
         const r = await fetch(APP + path, { method: body === undefined ? "GET" : "POST", credentials: "include",
@@ -278,7 +279,7 @@
     (async () => {
       const me = await call("/auth/whoami");
       if (!me) return;
-      if (me.signed_in) return location.replace(APP + AFTER);
+      if (me.signed_in) return location.replace(AFTER);
       document.querySelectorAll(".google").forEach(b => { b.hidden = !me.google; });
       $("in-passkey").hidden = !(me.passkeys && window.PublicKeyCredential);
       // Signing in by email alone: no empty box above it and no "or" with nothing before it.

@@ -85,6 +85,27 @@ class Site(unittest.TestCase):
 
 
 class SigningUpAndIn(Site):
+    def test_the_websites_menu_learns_signed_in_and_staff_and_logs_this_browser_out(self):
+        b, status, _ = self.sign_up(username="ada_menu")
+        me = b.get("/auth/whoami")[1]
+        self.assertEqual((me["signed_in"], me["staff"]), (True, False))
+        self.assertTrue(self.store.set_staff("ada_menu", True))
+        self.assertTrue(b.get("/auth/whoami")[1]["staff"])
+        other = self.site()  # another browser, not signed in: never staff
+        theirs = other.get("/auth/whoami")[1]
+        self.assertEqual((theirs["signed_in"], theirs["staff"]), (False, False))
+        evil = Browser(self.port, host=f"localhost:{self.port}",
+                       headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+        evil.jar = dict(b.jar)
+        self.assertEqual(evil.post("/auth/logout", {})[0], 403)  # another site can't log them out
+        self.assertTrue(b.get("/auth/whoami")[1]["signed_in"])
+        self.assertEqual(b.post("/auth/logout", {}), (200, {"signed_in": False}))
+        me = b.get("/auth/whoami")[1]
+        self.assertEqual((me["signed_in"], me["staff"]), (False, False))
+        self.assertEqual(self.page(b.jar).get("/me/state")[0], 401)
+        self.assertEqual(b.post("/auth/logout", {}), (200, {"signed_in": False}))  # signed out already: nothing to do
+        self.assertEqual(self.store.count(), 1)  # the account stays
+
     def test_sign_up_then_sign_in_and_the_cookie(self):
         b, status, out = self.sign_up()
         self.assertEqual((status, out), (200, {"next": "/"}))

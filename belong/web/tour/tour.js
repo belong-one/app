@@ -823,7 +823,7 @@ async function playStep(i, my) {
   if (i < steps().length - 1 && !fast) {
     const nextGroup = groupOf(i + 1) !== groupOf(i);
     if (nextGroup) zoomOut();
-    await sleep(nextGroup ? GAP_PART : GAP_STEP);
+    await sleep(nextGroup ? GAP_PART : typeof s.gap === "number" ? s.gap : GAP_STEP);   // (a step may set its own: gap)
   }
   if (i === steps().length - 1) { zoomOut(); lastDone = true; card("done"); }
 }

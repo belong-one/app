@@ -231,11 +231,12 @@
   }
 
 
-  /* On this page the cream band, a lighter cream at 40% strength, multiplies over the web, like ink on paper: the
-     web stays fully visible through it, only tinted. The cream sits on a layer of its own behind the band's content, so
+  /* On this page the gray band, the palette's lightest gray at 40% strength, multiplies over the web, like ink on
+     paper: the web stays fully visible through it, only tinted. The gray sits on a layer of its own behind the band's
+     content, so
      the cards keep their own color, and it fades in and out over the band's top and bottom padding, so it has no hard
      edge. In the dark theme the band is the raised surface screened over the web instead, like light on a dark page. */
-  .band { position: relative; background: none; --band-tint: var(--sf-paper-200); --band-blend: multiply;
+  .band { position: relative; background: none; --band-tint: var(--sf-char-100); --band-blend: multiply;
     --diff-tint: color-mix(in srgb, var(--text-primary) 55%, var(--surface-app)); }
   :root[data-theme="dark"] .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
   .band::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--band-tint);

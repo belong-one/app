@@ -1,9 +1,14 @@
 /* The public website's shared layout: the landing page and the Use page. Built on the Belong design system
    (ds/tokens.css, ds/belong.css and the logo files, copied in by tools/build_site.py) and styled only with its
-   tokens: a white ground (near black in the dark theme), cream bands as accents, coral for the one action, periwinkle for the agents and every
-   hidden detail, mint for live status at most once per page. Open whitespace, not rules, separates things. */
+   tokens: a white ground, light gray bands as accents (the owner's choice for the website: cream stays the web app's),
+   coral for the one action, periwinkle for the agents and every hidden detail, mint for live status at most once per
+   page. Open whitespace, not rules, separates things. */
 
-:root { --page-margin: 24px; }
+/* The website's accent surface: the palette's lightest gray thinned with the ground, about as light as the cream it
+   replaces, so every band, stripe and chip that uses surface-raised turns gray here. (The website is always light; the
+   dark value is the system's own dark raised surface, only for a page that says dark.) */
+:root { --page-margin: 24px; --surface-raised: color-mix(in srgb, var(--sf-char-100) 40%, var(--surface-app)); }
+:root[data-theme="dark"] { --surface-raised: var(--sf-char-700); }
 @media (min-width: 960px) { :root { --page-margin: 40px; } }
 
 .wrap { max-width: var(--content-max); margin: 0 auto; padding: 0 var(--page-margin); }

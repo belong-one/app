@@ -86,7 +86,7 @@
     const monthly = a.plan === "monthly";
     $("plan-free").classList.toggle("now", !monthly); $("free-now").hidden = monthly;
     $("plan-monthly").classList.toggle("now", monthly); $("monthly-now").hidden = !monthly;
-    $("monthly-price").textContent = a.prices && a.prices.monthly_usd != null ? "$" + a.prices.monthly_usd + " a month" : "";
+    $("monthly-price").textContent = a.prices && a.prices.monthly_usd != null ? "$" + a.prices.monthly_usd + "/month" : "";
     $("subscribe").hidden = monthly; $("end-plan").hidden = !monthly;
     $("subscribe").classList.remove("secondary");
     if ($("verify-row")) $("verify-row").hidden = !!a.verified;  // one coral button: Add a password comes first

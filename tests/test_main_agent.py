@@ -102,6 +102,25 @@ class EachToolDoesWhatItSays(unittest.TestCase):
         self.assertTrue(stub.results[0][0])
         self.assertIn("Tell me more about it.", stub.results[0][1])
 
+    def test_on_a_listing_a_save_to_your_info_goes_to_that_listing_with_their_own_words(self):
+        # Where they're looking decides: a fact about themselves said on one of their listings goes to that listing
+        # (their own words carry whether to keep it hidden), never only to Your info; on their profile, Your info.
+        stub = MainStub()
+        s = two_people(stub)
+        answer_greeting(s)
+        lid = s.new_listing("A")
+        info_before = json.dumps(s.phone_state("A").get("info"), sort_keys=True)
+        stub.calls = [("update_info", {"items": [{"name": "trade", "values": ["glassblowing"], "hidden": True}],
+                                       "remove": []})]
+        s.main_message("A", "I blow glass for a living, keep that hidden", lid)
+        self.assertEqual(stub.listing_texts, ["I blow glass for a living, keep that hidden"])
+        self.assertTrue(stub.results[0][0])
+        self.assertEqual(json.dumps(s.phone_state("A").get("info"), sort_keys=True), info_before)
+        stub.listing_texts.clear()
+        s.main_message("A", "I blow glass for a living, keep that hidden", "me")
+        self.assertEqual(stub.listing_texts, [])
+        self.assertNotEqual(json.dumps(s.phone_state("A").get("info"), sort_keys=True), info_before)
+
     def test_pause_resume_and_delete_go_through_the_wardens_own_paths(self):
         s = opp_session()
         lid = live(s)

@@ -131,8 +131,8 @@ class _Turn:
     model call (the server records what it was handed, as DemoSession._agent_call does); check() gives a reason to
     start no more listing turns (today's allowance used), or None."""
 
-    def __init__(self, llm, sample: dict, typed: str, call=None, check=None):
-        self.llm, self.s, self.typed = llm, sample, typed
+    def __init__(self, llm, sample: dict, typed: str, call=None, check=None, looking=None):
+        self.llm, self.s, self.typed, self.looking = llm, sample, typed, looking
         self.call = call or (lambda fn, *a, **kw: fn(*a, **kw))
         self.check = check or (lambda: None)
         self.effects, self.done, self.refused, self.opened = [], [], [], []
@@ -230,6 +230,10 @@ class _Turn:
         return f"Started listing {l['id']} ({title or 'untitled'}). {out}"
 
     def run(self, tool: str, args: dict):
+        # As the live Concierge (DemoSession.main_message): on one of their listings, a save to Your info goes to that
+        # listing with their own words instead.
+        if tool == "update_info" and self.looking not in (None, "me", "new"):
+            tool, args = "message_listing", {"listing_id": self.looking, "text": self.typed}
         what = main_agent_what(tool)
         try:
             return True, self._run(tool, args if isinstance(args, dict) else {})
@@ -373,7 +377,7 @@ def turn(llm, raw_sample, text, context=None, call=None, check=None) -> dict:
         ctx = main_agent.context(sample, context)
     except (KeyError, TypeError, AttributeError, ValueError):
         raise ValueError("Bad request.")
-    t = _Turn(llm, sample, text, call, check)
+    t = _Turn(llm, sample, text, call, check, looking=context)
     try:
         said = t.call(llm.main_respond, _history(sample["main_chat"]), text, t.name, ctx, t.run)
     except AgentUnavailable:

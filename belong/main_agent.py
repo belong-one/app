@@ -84,15 +84,17 @@ MAIN_SYSTEM = (
     "until then call it a draft.\n"
     "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
     "never put them in their info. "
-    "Facts they tell you about themselves go to their info with update_info: each item has a name (one to three plain "
+    "Facts they tell you about themselves go where they are looking (the data below): on one of their listings, to "
+    "that listing with message_listing, shown or hidden as they asked; otherwise to their info with update_info, "
+    "and to their info as well only when they ask for that. In update_info each item has a name (one to three plain "
     "lower-case words), one to three short values, and hidden (true if they asked to keep it hidden). Never save what "
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
     "remove (its name as their info shows it, and a value, or an empty value for the whole item).\n"
     "set_settings changes their account settings: null keeps a setting as it is.\n"
     "The data below says what they are looking at. When they don't name a listing, they mean the one they're looking "
-    "at: pass what they say to it with message_listing. When they are looking at a new listing they are describing, "
-    "call create_listing with what they want. When they are looking at their profile, facts about themselves go to "
-    "their info with update_info.\n"
+    "at: pass what they say to it with message_listing, facts about themselves included. When they are looking at a "
+    "new listing they are describing, call create_listing with what they want. When they are looking at their "
+    "profile, facts about themselves go to their info with update_info.\n"
     "If the data below says you asked them whether they'd like opportunities and they answer it, call "
     "answer_opportunity_question (yes or no). Whatever they say about which opportunities they want, call "
     "set_opportunity_scope with the whole scope as it should now be (the current one is in the data below): categories "
@@ -135,7 +137,8 @@ MAIN_TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id"],
                       "properties": {"listing_id": _ID}}},
     {"name": "update_info", "description": "Add facts they said about themselves to their private info (items), and "
-                                           "take out what they asked to remove (remove).",
+                                           "take out what they asked to remove (remove). Not for a listing they "
+                                           "are looking at: that is message_listing.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["items", "remove"],
                       "properties": {"items": {"type": "array", "items": {
                           "type": "object", "additionalProperties": False, "required": ["name", "values", "hidden"],

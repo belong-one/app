@@ -4967,6 +4967,11 @@ class DemoSession:
         done, refused, opened = [], [], []
 
         def run(tool, args):
+            # Where they are looking decides where a fact about themselves goes (SPEC §2, the Concierge): on one of
+            # their listings, a save to Your info goes to that listing's own agent instead, with their own words (which
+            # carry whether to keep it hidden), so a detail they asked for on the listing never lands only in Your info.
+            if tool == "update_info" and context not in (None, "me", "new"):
+                tool, args = "message_listing", {"listing_id": context, "text": text}
             return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
 
         reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")

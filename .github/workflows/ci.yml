@@ -2,8 +2,9 @@
 # (tests/helpers.py), split into six shares that run side by side, and the 300-person simulation with its leak audit,
 # with the rules and with a hostile stand-in Matchmaker AI (exit 1 on any leak). A merge to main then deploys the app to
 # the VM and publishes the website to belong-one/website (belong.one) straight away, without testing again. The full
-# suite, on both Pythons, runs every night and on demand (Actions > Tests and deploy > Run workflow), and always
-# before a public launch.
+# suite, on both Pythons, runs on demand (Actions > Tests and deploy > Run workflow), always before a public launch,
+# and every night that main has changed since the last nightly run (a quiet night costs no Actions minutes beyond a
+# few seconds' look).
 name: Tests and deploy
 
 on:
@@ -11,7 +12,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "0 3 * * *"  # the full suite, nightly (03:00 UTC)
+    - cron: "0 3 * * *"  # the full suite, nightly (03:00 UTC), when main has changed
   workflow_dispatch:      # the full suite, on demand
 
 permissions:
@@ -51,8 +52,33 @@ jobs:
       - name: The same with a hostile stand-in Matchmaker AI (no network)
         run: python3 -m belong run --matcher hostile
 
+  # A nightly run tests main only if it differs from what the last nightly run tested (whatever that run found: a
+  # failure stays on the Actions page and in GitHub's email until a change to main is tested again).
+  changed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        name: Has main changed since the last nightly run?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+          if [ "$last" = "${{ github.sha }}" ]; then
+            echo "run=no" >> "$GITHUB_OUTPUT"; echo "main is as the last nightly run tested it: nothing to run."
+          else
+            echo "run=yes" >> "$GITHUB_OUTPUT"; echo "main has changed since the last nightly run: running the full suite."
+          fi
+
   full:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: changed
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && needs.changed.outputs.run == 'yes'))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

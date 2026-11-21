@@ -422,8 +422,8 @@ open them from the presenter's own browser, or sign in on another device with a 
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
 ([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:
 the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
-`tools/test_shard.py`) and the leak runs; the full suite runs nightly and on demand (Actions > Tests and deploy > Run
-workflow), and always before a public launch. One-time setup:
+`tools/test_shard.py`) and the leak runs; the full suite runs on demand (Actions > Tests and deploy > Run workflow), always
+before a public launch, and nightly when `main` has changed since the last nightly run. One-time setup:
 a deploy key (its private half is a GitHub secret, `VM_SSH_KEY`), the VM's address and host key as
 repo variables (`VM_HOST`, `VM_KNOWN_HOSTS`), and on the VM `sudo sh deploy/allow-deploys.sh "<public
 key>"`. That key can only run [belong-update](deploy/belong-update), which replaces the app's code and

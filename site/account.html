@@ -5,30 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your Belong account</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/ds/tokens.css">
-<link rel="stylesheet" href="/ds/belong.css">
-<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="ds/tokens.css">
+<link rel="stylesheet" href="ds/belong.css">
+<link rel="stylesheet" href="site.css">
+<link rel="icon" type="image/svg+xml" href="ds/logo/belong-icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="belong-app" content="{{app}}">
+<!--#include _gate.html-->
 <style>
-  /* The account page on the account site (server.account_page; TRUST.md #130): the website's account design, with
-     real data. A list of its parts on the left (a row of links across the top on phones) and each part as a card:
+  /* The account page, on the website (TRUST.md #130): part of the site, under its own header and menu, with the
+     account's real data from the app (APP's GET /me/state and POST /me/..., this site's exact origin only). A list of its parts on the left (a row of links across the top on phones) and each part as a card:
      the account itself, the AIs connected to it, the plan and the badges the person holds. Each row is a label, what
      it holds and one quiet action; a change opens in place. Removing, disconnecting, leaving, logging out everywhere and
      deleting ask first. The one coral button is the plan's (or, for an account with no password yet, Add a password).
-     No inline script: its script is /account.js, and the page is never framed. */
-  :root { --page-margin: 24px; }
-  @media (min-width: 960px) { :root { --page-margin: 40px; } }
-  body { margin: 0; display: flex; flex-direction: column; min-height: 100svh; background: var(--surface-card); }
-  .wrap { max-width: var(--content-max); margin: 0 auto; padding: 0 var(--page-margin); width: 100%; box-sizing: border-box; }
-  .site-top { background: var(--surface-nav-blur); }
-  .site-top .wrap { height: 72px; display: flex; align-items: center; }
-  .logo { display: inline-flex; margin-right: auto; }
-  .logo img { height: 26px; width: auto; display: block; }
-  .to-app { font: var(--text-label); color: var(--text-secondary); text-decoration: none; }
-  .to-app:hover { color: var(--text-primary); }
-  .site-foot { background: var(--surface-inverse); }
-  .site-foot .wrap { padding-top: 6px; padding-bottom: 6px; display: flex; align-items: center; }
-  .site-foot .logo img { height: 14px; }
+     Its script is _account-script.html, inline. The website can't send a no-framing header, so the page shows nothing and does nothing
+     inside a frame: it stays hidden until its script has seen it is the top window (.account.ready). */
+  body { display: flex; flex-direction: column; min-height: 100svh; }
+  .account { visibility: hidden; }
+  .account.ready { visibility: visible; }
   [hidden] { display: none !important; }
 
   .account { flex: 1; padding: var(--space-12) 0 var(--space-16); }
@@ -112,8 +106,11 @@
 <body>
 <header class="site-top">
   <div class="wrap">
-    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong" class="on-light" width="90" height="26"><img src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong" class="on-dark" width="90" height="26"></a>
-    <a class="to-app" href="/">Back to Belong</a>
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" class="on-light" width="90" height="26"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" class="on-dark" width="90" height="26"></a>
+    <nav aria-label="Site">
+      <a href="use.html">Usage</a>
+      <a href="signin.html" id="nav-signin">Sign in</a>
+    </nav>
   </div>
 </header>
 
@@ -222,7 +219,7 @@
         <section class="part card" id="issued" aria-labelledby="issued-title">
           <h2 id="issued-title">Issue badges</h2>
           <p class="note">For your group, club or company, with an invite link or code. Never who holds them.</p>
-          <a class="btn secondary sm more" href="/badges">Open the badge dashboard</a>
+          <a class="btn secondary sm more" href="{{app}}/badges">Open the badge dashboard</a>
         </section>
       </div>
     </div>
@@ -242,9 +239,10 @@
 
 <footer class="site-foot">
   <div class="wrap">
-    <a class="logo" href="https://belong.one/"><img src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="48" height="14"></a>
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="48" height="14"></a>
   </div>
 </footer>
-<script src="/account.js"></script>
+<!--#include _account-menu.html-->
+<!--#include _account-script.html-->
 </body>
 </html>

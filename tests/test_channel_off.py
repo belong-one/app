@@ -169,7 +169,8 @@ class OnThePages(unittest.TestCase):
             for words in ("send an email", "Belong through Email", "s-mail", "Belong by email", "Email or SMS"):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn("Two ways to use Belong", pages["index.html"])
-        for name in ("trust.html", "demo.html", "account.html", "authorize.html", "app.html"):
+        self.assertIn("account.html", pages)  # the account page is the website's now, read with the rest above
+        for name in ("trust.html", "demo.html", "authorize.html", "app.html"):
             text = switches.strip_channel((WEB / name).read_text(), False)
             self.assertNotRegex(text, r"(?i)belong by email|mailbox", name)
 

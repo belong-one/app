@@ -161,7 +161,7 @@ ONE_THEME = {
         ".btn.destructive": "light text on the error red in either theme",
         ".switch .track::after": "the off switch's thumb, a mid gray in either theme",
     },
-    "belong/web/account.html": {
+    "site/account.html": {
         "dialog::backdrop": "the light theme's veil (the dark theme's is given again, the system's overlay)",
     },
 }

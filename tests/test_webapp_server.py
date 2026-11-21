@@ -36,6 +36,7 @@ class WebApp(Site):
         self.assertEqual(b.get("/")[0], 303)
         self.assertEqual(b.last_headers["Location"], server.site_origin() + "/signin.html")
         self.assertEqual(b.get("/account")[0], 303)
+        self.assertEqual(b.last_headers["Location"], server.site_origin() + "/account.html")  # the website's page
         me = self.me()
         status, page = me.get("/")
         self.assertEqual(status, 200)
@@ -45,11 +46,8 @@ class WebApp(Site):
         self.assertEqual(me.last_headers["Cache-Control"], "no-store")
         self.assertEqual(me.last_headers["X-Frame-Options"], "DENY")
         self.assertNotRegex(page, r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
-        status, page = me.get("/account")
-        self.assertEqual(status, 200)
-        self.assertIn('<script src="/account.js"></script>', page)
-        self.assertIn('href="/"', page)  # back to the web app
-        self.assertEqual(me.last_headers["Content-Security-Policy"], server.FRAMELESS_CSP)
+        self.assertEqual(me.get("/account")[0], 303)  # signed in too: the account page is the website's
+        self.assertEqual(me.last_headers["Location"], server.site_origin() + "/account.html")
         self.assertEqual(server.route_kind("/account"), "product")
 
     def test_the_phone_view_is_the_accounts_own_through_the_warden(self):
@@ -147,8 +145,17 @@ class WebApp(Site):
         import inspect
         source = inspect.getsource(server._Handler._pay_post)
         self.assertIn('back = "/account" if session is APP', source)
-        js = (server.WEB / "account.js").read_text()
-        self.assertIn('history.replaceState(null, "", "/account")', js)
+        # The app's /account sends Stripe's return on to the website's account page with its ref, and nothing else.
+        b = self.page()
+        self.assertEqual(b.get("/account?pay=ref_ab-12&cancel=1&x=evil")[0], 303)
+        self.assertEqual(b.last_headers["Location"], server.site_origin() + "/account.html?pay=ref_ab-12&cancel=1")
+        self.assertEqual(b.get("/pay/return?pay=ref_ab-12")[0], 303)
+        self.assertEqual(b.last_headers["Location"], server.site_origin() + "/account.html?pay=ref_ab-12")
+        for bad in ("/account?pay=%3Cscript%3E", "/account?pay=a/../b", "/account?next=https://evil.example"):
+            self.assertEqual(b.get(bad)[0], 303)
+            self.assertEqual(b.last_headers["Location"], server.site_origin() + "/account.html", bad)
+        script = (server.WEB.parent.parent / "site" / "_account-script.html").read_text()
+        self.assertIn('call("/me/plan/return", { ref: q.get("pay")', script)
 
     def test_a_planted_holder_is_refused_and_the_audit_finds_one(self):
         from belong.warden import Warden

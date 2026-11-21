@@ -5,9 +5,9 @@ Two parts, on two sessions that share no store, key, board, Matchmaker or sign-i
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
 synthetic people, the rules Matchmaker, each person's own agent OpenAI's model or the rules). Open without the demo's password; each part has its own
 sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
-  /                         the account page (belong/web/account.html, /account.js) for a signed-in account, else 303 to
-                            the website's sign-in page (site_origin() + "/signin.html")
-  /pay/return               the same page, back from Stripe
+  /                         the web app (belong/web/app.html, /app.js) for a signed-in account, else 303 to the
+                            website's sign-in page (site_origin() + "/signin.html")
+  /account, /pay/return     303 to the website's account page (site/account.html), keeping only a Stripe return's ref
   /badges, /me/badges       the badge dashboard (belong/web/badges.html, /badges.js) for the signed-in account's own
                             badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
   /auth/whoami, /auth/puzzle, /auth/signin, /auth/signup, /auth/username, /auth/pending, /auth/sms_start (texts on
@@ -19,7 +19,7 @@ sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_H
                             Continue with Google (google_signin.py; only with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
   /me/state, POST /me/...   the account page's data (account_page, Warden.exit_account_page) and its changes: password,
                             name, username, logout, logout_all, delete, disconnect_ai, passkey/..., plan/..., badge/...;
-                            the app's own origin only
+                            the app's own origin, and the website's exact origin (site_me: CORS with credentials)
   /staff, /staff/api/...    Belong staff's page and person tools, for staff accounts alone (TRUST.md #126); anyone else
                             gets an unknown route's answer
   /oauth/..., /mcp, /.well-known/oauth-..., /puzzle   the person's own AI (below)
@@ -196,7 +196,6 @@ DEMO_FILES = {
 # The product (app.belong.one): the account page and its scripts, Belong staff's page, the sign-in page for a person's
 # own AI and the puzzle page, on APP, real accounts only. Open without the demo's password: each has its own sign-in.
 PRODUCT_FILES = {
-    "/account.js": (WEB / "account.js", _JS),
     "/badges.js": (WEB / "badges.js", _JS),
     "/staff": (WEB / "admin.html", _HTML),
     "/staff.js": (WEB / "admin.js", _JS),
@@ -847,6 +846,16 @@ NOT_HERE = "Not found."
 
 def _env_list(name: str) -> list:
     return [h.strip().lower() for h in os.environ.get(name, "").split(",") if h.strip()]
+
+
+def site_me(path: str) -> bool:
+    """The account routes the website's account page uses (GET /me/state and POST /me/<its actions>), which also
+    answer the website's exact origin: never the web app's own (/me/phone, /me/do/..., /me/badges, the tour's
+    Concierge), which stay the app's alone."""
+    if path == "/me/state":
+        return True
+    name = path.removeprefix("/me/") if path.startswith("/me/") else None
+    return bool(name) and not name.startswith(("do/", "tour/")) and name not in ("phone", "badges", "state")
 
 
 def site_origin() -> str:
@@ -1833,12 +1842,11 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/account",
-                       "/pay/return", "/badges"}
+STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/badges"}
 # The account site's pages (the account page, Belong staff's page) and Belong's sign-in and consent page for an AI: no
 # inline script and never framed by anyone, themselves included (a click on Delete, Disconnect or Connect must be the
 # person's own, on Belong's page).
-FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/account", "/pay/return", "/staff", "/badges"}
+FRAMELESS_PAGES = {"/oauth/authorize", "/puzzle", "/", "/staff", "/badges"}
 FRAMELESS_CSP = ADMIN_CSP.replace("frame-ancestors 'self'", "frame-ancestors 'none'")
 
 
@@ -1954,6 +1962,12 @@ class _Handler(BaseHTTPRequestHandler):
         return any(n.startswith(("belong_a_", "__Host-belong_a_", "belong_pre", "__Host-belong_pre", "belong_t_",
                                  "__Host-belong_t_", "belong_admin", "__Host-belong_admin", "belong_flow_",
                                  "__Host-belong_flow_")) for n in jar)
+
+    def _from_site(self) -> bool:
+        """The website's own pages (its account page): Origin exactly the website's, and Sec-Fetch-Site, when sent,
+        same-site (signin.account_origin_ok, as the /auth routes take it)."""
+        return self.headers.get("Origin") == site_origin() and signin.account_origin_ok(
+            self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site"), self._origin(), site_origin())
 
     def _same_origin(self) -> bool:
         """Stricter than _cross_site, for Belong staff's person tools: Sec-Fetch-Site (same-origin) or Origin (this
@@ -2108,9 +2122,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", cors)
             self.send_header("Access-Control-Expose-Headers", "WWW-Authenticate")
             self.send_header("Vary", "Origin")
-        elif path.startswith("/auth/") and self.headers.get("Origin") == site_origin():
-            # The website's sign-in page reads every answer of these routes, refusals too; its exact origin only,
-            # with credentials, never "*" (TRUST.md #129).
+        elif (path.startswith("/auth/") or site_me(path)) and self.headers.get("Origin") == site_origin():
+            # The website's sign-in and account pages read every answer of these routes, refusals too; its exact
+            # origin only, with credentials, never "*" (TRUST.md #129, #130).
             self.send_header("Access-Control-Allow-Origin", site_origin())
             self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Vary", "Origin")
@@ -2508,7 +2522,16 @@ class _Handler(BaseHTTPRequestHandler):
                 return self.send_error(404)
             return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
                                                                   f'href="{site_origin()}/"'.encode()), _HTML)
-        if path in ("/", "/account", "/pay/return", "/badges"):
+        if path in ("/account", "/pay/return"):
+            # The account page is on the website (site/account.html): old links, the web app's Account and Stripe's
+            # return come here and go on there, with a Stripe return's own ref (letters, digits, _ and - only) and
+            # nothing else of the query.
+            q = self._query()
+            ref = q.get("pay") if isinstance(q.get("pay"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", q.get("pay")) \
+                else None
+            keep = f"?pay={ref}" + ("&cancel=1" if q.get("cancel") == "1" else "") if ref else ""
+            return self._redirect(site_origin() + "/account.html" + keep)
+        if path in ("/", "/badges"):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
@@ -2521,8 +2544,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, page, _HTML)
             if path == "/":  # the web app (app.html: no inline script; its data from GET /me/phone)
                 return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
-                                                                      f'href="{site_origin()}/"'.encode()), _HTML)
-            return self._send(200, self._page("account.html").replace(b'href="https://belong.one/"',
                                                                       f'href="{site_origin()}/"'.encode()), _HTML)
         if path == "/auth/whoami":
             with APP.lock:
@@ -2542,7 +2563,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._google_callback()
         if path == "/me/state":
             fetch_site = self.headers.get("Sec-Fetch-Site")
-            if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
+            if not self._from_site() and fetch_site is not None and fetch_site.strip().lower() != "same-origin":
                 return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
             with APP.lock:
                 _match_if_due(APP)
@@ -2605,7 +2626,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
             return self._tour_concierge()
         if path.startswith("/me/"):
-            if not self._same_origin():
+            if not (self._same_origin() or (site_me(path) and self._from_site())):
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
             if self._no_store():
                 return
@@ -3078,7 +3099,7 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if self._refuse_host():
             return
-        if path.startswith("/auth/") and self.headers.get("Origin") == site_origin() and \
+        if (path.startswith("/auth/") or site_me(path)) and self.headers.get("Origin") == site_origin() and \
                 product_here(self._host()):
             self._extra_headers = [("Access-Control-Allow-Methods", "GET, POST"),
                                    ("Access-Control-Allow-Headers", "Content-Type"), ("Access-Control-Max-Age", "600")]

@@ -434,7 +434,7 @@ setup, upload a new archive and run step 3 again (`.env` is kept).
 
 One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
 once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `GET /me/phone`, its actions through
-`POST /me/do/<action>`, exactly what a person's own phone can do: TRUST.md #134), `/account` the account page, `/auth/...`
+`POST /me/do/<action>`, exactly what a person's own phone can do: TRUST.md #134), `/account` a redirect to the website's account page (`site/account.html`), `/auth/...`
 the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's page, and
 `/oauth/...` and `/mcp` a person's own AI. The web app's tour plays fixed files from `belong/web/tour/` (`tour.json`,
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
@@ -445,9 +445,9 @@ password. **The demo** (two phones, inspector, trust page, and the channel's inb
 The connector demo is off.
 
 **On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
-http://localhost:8000/account, the demo at
-http://localhost:8000/demo), and for the sign-in page `python3 tools/build_site.py --app http://localhost:8000` then
-`python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
+http://localhost:8100/account.html on the website, the demo at
+http://localhost:8000/demo), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
+then `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
 Locally both parts share one name; on the VM they don't. A new account's first visit offers the tour (it runs in the browser and sends nothing; the menu's Tour item replays it, and `localStorage["belong.tour"]` remembers that it was seen); wide windows get the dashboard, narrower than 1024 px the phone's layout, and the rail's last button switches light and dark.
 
 **Before merging this change**, on the VM, in this order:
@@ -570,7 +570,7 @@ every page answers 421.
 
 `site/` is the public website, five pages by choice: the landing page (`index.html`, short and visual, for anyone),
 the Use page (`use.html`): the ways to use Belong first, then everything an AI agent needs to connect, the developer
-page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; signing in lands on the web app at the account site's `/`, the account page is `/account`). The
+page (`developers.html`), for connecting an app, and Sign in (`signin.html`, which calls the account site; signing in comes back to the landing page, whose menu then offers the account page (`account.html`, on the website), the web app and, for staff, Admin). The
 technical parts of the Use and developer pages are Markdown, `site/use.md` and `site/developers.md`, made into their
 pages through `site/_page.html` and `site/_developers.html`; the Markdown itself is published beside them, with
 `site/llms.txt` pointing to it, so agents can read it as plain text. It is plain

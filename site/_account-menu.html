@@ -1,6 +1,6 @@
 <script>
-  /* Signed in at the account site? The nav's Sign in becomes the account menu: Account, Web app, Badges, Admin (staff
-     accounts only) and Log out. Only asks the app's whoami, which answers this site's own address alone (signed in
+  /* Signed in at the account site? The nav's Sign in becomes the account menu: Account (this site's own account page),
+     Web app, Admin (staff accounts only) and Log out. Only asks the app's whoami, which answers this site's own address alone (signed in
      or not, staff or not); nothing is read or kept here. Log out ends this browser's session at the app. */
   (async () => {
     const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
@@ -22,7 +22,7 @@
     btn.innerHTML = "<span></span><span></span><span></span>";
     const menu = document.createElement("div");
     menu.className = "acct-menu"; menu.id = "acct-menu"; menu.hidden = true;
-    const items = [["Account", APP + "/account"], ["Web app", APP + "/"], ["Badges", APP + "/badges"]];
+    const items = [["Account", "account.html"], ["Web app", APP + "/"]];
     if (me.staff) items.push(["Admin", APP + "/staff"]);
     for (const [label, href] of items) {
       const link = document.createElement("a");

@@ -7,12 +7,8 @@
     background: var(--surface-app); }
   .gate form { width: 100%; max-width: 320px; }
   .gate img { display: block; height: 30px; width: auto; margin: 0 auto var(--space-8); }
-  /* The wordmark for the ground's theme (the same rules the tokens switch by): ink on light, cream on dark. */
+  /* The wordmark for the ground's theme (the same rule the tokens switch by): ink on light, cream on dark. */
   .gate .gate-dark { display: none; }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .gate .gate-light { display: none; }
-    :root:not([data-theme="light"]) .gate .gate-dark { display: block; }
-  }
   :root[data-theme="dark"] .gate .gate-light { display: none; }
   :root[data-theme="dark"] .gate .gate-dark { display: block; }
   .gate .input { margin-bottom: var(--space-3); }

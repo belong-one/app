@@ -9,8 +9,8 @@ To update, download the artifact's project/ folder over tools/ds/ and run:
 
 This copies the fonts (one missing from the source keeps the copy already there, with a warning) and the dark theme
 file, and writes tokens.css with every token as a CSS variable: the light theme in :root, and every token that has a
-dark value again under @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ... } } (a page follows
-the system unless it sets data-theme="light") and under :root[data-theme="dark"] (the page's own switch).
+dark value again under :root[data-theme="dark"]. Every page is light, whatever the system's setting; only a page that
+sets data-theme="dark" turns dark, which the dashboard's own light/dark button does (by the owner's choice).
 belong/web/ds/belong.css (the components) is written by hand from tokens.
 """
 import json
@@ -20,7 +20,6 @@ import sys
 from pathlib import Path
 
 FAMILIES = ("color", "spacing", "radius", "shadow", "other", "fontWeight", "lineHeight", "letterSpacing", "timing")
-GUARD = ':root:not([data-theme="light"])'
 
 
 def css_value(v, theme: str = "light") -> str:
@@ -65,10 +64,8 @@ def build(src: Path, out: Path) -> str:
             lines.append(f"  --text-{s['name']}: {s['fontWeight']} {s['fontSize']}/{s['lineHeight']} {family};")
     lines.append("}")
     if dark:
-        lines += ["", "/* The dark theme: following the system unless a page sets data-theme=\"light\", */",
-                  "@media (prefers-color-scheme: dark) {", f"  {GUARD} {{"]
-        lines += [f"    {d}" for d in dark] + ["    color-scheme: dark;", "  }", "}",
-                                                "/* and on the page's own switch. */", ':root[data-theme="dark"] {']
+        lines += ["", "/* The dark theme, only on a page that sets data-theme=\"dark\" (the dashboard's own switch): every",
+                  "   page is light whatever the system's setting. */", ':root[data-theme="dark"] {']
         lines += [f"  {d}" for d in dark] + ["  color-scheme: dark;", "}"]
     return "\n".join(lines) + "\n"
 

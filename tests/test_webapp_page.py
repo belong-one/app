@@ -306,6 +306,26 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertNotIn("app-rail", html)
         self.assertLessEqual(len(PRIMARY.findall(html)), 1)
 
+    def test_the_dashboard_starts_light_whatever_the_system_says_and_dark_is_the_persons_choice(self):
+        """With the system asking for dark (the stand-in's matchMedia says yes to prefers-color-scheme: dark), the
+        dashboard is light all the same, until the person presses the button; the choice is kept for next time."""
+        system_dark = ('const mm0 = env.ctx.window.matchMedia; env.ctx.window.matchMedia = q => '
+                       '/prefers-color-scheme: dark/.test(q) ? { matches: true, addEventListener() {} } : mm0(q);')
+        out = self.run_page("""out.media = env.ctx.window.matchMedia("(prefers-color-scheme: dark)").matches;
+  out.first = env.ctx.window.document.documentElement.dataset.theme;
+  env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.label = env.page().match(/id="theme-btn" aria-label="([^"]*)"/)[1];
+  env.click("theme-btn"); await env.advance(10);
+  out.after = env.ctx.window.document.documentElement.dataset.theme; out.kept = env.storage.getItem("belong.theme");""", self.ada,
+                            extra=system_dark)
+        self.assertTrue(out["media"])  # the system says dark
+        self.assertEqual(out["first"], "light")
+        self.assertEqual(out["label"], "Dark mode")
+        self.assertEqual((out["after"], out["kept"]), ("dark", "dark"))
+        kept = self.run_page("""out.theme = env.ctx.window.document.documentElement.dataset.theme;""", self.ada,
+                             extra=system_dark + ' env.storage.setItem("belong.theme", "dark");')
+        self.assertEqual(kept["theme"], "dark")
+
     def test_markup_has_no_inline_handlers_and_storage_holds_only_its_three_keys(self):
         out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
   out.a = env.page(); env.click("theme-btn"); await env.advance(10); env.click("page-back"); await env.advance(10);

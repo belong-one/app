@@ -15,21 +15,16 @@ body {
   background-image: var(--gradient-app);
   background-attachment: fixed;
 }
-/* Page-level values built from tokens, one for each theme, by the same rules the tokens switch by (the system's dark
-   setting unless a page says light, or a page that says dark):
+/* Page-level values built from tokens, one for each theme, by the same rule the tokens switch by (dark only on a page
+   that says data-theme="dark"):
    --phone-bg, the phone's own off-white (the palest paper in light, a step up from the panels in dark);
    --part-bg, the gray behind a profile's parts and monograms (char-100 in light, the sunken gray in dark);
    --paper-ground, the faint off-white a page may stand on (the palest paper in light, the ground in dark). */
 :root { --phone-bg: var(--sf-paper-100); --part-bg: var(--sf-char-100); --paper-ground: var(--sf-paper-100); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --phone-bg: var(--surface-raised); --part-bg: var(--surface-sunken); --paper-ground: var(--surface-app); }
-}
 :root[data-theme="dark"] { --phone-bg: var(--surface-raised); --part-bg: var(--surface-sunken); --paper-ground: var(--surface-app); }
 /* A picture for each theme, by the same rules: .on-light (the ink wordmark) on the light ground, .on-dark (the cream
    wordmark) on the dark one. Each sits next to its twin; the other theme's is never shown. */
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .on-dark { display: none !important; } }
-:root[data-theme="light"] .on-dark { display: none !important; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .on-light { display: none !important; } }
+:root:not([data-theme="dark"]) .on-dark { display: none !important; }
 :root[data-theme="dark"] .on-light { display: none !important; }
 a { color: var(--text-accent); text-underline-offset: 2px; }
 a:hover { color: var(--accent-hover); }

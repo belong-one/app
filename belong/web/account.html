@@ -91,7 +91,6 @@
     background: var(--surface-card); }
   /* The veil behind a question: ink at 40% on the light theme, the system's overlay on the dark one. */
   dialog::backdrop { background: color-mix(in srgb, var(--sf-ink-900) 40%, transparent); }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) dialog::backdrop { background: var(--surface-overlay); } }
   :root[data-theme="dark"] dialog::backdrop { background: var(--surface-overlay); }
   dialog h2 { font: var(--text-heading-s); margin: 0 0 var(--space-2); }
   dialog p { margin: 0 0 var(--space-5); font: var(--text-body-s); color: var(--text-secondary); }

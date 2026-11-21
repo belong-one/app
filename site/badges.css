@@ -16,7 +16,6 @@
   color-scheme: light; }
 /* Belong's own dashboard follows the theme: its browser bar is the parts' gray, its three dots a strong line. */
 .stage { --chrome: var(--part-bg); --chrome-dot: var(--sf-char-200); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .stage { --chrome-dot: var(--border-strong); } }
 :root[data-theme="dark"] .stage { --chrome-dot: var(--border-strong); }
 .stage small { display: block; font: var(--text-caption); font-size: 11px; color: var(--text-tertiary); }
 .sb-mark { width: 22px; height: 22px; flex: none; }

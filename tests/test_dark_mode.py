@@ -1,13 +1,17 @@
-"""Every page reads in the dark theme (CLAUDE.md, Design): the pages follow the system's dark setting (unless a page
-says light) and a page's own switch, through the design system's tokens and their dark values. A color that doesn't
-switch is a page that turns unreadable: light text on a white ground, a white band under light text, the ink wordmark
-on a near black ground. So:
+"""Every page is light, whatever the system's setting (the owner's choice): the dark theme comes only with
+data-theme="dark", which only the dashboard's own light/dark button sets (belong/web/app.js), and the dashboard starts
+light too. The pages that can turn dark still read in it, through the design system's tokens and their dark values. A
+color that doesn't switch is a page that turns unreadable: light text on a white ground, a white band under light text,
+the ink wordmark on a near black ground. So:
+
+- no page, stylesheet or page script follows the system's setting (no prefers-color-scheme), nothing but the
+  dashboard's button sets data-theme="dark", and the dashboard is light until the person picks dark;
 
 - every token for a surface, a line or text in tools/ds/tokens.json, and every gradient token, has a dark value (the
   palette's own colors, sf-..., are the raw steps the themes are built from, and have none);
 - no page, stylesheet or page script under site/ and belong/web/ writes a literal color, outside the exceptions
   CLAUDE.md lists (the notification red, Google's G in Google's colors) and a browser's theme-color, which can't take a
-  token and must be the ground's own color for each theme;
+  token and must be the light ground's own color;
 - a neutral of the palette (paper, char, ink, black, white: they don't switch) is used only in a page-level value that
   is given again for the dark theme, or in one of the few things drawn in one theme on purpose, each named below with
   its reason;
@@ -108,12 +112,10 @@ def literal_colors(path: Path) -> list[str]:
     for svg in GOOGLE_G.findall(text):
         assert set(re.findall(r'fill="([^"]*)"', svg)) <= GOOGLE_COLORS, (path.name, svg[:80])
     text = GOOGLE_G.sub(" ", text)
-    themes = re.findall(r'<meta name="theme-color" content="([^"]*)"(?: media="\(prefers-color-scheme: (light|dark)\)")?>',
-                        text)
-    for color, scheme in themes:
-        assert scheme, (path.name, "a theme-color for each theme")
-        want = light_value("surface-app") if scheme == "light" else dark_value("surface-app")
-        assert color.lower() == want.lower(), (path.name, scheme, color, want)
+    for tag in re.findall(r'<meta name="theme-color"[^>]*>', text):
+        color = re.fullmatch(r'<meta name="theme-color" content="([^"]*)">', tag)
+        assert color, (path.name, "one theme-color, the light ground's, for every system setting", tag)
+        assert color.group(1).lower() == light_value("surface-app").lower(), (path.name, color.group(1))
     text = re.sub(r'<meta name="theme-color"[^>]*>', " ", text)
     text = without_comments(text).replace(NOTIFY, " ")
     found = [m.group(0) for m in HEX.finditer(text)] + [m.group(0) for m in FUNCTION.finditer(text)]
@@ -197,7 +199,7 @@ class TheTokensHaveADarkTheme(unittest.TestCase):
         self.assertGreater(checked, 40)
         self.assertEqual(missing, [])
         css = (WEB / "ds" / "tokens.css").read_text(encoding="utf-8")
-        dark = css[css.index("@media (prefers-color-scheme: dark)"):]
+        dark = css[css.index(':root[data-theme="dark"] {'):]
         self.assertIn("--gradient-app: linear-gradient(180deg, #121212 0%, #121212 100%);", dark)
         self.assertIn(f"#{dark_value('surface-app').lstrip('#')} 0%", dark)  # the ground's own dark color
 
@@ -226,16 +228,18 @@ class ThePagesFollowTheTheme(unittest.TestCase):
             "/* on white */ a { color: var(--text-primary); }": 0, "a { --notify: #ff0000; }": 0,
             '<a href="#top">x</a> TRUST.md &#130;': 0, '<path fill="currentColor"/>': 0,
             '<svg class="g" viewBox="0 0 48 48"><path fill="#EA4335" d=""/></svg>': 0,
-            '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">': 0,
+            '<meta name="theme-color" content="#ffffff">': 0,
         }
         with tempfile.TemporaryDirectory() as tmp:
             for text, want in cases.items():
                 path = Path(tmp) / "page.html"
                 path.write_text(text, encoding="utf-8")
                 self.assertEqual(len(literal_colors(path)), want, text)
-            path.write_text('<meta name="theme-color" content="#ffffff">', encoding="utf-8")
-            with self.assertRaises(AssertionError):  # one for each theme, never one for both
-                literal_colors(path)
+            for tag in ('<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">',
+                        '<meta name="theme-color" content="#121212">'):
+                path.write_text(tag, encoding="utf-8")
+                with self.assertRaises(AssertionError):  # never one for the system's dark setting, never a dark one
+                    literal_colors(path)
             path.write_text('<svg class="g"><path fill="#000000"/></svg>', encoding="utf-8")
             with self.assertRaises(AssertionError):  # only Google's own colors inside its G
                 literal_colors(path)
@@ -263,27 +267,31 @@ class ThePagesFollowTheTheme(unittest.TestCase):
         unused = {(f, s) for f, sels in ONE_THEME.items() for s in sels} - seen
         self.assertEqual(unused, set())  # the list says only what is so
 
-    def test_both_switches_say_the_same(self):
-        """A value given again for the dark theme is given under both rules the tokens switch by: the system's dark
-        setting (unless the page says light) and the page's own switch, with the same value."""
-        system_prefix, switch_prefix = ':root:not([data-theme="light"])', ':root[data-theme="dark"]'
+    def test_nothing_follows_the_systems_setting(self):
+        """Light whatever the system says: no page, stylesheet or script reads prefers-color-scheme or guards a rule
+        with :root:not([data-theme="light"]) (the old way of following it), tokens.css included."""
+        for path in page_files() + [WEB / "ds" / "tokens.css", BELONG_CSS]:
+            text = without_comments(path.read_text(encoding="utf-8"))
+            self.assertNotIn("prefers-color-scheme", text, str(path.relative_to(ROOT)))
+            self.assertNotIn(':root:not([data-theme="light"])', text, str(path.relative_to(ROOT)))
+        tokens = (WEB / "ds" / "tokens.css").read_text(encoding="utf-8")
+        self.assertIn(':root[data-theme="dark"] {', tokens)  # the dark theme is still there, for the button
+
+    def test_only_the_dashboards_button_turns_a_page_dark_and_it_starts_light(self):
         for path in page_files():
             text = without_comments(path.read_text(encoding="utf-8"))
-            system, switch, inside = [], [], []
-            for m in re.finditer(r"@media \(prefers-color-scheme: dark\) \{", text):
-                depth, at = 1, m.end()
-                while depth:
-                    depth += {"{": 1, "}": -1}.get(text[at], 0)
-                    at += 1
-                inside.append((m.start(), at))
-                system += [(sel, body) for sel, body in rules(text[m.end():at - 1]) if sel.startswith(system_prefix)]
-            outside = "".join(text[a:b] for a, b in zip([0] + [e for _, e in inside], [s for s, _ in inside] + [len(text)]))
-            switch = [(sel, body) for sel, body in rules(outside) if sel.startswith(switch_prefix)]
-            norm = lambda found, prefix: sorted((sel[len(prefix):].strip(), " ".join(body.split()))  # noqa: E731
-                                                for sel, body in found)
-            self.assertEqual(norm(system, system_prefix), norm(switch, switch_prefix), path.name)
-            if path == BELONG_CSS:
-                self.assertGreaterEqual(len(switch), 2)  # its page-level values and the wordmark swap
+            # The page's own theme: on <html>, or set from a script (one panel drawn dark inside a page, like the
+            # switched-off connector mockup's chat app, is part of that page's picture, not its theme).
+            sets = re.findall(r'<html\b[^>]*data-theme="dark"|documentElement\.dataset\.theme\s*=|'
+                              r'documentElement\.setAttribute\(\s*["\']data-theme', text)
+            # The dashboard's button; and the match card, which shows inside the person's own AI app (ChatGPT,
+            # Claude) and takes that app's theme from its host, so it matches the chat it sits in.
+            if path.name in ("app.js", "match-card.html"):
+                continue
+            self.assertEqual(sets, [], str(path.relative_to(ROOT)))
+        app = without_comments((WEB / "app.js").read_text(encoding="utf-8"))
+        self.assertIn('document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";', app)
+        self.assertIn('function isDark() { return document.documentElement.dataset.theme === "dark"; }', app)
 
 
 class TheWordmarkHasATwin(unittest.TestCase):
@@ -309,9 +317,7 @@ class TheWordmarkHasATwin(unittest.TestCase):
 
     def test_belong_css_shows_each_on_its_own_theme(self):
         css = " ".join(BELONG_CSS.read_text(encoding="utf-8").split())
-        for rule in ('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .on-dark { display: none !important; } }',
-                     ':root[data-theme="light"] .on-dark { display: none !important; }',
-                     '@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .on-light { display: none !important; } }',
+        for rule in (':root:not([data-theme="dark"]) .on-dark { display: none !important; }',
                      ':root[data-theme="dark"] .on-light { display: none !important; }'):
             self.assertIn(rule, css)
 

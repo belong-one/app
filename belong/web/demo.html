@@ -8,8 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Belong">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Belong demo</title>
 <link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
@@ -406,7 +405,6 @@
      deeper cream questions (the sunken gray, a step past cream, in the dark theme), with coral for status and the
      matches heading. */
   .phone { --question-bg: var(--sf-paper-400); }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .phone { --question-bg: var(--surface-sunken); } }
   :root[data-theme="dark"] .phone { --question-bg: var(--surface-sunken); }
   .card.intro.question { background: var(--question-bg) !important; }
   .card.intro { box-shadow: none; background: var(--surface-raised); border-color: transparent; }

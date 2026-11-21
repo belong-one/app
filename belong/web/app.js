@@ -334,7 +334,17 @@ function conciergeLog() {
       out.push({ ...m, seq: s[i] != null ? s[i] : Number.MAX_SAFE_INTEGER, lid: l.id, ord: 1e6 + i });
     });
   }
-  return out.sort((a, b) => a.seq - b.seq || a.ord - b.ord);   // (ord: their order; "at" is when, where a message has it)
+  out.sort((a, b) => a.seq - b.seq || a.ord - b.ord);   // (ord: their order; "at" is when, where a message has it)
+  // What was said before a listing existed (about a new listing or a suggestion) belongs to the listing it led to:
+  // the reply that opened it names it (listings), and the messages of that subject just before it get its id too.
+  let led = null, of = null;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i], s = m.lid || m.about || null;
+    if (m.listings && m.listings.length && (s === "new" || s === "suggest")) { led = m.listings[0]; of = s; }
+    else if (s !== of || (m.listings && m.listings.length)) { led = null; of = null; }
+    if (led && s === of) out[i] = { ...m, led };
+  }
+  return out;
 }
 const agentLines = () => conciergeLog().filter(m => m.from !== "me" && m.from !== "change").length;
 const conciergeBusy = () => !!(P && (P.main_busy || ui.cSending || listings().some(l => l.agent_busy)));
@@ -684,7 +694,7 @@ function greetingHtml(g) {
 // thin line, so the topics read apart. With "Show relevant chat history only" on, the chat shows only what was about
 // the subject the Concierge is looking at now (that listing, your profile, the new listing), and needs no lines.
 const TOPIC_BREAK = `<hr class="topic-break">`;
-const subjectOf = m => m.lid || m.about || null;
+const subjectOf = m => m.lid || m.led || m.about || null;   // (led: the listing a new listing's first words led to)
 function aboutNow(m, ctx) {
   if (!ctx) return true;
   const s = subjectOf(m);

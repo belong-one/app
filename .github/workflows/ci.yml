@@ -134,12 +134,16 @@ jobs:
       - name: Publish it to the website repo
         env:
           DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$DEPLOY_KEY" ]; then echo "No WEBSITE_DEPLOY_KEY secret yet, so the website is not published."; exit 0; fi
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/website_key && chmod 600 ~/.ssh/website_key
           # GitHub's own SSH host keys, read over HTTPS from its published list, so the push can't go anywhere else.
-          curl -fsS https://api.github.com/meta \
+          # Asked with this run's own token (an unauthenticated ask from a shared runner can be refused with a 403),
+          # and again a few times if GitHub refuses or doesn't answer.
+          curl -fsS --retry 4 --retry-all-errors --retry-delay 5 -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/meta \
             | python3 -c 'import json, sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' \
             > ~/.ssh/known_hosts
           cd _site

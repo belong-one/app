@@ -256,7 +256,7 @@ class Plans(unittest.TestCase):
     def test_the_defaults_are_the_designs(self):
         d = plans.defaults()
         self.assertEqual((d["free_tokens_per_day"], d["warn_at_percent"], d["monthly_price_usd"],
-                          d["monthly_tokens_per_day"], d["verification_fee_usd"]), (50_000, 90, 9, 2_000_000, 3))
+                          d["monthly_tokens_per_day"], d["verification_fee_usd"]), (1_000_000, 90, 9, 2_000_000, 3))
         self.assertEqual(plans.PLANS, ("free", "monthly"))
         d["pow_bits"] = 30
         self.assertEqual(plans.defaults()["pow_bits"], 20)  # a fresh copy each time

@@ -6,9 +6,10 @@ to the meter of the thread it runs on (charge), and the demo opens a meter aroun
 starting a listing, whose own agent then replies) opens a meter of its own, so nothing is counted twice.
 
 What a call used is what the model's own usage fields say (OpenAI's usage, Claude's usage), read strictly: a plain
-whole number, never negative, else nothing. A call whose answer carries no usage at all is counted by estimate
-instead (characters sent and received, divided by 4), as the rule-based agent's turns are, so no turn is ever free
-because a server didn't say.
+whole number, never negative, else nothing. Prompt text the provider read from its cache (the same fixed instructions
+sent again) counts a tenth of a token (CACHED_DIVISOR), as it is priced at about a tenth; everything else counts in
+full. A call whose answer carries no usage at all is counted by estimate instead (characters sent and received,
+divided by 4), as the rule-based agent's turns are, so no turn is ever free because a server didn't say.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import threading
 from contextlib import contextmanager
 
 CHARS_PER_TOKEN = 4
+CACHED_DIVISOR = 10  # a prompt token read from the provider's cache counts as a tenth of one (rounded up)
 
 _local = threading.local()
 
@@ -37,23 +39,33 @@ def estimate(*parts) -> int:
     return max(1, -(-chars // CHARS_PER_TOKEN))
 
 
+def cached(n: int) -> int:
+    """What n prompt tokens read from the provider's cache count as: a tenth, rounded up."""
+    return -(-n // CACHED_DIVISOR)
+
+
 def openai_tokens(response, sent) -> int:
-    """What one Chat Completions call used: its usage's total_tokens (else prompt plus completion tokens), or by
-    estimate from what was sent and the answer when it carries no usage."""
+    """What one Chat Completions call used: its usage's total_tokens or prompt plus completion tokens, whichever is
+    more, with the prompt's cached tokens (prompt_tokens_details.cached_tokens, never more than the prompt) counting a
+    tenth; or by estimate from what was sent and the answer when it carries no usage."""
     usage = response.get("usage") if isinstance(response, dict) else None
     if isinstance(usage, dict):
-        total = count(usage.get("total_tokens"))
-        return total or count(usage.get("prompt_tokens")) + count(usage.get("completion_tokens"))
+        prompt = count(usage.get("prompt_tokens"))
+        total = max(count(usage.get("total_tokens")), prompt + count(usage.get("completion_tokens")))
+        details = usage.get("prompt_tokens_details")
+        hit = min(prompt, count(details.get("cached_tokens"))) if isinstance(details, dict) else 0
+        return total - hit + cached(hit)
     return estimate(sent, response)
 
 
 def claude_tokens(response, sent) -> int:
-    """What one Messages call used: input and output tokens and the prompt cache's, or by estimate from what was sent
-    and the answer's text when it carries no usage."""
+    """What one Messages call used: input and output tokens and what was written to the prompt cache, in full, and what
+    was read from it at a tenth; or by estimate from what was sent and the answer's text when it carries no usage."""
     usage = getattr(response, "usage", None)
     if usage is not None:
         return sum(count(getattr(usage, k, 0)) for k in ("input_tokens", "output_tokens",
-                                                        "cache_creation_input_tokens", "cache_read_input_tokens"))
+                                                        "cache_creation_input_tokens")) + \
+            cached(count(getattr(usage, "cache_read_input_tokens", 0)))
     text = "".join(getattr(b, "text", "") or json.dumps(getattr(b, "input", {}), default=str)
                    for b in (getattr(response, "content", None) or []))
     return estimate(sent, text)

@@ -122,8 +122,9 @@ first name included (§4).
 
 **Plans** are on the account, never on the person on the board, never in anything sent to anyone else; a phone
 sees only its own. **Free** gives all of a person's agents (listing agents, the main agent, Your info's chat, and the
-turns the app starts itself) one daily allowance of tokens (default 50,000; the model's own usage counts; the
-rule-based agent's turns, and an answer with no usage, count by estimate, characters / 4): a notice once at 90%, in
+turns the app starts itself) one daily allowance of tokens (default 1,000,000; the model's own usage counts, prompt
+text read from the provider's cache at a tenth; the rule-based agent's turns, and an answer with no usage, count by
+estimate, characters / 4): a notice once at 90%, in
 fixed words with a way to subscribe, and a pause until the next day at 100%, while matching, answering matches,
 messages and settings carry on; where the app would ask a paused agent to reword, the phone's own "Change these
 too?" panel offers it instead. Verification is optional, $3. **Monthly** ($9 a month, through Stripe Checkout with

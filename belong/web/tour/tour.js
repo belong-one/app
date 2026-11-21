@@ -396,7 +396,37 @@ function drawHand(x, y) {
   const W = window.innerWidth || 800, H = window.innerHeight || 600;
   x = Math.min(W - 12, Math.max(6, x)); y = Math.min(H - 12, Math.max(6, y));
   const c = $("tour-cursor"); drawn = { x, y }; if (c) c.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  if (hand.shown) hoverAt(x, y);
 }
+// The hand hovers as a mouse does: what is under its tip, and everything that holds it, takes the page's own hover look.
+// Every :hover rule of the page's stylesheets is copied once with .t-hover in its place (mirrorHover), and the element
+// under the tip and its ancestors carry .t-hover while the hand is over them, so any hover effect, now or added later,
+// shows for Maya's pointer too. The cursor itself takes no pointer events, so the page underneath is what it finds.
+let hovered = [], mirrored = false;
+function mirrorHover() {
+  if (mirrored) return;
+  mirrored = true;
+  const copy = list => {
+    for (const r of [...list]) {
+      if (r.cssRules && !r.selectorText) { try { copy(r.cssRules); } catch (_) { /* a rule list it can't read */ } continue; }
+      if (!r.selectorText || !r.selectorText.includes(":hover")) continue;
+      const sel = r.selectorText.split(",").filter(p => p.includes(":hover")).map(p => p.replace(/:hover/g, ".t-hover")).join(",");
+      const home = r.parentRule || r.parentStyleSheet;
+      try { home.insertRule(`${sel} { ${r.style.cssText} }`, (home.cssRules || []).length); } catch (_) { /* a selector it can't take */ }
+    }
+  };
+  for (const sheet of [...(document.styleSheets || [])]) { try { copy(sheet.cssRules); } catch (_) { /* another origin's sheet */ } }
+}
+function hoverAt(x, y) {
+  if (typeof document.elementFromPoint !== "function") return;
+  mirrorHover();
+  const now = [];
+  for (let el = document.elementFromPoint(x + 1, y + 1); el && el !== document.documentElement; el = el.parentElement) now.push(el);
+  for (const el of hovered) if (!now.includes(el)) el.classList.remove("t-hover");
+  for (const el of now) if (!hovered.includes(el)) el.classList.add("t-hover");
+  hovered = now;
+}
+const clearHover = () => { for (const el of hovered) el.classList.remove("t-hover"); hovered = []; };
 function showHand() { const c = cursor(); if (!hand.shown) { hand.shown = true; hand.rest = clock(); c.style.opacity = "1"; } startDrift(); }
 function startDrift() {
   if (drifting || fast || stillMotion() || typeof requestAnimationFrame !== "function") return;
@@ -900,7 +930,7 @@ function fresh() {
 async function begin(welcome) {
   await load();
   gen++; stopAudio(); closeCard();
-  { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; }
+  { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; clearHover(); }
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
@@ -913,6 +943,7 @@ function leave() {
   gen++; running = false; playAll = false; stopAudio(); settle();
   setCam({ s: 1, x: 0, y: 0 });
   for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm"]) { const el = $(id); if (el) el.remove(); }
+  clearHover();
   setPref("seen", true);
   active = false;
   App().startReal(true);

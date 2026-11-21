@@ -17,7 +17,7 @@ PLANS = ("free", "monthly")
 
 # name -> (default, smallest allowed, largest allowed). Whole numbers only.
 NUMBERS = {
-    "free_tokens_per_day": (50_000, 1_000, 10_000_000),  # Free: tokens a day for Belong's agents, per account
+    "free_tokens_per_day": (1_000_000, 1_000, 10_000_000),  # Free: tokens a day for Belong's agents, per account
     "warn_at_percent": (90, 50, 99),  # the agent says once, in fixed words, that it will stop soon
     "monthly_price_usd": (9, 1, 100),  # Monthly, a month (simulated payment)
     "monthly_tokens_per_day": (2_000_000, 1_000, 100_000_000),  # Monthly's cap, for extreme cases only

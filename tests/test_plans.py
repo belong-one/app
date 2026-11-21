@@ -59,6 +59,16 @@ class Counting(unittest.TestCase):
         self.assertEqual(usage.openai_tokens({"usage": {"total_tokens": 900, "prompt_tokens": 1}}, {}), 900)
         self.assertEqual(usage.openai_tokens({"usage": {"prompt_tokens": 700, "completion_tokens": 50}}, {}), 750)
         self.assertEqual(usage.openai_tokens({"usage": {"total_tokens": "lots"}}, {}), 0)  # given, but not a count
+        # The prompt read from OpenAI's cache counts a tenth (rounded up); never more of it than the prompt itself, and
+        # a cached count that isn't a count is none.
+        hit = {"prompt_tokens": 9000, "completion_tokens": 500, "total_tokens": 9500,
+               "prompt_tokens_details": {"cached_tokens": 8000}}
+        self.assertEqual(usage.openai_tokens({"usage": hit}, {}), 1000 + 800 + 500)
+        self.assertEqual(usage.openai_tokens({"usage": {**hit, "prompt_tokens_details": {"cached_tokens": 99999}}}, {}),
+                         900 + 500)
+        self.assertEqual(usage.openai_tokens({"usage": {**hit, "prompt_tokens_details": {"cached_tokens": -1}}}, {}), 9500)
+        self.assertEqual(usage.openai_tokens({"usage": {**hit, "prompt_tokens_details": "lots"}}, {}), 9500)
+        self.assertEqual(usage.cached(1), 1)
         sent = {"messages": [{"role": "user", "content": "x" * 400}]}
         self.assertEqual(usage.openai_tokens({"choices": []}, sent), usage.estimate(sent, {"choices": []}))
         self.assertGreaterEqual(usage.openai_tokens({"choices": []}, sent), 100)
@@ -66,7 +76,7 @@ class Counting(unittest.TestCase):
     def test_claude_usage_counts_input_output_and_the_cache(self):
         r = NS(usage=NS(input_tokens=500, output_tokens=40, cache_creation_input_tokens=10, cache_read_input_tokens=7),
                content=[])
-        self.assertEqual(usage.claude_tokens(r, "sent"), 557)
+        self.assertEqual(usage.claude_tokens(r, "sent"), 551)  # the 7 read from the cache count as 1 (a tenth, up)
         none = NS(content=[NS(type="text", text="y" * 80)])
         self.assertEqual(usage.claude_tokens(none, "x" * 400), usage.estimate("x" * 400, "y" * 80))
 
@@ -242,7 +252,7 @@ class Monthly(unittest.TestCase):
             s.subscribe("A")
         # The same notice near Monthly's cap, without an offer.
         chat = []
-        s._charge(st, plans.warn_at(s.plan_numbers, "monthly"), chat)
+        s._charge(st, plans.warn_at(s.plan_numbers, "monthly") - st.used, chat)  # today's count up to the warning
         self.assertEqual([(m["text"], "subscribe" in m) for m in chat], [(plans.NOTICE[("monthly", "warn")], False)])
         # Back to Free: still verified.
         s.end_plan("A")

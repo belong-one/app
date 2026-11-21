@@ -225,6 +225,23 @@ class TheSignInPageUsesTheAccountSite(unittest.TestCase):
         self.assertIn('/auth/google/start?to=dashboard', page)
         self.assertNotRegex(page, r"[Ff]orgot")  # no reset by email: nothing about one
 
+    def test_signed_in_the_nav_is_the_account_menu_and_signing_in_comes_back_here(self):
+        """Every page with the nav swaps Sign in for the account menu once whoami says signed in: Account, Web app,
+        Badges, Admin only for staff, and Log out (the app's /auth/logout); signing in returns to the landing page,
+        except a tour link, which goes on to the tour."""
+        for name in ("index.html", "use.html", "developers.html"):
+            page = (OUT / name).read_text(encoding="utf-8")
+            self.assertIn('id="nav-signin"', page, name)
+            menu = page[page.index('/auth/whoami"'):]
+            for label, path in (("Account", "/account"), ("Web app", "/"), ("Badges", "/badges"), ("Admin", "/staff")):
+                self.assertIn(f'["{label}", APP + "{path}"]', menu, name)
+            self.assertIn('if (me.staff) items.push(["Admin"', menu, name)
+            self.assertIn('APP + "/auth/logout", { method: "POST", credentials: "include"', menu, name)
+            self.assertNotIn('a.textContent = "Account"', page, name)
+        page = (OUT / "signin.html").read_text(encoding="utf-8")
+        self.assertIn('const AFTER = location.hash === "#tour" ? APP + "/#tour" : "./";', page)
+        self.assertIn("location.replace(AFTER)", page)
+
     def test_what_the_server_turns_off_stays_hidden(self):
         """Google and passkeys start hidden and show only when /auth/whoami says they're on; a component's own display
         (.btn's inline-flex) must not undo hidden, and with neither on, no empty box or lone "or" sits above the form."""

@@ -276,19 +276,6 @@
   </div>
 </footer>
 <!--#include _glide.html-->
-<script>
-  /* Signed in at the account site already? The nav's Sign in becomes Account. Only asks the app's whoami, which
-     answers this site's own address alone; nothing is read or kept here. */
-  (async () => {
-    const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
-    if (!m || !a) return;
-    try {
-      const r = await fetch(m.content + "/auth/whoami", { credentials: "include" });
-      if (!r.ok) return;
-      const me = await r.json();
-      if (me && me.signed_in) { a.textContent = "Account"; a.href = m.content + "/"; }
-    } catch (_) { /* the app is unreachable: keep Sign in */ }
-  })();
-</script>
+<!--#include _account-menu.html-->
 </body>
 </html>

@@ -114,7 +114,8 @@ class OverHttp(Site):
         for never in (self.google.sub, "ya29", "s3cret"):
             self.assertNotIn(never, dump)
         again, status, where = self.go()
-        self.assertEqual((status, where), (303, "/"))  # the same Google account: signed in
+        self.assertEqual((status, where), (303, server.site_origin() + "/"))  # the same Google account: signed in, back
+        # to the website, whose menu is now the account's
         self.assertTrue(self.page(again.jar).get("/auth/whoami")[1]["signed_in"])
         self.assertEqual(self.store.count(), 1)
 

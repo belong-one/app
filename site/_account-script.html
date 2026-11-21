@@ -86,7 +86,7 @@
     const monthly = a.plan === "monthly";
     $("plan-free").classList.toggle("now", !monthly); $("free-now").hidden = monthly;
     $("plan-monthly").classList.toggle("now", monthly); $("monthly-now").hidden = !monthly;
-    $("monthly-price").textContent = a.prices && a.prices.monthly_usd != null ? "$" + a.prices.monthly_usd + " a month" : "";
+    $("monthly-price").textContent = a.prices && a.prices.monthly_usd != null ? "$" + a.prices.monthly_usd + "/month" : "";
     $("subscribe").hidden = monthly; $("end-plan").hidden = !monthly;
     $("subscribe").classList.remove("secondary");
     if ($("verify-row")) $("verify-row").hidden = !!a.verified;  // one coral button: Add a password comes first
@@ -95,19 +95,6 @@
     $("use-text").textContent = pct + "% used";
     $("meter").setAttribute("aria-valuenow", String(pct));
     $("meter-bar").style.width = pct + "%";
-    // Badges
-    const held = $("held-list"); held.textContent = "";
-    const badges = a.badges || { held: [] };
-    for (const h of badges.held) {
-      const b = trash("Leave");
-      b.addEventListener("click", () => ask("badge", h.name, () => call("/me/badge/leave", { number: h.number }, "held-err")));
-      held.append(row(h.name + " · " + h.issuer_name, h.description || "", b));
-    }
-    $("held-empty").hidden = badges.held.length > 0;
-    $("badge-code").hidden = !badges.can_hold;
-    const offer = badges.offer;
-    $("badge-offer").hidden = !offer;
-    if (offer) $("badge-offer-text").textContent = (offer.name || "") + " · " + (offer.issuer_name || "");
   }
 
   // A change opens in place: the value becomes a field with Save and Cancel. A new password is typed twice, after the
@@ -152,7 +139,6 @@
   const words = {
     passkey: n => [`Remove the passkey ${n}?`, "You won't be able to sign in with it any more.", "Remove"],
     ai: n => [`Disconnect ${n}?`, `${n} won't be able to use Belong for you until you connect it again.`, "Disconnect"],
-    badge: n => [`Leave the ${n} badge?`, "Its issuer would have to offer it to you again.", "Leave"],
     logout_all: () => ["Log out everywhere?", "You'll be signed out on every phone, computer and browser, this one too.", "Log out everywhere"],
     delete: () => ["Delete your account?", "Your account, listings, matches and chats will be deleted. This can't be undone.", "Delete account"],
   };
@@ -215,12 +201,6 @@
   if ($("get-verified")) $("get-verified").addEventListener("click", () => pay("/me/plan/verify"));
 
   // Badges: an invite code, then accept or not.
-  $("badge-code").addEventListener("submit", async e => {
-    e.preventDefault();
-    await call("/me/badge/preview", { code: $("badge-code-text").value.trim() }, "held-err");
-  });
-  $("badge-accept").addEventListener("click", () => call("/me/badge/accept", { code: $("badge-code-text").value.trim() }, "held-err"));
-  $("badge-decline").addEventListener("click", () => call("/me/badge/decline", {}, "held-err"));
 
   // The list of parts marks the one on screen.
   const links = [...document.querySelectorAll(".parts a")];
@@ -238,17 +218,6 @@
       history.replaceState(null, "", location.pathname + location.hash);
     }
     await call("/me/state");
-    // An invite link (the badge dashboard's: this page's address with #badge=<code>): its code in the field and its
-    // badge shown to accept or not; the code leaves the address at once.
-    if (location.hash.startsWith("#badge=")) {
-      const code = decodeURIComponent(location.hash.slice(7)).trim();
-      history.replaceState(null, "", location.pathname + location.search);
-      if (code) {
-        $("badge-code-text").value = code;
-        await call("/me/badge/preview", { code }, "held-err");
-        $("held").scrollIntoView();
-      }
-    }
     mark();
   })();
 })();

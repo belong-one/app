@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import unittest
@@ -194,15 +195,35 @@ class Origins(Site):
         self.assertEqual((r.status, r.getheader("Access-Control-Allow-Origin")), (204, SITE))
         c.close()
 
-    def test_account_changes_only_from_the_app_itself(self):
+    def test_account_changes_only_from_the_app_and_the_websites_account_page(self):
+        # The website's account page reads and changes the account (its exact origin, with credentials, CORS for it
+        # alone); the web app's own routes stay the app's; anywhere else is refused, and gets no CORS answer.
         b, *_ = self.sign_up()
         me = self.page(b.jar)
         self.assertEqual(me.get("/me/state")[0], 200)
         from_site = self.site()
         from_site.jar = dict(b.jar)
-        self.assertEqual(from_site.post("/me/logout", {})[0], 403)  # same site isn't enough: the app's own origin
-        self.assertNotIn("Access-Control-Allow-Origin", from_site.last_headers)
+        self.assertEqual(from_site.get("/me/state")[0], 200)
+        self.assertEqual(from_site.last_headers["Access-Control-Allow-Origin"], SITE)
+        self.assertEqual(from_site.last_headers["Access-Control-Allow-Credentials"], "true")
+        for web_app_only in ("/me/do/answer", "/me/badges", "/me/tour/concierge"):
+            self.assertEqual(from_site.post(web_app_only, {})[0], 403, web_app_only)
+            self.assertNotIn("Access-Control-Allow-Origin", from_site.last_headers)
+        self.assertEqual(from_site.get("/me/phone")[0], 403)
+        evil = Browser(self.port, host=f"localhost:{self.port}",
+                       headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+        evil.jar = dict(b.jar)
+        for path in ("/me/logout", "/me/delete", "/me/name"):
+            self.assertEqual(evil.post(path, {"confirm": True})[0], 403, path)
+            self.assertNotIn("Access-Control-Allow-Origin", evil.last_headers)
+        self.assertEqual(evil.get("/me/state")[0], 403)
+        self.assertNotIn("Access-Control-Allow-Origin", evil.last_headers)
+        sneaky = Browser(self.port, host=f"localhost:{self.port}", headers={"Origin": SITE, "Sec-Fetch-Site": "cross-site"})
+        sneaky.jar = dict(b.jar)
+        self.assertEqual(sneaky.post("/me/logout", {})[0], 403)  # the website's name, but not from the same site
         self.assertEqual(me.post("/me/logout", {}, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(from_site.post("/me/logout", {})[0], 200)  # its own Log out
+        self.assertEqual(from_site.get("/me/state")[0], 401)
 
 
 class Routes(Site):
@@ -261,16 +282,22 @@ class Routes(Site):
             self.assertEqual(me.get("/")[0], 200)
             self.sign_up(email="bea@example.org", name="Bea")
 
-    def test_the_account_page_is_never_framed_and_runs_no_inline_script(self):
-        b, *_ = self.sign_up()
-        me = self.page(b.jar)
-        status, page = me.get("/account")  # the account page moved to /account; / is the web app
-        self.assertEqual(status, 200)
-        csp = me.last_headers["Content-Security-Policy"]
-        self.assertIn("frame-ancestors 'none'", csp)
-        self.assertIn("script-src 'self';", csp)
-        self.assertNotRegex(page, r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
-        self.assertIn('<script src="/account.js"></script>', page)
+    def test_the_account_page_is_the_websites_and_does_nothing_in_a_frame(self):
+        # The website can't send frame-ancestors, so its account page stays hidden and binds nothing unless it is the
+        # top window: the check comes before anything else in its script, and fails closed.
+        page = (server.WEB.parent.parent / "site" / "account.html").read_text()
+        script = (server.WEB.parent.parent / "site" / "_account-script.html").read_text()
+        self.assertIn("  .account { visibility: hidden; }\n  .account.ready { visibility: visible; }", page)
+        guard = script.index("if (!top) return;")
+        self.assertLess(guard, script.index('classList.add("ready")'))
+        self.assertLess(guard, script.index("addEventListener"))
+        self.assertLess(guard, script.index("fetch("))
+        self.assertIn("try { top = window.top === window.self; } catch (_) { top = false; }", script)
+        self.assertNotRegex(script, r"\son[a-z]+=")
+        self.assertNotIn("innerHTML = data", script)
+        called = [p for p in re.findall(r'call\("(/[a-z/_]+)"', script) if p != "/me/"]  # ("/me/" + a kind of change)
+        self.assertTrue(called and all(p.startswith("/me/") and server.site_me(p) for p in called), called)
+        self.assertNotIn("Back to Belong", page)
 
 
 class ThePage(Site):
@@ -450,10 +477,9 @@ class IssuingBadges(Site):
     def test_the_account_site_has_its_own_badge_dashboard(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)
-        page = me.get("/account")[1]
+        page = (server.WEB.parent.parent / "site" / "account.html").read_text()  # on the website now
         self.assertIn('href="#issued"', page)
-        self.assertIn('href="/badges"', page)
-        self.assertIn(f'href="{server.site_origin()}/"', page)  # the logo goes to this run's website
+        self.assertIn('href="{{app}}/badges"', page)  # the badge dashboard stays the account site's
         status, html = me.get("/badges")
         self.assertEqual(status, 200)
         csp = me.last_headers["Content-Security-Policy"]

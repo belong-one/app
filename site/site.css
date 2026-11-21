@@ -42,7 +42,7 @@ p, li { text-wrap: pretty; }
 @media (max-width: 640px) { .site-top nav { gap: var(--space-4); } }
 /* Signed in: the account menu in Sign in's place (_account-menu.html), the web app's menu button and dropdown. */
 .site-top nav { align-items: center; }
-.acct { position: relative; }
+.acct { position: relative; display: flex; align-items: center; } /* a flex box: no line box around the button, so it centers on the nav */
 .menu-btn { all: unset; box-sizing: border-box; width: 36px; height: 36px; display: inline-flex; flex-direction: column;
   justify-content: center; align-items: center; gap: 4px; cursor: pointer; border-radius: var(--radius-md); }
 .menu-btn span { display: block; width: 16px; height: 2px; background: var(--text-primary); border-radius: 1px;

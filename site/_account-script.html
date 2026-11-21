@@ -1,7 +1,15 @@
-// The account page (account.html; server.account_page and /me/...). Every value from the server is written with
-// textContent, never as markup. Signed out, the page goes to the website's sign-in page.
+<script>
+// The account page's script, inline as every site page's (account.html; the app's server.account_page and /me/..., which answer this site's
+// exact origin with credentials). Every value from the server is written with textContent, never as markup. Signed
+// out, the page goes to the sign-in page. Inside a frame it does nothing at all: the website can't send a no-framing
+// header, so the page stays hidden and no action is ever bound unless it is the top window.
 (() => {
   "use strict";
+  let top = false;
+  try { top = window.top === window.self; } catch (_) { top = false; }
+  if (!top) return;
+  const APP = document.querySelector('meta[name="belong-app"]').content;
+  document.querySelector(".account").classList.add("ready");
   const $ = id => document.getElementById(id);
   let state = null;
 
@@ -14,11 +22,11 @@
   async function call(path, body, where) {
     let r, data = {};
     try {
-      r = await fetch(path, { method: body === undefined ? "GET" : "POST", credentials: "same-origin",
+      r = await fetch(APP + path, { method: body === undefined ? "GET" : "POST", credentials: "include",
         headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       try { data = await r.json(); } catch (_) { data = {}; }
     } catch (_) { say(where || "page-err", "Belong couldn't be reached. Try again."); return null; }
-    if (r.status === 401) { location.replace(data.signin || "https://belong.one/signin.html"); return null; }
+    if (r.status === 401) { location.replace("signin.html"); return null; }
     if (!r.ok) { say(where || "page-err", data.error || "That didn't work. Try again."); return null; }
     if (where) say(where, "");
     if (typeof data.next === "string" && data.account === null) { location.replace(data.next); return null; }
@@ -225,9 +233,9 @@
     // Back from Stripe (payments.Payments: the address it was sent with, and "pay"): the page asks for it here, from
     // its own origin, and nothing changes before that.
     const q = new URLSearchParams(location.search);
-    if (q.has("pay") || location.pathname === "/pay/return") {
-      await call("/me/plan/return", q.get("pay") ? { ref: q.get("pay"), cancel: q.get("cancel") === "1" } : {}, "plan-err");
-      history.replaceState(null, "", "/account");
+    if (q.has("pay")) {  // back from Stripe (the app's /account and /pay/return send it here with its ref)
+      await call("/me/plan/return", { ref: q.get("pay"), cancel: q.get("cancel") === "1" }, "plan-err");
+      history.replaceState(null, "", location.pathname + location.hash);
     }
     await call("/me/state");
     // An invite link (the badge dashboard's: this page's address with #badge=<code>): its code in the field and its
@@ -244,3 +252,4 @@
     mark();
   })();
 })();
+</script>

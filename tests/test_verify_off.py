@@ -598,9 +598,9 @@ class Pages(unittest.TestCase):
                           'id="up-number"', "phone number or code", "text you a code", "SMS"):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn('id="up-number"', on_pages["signin.html"])
-        account = (WEB / "account.html").read_text()  # the account page, on the account site
-        self.assertIn("Get verified", switches.strip_verify(account, True))
-        self.assertNotIn("Get verified", switches.strip_verify(account, False))
+        # The account page, on the website: its Get verified only in the build with the ID check on.
+        self.assertIn("Get verified", on_pages["account.html"])
+        self.assertNotIn("Get verified", off_pages["account.html"])
         self.assertIn("verified or not", on_pages["use.md"])
         # Email is no longer a way to use Belong (owner, 2026-11-19): neither state offers it.
         for pages in (on_pages, off_pages):

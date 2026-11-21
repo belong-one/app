@@ -325,7 +325,7 @@ panel only. Once Belong revokes it, it is never made again in that database.
 
 ### The web app (app.belong.one; `belong/web/app.html`, `server.py`'s `/me/phone` and `/me/do`)
 
-Signed in, app.belong.one/ is the web app; the account page moves to `/account` (the menu's Account item). Sign-in
+Signed in, app.belong.one/ is the web app; the account page is the website's (belong.one/account.html, the menus' Account item), its data from the app. Sign-in
 (belong.one/signin.html, Google, a passkey) lands on `/`. It runs on the real accounts' session only (real time:
 TRUST.md #131) and does exactly what a person's own phone can, for their own account (TRUST.md #134):
 

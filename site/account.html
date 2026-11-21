@@ -15,7 +15,7 @@
 <style>
   /* The account page, on the website (TRUST.md #130): part of the site, under its own header and menu, with the
      account's real data from the app (APP's GET /me/state and POST /me/..., this site's exact origin only). A list of its parts on the left (a row of links across the top on phones) and each part as a card:
-     the account itself, the AIs connected to it, the plan and the badges the person holds. Each row is a label, what
+     the account itself, the AIs connected to it, the plan and issuing badges. Each row is a label, what
      it holds and one quiet action; a change opens in place. Removing, disconnecting, leaving, logging out everywhere and
      deleting ask first. The one coral button is the plan's (or, for an account with no password yet, Add a password).
      Its script is _account-script.html, inline. The website can't send a no-framing header, so the page shows nothing and does nothing
@@ -126,14 +126,12 @@
         <a href="#details">Account</a>
         <a href="#ais">Connected AIs</a>
         <a href="#plan">Plan and billing</a>
-        <a href="#held">Badges you hold</a>
         <a href="#issued">Issue badges</a>
       </nav>
 
       <div>
         <section class="part card" id="details" aria-labelledby="details-title">
           <h2 id="details-title">Account</h2>
-          <p class="note">Only you see these. Your matches see only what your listings show.</p>
           <div class="row" data-edit="name"><span class="k">Name</span><span class="v" id="v-name"></span><button type="button" class="icon" aria-label="Change name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
           <div class="row" data-edit="username"><span class="k">Username</span><span class="v" id="v-username"></span><button type="button" class="icon" aria-label="Change username"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
           <div class="row"><span class="k">Email address</span><span class="v" id="v-email"></span><span></span></div>
@@ -201,24 +199,8 @@
           <p class="err" id="plan-err" role="alert" hidden></p>
         </section>
 
-        <section class="part card" id="held" aria-labelledby="held-title">
-          <h2 id="held-title">Badges you hold</h2>
-          <p class="note">Nobody else sees who holds a private badge.</p>
-          <div id="held-list"></div>
-          <p class="empty" id="held-empty" hidden>You don't hold any badges.</p>
-          <form class="edit more" id="badge-code" novalidate>
-            <input class="input" id="badge-code-text" aria-label="Invite code" autocomplete="off" spellcheck="false">
-            <button class="btn secondary sm" type="submit">Add a badge</button>
-          </form>
-          <div class="row wide" id="badge-offer" hidden><span class="v" id="badge-offer-text"></span>
-            <span class="edit"><button type="button" class="btn secondary sm" id="badge-accept">Accept</button>
-            <button type="button" class="btn secondary sm" id="badge-decline">Not now</button></span></div>
-          <p class="err" id="held-err" role="alert" hidden></p>
-        </section>
-
         <section class="part card" id="issued" aria-labelledby="issued-title">
           <h2 id="issued-title">Issue badges</h2>
-          <p class="note">For your group, club or company, with an invite link or code. Never who holds them.</p>
           <a class="btn secondary sm more" href="{{app}}/badges">Open the badge dashboard</a>
         </section>
       </div>

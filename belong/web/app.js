@@ -671,7 +671,11 @@ function gearPop(l) {
 // A new listing opens with the Concierge offering its help: a moment of its writing, then the
 // question, in the chat where the listing was started (it stays there for the rest of the visit).
 const GREET_MS = 700, GREETING = "How can I assist?";
-const logKey = m => m.seq + ":" + m.ord + ":" + (m.lid || "");
+// A greeting's place: right before the first thing the person said after pressing New listing (its "mine": how many
+// of their own messages there were then), or last while they haven't said anything since. Their own messages are only
+// ever added, never moved or renumbered, unlike the rest of the log (a notice moves to the end, a reload renumbers), so
+// it never drifts below a reply.
+const mineCount = log => log.filter(m => m.from === "me").length;
 function greetingHtml(g) {
   return now() - g.t < GREET_MS ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>`
     : `<div class="bubble agent">${esc(GREETING)}</div>`;
@@ -689,7 +693,8 @@ function aboutNow(m, ctx) {
 }
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
-  const log = conciergeLog().filter(m => !only || aboutNow(m, ctx));
+  let said = 0;
+  const log = conciergeLog().map(m => ({ ...m, said: m.from === "me" ? ++said : null })).filter(m => !only || aboutNow(m, ctx));
   let lastLid = null;
   const out = log.map((m, n) => {
     const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
@@ -700,12 +705,12 @@ function conciergeBubbles() {
     lastLid = subject;
     return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}`;
   });
-  // each sits right after the message that was last when New listing was pressed (by that message, not by count), under
-  // a line of its own: a new listing is a new subject
+  // each sits right before the first thing they said after New listing was pressed (mineCount), under a line of its
+  // own: a new listing is a new subject
   for (const g of ui.greets.slice().reverse()) {
     if (only && !(ctx && ctx.isNew)) continue;
-    const i = g.after === null ? 0 : log.findIndex(m => logKey(m) === g.after);
-    const at = i < 0 ? out.length : g.after === null ? 0 : i + 1;
+    const i = log.findIndex(m => m.said !== null && m.said > g.mine);
+    const at = i < 0 ? out.length : i;
     out.splice(at, 0, (at > 0 && !only ? TOPIC_BREAK : "") + greetingHtml(g));
   }
   const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
@@ -1107,8 +1112,8 @@ function newListing() {
   ui.drafting = { lid: null }; ui.parked = null; ui.selected = null; ui.page = null; ui.editing = null; ui.nav = "belong";
   ui.concierge.open = true;
   // the Concierge offers its help (once: pressing New listing again before answering doesn't ask twice)
-  const log = conciergeLog(), after = log.length ? logKey(log[log.length - 1]) : null, last = ui.greets[ui.greets.length - 1];
-  if (!last || last.after !== after) { ui.greets.push({ after, t: now() }); setTimeout(render, GREET_MS + 20); }
+  const mine = mineCount(conciergeLog()), last = ui.greets[ui.greets.length - 1];
+  if (!last || last.mine !== mine) { ui.greets.push({ mine, t: now() }); setTimeout(render, GREET_MS + 20); }
   if (isDesk()) { ui.focusPane = "concierge"; ui.focusNext = "comp-main"; } else ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } };
   render();
 }
@@ -1484,7 +1489,8 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 // The real account: its own view, matching while the page is open, and the first-visit greeting (app_opened).
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, phone: { screen: "belong" } });
+  // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, greets: [], phone: { screen: "belong" } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -1536,7 +1542,7 @@ window.BelongApp = {
   get transport() { return transport; },
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
-  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ after: g.after, t: -1e9 })) }); },
+  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ mine: g.mine, t: -1e9 })) }); },
   restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
   // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
   // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).

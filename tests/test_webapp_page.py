@@ -115,6 +115,29 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertTrue(out["order"])
         self.assertTrue(out["lined"])
 
+    def test_the_greeting_never_drifts_below_a_reply_when_the_log_is_renumbered(self):
+        # A reload (or a notice moved to the end) gives the log's entries new numbers: the greeting still sits above
+        # the first thing the person said after New listing, never under the Concierge's latest reply.
+        out = self.run_page("""
+  const log = () => { const el = env.ctx.document.querySelector("#concierge [data-log], [data-log]"); return el ? el.innerHTML : ""; };
+  env.click("new-listing"); await env.advance(900);
+  { const v = JSON.parse(JSON.stringify(env.view()));
+    v.phone.main_chat.push({ from: "me", text: "Someone to cook with" }, { from: "agent", text: "Which city are you in?" });
+    // every entry renumbered, as after a reload, in the order it was said
+    const listings = {}; let n = 0;
+    for (const l of v.phone.listings || []) listings[l.id] = (l.chat || []).map(() => 7e15 + n++);
+    v.version = "v9"; v.phone.chat_seq = Object.assign({}, v.phone.chat_seq,
+      { main: v.phone.main_chat.map(() => 7e15 + n++), listings });
+    env.onAct = () => { env.view = () => v; return { body: v }; }; }
+  env.type("comp-main", "Someone to cook with"); env.click("send-main"); await env.advance(50);
+  const h = log();
+  out.count = (h.match(/How can I assist[?]/g) || []).length;
+  out.above = h.indexOf("How can I assist?") < h.indexOf("Someone to cook with");
+  out.last = h.lastIndexOf("How can I assist?") > h.lastIndexOf("Which city are you in?");""", self.ada)
+        self.assertEqual(out["count"], 1)
+        self.assertTrue(out["above"])
+        self.assertFalse(out["last"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]

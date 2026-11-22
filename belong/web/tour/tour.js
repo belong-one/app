@@ -573,7 +573,9 @@ async function pointAt(el, press = true) {
   // in view, it doesn't move (only something out of view brings it along).
   const r0 = el.getBoundingClientRect();
   const inView = r0.left >= 0 && r0.top >= 0 && r0.right <= window.innerWidth && r0.bottom <= window.innerHeight;
-  if (camLock && camLock.g === groupOf(current) && inView) { /* fixed */ }
+  // A step said over the whole screen (wide) keeps the camera out, whatever it presses.
+  const wide = current >= 0 && steps()[current] && steps()[current].wide;
+  if (wide || (camLock && camLock.g === groupOf(current) && inView)) { /* fixed */ }
   else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect();

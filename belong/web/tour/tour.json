@@ -46,10 +46,9 @@
     {"id": "5b", "audio": "5b", "said": "Look, here's Lucía, from the movie listing I just accepted. Let's say hi!", "dur": 4.9, "line": "", "ring": "#pane-listings", "phone_ring": "#found-list",
      "do": [{"zoom": "#frow-i-lucia"}, {"at": 500}, {"circle": "#frow-i-lucia .lrow-title", "pad": 10}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
      "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia", "pad": 2}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
-    {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 4.5, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[160, 340], [400, 920], [1440, 1600], [1620, 1840], [1880, 1980], [2020, 2480], [3040, 3140], [3160, 3220], [3260, 3380], [3420, 3680], [3720, 4200]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}]},
-    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching A House of Dynamite this weekend!", "dur": 4.1, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
+    {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 7.9, "line": "", "ring": null, "wide": true,
+     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[200, 425], [710, 1235], [1830, 2055], [2300, 2675], [2990, 3215], [3500, 4175], [4615, 4990], [5145, 5445], [5535, 5910], [6085, 6760], [6850, 7375]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}, {"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
+    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching a movie this weekend!", "dur": 2.5, "line": "", "ring": null, "wide": true, "do": []},
     {"id": "7", "audio": "7", "said": "And that's my Belong! Your account is all set up and ready... whenever you are.", "dur": 6.2, "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}
   ],
   "concierge": {

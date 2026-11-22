@@ -696,6 +696,17 @@ async function run(a, g0) {
     await untilVoice(a.at, g0, "at");
     return;
   }
+  // The camera zooms in on something at a word of the narration (zoom: what, as a ring is given; s: how far, 1.6 by
+  // default), and holds on it for the rest of that part, as a step's own framing does.
+  if (a.zoom) {
+    let el = findRing(a.zoom);
+    for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, "zoom"); el = findRing(a.zoom); }
+    if (!el) return miss(JSON.stringify(a.zoom));
+    camLock = null;
+    await zoomOn(el, typeof a.s === "number" ? a.s : 1.6, 0.9, true); stopIfOld(g0, "zoom");
+    if (cam.s > 1) camLock = { g: groupOf(current), spec: a.zoom };
+    return;
+  }
   // The pointer draws a loop around something, as a presenter would with their hand: it fades in at the loop's start
   // (or glides there if it is already on screen), goes once around a little past where it began, and stays there.
   // With reduced motion it just points.

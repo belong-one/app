@@ -23,7 +23,7 @@ WEB = ROOT / "belong" / "web"
 DOM = Path(__file__).resolve().parent / "webapp_dom.js"
 # One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
-TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "3d", "5a", "5b", "6a", "6c", "6b", "7"]
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "3d", "5a", "5b", "6a", "6b", "7"]
 
 
 def app_view(s, slot) -> dict:

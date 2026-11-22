@@ -8,7 +8,7 @@
     {"title": "Your profile", "steps": ["1a", "1b"]},
     {"title": "New listing", "steps": ["2a", "2b", "2c", "2d", "4", "4b"]},
     {"title": "Matches", "steps": ["3a", "3b", "3c", "3d"]},
-    {"title": "Found", "steps": ["5a", "5b", "6a", "6c", "6b", "7"]}
+    {"title": "Found", "steps": ["5a", "5b", "6a", "6b", "7"]}
   ],
   "steps": [
     {"id": "1a", "audio": "1a", "said": "So, let's start by going to my profile. This is my basic information, and every listing I make is able to pull data from it. But each listing gets its own profile too... so I can make additional tweaks without touching this one.", "keep_edge": true, "dur": 14.9, "line": "Your profile is your basic information. Every listing you make can pull from it, and each gets its own profile you can tweak without touching this one.", "ring": ".main-profile",
@@ -41,16 +41,15 @@
      "ring": [{"in": "dopen-i-lucia", "up": ".intro"}, {"in": "dyes-i-lucia", "up": ".intro"}], "phone_ring": [{"in": "popen-i-lucia", "up": ".intro"}, {"in": "pyes-i-lucia", "up": ".intro"}],
      "do": []},
     {"id": "5a", "audio": "5a", "said": "So we've covered listing and matching... but what happens after you've found a mutual? Here in this Found tab is where you connect and communicate with your matches.", "dur": 9.4, "line": "Found is where you connect with your matches.", "ring": "#pane-listings", "phone_ring": "#found-list",
-     "do": [{"at": 4600}, {"circle": "#nav-found .logo-tab", "pad": 6}, {"at": 6100}, {"click": "nav-found"}, {"wait": 600}],
+     "do": [{"at": 2480}, {"zoom": "#nav-found"}, {"at": 4600}, {"circle": "#nav-found .logo-tab", "pad": 6}, {"at": 6100}, {"click": "nav-found"}, {"wait": 600}],
      "phone_do": [{"click": "home-btn"}, {"at": 4600}, {"circle": "#tab-found", "pad": 4}, {"at": 6100}, {"click": "tab-found"}, {"wait": 600}]},
     {"id": "5b", "audio": "5b", "said": "Look, here's Lucía, from the movie listing I just accepted. Let's say hi!", "dur": 4.9, "line": "", "ring": "#pane-listings", "phone_ring": "#found-list",
-     "do": [{"at": 500}, {"circle": "#frow-i-lucia"}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
-     "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia"}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
+     "do": [{"zoom": "#frow-i-lucia"}, {"at": 500}, {"circle": "#frow-i-lucia .lrow-title", "pad": 10}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
+     "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia", "pad": 2}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
     {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 4.5, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[120, 280], [340, 820], [1360, 1540], [1580, 1800], [1840, 1920], [1980, 2400], [2960, 3060], [3080, 3160], [3180, 3320], [3340, 3620], [3660, 4140]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}]},
-    {"id": "6c", "audio": "6c", "said": "Sure!", "dur": 1.4, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Sure!", "words": [[660, 1020]]}, {"click": "send-i-lucia"}, {"idle": true}]},
-    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching A House of Dynamite this weekend!", "dur": 4.1, "line": "", "ring": null, "wide": true, "do": []},
+     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[160, 340], [400, 920], [1440, 1600], [1620, 1840], [1880, 1980], [2020, 2480], [3040, 3140], [3160, 3220], [3260, 3380], [3420, 3680], [3720, 4200]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}]},
+    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching A House of Dynamite this weekend!", "dur": 4.1, "line": "", "ring": null, "wide": true,
+     "do": [{"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
     {"id": "7", "audio": "7", "said": "And that's my Belong! Your account is all set up and ready... whenever you are.", "dur": 6.2, "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}
   ],
   "concierge": {

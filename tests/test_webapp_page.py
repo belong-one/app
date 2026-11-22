@@ -402,7 +402,7 @@ class TheTour(_Page, unittest.TestCase):
             self.assertTrue((WEB / "tour" / "voice" / f"{step['audio']}.mp3").is_file(), step["audio"])
         self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong.\nFeel free to click around; nothing here is saved.")
         self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
-        self.assertEqual(self.data["steps"][-1]["line"], "That's Belong. Your own is empty and ready.")
+        self.assertEqual(self.data["steps"][-1]["line"], "That's everything for now! Now go find your match.")
 
     def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
         out = self.run_page("""

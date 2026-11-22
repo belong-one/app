@@ -23,7 +23,7 @@ WEB = ROOT / "belong" / "web"
 DOM = Path(__file__).resolve().parent / "webapp_dom.js"
 # One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
-TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "3d", "5a", "6a", "6b", "7"]
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "3d", "5a", "5b", "6a", "6c", "6b", "7"]
 
 
 def app_view(s, slot) -> dict:
@@ -849,7 +849,7 @@ class TheTour(_Page, unittest.TestCase):
                     self.assertEqual(out["pets"], ["Two cats"])
                     self.assertEqual(out["current"], "7")   # on to the end, whichever entry it was taken over by
                     self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
-                    self.assertEqual(out["thread"], 2)
+                    self.assertEqual(out["thread"], 3)   # her hello, Lucía's invitation, her yes
                     self.assertEqual(out["open"], [False, None, False], out)
 
     # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
@@ -886,8 +886,8 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
                 self.assertFalse(out["lena"])
                 self.assertEqual(out["lucia"], "connected")
-                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched."],
-                                                 [False, self.data["replies"]["i-lucia"]]])
+                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched. What are your favorite movies?"],
+                                                 [False, self.data["replies"]["i-lucia"]], [True, "Sure!"]])
                 self.assertEqual(out["sent"], [])
                 # No step draws an outline around what it is about (the owner's choice); the camera still frames it.
                 self.assertEqual(out["rings"], [])
@@ -899,7 +899,7 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
                 self.assertEqual((out["pets"], out["tennis"], out["lena"], out["lucia"]),
                                  (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
-                self.assertEqual(len(out["thread"]), 2)
+                self.assertEqual(len(out["thread"]), 3)
 
     def test_a_step_that_cannot_find_its_target_says_so_and_stops(self):
         data = json.loads(json.dumps(self.data))
@@ -1148,7 +1148,7 @@ class TheTour(_Page, unittest.TestCase):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
   env.click("tour-start"); env.click("tour-play"); out.widths = [];
-  for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
+  for (let n = 0; n < 1800 && !env.page().includes("Start using Belong"); n++) {   // the whole tour, with room to spare
     await env.advance(100);
     const g = env.el("tour-legend").querySelector('[aria-current="step"]');
     out.widths.push([g ? g.querySelector(".t-name").textContent.trim() : null, w()]);

@@ -656,6 +656,19 @@ function soundChanged() {
 }
 
 // ---------- running a step: from its checkpoint, the pointer pressing and typing as a person would ----------
+// The step's own clock for words said in it: the voice's while one plays (a slow load holds it back with the voice),
+// else the time since the step began. untilVoice waits until that clock reaches ms.
+function voiceT(ms) {
+  const since = clock() - stepT0, ct = audio && typeof audio.currentTime === "number" ? audio.currentTime * 1000 : null;
+  return ct === null ? since : ct > 0 ? ct : since > ms + 1500 ? since : 0;
+}
+async function untilVoice(ms, g0, what) {
+  for (let n = 0; n < 600; n++) {
+    const t = voiceT(ms);
+    if (t >= ms) return;
+    await sleep(Math.max(10, Math.min(50, ms - t))); stopIfOld(g0, what);
+  }
+}
 async function idle() { for (let n = 0; n < 200 && (App().busy || document.querySelector(".typing")); n++) await sleep(fast ? 10 : 100); }
 // A newer play (a legend entry pressed, a resize across layouts, the tour left) took over while this one waited: it stops
 // where it is, quietly, and never presses, types or writes anything onto the newer one's screen.
@@ -680,12 +693,7 @@ async function run(a, g0) {
   // since the step began.
   if (a.at !== undefined) {
     if (fast) return;
-    for (let n = 0; n < 600; n++) {
-      const since = clock() - stepT0, ct = audio && typeof audio.currentTime === "number" ? audio.currentTime * 1000 : null;
-      const t = ct === null ? since : ct > 0 ? ct : since > a.at + 1500 ? since : 0;
-      if (t >= a.at) return;
-      await sleep(Math.max(10, Math.min(50, a.at - t))); stopIfOld(g0, "at");
-    }
+    await untilVoice(a.at, g0, "at");
     return;
   }
   // The pointer draws a loop around something, as a presenter would with their hand: it fades in at the loop's start
@@ -700,7 +708,7 @@ async function run(a, g0) {
     if (still) { await pointAt(el, false); pointed = null; return; }
     bringIn(el, "nearest");
     const W = window.innerWidth, H = window.innerHeight;
-    const r = el.getBoundingClientRect(), pad = 14;
+    const r = el.getBoundingClientRect(), pad = typeof a.pad === "number" ? a.pad : 14;   // (pad: a tighter loop)
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rx = r.width / 2 + pad, ry = r.height / 2 + pad;
     const a0 = Math.PI * 1.15, turn = Math.PI * 2 * 1.08;   // starts upper left, goes clockwise a little past the start
     // a steady hand's pace whatever the size: about 1.6 px a millisecond around the loop
@@ -742,6 +750,23 @@ async function run(a, g0) {
   const text = a.turn !== undefined ? data.concierge.turns[a.turn].text : a.text;
   if (el.focus) el.focus();
   if (a.replace) el.value = "";
+  // Typed as she says it (words: each word's [start, end] in the step's voice, ms): every word appears while she says it,
+  // its letters spread across the word, the space after it with its last letter.
+  const words = text.split(" ");
+  if (Array.isArray(a.words) && a.words.length === words.length && !fast) {
+    let typed = "";
+    for (let k = 0; k < words.length; k++) {
+      const [start, end] = a.words[k], w = words[k] + (k < words.length - 1 ? " " : "");
+      await untilVoice(start, g0, id);
+      const each = Math.max(12, (end - start) / Math.max(1, w.length));
+      for (const ch of w) {
+        typed += ch;
+        const box = $(a.type) || el; box.value = typed; box.dispatchEvent(new Event("input", { bubbles: true }));
+        await sleep(each); stopIfOld(g0, id);
+      }
+    }
+    return;
+  }
   for (let n = 1; n <= text.length; n++) {
     const box = $(a.type) || el;
     box.value = (a.replace ? "" : "") + text.slice(0, n);
@@ -934,6 +959,8 @@ async function begin(welcome) {
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
+  // Maya has read her chat with Inés already (Found shows it read, at the bottom); Rafael's last message is new to her.
+  App().ui.seen = Object.fromEntries((data.read || []).map(id => [id, ((intro(id)[1] || {}).thread || []).length]));
   App().render();
   save(0);
   drawLegend();

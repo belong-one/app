@@ -1,13 +1,14 @@
 {
   "about": "The web app's tour: fixed sample content only (TRUST.md #135). Every person here is made up, and none of it is on any board. Only tour.js reads this file, in the browser; no product code does.",
   "mutual_ms": 2300,
+  "read": ["i-ines"],
   "end": {"line": "Thanks for taking the tour!"},
   "intro": {"audio": "0", "dur": 12.5, "said": "Hi! I'm Maya, welcome to Belong! This here is my account... Nothing here is saved, so go ahead, click around. Whenever you're ready for me to show you around, hit play.", "line": "This is Maya's Belong.\nFeel free to click around; nothing here is saved."},
   "legend": [
     {"title": "Your profile", "steps": ["1a", "1b"]},
     {"title": "New listing", "steps": ["2a", "2b", "2c", "2d", "4", "4b"]},
     {"title": "Matches", "steps": ["3a", "3b", "3c", "3d"]},
-    {"title": "Found", "steps": ["5a", "6a", "6b", "7"]}
+    {"title": "Found", "steps": ["5a", "5b", "6a", "6c", "6b", "7"]}
   ],
   "steps": [
     {"id": "1a", "audio": "1a", "said": "So, let's start by going to my profile. This is my basic information, and every listing I make is able to pull data from it. But each listing gets its own profile too... so I can make additional tweaks without touching this one.", "keep_edge": true, "dur": 14.9, "line": "Your profile is your basic information. Every listing you make can pull from it, and each gets its own profile you can tweak without touching this one.", "ring": ".main-profile",
@@ -39,13 +40,17 @@
     {"id": "3d", "audio": "3d", "said": "Looks like she's interested as well!", "dur": 2.1, "line": "She said yes too, so you're introduced.",
      "ring": [{"in": "dopen-i-lucia", "up": ".intro"}, {"in": "dyes-i-lucia", "up": ".intro"}], "phone_ring": [{"in": "popen-i-lucia", "up": ".intro"}, {"in": "pyes-i-lucia", "up": ".intro"}],
      "do": []},
-    {"id": "5a", "audio": "5a", "said": "And this is Found, everyone I've matched with. There's Lucía, from my movie listing!", "dur": 7.1, "line": "Everyone you've both said yes to is here.", "ring": "#pane-listings", "phone_ring": "#found-list",
-     "do": [{"click": "nav-found"}, {"wait": 1200}, {"click": "frow-i-lucia"}],
-     "phone_do": [{"click": "home-btn"}, {"click": "tab-found"}, {"wait": 1200}]},
-    {"id": "6a", "audio": "6a", "said": "Now the fun part, saying hello! Only Lucía and I can see this chat.", "dur": 6.8, "line": "Only the two of you can see this chat.", "ring": "#pane-thread", "phone_ring": ".thread-pane",
-     "do": [{"wait": 1200}, {"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched."}, {"click": "send-i-lucia"}, {"idle": true}],
-     "phone_do": [{"click": "fc-i-lucia"}, {"wait": 1200}, {"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched."}, {"click": "send-i-lucia"}, {"idle": true}]},
-    {"id": "6b", "audio": "6b", "said": "Looks like I'm seeing A House of Dynamite this weekend!", "dur": 4.5, "line": "", "ring": "#pane-thread", "phone_ring": ".thread-pane", "do": [{"reply": "i-lucia"}]},
+    {"id": "5a", "audio": "5a", "said": "So we've covered listing and matching... but what happens after you've found a mutual? Here in this Found tab is where you connect and communicate with your matches.", "dur": 9.4, "line": "Found is where you connect with your matches.", "ring": "#pane-listings", "phone_ring": "#found-list",
+     "do": [{"at": 4600}, {"circle": "#nav-found .logo-tab", "pad": 6}, {"at": 6100}, {"click": "nav-found"}, {"wait": 600}],
+     "phone_do": [{"click": "home-btn"}, {"at": 4600}, {"circle": "#tab-found", "pad": 4}, {"at": 6100}, {"click": "tab-found"}, {"wait": 600}]},
+    {"id": "5b", "audio": "5b", "said": "Look, here's Lucía, from the movie listing I just accepted. Let's say hi!", "dur": 4.9, "line": "", "ring": "#pane-listings", "phone_ring": "#found-list",
+     "do": [{"at": 500}, {"circle": "#frow-i-lucia"}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
+     "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia"}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
+    {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 4.5, "line": "", "ring": null, "wide": true,
+     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[120, 280], [340, 820], [1360, 1540], [1580, 1800], [1840, 1920], [1980, 2400], [2960, 3060], [3080, 3160], [3180, 3320], [3340, 3620], [3660, 4140]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}]},
+    {"id": "6c", "audio": "6c", "said": "Sure!", "dur": 1.4, "line": "", "ring": null, "wide": true,
+     "do": [{"type": "comp-i-lucia", "text": "Sure!", "words": [[660, 1020]]}, {"click": "send-i-lucia"}, {"idle": true}]},
+    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching A House of Dynamite this weekend!", "dur": 4.1, "line": "", "ring": null, "wide": true, "do": []},
     {"id": "7", "audio": "7", "said": "And that's my Belong! Your account is all set up and ready... whenever you are.", "dur": 6.2, "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}
   ],
   "concierge": {
@@ -60,7 +65,7 @@
     "both_yes": "You and {name} both said yes. Your chat is in Found.",
     "suggest": "Would you like a listing for {seeking} in {city}?"
   },
-  "replies": {"i-lucia": "Me too! Want to see A House of Dynamite this Saturday? 8 pm at the Lys?"},
+  "replies": {"i-lucia": "I really like The Hurt Locker and Zero Dark Thirty. In fact, I'm seeing A House of Dynamite this Saturday at the Lys. Want to join?"},
   "new_listings": {
     "t-tennis": {
       "id": "t-tennis", "n": 6, "title": "Looking for a tennis partner", "listed": false, "active": true, "has_profile": false, "kind": null,

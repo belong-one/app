@@ -207,7 +207,7 @@ PRODUCT_FILES = {
 FILES = {**DEMO_FILES, **PRODUCT_FILES}
 # The web app's tour (belong/web/tour/): a fixed list, never a path from the URL. Its sample data and the narration's
 # audio are content only: no product Python reads them, and the tour sends nothing (TRUST.md #135).
-TOUR_VOICE = ("0", "1a", "1b", "2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4", "4b", "5a", "6a", "6b", "7")
+TOUR_VOICE = ("0", "1a", "1b", "2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4", "4b", "5a", "5b", "6a", "6c", "6b", "7")
 TOUR_FILES = {"/tour/tour.json": (WEB / "tour" / "tour.json", "application/json"),
               "/tour/tour.js": (WEB / "tour" / "tour.js", _JS),
               **{f"/tour/voice/{n}.mp3": (WEB / "tour" / "voice" / f"{n}.mp3", "audio/mpeg") for n in TOUR_VOICE}}

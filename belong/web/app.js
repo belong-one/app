@@ -311,6 +311,11 @@ const threadOf = i => i.thread || [];
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
 const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
+// Found's order, as a messaging app's: the most recent first, by each chat's latest message; a match nobody has written
+// in yet is the newest of all (it just happened), so it stays on top while its first messages are written. Unread chats
+// keep their dot but don't move ahead of newer ones, so an opened chat never jumps down the list.
+const lastActive = i => { const t = threadOf(i), m = t[t.length - 1]; return m ? (Date.parse(m.at) || 0) : Infinity; };
+const foundOrder = (a, b) => lastActive(b) - lastActive(a);
 const beltCount = () => listings().filter(hasProfile).reduce((n, l) => n + pendingOf(l) + questionsOf(l).length, 0);
 const foundCount = () => foundAll().filter(foundDot).length;
 const msgTime = at => {
@@ -850,7 +855,7 @@ function paneFoundList() {
   if (layout.collapsed.listings) return rail("listings", "Your matches", foundCount() > 0);
   const q = ui.search.trim().toLowerCase();
   const fs = foundAll().filter(i => !q || nameOf(i).toLowerCase().includes(q))
-    .sort((a, b) => (foundDot(b) - foundDot(a)) || ((Date.parse((threadOf(b).slice(-1)[0] || {}).at) || 0) - (Date.parse((threadOf(a).slice(-1)[0] || {}).at) || 0)));
+    .sort(foundOrder);
   return `<section class="pane pane-listings" id="pane-listings" data-pane="listings" aria-labelledby="h-listings">
     <div class="pane-head"><h2 class="heading-s grow" id="h-listings" tabindex="-1">Your matches</h2>${collapseBtn("listings", "your matches")}</div>
     <div class="pane-tools"><input class="input" type="search" id="found-search" placeholder="Search" aria-label="Search people" value="${esc(ui.search)}" data-on-input="search"></div>
@@ -955,7 +960,7 @@ function phoneHtml() {
     body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Your listings</h2><button class="btn secondary sm" data-primary id="p-new" data-act="new-listing">New listing</button></div>
       <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
   } else if (scr === "found") {
-    const fs = foundAll();
+    const fs = foundAll().slice().sort(foundOrder);
     body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Found</h2></div><div class="stack" id="found-list">${fs.map(i => { const lt = threadOf(i).slice(-1)[0];
       return `<button class="found-card" id="fc-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">${avatar(nameOf(i))}
         <span class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span><span class="caption secondary msg-preview">${esc(lt ? (lt.mine ? "You: " : "") + lt.text : "You both said yes")}</span></span>

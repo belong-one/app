@@ -12,8 +12,10 @@
  "3b": "[lightly] Not feeling it? I just choose Not now. [pause] It's completely private — they're never told that I declined.",
  "3c": "[curious] This one looks great... [pause] We only get introduced if we BOTH say yes...",
  "3d": "[warmly, delighted] Looks like she's interested as well!",
- "5a": "[warmly] And this is Found — everyone I've matched with. [pause] [cheerfully] There's Lucía, from my movie listing!",
- "6a": "[warmly] Now the fun part — saying hello! [pause] [softly] Only Lucía and I can see this chat.",
- "6b": "[gasps] [laughs] Looks like I'm seeing A House of Dynamite this weekend!",
+ "5a": "[warmly, easing into it] So we've covered listing and matching... but what happens after you've found a mutual? [short pause] [brightly] Here in this Found tab is where you connect and communicate with your matches.",
+ "5b": "[brightly] Look, here's Lucía, from the movie listing I just accepted. [playfully] Let's say hi!",
+ "6a": "[very softly, barely above a murmur, saying the words to herself as she types them] Hi Lucía! So glad we matched. What are your favorite movies?",
+ "6c": "[very softly, to herself as she types] Sure!",
+ "6b": "[laughs] Looks like I'm watching A House of Dynamite this weekend!",
  "7": "[warmly] And that's my Belong! [pause] Your account is all set up and ready... [lightly] whenever you are."
 }

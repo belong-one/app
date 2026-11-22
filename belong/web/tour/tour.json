@@ -49,7 +49,7 @@
     {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 5.4, "line": "", "ring": null, "wide": true,
      "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[240, 360], [440, 940], [1530, 1670], [1770, 2030], [2070, 2170], [2230, 2690], [3280, 3380], [3420, 3500], [3520, 3720], [3760, 4100], [4140, 4620]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}, {"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
     {"id": "6b", "audio": "6b", "said": "Looks like I'm watching a movie this weekend!", "dur": 2.5, "line": "", "ring": null, "wide": true, "do": []},
-    {"id": "7", "audio": "7", "said": "That's everything for now, now go find your match!", "dur": 3.3, "line": "That's everything for now, now go find your match!", "ring": null, "do": []}
+    {"id": "7", "audio": "7", "said": "And that's the tour, now go find your match!", "dur": 2.8, "line": "And that's the tour, now go find your match!", "ring": null, "do": []}
   ],
   "concierge": {
     "turns": [

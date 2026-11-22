@@ -46,7 +46,7 @@
     {"id": "5b", "audio": "5b", "said": "Look, here's Lucía, from the movie listing I just accepted. Let's say hi!", "dur": 4.9, "line": "", "ring": "#pane-listings", "phone_ring": "#found-list",
      "do": [{"zoom": "#frow-i-lucia"}, {"at": 500}, {"circle": "#frow-i-lucia .lrow-title", "pad": 10}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
      "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia", "pad": 2}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
-    {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 4.9, "line": "", "ring": null, "wide": true,
+    {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 5.4, "line": "", "ring": null, "wide": true,
      "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[240, 360], [440, 940], [1530, 1670], [1770, 2030], [2070, 2170], [2230, 2690], [3280, 3380], [3420, 3500], [3520, 3720], [3760, 4100], [4140, 4620]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}, {"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
     {"id": "6b", "audio": "6b", "said": "Looks like I'm watching a movie this weekend!", "dur": 2.5, "line": "", "ring": null, "wide": true, "do": []},
     {"id": "7", "audio": "7", "said": "And that's my Belong! Your account is all set up and ready... whenever you are.", "dur": 6.2, "line": "That's Belong. Your own is empty and ready.", "ring": null, "do": []}

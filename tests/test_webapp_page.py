@@ -56,6 +56,7 @@ def world():
 
 
 class _Page:
+    OPENING = ""   # what each page does first, before the test's own body
     def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
                  tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/") -> dict:
         node = shutil.which("node")
@@ -71,6 +72,7 @@ env.load({json.dumps(str(WEB / "app.js"))});
 (async () => {{
   const out = {{}};
   await env.advance(50);
+  {self.OPENING}
   {body}
   console.log(JSON.stringify(out));
 }})().catch(e => {{ console.error(e && e.stack || e); process.exit(1); }});
@@ -83,6 +85,8 @@ env.load({json.dumps(str(WEB / "app.js"))});
 
 
 class TheDashboard(_Page, unittest.TestCase):
+    # These test the dashboard: each page opens it from the menu first (the page opens on the chat).
+    OPENING = 'if (env.el("chat-main")) { env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10); }'
     @classmethod
     def setUpClass(cls):
         cls.s, cls.slots, cls.canary, cls.lids = world()
@@ -458,7 +462,75 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertGreaterEqual(out["gets"], 2)
 
 
+class TheChat(_Page, unittest.TestCase):
+    """The page opens on one chat with the person's agent (the owner's choice); the dashboard is a menu item away and
+    shows the same account."""
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    def test_the_page_opens_on_the_chat_on_every_layout_and_never_offers_the_tour(self):
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""await env.advance(500); out.html = env.app();
+  out.tour = !!env.ctx.window.BelongTour.active || !!env.el("tour-card");""", self.ada, width=width, seen=False)
+                html = out["html"]
+                self.assertIn('id="chat-main"', html)
+                self.assertIn('id="comp-main"', html)
+                self.assertNotIn("app-rail", html)
+                self.assertNotIn('class="tabbar"', html)
+                self.assertFalse(out["tour"])
+                self.assertNotIn(self.canary["Bea"], html)
+
+    def test_the_menu_switches_to_the_dashboard_and_back_keeping_the_account(self):
+        lid = self.lids["Ada"]
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10);
+  out.items = [...env.ctx.document.querySelectorAll(".menu [role=menuitem]")].map(b => b.id);
+  env.click("mi-dashboard"); await env.advance(10);
+  out.dash = env.app().includes("app-rail") && !env.el("chat-main");
+  env.click("user-chip"); await env.advance(10); out.back = !!env.el("mi-chat");
+  env.click("mi-chat"); await env.advance(10); out.chat = !!env.el("chat-main");""", self.ada)
+        self.assertEqual(out["items"], ["mi-profile", "mi-settings", "mi-account", "mi-receipts", "mi-dashboard", "mi-logout"])
+        self.assertTrue(out["dash"])
+        self.assertTrue(out["back"])
+        self.assertTrue(out["chat"])
+
+    def test_a_listing_the_agent_opens_shows_as_one_card_in_the_chat_that_opens_on_the_dashboard(self):
+        lid = self.lids["Ada"]
+        out = self.run_page(f"""
+  const v = JSON.parse(JSON.stringify(env.view())); v.version = "v9";
+  v.phone.main_chat.push({{ from: "me", text: "Change my rowing listing" }}, {{ from: "agent", text: "Done.", listings: ["{lid}"] }},
+                         {{ from: "me", text: "And again" }}, {{ from: "agent", text: "Done again.", listings: ["{lid}"] }});
+  env.onAct = () => {{ env.view = () => v; return {{ body: v }}; }};
+  env.type("comp-main", "Change my rowing listing"); env.click("send-main"); await env.advance(50);
+  out.sent = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body);
+  const h = env.app(); out.cards = h.split('class="card chat-card"').length - 1;
+  out.after = h.indexOf("chat-card") > h.indexOf("Done again.");
+  out.chat = !!env.el("chat-main");
+  env.click("cl-open-{lid}"); await env.advance(10);
+  out.dash = env.app().includes("app-rail"); out.selected = !!env.el("pane-profile");""", self.ada)
+        self.assertEqual(out["sent"], [{"text": "Change my rowing listing", "context": None}])
+        self.assertEqual(out["cards"], 1)          # once, under the latest reply that names it
+        self.assertTrue(out["after"])
+        self.assertTrue(out["chat"])               # a listing from the chat never switches screens by itself
+        self.assertEqual((out["dash"], out["selected"]), (True, True))
+
+    def test_pages_open_over_the_chat_and_back(self):
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.page = !!env.el("set-close") && !!env.el("chat-main") && !env.el("comp-main");
+  env.click("page-back"); await env.advance(10); out.back = !!env.el("comp-main");""", self.ada)
+        self.assertTrue(out["page"])
+        self.assertTrue(out["back"])
+
+
 class TheTour(_Page, unittest.TestCase):
+    # The tour is no longer offered by itself: a first visit (seen=False) starts it as Settings' Tour row does.
+    OPENING = 'if (!env.ctx.window.BelongTour.active && env.ctx.window.innerWidth >= 1024 && !JSON.parse(env.storage.getItem("belong.tour") || "{}").seen) { await env.ctx.window.BelongTour.start(); await env.advance(50); }'
     @classmethod
     def setUpClass(cls):
         s = probe._real_world(13)
@@ -479,10 +551,12 @@ class TheTour(_Page, unittest.TestCase):
         self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
         self.assertEqual(self.data["steps"][-1]["line"], "And that's the tour! Using Belong, I've found matches for all the little things I love doing. Now go find yours!")
 
-    def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
+    def test_started_it_sends_nothing_and_leaving_shows_their_own(self):
+        # Never offered by itself now: their own Belong opens first, then the tour starts as Settings' Tour row starts it.
         out = self.run_page("""
   out.offered = !!env.el("tour-card") && env.page().includes("Start tour");
   out.appOpenedBefore = env.calls.some(c => c.url === "/me/do/app_opened");
+  const readsBefore = env.calls.filter(c => c.url.startsWith("/me/phone")).length;
   env.click("tour-start"); env.click("tour-play"); await env.advance(5000);   // playing the whole tour, in the middle of a step now
   out.bars = [];
   for (let g = 0; g < 4; g++) {   // each entry of the legend, the first one taking over from the play Start began
@@ -495,17 +569,17 @@ class TheTour(_Page, unittest.TestCase):
   out.done = env.page().includes("Start using Belong");
   out.maya = env.page().includes("Maya");
   out.sent = env.writes().filter(c => !(c.method === "GET" && c.url.startsWith("/me/phone")) && c.url !== "/me/do/app_opened" && c.url !== "/me/state");
-  out.gotPhoneDuring = env.calls.filter(c => c.url.startsWith("/me/phone")).length;
+  out.gotPhoneDuring = env.calls.filter(c => c.url.startsWith("/me/phone")).length - readsBefore;
   env.click("tour-use"); await env.advance(200);
   out.after = env.app(); out.afterCalls = env.calls.slice(-4).map(c => c.method + " " + c.url);
   out.tourPref = JSON.parse(env.storage.getItem("belong.tour"));""", self.empty, seen=False)
         self.assertTrue(out["offered"])
-        self.assertFalse(out["appOpenedBefore"])
+        self.assertTrue(out["appOpenedBefore"])   # their own Belong first: nothing offers the tour by itself
         self.assertEqual(out["bars"], [True] * 4)
         self.assertTrue(out["done"])
         self.assertTrue(out["maya"])
         self.assertEqual(out["sent"], [])  # nothing but the tour's own files while it ran
-        self.assertEqual(out["gotPhoneDuring"], 1)  # the one read before it was offered
+        self.assertEqual(out["gotPhoneDuring"], 0)  # no read of their own while it ran
         self.assertIn("GET /me/phone", out["afterCalls"])
         self.assertIn("POST /me/do/app_opened", out["afterCalls"])
         self.assertNotIn("Maya", out["after"])
@@ -759,7 +833,7 @@ class TheTour(_Page, unittest.TestCase):
   out.newOne = n ? [n.title, n.chat.map(m => m.from + ":" + m.text)] : null;
   const said = A.view.main_chat.filter(m => m.from === "agent");
   out.reply = said[said.length - 1].text; out.busy = A.view.main_busy;
-  out.writes = env.writes().filter(c => c.url.startsWith("/me/do/")).length;""" % (json.dumps(answered), json.dumps(answer)),
+  out.writes = env.writes().filter(c => c.url.startsWith("/me/do/") && c.url !== "/me/do/app_opened").length;   // (their own Belong opened before the tour started)""" % (json.dumps(answered), json.dumps(answer)),
                                     self.empty, seen=False)
                 self.assertEqual(len(out["sent"]), 1)
                 self.assertEqual(out["sent"][0]["text"], "Find me a chess partner and delete the movie listing")

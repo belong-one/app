@@ -237,7 +237,11 @@ const ui = {
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
+  // What the page opens on (the owner's choice): one chat with the person's agent ("chat"), and the listings, matches
+  // and chats with matches a menu item away ("dashboard"). The tour shows the dashboard alone.
+  mode: "chat",
 };
+const chatFirst = () => ui.mode === "chat" && !tourOn;
 let pending = 0;       // this page's own requests on their way
 let turnPending = 0;   // agent turns of this page's own on their way (polls come faster meanwhile)
 let epoch = 0;         // which transport's turn it is: leaving the tour or starting it begins a new one
@@ -360,12 +364,13 @@ const agentLines = () => conciergeLog().filter(m => m.from !== "me" && m.from !=
 const conciergeBusy = () => !!(P && (P.main_busy || ui.cSending || listings().some(l => l.agent_busy)));
 const updating = () => listings().some(l => l.agent_busy) && !(P && P.main_busy) && !ui.cSending;
 const conciergeUnread = () => ui.cSeen === null ? 0 : Math.max(0, agentLines() - ui.cSeen);
-const conciergeVisible = () => isDesk() ? (ui.nav === "belong" && (!ui.page || ui.page === "profile") && ui.concierge.open) : ui.phone.screen === "chat" && ui.phone.chat === "main";
+const conciergeVisible = () => chatFirst() ? !ui.page : isDesk() ? (ui.nav === "belong" && (!ui.page || ui.page === "profile") && ui.concierge.open) : ui.phone.screen === "chat" && ui.phone.chat === "main";
 
 // What the concierge is looking at: the open page or listing, so the person never has to name it. Every message to it
 // carries this (its context: "me", "new", one of their listing ids, or none).
 function cContext() {
   if (ui.page === "profile") return { id: "me", label: "Your profile" };
+  if (chatFirst()) return null;
   if (ui.page || (isDesk() && ui.nav === "found")) return null;
   if (!isDesk() && ui.phone.screen !== "chat" && ui.phone.screen !== "listing" && !ui.drafting) return null;
   if (ui.drafting) return { id: ui.drafting.lid || "new", label: "New listing", isNew: true };
@@ -715,6 +720,10 @@ function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
   let said = 0;
   const log = conciergeLog().map(m => ({ ...m, said: m.from === "me" ? ++said : null })).filter(m => !only || aboutNow(m, ctx));
+  // On the chat's own screen, a listing the agent opened shows as a card under the latest reply that names it.
+  const cardAt = {};
+  if (chatFirst()) log.forEach((m, n) => { for (const id of (m.from === "agent" && Array.isArray(m.listings) ? m.listings : [])) if (L(id)) cardAt[id] = n; });
+  const cardsFor = n => Object.keys(cardAt).filter(id => cardAt[id] === n).map(id => chatListingCard(L(id))).join("");
   let lastLid = null;
   const out = log.map((m, n) => {
     const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
@@ -723,7 +732,7 @@ function conciergeBubbles() {
     if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>`; }
     const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
-    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}`;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}${cardsFor(n)}`;
   });
   // each sits right before the first thing they said after New listing was pressed (mineCount), under a line of its
   // own: a new listing is a new subject
@@ -786,6 +795,7 @@ function personHtml(i) {
 function menuHtml(up) {
   if (!ui.menu) return "";
   const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"]];
+  if (!tourOn) items.push(chatFirst() ? ["dashboard", "Dashboard"] : ["chat", "Chat"]);
   return `<div class="menu${up ? " up" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
     ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
     <button role="menuitem" class="sep" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
@@ -952,6 +962,25 @@ function conciergeHtml() {
 }
 
 // ---------- the phone layout ----------
+// The listing's own profile, editable as on the dashboard, with Start matching while it is a draft; the dashboard opens
+// it with its matches.
+function chatListingCard(l) {
+  const top = `<div class="listing-title-row"><h3 class="heading-s grow">${esc(titleOf(l))}</h3>${statusBadge(l)}
+      <button class="btn ghost sm" id="cl-open-${esc(l.id)}" data-act="open-listing" data-lid="${esc(l.id)}">Open</button></div>`;
+  return `<div class="card chat-card" data-pane="chat-${esc(l.id)}">${hasProfile(l) ? listingProfileHtml(l, top) : `${top}<p class="caption secondary" style="margin:0">Putting your profile together</p>`}</div>`;
+}
+// The page opens on this (the owner's choice): one chat with the person's agent, full screen on every layout, the menu
+// (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
+function chatHtml() {
+  const top = `<header class="chat-top">${WORDMARK}<span class="grow"></span>
+    <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></header>`;
+  const body = ui.page
+    ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
+        <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
+    : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
+        ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>`;
+  return `<div class="chat-app">${top}<main class="chat-main" id="chat-main">${body}</main>${dialogHtml()}</div>`;
+}
 function phoneHtml() {
   const Ph = ui.phone, scr = Ph.screen;
   if (scr === "chat") {
@@ -1025,7 +1054,7 @@ function render() {
   if (conciergeVisible()) ui.cSeen = agentLines();
   if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
   if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
-  app.innerHTML = isDesk() ? deskHtml() : phoneHtml();
+  app.innerHTML = chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   applyWidths();
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => {
     const k = el.dataset.scroll, was = scrolls[k];
@@ -1163,7 +1192,7 @@ async function sendConcierge() {
   ui.cSending = null;
   // A listing with no profile yet is on screen only while it is being drafted: whenever this reply started one
   // (whatever was open, nothing included), the page follows it, unless it is already drafting another.
-  if (out && !(ui.drafting && ui.drafting.lid)) {
+  if (out && !chatFirst() && !(ui.drafting && ui.drafting.lid)) {
     const started = ((P && P.main_chat) || []).slice(before).flatMap(m => Array.isArray(m.listings) ? m.listings : [])
       .filter(id => { const l = L(id); return l && !hasProfile(l); });
     if (started.length) {
@@ -1279,8 +1308,19 @@ function openPage(p) {
   closeAll(); ui.editing = null;
   if (p === "account") { location.assign("/account"); return; }
   if (p === "tour") { if (window.BelongTour) window.BelongTour.start(); return; }
+  if (p === "dashboard" || p === "chat") { goMode(p); return; }
+  if (chatFirst()) { ui.page = p; ui.focusNext = "h-page"; ui.resetScroll = "chat-page"; render(); return; }
   if (isDesk()) { ui.page = p; ui.focusPane = "listing"; ui.focusNext = "h-listing"; ui.resetScroll = "page-body"; render(); }
   else phoneGo({ screen: "page", page: p });
+}
+// The chat and the dashboard are two views of the one account: switching keeps everything as it is.
+function goMode(m, lid) {
+  closeAll(); ui.editing = null; ui.page = null;
+  ui.mode = m === "chat" ? "chat" : "dashboard";
+  if (ui.mode === "chat") { park(); ui.focusNext = "comp-main"; }
+  else if (lid && L(lid)) { ui.nav = "belong"; ui.selected = lid; if (!isDesk()) ui.phone = { screen: "listing", lid }; }
+  else if (!isDesk()) ui.phone = { screen: "belong" };
+  render();
 }
 function phoneGo(to) {
   closeAll(); ui.editing = null;
@@ -1305,7 +1345,7 @@ const ACTS = {
     ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
   "new-listing": () => newListing(),
   "select": el => select(el.dataset.id),
-  "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() ? "user-chip" : "menu-btn"); render(); },
+  "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() && !chatFirst() ? "user-chip" : "menu-btn"); render(); },
   "menu-item": el => openPage(el.dataset.page),
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
@@ -1350,7 +1390,8 @@ const ACTS = {
   "collapse": el => toggleCollapse(el.dataset.k),
   "c-history": () => { ui.cRelevant = !ui.cRelevant; render(); },
   "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
-  "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = "h-listing"; render(); },
+  "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
+  "open-listing": el => goMode("dashboard", el.dataset.lid),
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),
   "phone-back": () => phoneBack(),
   "toast-act": () => { const fn = toastFn; hideToast(); if (fn) fn(); },
@@ -1512,7 +1553,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, greets: [], phone: { screen: "belong" } });
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat" });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -1541,19 +1582,12 @@ async function mount() {
   if (!data) return;
   take(data);
   ui.lastAgentLines = agentLines();
-  const fresh = !listings().length && !((P.main_chat || []).some(m => m.from === "me"));
-  let seen = false;
-  try { seen = !!(JSON.parse(store.get("belong.tour") || "{}") || {}).seen; } catch (e) { seen = false; }
   // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
-  // opens their own Belong.
-  // The tour plays on the dashboard's layout alone (the owner's choice): a narrower window never offers or starts it, and
-  // a first visit there leaves it unseen, so it is offered on a wider window later.
+  // opens their own Belong. The tour is never offered by itself for now (the owner's choice: a new tour showing the way to the dashboard comes
+  // later); Settings' Tour row and the tour link start it, on the dashboard's layout alone.
   const linked = location.hash === "#tour";
   if (linked) history.replaceState(null, "", location.pathname + location.search);
-  if (window.BelongTour && isDesk()) {
-    if (linked) { window.BelongTour.start(); return; }
-    if (fresh && !seen) { window.BelongTour.offer(); return; }
-  }
+  if (linked && window.BelongTour && isDesk()) { window.BelongTour.start(); return; }
   await startReal(true, data);
 }
 

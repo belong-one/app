@@ -806,9 +806,13 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 ### 6.2 Your main agent (the chat icon in the top bar)
 
-- **One chat that can do what the person can do**, opened from the chat icon beside the profile icon on every
-  screen (not on its own screen). It looks like a listing's agent chat, full screen, headed "Your agent", and its
-  conversation is kept per person, on their phone only.
+- **One chat that can do what the person can do.** In the web app it is the screen the page opens on, full screen on
+  every layout, with the menu (Profile, Settings, Account, Receipts, Dashboard, Log out) in its top bar; the dashboard
+  (the Belong and Found tabs, their listings, matches and chats with matches) is a menu item away and shows the same
+  account, its own Concierge docked beside it. A listing the agent opens shows in the chat as a card with its profile
+  (Start matching while it is a draft; Open shows it on the dashboard), once, under the latest reply naming it. On the
+  demo's phone it is opened from the chat icon beside the profile icon on every screen. Its conversation is kept per
+  person, on their phone only.
 - **Connected to the listing agents, not replacing them.** A new listing is started (`new_listing`) and the request
   goes to that listing's own agent (`agent_message`), which writes it and is held to `build_draft`; a change to a
   listing is passed to its agent the same way. The main agent never writes a listing itself. What it passes on shows

@@ -490,6 +490,8 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-welcome .row { justify-content: center; flex-wrap: wrap; margin-top: var(--space-5); }
 /* While the tour's camera is zoomed in, the scaled page never adds scrollbars. */
 html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
+/* While the tour plays only Maya's pointer shows; the viewer's own comes back while they move it (tour.js syncPointer). */
+html.tour-playing:not(.tour-pointer-moved), html.tour-playing:not(.tour-pointer-moved) * { cursor: none !important; }
 .tour-cursor { position: fixed; z-index: 60; left: 0; top: 0; width: 18px; height: 18px; pointer-events: none; color: var(--text-primary);
                transition: transform 650ms var(--ease-standard), opacity var(--duration-base); filter: drop-shadow(var(--shadow-sm)); }
 .tour-cursor svg { display: block; }

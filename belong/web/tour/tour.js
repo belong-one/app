@@ -284,7 +284,26 @@ function drawCaption() {
   if (!el) { el = document.createElement("div"); el.id = "tour-caption"; el.className = "tour-caption"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }   // (screen readers hear each step's line already)
   if (el.textContent !== text) el.textContent = text;
 }
+// While the tour plays, the viewer's own pointer is hidden so only Maya's shows. Moving the mouse brings it back for a
+// moment (to reach Pause), and it hides again once still; over the tour's own controls it stays. Paused, ended or left,
+// it is always there.
+let stillT = null;
+function syncPointer() {
+  const root = document.documentElement;
+  if (!root || !root.classList) return;
+  root.classList.toggle("tour-playing", active && running);
+  if (!(active && running)) { clearTimeout(stillT); root.classList.remove("tour-pointer-moved"); }
+}
+document.addEventListener("pointermove", e => {
+  if (!active || !running || e.pointerType === "touch") return;
+  const root = document.documentElement;
+  root.classList.add("tour-pointer-moved");
+  clearTimeout(stillT);
+  const onControls = e.target && e.target.closest && e.target.closest("#tour-legend, #tour-card, #tour-confirm");
+  if (!onControls) stillT = setTimeout(() => root.classList.remove("tour-pointer-moved"), 1500);
+});
 function drawLegend() {
+  syncPointer();
   let el = $("tour-legend");
   if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Belong Tour"); document.body.appendChild(el); }
   el.classList.toggle("min", minimized);
@@ -985,7 +1004,7 @@ function leave() {
   for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm"]) { const el = $(id); if (el) el.remove(); }
   clearHover();
   setPref("seen", true);
-  active = false;
+  active = false; syncPointer();
   App().startReal(true);
 }
 let active = false;

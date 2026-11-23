@@ -308,6 +308,11 @@ const foundAll = () => listings().flatMap(l => l.intros.filter(i => i.status ===
 const F = id => foundAll().find(i => i.intro_id === id);
 const nameOf = i => (i.view && i.view.fields && i.view.fields.first_name) || "Someone";
 const threadOf = i => i.thread || [];
+// A message on its way shows as a bubble of its own only until the server's copy is there: a poll can bring that copy
+// back before the answer does (the server keeps the message first), and the person's words never show twice.
+const mineInThread = id => { const i = F(id); return i ? threadOf(i).filter(m => m.mine).length : 0; };
+const mineInConcierge = () => conciergeLog().filter(m => m.from === "me").length;
+const stillSending = p => !!p && p.mine === p.count();
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
 const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
@@ -728,7 +733,7 @@ function conciergeBubbles() {
     const at = i < 0 ? out.length : i;
     out.splice(at, 0, (at > 0 && !only ? TOPIC_BREAK : "") + greetingHtml(g));
   }
-  const sending = ui.cSending ? `<div class="bubble me">${esc(ui.cSending)}</div>` : "";
+  const sending = stillSending(ui.cSending) ? `<div class="bubble me">${esc(ui.cSending.text)}</div>` : "";
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
     : updating() ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Updating your profile</div>`
     : conciergeBusy() ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>` : "";
@@ -757,7 +762,7 @@ function messageRows(i) {
     const bubble = `<div class="bubble ${m.mine ? "me" : "them"}">${esc(m.text)}</div>`;
     return `<div class="msg-row ${m.mine ? "me" : "them"}${first ? " first" : ""}${last ? " last" : ""}">${av}
       <div class="msg-col"><div class="bubble-wrap">${m.mine ? side + bubble : bubble + side}${picker}</div>${last && m.at ? `<span class="msg-time">${esc(msgTime(m.at))}</span>` : ""}</div></div>`;
-  }).join("") + (ui.tSending[i.intro_id] ? `<div class="msg-row me first last"><div class="msg-col"><div class="bubble-wrap"><div class="bubble me">${esc(ui.tSending[i.intro_id])}</div></div></div></div>` : "")
+  }).join("") + (stillSending(ui.tSending[i.intro_id]) ? `<div class="msg-row me first last"><div class="msg-col"><div class="bubble-wrap"><div class="bubble me">${esc(ui.tSending[i.intro_id].text)}</div></div></div></div>` : "")
     + (i.typing ? `<div class="msg-row them first last">${avatar(name)}<div class="msg-col"><div class="bubble them typing" aria-label="${esc(name)} is writing"><span></span><span></span><span></span></div></div></div>` : "");
 }
 function threadHtml(i, where) {
@@ -1151,7 +1156,7 @@ async function sendConcierge() {
   const text = (ui.drafts.main || "").trim();
   if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
-  ui.drafts.main = ""; ui.cSending = text; ui.focusNext = "comp-main"; render();
+  ui.drafts.main = ""; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; render();
   const mine = epoch;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;
@@ -1172,7 +1177,7 @@ async function sendConcierge() {
 async function sendThread(id) {
   const text = (ui.drafts[id] || "").trim();
   if (!text || ui.tSending[id]) return;
-  ui.drafts[id] = ""; ui.tSending[id] = text; ui.focusNext = "comp-" + id; render();
+  ui.drafts[id] = ""; ui.tSending[id] = { text, mine: mineInThread(id), count: () => mineInThread(id) }; ui.focusNext = "comp-" + id; render();
   const mine = epoch;
   const ok = await act("message", { intro_id: id, text });
   if (mine !== epoch) return;

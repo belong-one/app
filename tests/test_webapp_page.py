@@ -352,6 +352,48 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertNotIn(canary["Bea"], html)
         self.assertEqual(out["sent"], [{"intro_id": iid, "text": "Hi Bea"}])
 
+    def test_a_message_on_its_way_never_shows_twice(self):
+        # The server keeps what the person wrote before the answer comes, and a poll can bring that copy back first:
+        # their words show once, before, during and after, in the Concierge and in a chat with a match.
+        s, slots, canary, lids = world()
+        try:
+            a, b = slots["Ada"], slots["Bea"]
+            iid = s.slots[a].listing(lids["Ada"]).intro_ids[0]
+            s.decide(a, iid, True)
+            s.decide(b, iid, True)
+            view = app_view(s, a)
+        finally:
+            s.store.close()
+        out = self.run_page(f"""
+  const count = (t) => (env.app().split(`bubble me">${{t}}<`).length - 1);   // as a bubble of their own (a list's preview is no bubble)
+  const stored = (f) => {{ const v = JSON.parse(JSON.stringify(env.view())); f(v.phone); v.version = "v" + Math.random(); return v; }};
+  // the Concierge: kept at once (seen by the next poll), answered nine seconds later
+  env.onAct = (what) => {{
+    const kept = stored(p => {{ p.main_chat.push({{ from: "me", text: "Someone to sail with" }}); p.main_busy = true; }});
+    env.view = () => kept;
+    const done = stored(p => {{ p.main_busy = false; p.main_chat.push({{ from: "agent", text: "Which harbor?" }}); }});
+    env.ctx.setTimeout(() => {{ env.view = () => done; }}, 9000);   // and from then on, the server has the answer
+    return {{ delay: 9000, body: done }};
+  }};
+  env.type("comp-main", "Someone to sail with"); env.click("send-main"); await env.advance(10);
+  out.c0 = count("Someone to sail with");
+  await env.advance(6000); out.c1 = count("Someone to sail with");   // a poll has brought the kept copy, the answer still to come
+  await env.advance(4000); out.c2 = count("Someone to sail with"); out.reply = env.app().split(`bubble agent">Which harbor?<`).length - 1;
+  // a chat with a match
+  env.click("nav-found"); await env.advance(10); env.click("frow-{iid}"); await env.advance(10);
+  const thread = p => {{ for (const l of p.listings) for (const i of l.intros || []) if (i.intro_id === "{iid}") return i; }};
+  env.onAct = (what) => {{
+    const kept = stored(p => {{ const i = thread(p); i.thread = (i.thread || []).concat([{{ mine: true, text: "Fair winds", at: new Date().toISOString(), reactions: [] }}]); }});
+    env.view = () => kept;
+    return {{ delay: 9000, body: kept }};
+  }};
+  env.type("comp-{iid}", "Fair winds"); env.click("send-{iid}"); await env.advance(10);
+  out.t0 = count("Fair winds");
+  await env.advance(6000); out.t1 = count("Fair winds");
+  await env.advance(4000); out.t2 = count("Fair winds");""", view)
+        self.assertEqual((out["c0"], out["c1"], out["c2"], out["reply"]), (1, 1, 1, 1))
+        self.assertEqual((out["t0"], out["t1"], out["t2"]), (1, 1, 1))
+
     def test_the_phone_layout_at_375(self):
         out = self.run_page("""out.html = env.app();""", self.ada, width=375)
         html = out["html"]

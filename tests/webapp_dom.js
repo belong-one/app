@@ -175,7 +175,11 @@ function makeEnv(cfg) {
       const out = env.onTour(body); if (!out) return respond(404, { error: "not here" });
       return out.delay ? new Promise(r => setTimeout(() => r(respond(out.status || 200, out.body)), out.delay)) : respond(out.status || 200, out.body);
     }
-    if (path.startsWith("/me/do/")) { const out = env.onAct(path.slice(7), body); return respond(out.status || 200, out.body || env.view()); }
+    if (path.startsWith("/me/do/")) {
+      // (delay: the answer takes that long, as an agent's turn does, while polls go on)
+      const out = env.onAct(path.slice(7), body), send = () => respond(out.status || 200, out.body || env.view());
+      return out.delay ? new Promise(r => setTimeout(() => r(send()), out.delay)) : send();
+    }
     return respond(404, { error: "not here" });
   }
   class Audio {

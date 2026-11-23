@@ -156,6 +156,8 @@ ONE_THEME = {
     },
     "belong/web/app.css": {
         ".tour-caption": "a film's caption: light text on a dark veil in either theme",
+        ".pop-row.danger:hover, .pop-row.danger:focus-visible": "Delete listing hovered: the destructive button's light "
+                                                                 "text on the error red in either theme",
     },
     "belong/web/ds/belong.css": {
         ".btn.destructive": "light text on the error red in either theme",

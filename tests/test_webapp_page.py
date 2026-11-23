@@ -23,7 +23,7 @@ WEB = ROOT / "belong" / "web"
 DOM = Path(__file__).resolve().parent / "webapp_dom.js"
 # One coral button: a .btn that isn't secondary, ghost or destructive (tests/test_tiers_on_pages.py's rule).
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
-TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "5a", "6a", "6b", "7"]
+TOUR_ORDER = ["1a", "1b", "2a", "2b", "2c", "2d", "4", "4b", "3a", "3b", "3c", "3d", "5a", "5b", "6a", "6b", "7"]
 
 
 def app_view(s, slot) -> dict:
@@ -218,6 +218,13 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual(out["sent"][0]["settings"]["always_verified"], True)
         self.assertEqual((out["sent"][0]["settings"]["always_close"], out["sent"][0]["settings"]["always_questions"]),
                          (True, True))
+
+    def test_settings_has_the_tour_again(self):
+        # Once the tour is skipped it stays reachable: Settings has a Tour row that starts it again from the start.
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.row = !!env.el("set-tour"); env.click("set-tour"); await env.advance(800);
+  out.tour = !!env.ctx.window.BelongTour.active; out.legend = !!env.el("tour-legend");""", self.ada)
+        self.assertEqual((out["row"], out["tour"], out["legend"]), (True, True, True))
 
     def test_the_gear_has_one_close_matches_switch_that_sets_both(self):
         out = self.run_page("""env.click("gear-btn"); await env.advance(10); out.html = env.app();
@@ -428,7 +435,7 @@ class TheTour(_Page, unittest.TestCase):
             self.assertTrue((WEB / "tour" / "voice" / f"{step['audio']}.mp3").is_file(), step["audio"])
         self.assertEqual(self.data["intro"]["line"], "This is Maya's Belong.\nFeel free to click around; nothing here is saved.")
         self.assertTrue((WEB / "tour" / "voice" / f"{self.data['intro']['audio']}.mp3").is_file())
-        self.assertEqual(self.data["steps"][-1]["line"], "That's Belong. Your own is empty and ready.")
+        self.assertEqual(self.data["steps"][-1]["line"], "And that's the tour! Using Belong, I've found matches for all the little things I love doing. Now go find yours!")
 
     def test_offered_on_a_first_visit_it_sends_nothing_and_leaving_shows_their_own(self):
         out = self.run_page("""
@@ -875,7 +882,7 @@ class TheTour(_Page, unittest.TestCase):
                     self.assertEqual(out["pets"], ["Two cats"])
                     self.assertEqual(out["current"], "7")   # on to the end, whichever entry it was taken over by
                     self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
-                    self.assertEqual(out["thread"], 2)
+                    self.assertEqual(out["thread"], 3)   # her hello, Lucía's invitation, her yes
                     self.assertEqual(out["open"], [False, None, False], out)
 
     # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
@@ -912,8 +919,8 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["tennis"], [True, "Tuesday and Thursday evenings"])
                 self.assertFalse(out["lena"])
                 self.assertEqual(out["lucia"], "connected")
-                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched."],
-                                                 [False, self.data["replies"]["i-lucia"]]])
+                self.assertEqual(out["thread"], [[True, "Hi Lucía! So glad we matched. What are your favorite movies?"],
+                                                 [False, self.data["replies"]["i-lucia"]], [True, "Sure!"]])
                 self.assertEqual(out["sent"], [])
                 # No step draws an outline around what it is about (the owner's choice); the camera still frames it.
                 self.assertEqual(out["rings"], [])
@@ -925,7 +932,7 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
                 self.assertEqual((out["pets"], out["tennis"], out["lena"], out["lucia"]),
                                  (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
-                self.assertEqual(len(out["thread"]), 2)
+                self.assertEqual(len(out["thread"]), 3)
 
     def test_a_step_that_cannot_find_its_target_says_so_and_stops(self):
         data = json.loads(json.dumps(self.data))
@@ -1174,7 +1181,7 @@ class TheTour(_Page, unittest.TestCase):
         out = self.run_page("""
   const T = env.ctx.window.BelongTour, w = () => { const el = env.el("tour-seek"); return el ? parseFloat(el.style.width) : null; };
   env.click("tour-start"); env.click("tour-play"); out.widths = [];
-  for (let n = 0; n < 1200 && !env.page().includes("Start using Belong"); n++) {
+  for (let n = 0; n < 1800 && !env.page().includes("Start using Belong"); n++) {   // the whole tour, with room to spare
     await env.advance(100);
     const g = env.el("tour-legend").querySelector('[aria-current="step"]');
     out.widths.push([g ? g.querySelector(".t-name").textContent.trim() : null, w()]);

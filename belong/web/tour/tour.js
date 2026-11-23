@@ -284,7 +284,26 @@ function drawCaption() {
   if (!el) { el = document.createElement("div"); el.id = "tour-caption"; el.className = "tour-caption"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }   // (screen readers hear each step's line already)
   if (el.textContent !== text) el.textContent = text;
 }
+// While the tour plays, the viewer's own pointer is hidden so only Maya's shows. Moving the mouse brings it back for a
+// moment (to reach Pause), and it hides again once still; over the tour's own controls it stays. Paused, ended or left,
+// it is always there.
+let stillT = null;
+function syncPointer() {
+  const root = document.documentElement;
+  if (!root || !root.classList) return;
+  root.classList.toggle("tour-playing", active && running);
+  if (!(active && running)) { clearTimeout(stillT); root.classList.remove("tour-pointer-moved"); }
+}
+document.addEventListener("pointermove", e => {
+  if (!active || !running || e.pointerType === "touch") return;
+  const root = document.documentElement;
+  root.classList.add("tour-pointer-moved");
+  clearTimeout(stillT);
+  const onControls = e.target && e.target.closest && e.target.closest("#tour-legend, #tour-card, #tour-confirm");
+  if (!onControls) stillT = setTimeout(() => root.classList.remove("tour-pointer-moved"), 1500);
+});
 function drawLegend() {
+  syncPointer();
   let el = $("tour-legend");
   if (!el) { el = document.createElement("section"); el.id = "tour-legend"; el.className = "tour-legend"; el.setAttribute("aria-label", "Belong Tour"); document.body.appendChild(el); }
   el.classList.toggle("min", minimized);
@@ -368,7 +387,7 @@ function stay() {
 function closeCard() { const el = $("tour-card"); if (el) { el.remove(); if ($("tour-legend")) drawLegend(); } }
 
 // ---------- the pointer, the ring around what a step is about, and the narration ----------
-const POINTER = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 2.5v16.8l4.1-4 2.9 6.4 2.3-1-2.9-6.3h5.8z" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+const POINTER = `<svg viewBox="0 0 24 24" width="27" height="27"><path d="M5 2.5v16.8l4.1-4 2.9 6.4 2.3-1-2.9-6.3h5.8z" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 function cursor() {
   let c = $("tour-cursor");
   if (!c) { c = document.createElement("div"); c.id = "tour-cursor"; c.className = "tour-cursor"; c.setAttribute("aria-hidden", "true"); c.innerHTML = POINTER;
@@ -396,7 +415,37 @@ function drawHand(x, y) {
   const W = window.innerWidth || 800, H = window.innerHeight || 600;
   x = Math.min(W - 12, Math.max(6, x)); y = Math.min(H - 12, Math.max(6, y));
   const c = $("tour-cursor"); drawn = { x, y }; if (c) c.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  if (hand.shown) hoverAt(x, y);
 }
+// The hand hovers as a mouse does: what is under its tip, and everything that holds it, takes the page's own hover look.
+// Every :hover rule of the page's stylesheets is copied once with .t-hover in its place (mirrorHover), and the element
+// under the tip and its ancestors carry .t-hover while the hand is over them, so any hover effect, now or added later,
+// shows for Maya's pointer too. The cursor itself takes no pointer events, so the page underneath is what it finds.
+let hovered = [], mirrored = false;
+function mirrorHover() {
+  if (mirrored) return;
+  mirrored = true;
+  const copy = list => {
+    for (const r of [...list]) {
+      if (r.cssRules && !r.selectorText) { try { copy(r.cssRules); } catch (_) { /* a rule list it can't read */ } continue; }
+      if (!r.selectorText || !r.selectorText.includes(":hover")) continue;
+      const sel = r.selectorText.split(",").filter(p => p.includes(":hover")).map(p => p.replace(/:hover/g, ".t-hover")).join(",");
+      const home = r.parentRule || r.parentStyleSheet;
+      try { home.insertRule(`${sel} { ${r.style.cssText} }`, (home.cssRules || []).length); } catch (_) { /* a selector it can't take */ }
+    }
+  };
+  for (const sheet of [...(document.styleSheets || [])]) { try { copy(sheet.cssRules); } catch (_) { /* another origin's sheet */ } }
+}
+function hoverAt(x, y) {
+  if (typeof document.elementFromPoint !== "function") return;
+  mirrorHover();
+  const now = [];
+  for (let el = document.elementFromPoint(x + 1, y + 1); el && el !== document.documentElement; el = el.parentElement) now.push(el);
+  for (const el of hovered) if (!now.includes(el)) el.classList.remove("t-hover");
+  for (const el of now) if (!hovered.includes(el)) el.classList.add("t-hover");
+  hovered = now;
+}
+const clearHover = () => { for (const el of hovered) el.classList.remove("t-hover"); hovered = []; };
 function showHand() { const c = cursor(); if (!hand.shown) { hand.shown = true; hand.rest = clock(); c.style.opacity = "1"; } startDrift(); }
 function startDrift() {
   if (drifting || fast || stillMotion() || typeof requestAnimationFrame !== "function") return;
@@ -543,7 +592,9 @@ async function pointAt(el, press = true) {
   // in view, it doesn't move (only something out of view brings it along).
   const r0 = el.getBoundingClientRect();
   const inView = r0.left >= 0 && r0.top >= 0 && r0.right <= window.innerWidth && r0.bottom <= window.innerHeight;
-  if (camLock && camLock.g === groupOf(current) && inView) { /* fixed */ }
+  // A step said over the whole screen (wide) keeps the camera out, whatever it presses.
+  const wide = current >= 0 && steps()[current] && steps()[current].wide;
+  if (wide || (camLock && camLock.g === groupOf(current) && inView)) { /* fixed */ }
   else await zoomOn(el, 1.6, 0.35);
   pointed = el.getBoundingClientRect(); placeLegend();
   const r = el.getBoundingClientRect();
@@ -626,6 +677,19 @@ function soundChanged() {
 }
 
 // ---------- running a step: from its checkpoint, the pointer pressing and typing as a person would ----------
+// The step's own clock for words said in it: the voice's while one plays (a slow load holds it back with the voice),
+// else the time since the step began. untilVoice waits until that clock reaches ms.
+function voiceT(ms) {
+  const since = clock() - stepT0, ct = audio && typeof audio.currentTime === "number" ? audio.currentTime * 1000 : null;
+  return ct === null ? since : ct > 0 ? ct : since > ms + 1500 ? since : 0;
+}
+async function untilVoice(ms, g0, what) {
+  for (let n = 0; n < 600; n++) {
+    const t = voiceT(ms);
+    if (t >= ms) return;
+    await sleep(Math.max(10, Math.min(50, ms - t))); stopIfOld(g0, what);
+  }
+}
 async function idle() { for (let n = 0; n < 200 && (App().busy || document.querySelector(".typing")); n++) await sleep(fast ? 10 : 100); }
 // A newer play (a legend entry pressed, a resize across layouts, the tour left) took over while this one waited: it stops
 // where it is, quietly, and never presses, types or writes anything onto the newer one's screen.
@@ -650,12 +714,18 @@ async function run(a, g0) {
   // since the step began.
   if (a.at !== undefined) {
     if (fast) return;
-    for (let n = 0; n < 600; n++) {
-      const since = clock() - stepT0, ct = audio && typeof audio.currentTime === "number" ? audio.currentTime * 1000 : null;
-      const t = ct === null ? since : ct > 0 ? ct : since > a.at + 1500 ? since : 0;
-      if (t >= a.at) return;
-      await sleep(Math.max(10, Math.min(50, a.at - t))); stopIfOld(g0, "at");
-    }
+    await untilVoice(a.at, g0, "at");
+    return;
+  }
+  // The camera zooms in on something at a word of the narration (zoom: what, as a ring is given; s: how far, 1.6 by
+  // default), and holds on it for the rest of that part, as a step's own framing does.
+  if (a.zoom) {
+    let el = findRing(a.zoom);
+    for (let n = 0; n < 40 && !el; n++) { await sleep(100); stopIfOld(g0, "zoom"); el = findRing(a.zoom); }
+    if (!el) return miss(JSON.stringify(a.zoom));
+    camLock = null;
+    await zoomOn(el, typeof a.s === "number" ? a.s : 1.6, 0.9, true); stopIfOld(g0, "zoom");
+    if (cam.s > 1) camLock = { g: groupOf(current), spec: a.zoom };
     return;
   }
   // The pointer draws a loop around something, as a presenter would with their hand: it fades in at the loop's start
@@ -670,7 +740,7 @@ async function run(a, g0) {
     if (still) { await pointAt(el, false); pointed = null; return; }
     bringIn(el, "nearest");
     const W = window.innerWidth, H = window.innerHeight;
-    const r = el.getBoundingClientRect(), pad = 14;
+    const r = el.getBoundingClientRect(), pad = typeof a.pad === "number" ? a.pad : 14;   // (pad: a tighter loop)
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rx = r.width / 2 + pad, ry = r.height / 2 + pad;
     const a0 = Math.PI * 1.15, turn = Math.PI * 2 * 1.08;   // starts upper left, goes clockwise a little past the start
     // a steady hand's pace whatever the size: about 1.6 px a millisecond around the loop
@@ -712,6 +782,23 @@ async function run(a, g0) {
   const text = a.turn !== undefined ? data.concierge.turns[a.turn].text : a.text;
   if (el.focus) el.focus();
   if (a.replace) el.value = "";
+  // Typed as she says it (words: each word's [start, end] in the step's voice, ms): every word appears while she says it,
+  // its letters spread across the word, the space after it with its last letter.
+  const words = text.split(" ");
+  if (Array.isArray(a.words) && a.words.length === words.length && !fast) {
+    let typed = "";
+    for (let k = 0; k < words.length; k++) {
+      const [start, end] = a.words[k], w = words[k] + (k < words.length - 1 ? " " : "");
+      await untilVoice(start, g0, id);
+      const each = Math.max(12, (end - start) / Math.max(1, w.length));
+      for (const ch of w) {
+        typed += ch;
+        const box = $(a.type) || el; box.value = typed; box.dispatchEvent(new Event("input", { bubbles: true }));
+        await sleep(each); stopIfOld(g0, id);
+      }
+    }
+    return;
+  }
   for (let n = 1; n <= text.length; n++) {
     const box = $(a.type) || el;
     box.value = (a.replace ? "" : "") + text.slice(0, n);
@@ -793,7 +880,7 @@ async function playStep(i, my) {
   if (i < steps().length - 1 && !fast) {
     const nextGroup = groupOf(i + 1) !== groupOf(i);
     if (nextGroup) zoomOut();
-    await sleep(nextGroup ? GAP_PART : GAP_STEP);
+    await sleep(nextGroup ? GAP_PART : typeof s.gap === "number" ? s.gap : GAP_STEP);   // (a step may set its own: gap)
   }
   if (i === steps().length - 1) { zoomOut(); lastDone = true; card("done"); }
 }
@@ -900,10 +987,12 @@ function fresh() {
 async function begin(welcome) {
   await load();
   gen++; stopAudio(); closeCard();
-  { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; }
+  { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; clearHover(); }
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
   App().useTour(view(), transport); deskWas = App().isDesk();
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
+  // Maya has read her chat with Inés already (Found shows it read, at the bottom); Rafael's last message is new to her.
+  App().ui.seen = Object.fromEntries((data.read || []).map(id => [id, ((intro(id)[1] || {}).thread || []).length]));
   App().render();
   save(0);
   drawLegend();
@@ -913,8 +1002,9 @@ function leave() {
   gen++; running = false; playAll = false; stopAudio(); settle();
   setCam({ s: 1, x: 0, y: 0 });
   for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm"]) { const el = $(id); if (el) el.remove(); }
+  clearHover();
   setPref("seen", true);
-  active = false;
+  active = false; syncPointer();
   App().startReal(true);
 }
 let active = false;
@@ -945,7 +1035,7 @@ setInterval(() => { if (active && running) placeRing(); if (active) { showProgre
 window.BelongTour = {
   // A new account's first visit: the tour, with its welcome card.
   offer() { active = true; return begin(true); },
-  // From the menu's Tour item: again from the start.
+  // From Settings' Tour row: again from the start.
   start() { active = true; return begin(true); },
   afterRender() { if (active) placeRing(); },
   leave,

@@ -128,7 +128,8 @@ span.fact { cursor: default; border-bottom-color: transparent; }
 .pop-note { font: var(--text-caption); color: var(--text-tertiary); margin: 0; }
 .pop-sep { height: 1px; background: var(--border-subtle); margin: var(--space-1) var(--space-2); }
 .pop-row.danger { font: var(--text-label); color: var(--text-error); }
-.pop-row.danger:hover { background: var(--accent-error-muted); }
+/* Hovered or focused, Delete listing turns into the destructive button's own solid red with its white label. */
+.pop-row.danger:hover, .pop-row.danger:focus-visible { background: var(--sf-signal-error); color: var(--sf-white); }
 .gear-pop.confirm { padding: var(--space-4); }
 .gear-pop.confirm .pop-note { margin-top: var(--space-1); }
 .pop-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
@@ -489,7 +490,9 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-welcome .row { justify-content: center; flex-wrap: wrap; margin-top: var(--space-5); }
 /* While the tour's camera is zoomed in, the scaled page never adds scrollbars. */
 html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
-.tour-cursor { position: fixed; z-index: 60; left: 0; top: 0; width: 18px; height: 18px; pointer-events: none; color: var(--text-primary);
+/* While the tour plays only Maya's pointer shows; the viewer's own comes back while they move it (tour.js syncPointer). */
+html.tour-playing:not(.tour-pointer-moved), html.tour-playing:not(.tour-pointer-moved) * { cursor: none !important; }
+.tour-cursor { position: fixed; z-index: 60; left: 0; top: 0; width: 27px; height: 27px; margin: -2.8px 0 0 -5.6px; /* the tip on the point */ pointer-events: none; color: var(--text-primary);
                transition: transform 650ms var(--ease-standard), opacity var(--duration-base); filter: drop-shadow(var(--shadow-sm)); }
 .tour-cursor svg { display: block; }
 .tour-cursor path { fill: var(--surface-card); stroke: var(--text-primary); }

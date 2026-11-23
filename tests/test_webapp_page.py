@@ -193,6 +193,13 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual((out["sent"][0]["settings"]["always_close"], out["sent"][0]["settings"]["always_questions"]),
                          (True, True))
 
+    def test_settings_has_the_tour_again(self):
+        # Once the tour is skipped it stays reachable: Settings has a Tour row that starts it again from the start.
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.row = !!env.el("set-tour"); env.click("set-tour"); await env.advance(800);
+  out.tour = !!env.ctx.window.BelongTour.active; out.legend = !!env.el("tour-legend");""", self.ada)
+        self.assertEqual((out["row"], out["tour"], out["legend"]), (True, True, True))
+
     def test_the_gear_has_one_close_matches_switch_that_sets_both(self):
         out = self.run_page("""env.click("gear-btn"); await env.advance(10); out.html = env.app();
   env.change("gear-close", true); await env.advance(10); out.calls = env.calls.filter(c => c.method === "POST");""", self.ada)

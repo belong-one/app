@@ -770,7 +770,7 @@ function personHtml(i) {
 
 function menuHtml(up) {
   if (!ui.menu) return "";
-  const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"], ["tour", "Tour"]];
+  const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"]];
   return `<div class="menu${up ? " up" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
     ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
     <button role="menuitem" class="sep" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
@@ -793,7 +793,9 @@ function pageHtml(p) {
       ${row("set-close", "Always include close matches", "New listings start with them on", !!s.always_close, "set-always-close")}
       <div class="pop-sep" role="separator"></div>
       ${row("set-suggest", "Suggestions", "One line below your listings", t.suggestions !== false, "set-suggestions")}
-      ${row("set-opps", "Opportunities", "Listings looking for what you could offer", !!t.opportunities, "set-opportunities")}</div></div>`;
+      ${row("set-opps", "Opportunities", "Listings looking for what you could offer", !!t.opportunities, "set-opportunities")}
+      <div class="pop-sep" role="separator"></div>
+      <button class="pop-row" id="set-tour" data-act="menu-item" data-page="tour"><span class="pop-text"><span class="pop-label">Tour</span><span class="pop-note">Watch it again</span></span></button></div></div>`;
   }
   if (p === "receipts") {
     const rs = ((P && P.receipts) || []).slice().reverse();

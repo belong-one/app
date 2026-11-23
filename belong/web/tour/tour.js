@@ -1035,7 +1035,7 @@ setInterval(() => { if (active && running) placeRing(); if (active) { showProgre
 window.BelongTour = {
   // A new account's first visit: the tour, with its welcome card.
   offer() { active = true; return begin(true); },
-  // From the menu's Tour item: again from the start.
+  // From Settings' Tour row: again from the start.
   start() { active = true; return begin(true); },
   afterRender() { if (active) placeRing(); },
   leave,

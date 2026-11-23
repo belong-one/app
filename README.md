@@ -83,7 +83,8 @@ their region, and plain Python.
   (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
-  accounts only. The running server keeps the numbers in `out/admin.json` (git-ignored). Payments are
+  accounts only. The running server keeps the numbers in `admin.json` beside the accounts' database when
+  `BELONG_DB` names one (as on the VM, where deploys never touch it), else in `out/admin.json` (git-ignored). Payments are
   simulated: nothing is charged. TRUST.md #73 and #74. Its Private badges card shows badge counts and lets Belong
   find a badge by its number and revoke it (holders keep their accounts). Its Words not allowed card adds words to
   the published list for usernames, first names and badges (never one that would refuse an ordinary name), each shown

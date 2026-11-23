@@ -466,6 +466,16 @@ class AdminServer(unittest.TestCase):
         self.assertNotEqual(self.server.ADMIN_FILE.parent.name, "")  # out/, git-ignored
         self.assertIn("out/", (Path(__file__).resolve().parent.parent / ".gitignore").read_text().split())
 
+    def test_the_file_sits_beside_the_accounts_database_which_a_deploy_never_touches(self):
+        # A deploy replaces out/ (deploy/belong-update): with BELONG_DB set, as on the hosted server, the numbers and
+        # the added words are kept beside the database instead, so they outlast deploys as the accounts do.
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "lib" / "belong.db"
+            self.assertEqual(self.server.admin_file({"BELONG_DB": str(db)}), db.resolve().parent / "admin.json")
+        self.assertEqual(self.server.admin_file({}), self.server.ADMIN_FILE)
+        self.assertIn("rm -rf /opt/belong/belong /opt/belong/out",
+                      (Path(__file__).resolve().parent.parent / "deploy" / "belong-update").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

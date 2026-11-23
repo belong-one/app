@@ -33,7 +33,7 @@
   .counts .head { grid-column: 1 / -1; font: var(--text-label); color: var(--text-primary); margin-top: var(--space-4); }
   .counts .head:first-child { margin-top: 0; }
   .note { font: var(--text-caption); color: var(--text-secondary); margin: var(--space-4) 0 0; }
-  .side { display: grid; gap: var(--space-6); }
+  .side, .main-col { display: grid; gap: var(--space-6); min-width: 0; }
   .find-row { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-1); }
   .find-row .input { flex: 1; min-width: 0; }
   .found { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--surface-raised);
@@ -42,7 +42,6 @@
   .found .heading-s { margin: 0 0 var(--space-1); color: var(--text-primary); }
   .found p + p { margin-top: var(--space-2); }
   .found .row-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
-  .people { margin-top: var(--space-6); }
   .people-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--space-6); align-items: start; }
   @media (max-width: 900px) { .people-grid { grid-template-columns: minmax(0, 1fr); } }
   .people .lead { margin: 0 0 var(--space-4); color: var(--text-secondary); }
@@ -65,6 +64,7 @@
     <p class="body-s">The numbers behind Belong's plans and its ways in. Every change is checked against its range, applies at once, and is written to the receipt log. <!--#verify-->Payments, the ID check and text messages are simulated in this demo.<!--#/verify--><!--#noverify-->Payments are simulated in this demo.<!--#/noverify--></p>
   </div>
   <div class="layout">
+    <div class="main-col">
     <form class="card" id="numbers-form" novalidate>
       <div id="groups"></div>
       <div class="actions">
@@ -72,6 +72,29 @@
         <p class="ok" id="status" role="status"></p>
       </div>
     </form>
+  <!-- Belong staff's person tools (admin_people.py; SPEC §2): only on the account site, for a staff account's own
+       session, and only the fields of one account's card. Everything from a person or the store is set as text. -->
+  <section class="card people" id="people" aria-labelledby="people-title">
+    <h2 class="heading-s" id="people-title">People</h2>
+    <p class="body-s lead"><!--#verify-->Find an account by its username to verify it by hand, remove its verification, or set its daily allowance on Free. You see only its username, first name, way in, plan, whether it's verified and how, age band, gender and today's token use.<!--#/verify--><!--#noverify-->Find an account by its username to set its daily allowance on Free. You see only its username, first name, way in, plan, age band, gender and today's token use.<!--#/noverify--> Never its listings, matches, hidden details, badges, messages, connected AIs, phone number or email. Every search, look and change is written to the receipt log.</p>
+    <p class="ok" id="people-off" hidden>Person tools are off on this server.</p>
+    <div id="people-tools" hidden>
+      <div class="people-grid">
+        <div>
+          <form id="people-search" novalidate>
+            <label class="field-label" for="people-q">Part of a username</label>
+            <div class="find-row"><input class="input" id="people-q" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
+              <button class="btn secondary sm" type="submit">Search</button></div>
+          </form>
+          <ul class="results" id="people-results"></ul>
+          <p class="note" id="people-more" hidden>More match: type more.</p>
+        </div>
+        <div class="person" id="person"></div>
+      </div>
+    </div>
+    <p class="ok" id="people-status" role="status"></p>
+  </section>
+    </div>
     <div class="side">
     <section class="card" aria-labelledby="counts-title">
       <h2 class="heading-s" id="counts-title">Accounts</h2>
@@ -110,28 +133,6 @@
     </section>
     </div>
   </div>
-  <!-- Belong staff's person tools (admin_people.py; SPEC §2): only on the account site, for a staff account's own
-       session, and only the fields of one account's card. Everything from a person or the store is set as text. -->
-  <section class="card people" id="people" aria-labelledby="people-title">
-    <h2 class="heading-s" id="people-title">People</h2>
-    <p class="body-s lead"><!--#verify-->Find an account by its username to verify it by hand, remove its verification, or set its daily allowance on Free. You see only its username, first name, way in, plan, whether it's verified and how, age band, gender and today's token use.<!--#/verify--><!--#noverify-->Find an account by its username to set its daily allowance on Free. You see only its username, first name, way in, plan, age band, gender and today's token use.<!--#/noverify--> Never its listings, matches, hidden details, badges, messages, connected AIs, phone number or email. Every search, look and change is written to the receipt log.</p>
-    <p class="ok" id="people-off" hidden>Person tools are off on this server.</p>
-    <div id="people-tools" hidden>
-      <div class="people-grid">
-        <div>
-          <form id="people-search" novalidate>
-            <label class="field-label" for="people-q">Part of a username</label>
-            <div class="find-row"><input class="input" id="people-q" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20">
-              <button class="btn secondary sm" type="submit">Search</button></div>
-          </form>
-          <ul class="results" id="people-results"></ul>
-          <p class="note" id="people-more" hidden>More match: type more.</p>
-        </div>
-        <div class="person" id="person"></div>
-      </div>
-    </div>
-    <p class="ok" id="people-status" role="status"></p>
-  </section>
 </main>
 <script src="/admin.js"></script>
 </body>

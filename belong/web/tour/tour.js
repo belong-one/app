@@ -387,7 +387,7 @@ function stay() {
 function closeCard() { const el = $("tour-card"); if (el) { el.remove(); if ($("tour-legend")) drawLegend(); } }
 
 // ---------- the pointer, the ring around what a step is about, and the narration ----------
-const POINTER = `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 2.5v16.8l4.1-4 2.9 6.4 2.3-1-2.9-6.3h5.8z" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+const POINTER = `<svg viewBox="0 0 24 24" width="27" height="27"><path d="M5 2.5v16.8l4.1-4 2.9 6.4 2.3-1-2.9-6.3h5.8z" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 function cursor() {
   let c = $("tour-cursor");
   if (!c) { c = document.createElement("div"); c.id = "tour-cursor"; c.className = "tour-cursor"; c.setAttribute("aria-hidden", "true"); c.innerHTML = POINTER;

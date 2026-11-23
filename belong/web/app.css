@@ -492,7 +492,7 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }
 /* While the tour plays only Maya's pointer shows; the viewer's own comes back while they move it (tour.js syncPointer). */
 html.tour-playing:not(.tour-pointer-moved), html.tour-playing:not(.tour-pointer-moved) * { cursor: none !important; }
-.tour-cursor { position: fixed; z-index: 60; left: 0; top: 0; width: 18px; height: 18px; pointer-events: none; color: var(--text-primary);
+.tour-cursor { position: fixed; z-index: 60; left: 0; top: 0; width: 27px; height: 27px; margin: -2.8px 0 0 -5.6px; /* the tip on the point */ pointer-events: none; color: var(--text-primary);
                transition: transform 650ms var(--ease-standard), opacity var(--duration-base); filter: drop-shadow(var(--shadow-sm)); }
 .tour-cursor svg { display: block; }
 .tour-cursor path { fill: var(--surface-card); stroke: var(--text-primary); }

@@ -809,8 +809,8 @@ function pageHtml(p) {
       <div class="pop-sep" role="separator"></div>
       ${row("set-suggest", "Suggestions", "One line below your listings", t.suggestions !== false, "set-suggestions")}
       ${row("set-opps", "Opportunities", "Listings looking for what you could offer", !!t.opportunities, "set-opportunities")}
-      <div class="pop-sep" role="separator"></div>
-      <button class="pop-row" id="set-tour" data-act="menu-item" data-page="tour"><span class="pop-text"><span class="pop-label">Tour</span><span class="pop-note">Watch it again</span></span></button></div></div>`;
+      ${isDesk() ? `<div class="pop-sep" role="separator"></div>
+      <button class="pop-row" id="set-tour" data-act="menu-item" data-page="tour"><span class="pop-text"><span class="pop-label">Tour</span><span class="pop-note">Watch it again</span></span></button>` : ""}</div></div>`;
   }
   if (p === "receipts") {
     const rs = ((P && P.receipts) || []).slice().reverse();
@@ -1546,11 +1546,14 @@ async function mount() {
   try { seen = !!(JSON.parse(store.get("belong.tour") || "{}") || {}).seen; } catch (e) { seen = false; }
   // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
   // opens their own Belong.
-  if (location.hash === "#tour" && window.BelongTour) {
-    history.replaceState(null, "", location.pathname + location.search);
-    window.BelongTour.start(); return;
+  // The tour plays on the dashboard's layout alone (the owner's choice): a narrower window never offers or starts it, and
+  // a first visit there leaves it unseen, so it is offered on a wider window later.
+  const linked = location.hash === "#tour";
+  if (linked) history.replaceState(null, "", location.pathname + location.search);
+  if (window.BelongTour && isDesk()) {
+    if (linked) { window.BelongTour.start(); return; }
+    if (fresh && !seen) { window.BelongTour.offer(); return; }
   }
-  if (fresh && !seen && window.BelongTour) { window.BelongTour.offer(); return; }
   await startReal(true, data);
 }
 
@@ -1583,6 +1586,6 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 window.addEventListener("hashchange", () => {
   if (location.hash !== "#tour" || !window.BelongTour) return;
   history.replaceState(null, "", location.pathname + location.search);
-  if (!tourOn) window.BelongTour.start();
+  if (!tourOn && isDesk()) window.BelongTour.start();
 });
 })();

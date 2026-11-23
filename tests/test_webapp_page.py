@@ -518,7 +518,7 @@ class TheTour(_Page, unittest.TestCase):
         # The welcome card and the last step's card are what the tour shows between steps: however a step starts
         # (Start the tour, the legend's Play, a step in its list, or BelongTour's own calls), the
         # card goes first, so no step plays underneath it.
-        for width in (1440, 375):
+        for width in (1440, 1024):   # the dashboard's layout (the tour plays there alone)
             for how in ("tour-next", "jump", "playGroup", "playAll"):
                 with self.subTest(width=width, how=how):
                     out = self.run_page("""
@@ -831,7 +831,7 @@ class TheTour(_Page, unittest.TestCase):
     @full_only
     def test_start_the_tour_plays_every_step_in_order_to_the_end_card(self):
         # Start the tour is the only press: every step plays, in the legend's order, and the last step's card ends it.
-        for width in (1440, 375):
+        for width in (1440, 1024):   # the dashboard's layout (the tour plays there alone)
             with self.subTest(width=width):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour, order = [];
@@ -852,7 +852,7 @@ class TheTour(_Page, unittest.TestCase):
     def test_a_step_starts_from_the_screen_as_it_is_unless_the_person_changed_it(self):
         # A step that starts where the step before left off is not redrawn (no flash between steps); one the person
         # changed something on since (a menu opened, words typed, another page) is put back to its checkpoint first.
-        for width in (1440, 375):
+        for width in (1440, 1024):   # the dashboard's layout (the tour plays there alone)
             with self.subTest(width=width):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
@@ -927,8 +927,8 @@ class TheTour(_Page, unittest.TestCase):
                     self.assertEqual(out["thread"], 3)   # her hello, Lucía's invitation, her yes
                     self.assertEqual(out["open"], [False, None, False], out)
 
-    # The whole tour, played through, in the dashboard and in the phone's layout: every step finds what it presses and
-    # what it points at, and the story ends as written.
+    # The whole tour, played through on the dashboard (it plays there alone): every step finds what it presses and what
+    # it points at, and the story ends as written.
     PLAY_ALL = """
   const T = env.ctx.window.BelongTour, A = env.ctx.window.BelongApp;
   out.warned = []; env.ctx.console = Object.assign({}, console, { warn: m => out.warned.push(String(m)) });
@@ -937,7 +937,13 @@ class TheTour(_Page, unittest.TestCase):
   for (let n = 0; n < 4800 && !env.el("tour-use"); n++) {
     await env.advance(250); if (env.el("tour-ring")) rings.add(T.current);
     const c = T.steps[T.current]; if (c !== undefined && order[order.length - 1] !== c) order.push(c);
-    if (out.turnAt && n === 20 + 2 * out.turnAt) env.resize(375, 812);   // turned to a phone mid-tour
+    if (out.turnAt && n === 20 + 2 * out.turnAt) {   // narrowed mid-tour: it pauses under a notice; wide again, Resume plays on
+      env.resize(375, 812); await env.advance(500);
+      out.narrowed = [!!env.el("tour-narrow"), !!env.el("tour-resume"), T.steps[T.current]];
+      await env.advance(3000); out.held = T.steps[T.current];
+      env.resize(1440, 900); await env.advance(500);
+      out.widened = !env.el("tour-narrow"); env.click("tour-resume");
+    }
   }
   out.rings = [...rings].map(i => T.steps[i]); out.order = order;
   out.missed = T.missed; out.done = !!env.el("tour-use");
@@ -949,8 +955,8 @@ class TheTour(_Page, unittest.TestCase):
   out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));"""
 
     @full_only
-    def test_the_whole_tour_plays_in_the_dashboard_and_the_phone_layout(self):
-        for width in (1440, 375):
+    def test_the_whole_tour_plays_on_the_dashboard(self):
+        for width in (1440, 1024):
             with self.subTest(width=width):
                 out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
                 self.assertEqual(out["missed"], [])
@@ -966,11 +972,14 @@ class TheTour(_Page, unittest.TestCase):
                 self.assertEqual(out["sent"], [])
                 # No step draws an outline around what it is about (the owner's choice); the camera still frames it.
                 self.assertEqual(out["rings"], [])
-        # Turned from the dashboard to a phone in the middle of a step (at several moments): the step starts again from
-        # its checkpoint in the phone's layout, and the story still ends as written.
+        # Narrowed past the dashboard's layout in the middle of a step (at several moments): the tour pauses there under
+        # the notice and holds; wide again, the notice goes, Resume plays that step again and the story ends as written.
         for turn in (12, 30, 55, 70, 90, 120, 140):
             with self.subTest(turn=turn):
                 out = self.run_page("out.turnAt = %d;" % turn + self.PLAY_ALL, self.empty, width=1440, seen=False)
+                self.assertEqual(out["narrowed"][:2], [True, True])
+                self.assertEqual(out["held"], out["narrowed"][2])
+                self.assertTrue(out["widened"])
                 self.assertEqual((out["missed"], out["warned"], out["done"]), ([], [], True))
                 self.assertEqual((out["pets"], out["tennis"], out["lena"], out["lucia"]),
                                  (["Two cats"], [True, "Tuesday and Thursday evenings"], False, "connected"))
@@ -979,8 +988,8 @@ class TheTour(_Page, unittest.TestCase):
     def test_a_step_that_cannot_find_its_target_says_so_and_stops(self):
         data = json.loads(json.dumps(self.data))
         step = next(s for s in data["steps"] if s["id"] == "1a")
-        step["do"][0] = step["phone_do"][0] = {"click": "not-on-any-screen"}
-        for width in (1440, 375):
+        step["do"][0] = {"click": "not-on-any-screen"}
+        for width in (1440, 1024):
             with self.subTest(width=width):
                 out = self.run_page("""
   const T = env.ctx.window.BelongTour;
@@ -1020,7 +1029,7 @@ class TheTour(_Page, unittest.TestCase):
     def test_the_legend_never_moves_by_itself_whatever_a_step_shows_or_the_page_says(self):
         # The owner's choice: the legend stays top right through every step, even over what a step points at, the
         # panel that's in, or the page's own notice; it never shrinks by itself either.
-        for width in (1440, 375):
+        for width in (1440, 1024):
             with self.subTest(width=width):
                 out = self.run_page(self.LAYOUT + """
   const W0 = W();
@@ -1047,9 +1056,9 @@ class TheTour(_Page, unittest.TestCase):
 
     def test_the_legend_stays_inside_the_window_after_a_resize_or_rotation(self):
         out = self.run_page(self.LAYOUT + """
-  env.resize(375, 812); await env.advance(500);
+  env.resize(1024, 700); await env.advance(500);
   out.rotated = [inside(legend()), legend()];
-  env.resize(812, 375); await env.advance(500);
+  env.resize(1280, 640); await env.advance(500);
   out.rotatedBack = [inside(legend()), legend()];
   env.resize(1440, 900); await env.advance(500);
   out.back = [inside(legend()), legend()];""", self.empty, seen=False)
@@ -1073,11 +1082,45 @@ class TheTour(_Page, unittest.TestCase):
   for (let n = 0; n < 600; n++) { await env.advance(100); out.seen.add(legend().left + "," + legend().top); }
   await env.settle(p);
   out.seen = [...out.seen];
-  env.resize(375, 812); await env.advance(500);
+  env.resize(1024, 640); await env.advance(500);
   out.small = inside(legend());""", self.empty, seen=False)
         self.assertEqual(out["dragged"], [500, 300])
         self.assertEqual(out["seen"], ["500,300"])
         self.assertTrue(out["small"])
+
+    def test_the_tour_is_for_the_dashboard_alone(self):
+        # The owner's choice: on a window narrower than the dashboard's layout the tour is never offered or started, a
+        # first visit there leaves it unseen (offered later on a wider window), and Settings has no Tour row.
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.row = !!env.el("set-tour");""", self.empty, width=375)
+        self.assertFalse(out["row"])
+        out = self.run_page("""await env.advance(500);
+  out.tour = !!env.ctx.window.BelongTour.active; out.card = !!env.el("tour-card");
+  out.seen = JSON.parse(env.storage.getItem("belong.tour") || "{}").seen || false;""", self.empty, width=375, seen=False)
+        self.assertEqual((out["tour"], out["card"], out["seen"]), (False, False, False))
+        out = self.run_page("""await env.advance(500); out.tour = !!env.ctx.window.BelongTour.active;""",
+                            self.empty, width=768, hash="#tour")
+        self.assertFalse(out["tour"])
+        out = self.run_page("""await env.advance(500); out.tour = !!env.ctx.window.BelongTour.active;""",
+                            self.empty, width=1440, hash="#tour")
+        self.assertTrue(out["tour"])
+
+    def test_a_narrower_window_pauses_the_tour_under_a_notice_until_it_is_wide_again(self):
+        out = self.run_page("""
+  const T = env.ctx.window.BelongTour;
+  env.click("tour-start"); env.click("tour-play");
+  for (let n = 0; n < 400 && T.steps[T.current] !== "1b"; n++) await env.advance(100);
+  env.resize(390, 844); await env.advance(500);
+  out.narrow = [!!env.el("tour-narrow"), !!env.el("tour-resume"), T.steps[T.current]];
+  await env.advance(20000); out.held = T.steps[T.current];
+  env.resize(1440, 900); await env.advance(500);
+  out.wide = [!env.el("tour-narrow"), !!env.el("tour-resume")];
+  env.resize(390, 844); await env.advance(500); env.click("tour-narrow-leave"); await env.advance(500);
+  out.left = [!T.active, !env.el("tour-narrow"), !env.el("tour-legend")];""", self.empty, seen=False)
+        self.assertEqual(out["narrow"], [True, True, "1b"])
+        self.assertEqual(out["held"], "1b")
+        self.assertEqual(out["wide"], [True, True])
+        self.assertEqual(out["left"], [True, True, True])
 
     def test_pause_stops_the_play_zooms_out_and_resume_plays_on_from_that_step(self):
         out = self.run_page("""
@@ -1185,16 +1228,16 @@ class TheTour(_Page, unittest.TestCase):
   boxes[".main-profile .hidden-band"] = { left: 900, top: 600, right: 1400, bottom: 860 };
   const c = () => env.el("tour-cursor"), xy = () => (c().style.transform.match(/-?[0-9.]+/g) || []).map(Number);
   const p = T.playGroup(0);
-  for (let n = 0; n < 2000 && !(T.steps[T.current] === "1b" && xy()[0] > 1000); n++) await env.advance(20);
+  for (let n = 0; n < 2000 && !(T.steps[T.current] === "1b" && xy()[0] > 1100); n++) await env.advance(20);
   out.before = xy();
   for (const k of Object.keys(boxes)) delete boxes[k];   // nothing to point at past the narrower window's edge
-  env.resize(375, 812); await env.advance(20);
-  out.after = xy(); out.inside = out.after[0] <= 375 && out.after[1] <= 812;
+  env.resize(1024, 700); await env.advance(20);
+  out.after = xy(); out.inside = out.after[0] <= 1024 && out.after[1] <= 700;
   // from the menu's Tour item: again from the start, with no pointer left over on the welcome card
   env.click("tour-pause"); await env.advance(50);
   await T.start(); await env.advance(50);
   out.leftOver = !!c() && c().style.opacity === "1";""", self.empty, seen=False)
-        self.assertGreater(out["before"][0], 375)   # it was past where the narrower window ends
+        self.assertGreater(out["before"][0], 1024)   # it was past where the narrower window ends
         self.assertTrue(out["inside"], out["after"])
         self.assertFalse(out["leftOver"])
 

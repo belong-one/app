@@ -487,6 +487,8 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .tour-legend.fit1 .t-steps li:not(.cur) { display: none; }
 .tour-welcome { position: fixed; inset: 0; z-index: 44; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--surface-overlay); }
 .tour-welcome .card { max-width: 420px; text-align: center; }
+/* On a window narrower than the dashboard the tour pauses under this notice, above its own controls and pointer. */
+.tour-narrow { z-index: 70; }
 .tour-welcome .row { justify-content: center; flex-wrap: wrap; margin-top: var(--space-5); }
 /* While the tour's camera is zoomed in, the scaled page never adds scrollbars. */
 html.tour-zoomed, html.tour-zoomed body { overflow: hidden; }

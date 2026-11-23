@@ -430,6 +430,10 @@ key>"`. That key can only run [belong-update](deploy/belong-update), which repla
 restarts it; it never runs anything from the upload as root and never touches `.env`. Without the
 setup, upload a new archive and run step 3 again (`.env` is kept).
 
+When GitHub Actions can't run (its free minutes used up for the month), merge as usual and send `main` from your
+own computer with `sh tools/deploy.sh` (the same upload, with the deploy key at `~/.ssh/belong_deploy`). It sends
+`main` as it is on GitHub, never the folder's own changes, so run the tests yourself before merging.
+
 ### The account site (app.belong.one) and the demo
 
 One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
@@ -587,6 +591,8 @@ The published commit is made as kktsuper, under GitHub's no-reply address. One-t
 Settings > Secrets and variables > Actions: the secret `WEBSITE_DEPLOY_KEY`, the private half of an SSH key pair
 whose public half is a deploy key with write access on `belong-one/website`. Until it is set the job publishes
 nothing. On `belong-one/website`, Settings > Pages publishes the `main` branch with the domain belong.one.
+When GitHub Actions can't run, `sh tools/publish_site.sh` does the same from your own computer, from `main` as it
+is on GitHub, signed in with `gh`.
 
 `tests/test_site.py` holds the built pages and the plain text to the same rules as the app's pages: the name without
 its stop and the design system's logo, "shown" and "hidden" only, colors from the tokens alone, motion only without

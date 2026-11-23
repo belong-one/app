@@ -8,7 +8,7 @@
     {"title": "Your profile", "steps": ["1a", "1b"]},
     {"title": "New listing", "steps": ["2a", "2b", "2c", "2d", "4", "4b"]},
     {"title": "Matches", "steps": ["3a", "3b", "3c", "3d"]},
-    {"title": "Found", "steps": ["5a", "5b", "6a", "6b", "6c", "7"]}
+    {"title": "Found", "steps": ["5a", "5b", "6a", "6b", "7"]}
   ],
   "steps": [
     {"id": "1a", "audio": "1a", "said": "So, let's start by going to my profile. This is my basic information, and every listing I make is able to pull data from it. But each listing gets its own profile too... so I can make additional tweaks without touching this one.", "keep_edge": true, "dur": 14.9, "line": "Your profile is your basic information. Every listing you make can pull from it, and each gets its own profile you can tweak without touching this one.", "ring": ".main-profile",
@@ -41,16 +41,14 @@
      "ring": [{"in": "dopen-i-lucia", "up": ".intro"}, {"in": "dyes-i-lucia", "up": ".intro"}], "phone_ring": [{"in": "popen-i-lucia", "up": ".intro"}, {"in": "pyes-i-lucia", "up": ".intro"}],
      "do": []},
     {"id": "5a", "audio": "5a", "said": "So we've covered listing and matching... but what happens after you've found a mutual? Here in this Found tab is where you connect and communicate with your matches.", "dur": 9.4, "line": "Found is where you connect with your matches.", "ring": "#pane-listings", "phone_ring": "#found-list",
-     "do": [{"at": 5150}, {"zoom": "#nav-found"}, {"at": 6000}, {"circle": "#nav-found .logo-tab", "pad": 6}, {"at": 7300}, {"click": "nav-found"}, {"wait": 600}],
-     "phone_do": [{"click": "home-btn"}, {"at": 6000}, {"circle": "#tab-found", "pad": 4}, {"at": 7300}, {"click": "tab-found"}, {"wait": 600}]},
+     "do": [{"at": 2480}, {"zoom": "#nav-found"}, {"at": 4600}, {"circle": "#nav-found .logo-tab", "pad": 6}, {"at": 6100}, {"click": "nav-found"}, {"wait": 600}],
+     "phone_do": [{"click": "home-btn"}, {"at": 4600}, {"circle": "#tab-found", "pad": 4}, {"at": 6100}, {"click": "tab-found"}, {"wait": 600}]},
     {"id": "5b", "audio": "5b", "said": "Look, here's Lucía, from the movie listing I just accepted. Let's say hi!", "dur": 4.9, "line": "", "ring": "#pane-listings", "phone_ring": "#found-list",
      "do": [{"zoom": "#frow-i-lucia"}, {"at": 500}, {"circle": "#frow-i-lucia .lrow-title", "pad": 10}, {"at": 3700}, {"click": "frow-i-lucia"}, {"wait": 500}],
      "phone_do": [{"at": 500}, {"circle": "#fc-i-lucia", "pad": 2}, {"at": 3700}, {"click": "fc-i-lucia"}, {"wait": 500}]},
     {"id": "6a", "audio": "6a", "said": "Hi Lucía! So glad we matched. What are your favorite movies?", "dur": 5.4, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[240, 360], [440, 940], [1530, 1670], [1770, 2030], [2070, 2170], [2230, 2690], [3280, 3380], [3420, 3500], [3520, 3720], [3760, 4100], [4140, 4620]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}]},
-    {"id": "6b", "audio": "6b", "said": "She wants to go see a movie this weekend?", "dur": 2.3, "line": "", "ring": null, "wide": true, "do": []},
-    {"id": "6c", "audio": "6c", "said": "Sure!", "dur": 1.5, "line": "", "ring": null, "wide": true,
-     "do": [{"type": "comp-i-lucia", "text": "Sure!", "words": [[100, 450]]}, {"click": "send-i-lucia"}, {"idle": true}]},
+     "do": [{"type": "comp-i-lucia", "text": "Hi Lucía! So glad we matched. What are your favorite movies?", "words": [[240, 360], [440, 940], [1530, 1670], [1770, 2030], [2070, 2170], [2230, 2690], [3280, 3380], [3420, 3500], [3520, 3720], [3760, 4100], [4140, 4620]]}, {"click": "send-i-lucia"}, {"idle": true}, {"reply": "i-lucia"}, {"type": "comp-i-lucia", "text": "Sure!"}, {"click": "send-i-lucia"}, {"idle": true}]},
+    {"id": "6b", "audio": "6b", "said": "Looks like I'm watching a movie this weekend!", "dur": 2.5, "line": "", "ring": null, "wide": true, "do": []},
     {"id": "7", "audio": "7", "said": "And that's the tour, now go find your match!", "dur": 2.8, "line": "And that's the tour, now go find your match!", "ring": null, "do": []}
   ],
   "concierge": {

@@ -1606,10 +1606,16 @@ def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
 
 # -- The admin panel (/admin): the numbers behind plans and doors ----------------------------------
 
-# Where the running server keeps the admin panel's numbers between restarts (out/ is git-ignored). None until serve()
-# sets it: tests and imports never read or write it, and their numbers live in memory alone.
+# Where the running server keeps the admin panel's numbers between restarts. None until serve() sets it: tests and
+# imports never read or write it, and their numbers live in memory alone. Beside the accounts' database when BELONG_DB
+# names one (the hosted server's, which a deploy never touches; a deploy replaces out/), else out/ (git-ignored).
 ADMIN_FILE = ROOT / "out" / "admin.json"
 _admin_path = None
+
+
+def admin_file(environ) -> Path:
+    db = environ.get("BELONG_DB")
+    return Path(db).resolve().parent / "admin.json" if db else ADMIN_FILE
 
 
 def load_admin(session: DemoSession, path: Path) -> None:
@@ -4023,7 +4029,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     os.umask(0o077)  # every file the server makes is its own user's alone, the accounts' database first
     _bound_host = host
     places._data()  # read the world city list now, not inside the first listing's admission
-    _admin_path = ADMIN_FILE  # Belong staff's numbers for real accounts, kept between restarts
+    _admin_path = admin_file(os.environ)  # Belong staff's numbers for real accounts, kept between restarts and deploys
     with APP.lock:
         load_admin(APP, _admin_path)
     open_accounts(APP)

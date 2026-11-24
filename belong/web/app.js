@@ -843,13 +843,20 @@ const suggestionLine = cls => P && P.suggestion && (P.tab || {}).suggestions !==
 const railCount = (n, what) => n ? `<span class="rail-count" aria-label="${n} ${what}">${n > 9 ? "9+" : n}</span>` : "";
 // Light unless the person chose dark with the button (the owner's choice: the system's setting is never followed).
 function isDark() { return document.documentElement.dataset.theme === "dark"; }
+// The far-left rail, on the dashboard and on the chat at desktop widths (the owner's choice). On the chat neither tab is
+// current, and either one opens the dashboard there.
+function appRail() {
+  const on = k => !chatFirst() && ui.nav === k;
+  const tab = (k, label, count) => `<button id="nav-${k}" class="rail-tab${on(k) ? " on" : ""}" aria-current="${on(k) ? "page" : "false"}" data-act="nav" data-to="${k}">${count}<span class="logo-tab">${label}<span class="stop-t">.</span></span></button>`;
+  return `<nav class="app-rail" aria-label="Main">${BICON}
+      ${tab("belong", "Belong", railCount(beltCount(), "waiting on you"))}
+      ${tab("found", "Found", railCount(foundCount(), "unread"))}
+      <span class="grow"></span>
+      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button></nav>`;
+}
 function deskHtml() {
   const showConcierge = (ui.nav === "belong" && !ui.page) || ui.page === "profile";
-  return `<div class="desk-shell"><nav class="app-rail" aria-label="Main">${BICON}
-      <button id="nav-belong" class="rail-tab${ui.nav === "belong" ? " on" : ""}" aria-current="${ui.nav === "belong" ? "page" : "false"}" data-act="nav" data-to="belong">${railCount(beltCount(), "waiting on you")}<span class="logo-tab">Belong<span class="stop-t">.</span></span></button>
-      <button id="nav-found" class="rail-tab${ui.nav === "found" ? " on" : ""}" aria-current="${ui.nav === "found" ? "page" : "false"}" data-act="nav" data-to="found">${railCount(foundCount(), "unread")}<span class="logo-tab">Found<span class="stop-t">.</span></span></button>
-      <span class="grow"></span>
-      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button></nav>
+  return `<div class="desk-shell">${appRail()}
     <div class="desk-wrap"><main class="desk" id="desk">${(ui.nav === "found" ? paneFoundList() : paneListings()) + sep("listings")}
       <div class="right-wrap">${ui.page ? pagePanel() : ui.nav === "found" ? foundGroup() : rightTop()}${showConcierge && ui.concierge.pinned ? conciergeHtml() : ""}</div></main></div></div>
     ${showConcierge && !ui.concierge.pinned ? conciergeHtml() : ""}${dialogHtml()}`;
@@ -972,14 +979,16 @@ function chatListingCard(l) {
 // The page opens on this (the owner's choice): one chat with the person's agent, full screen on every layout, the menu
 // (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
 function chatHtml() {
-  const top = `<header class="chat-top">${WORDMARK}<span class="grow"></span>
+  const desk = isDesk();
+  const top = `<header class="chat-top">${desk ? "" : WORDMARK}<span class="grow"></span>
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></header>`;
   const body = ui.page
     ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
         <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
     : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
         ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>`;
-  return `<div class="chat-app">${top}<main class="chat-main" id="chat-main">${body}</main>${dialogHtml()}</div>`;
+  const chat = `<div class="chat-app">${top}<main class="chat-main" id="chat-main">${body}</main></div>`;
+  return (desk ? `<div class="desk-shell">${appRail()}${chat}</div>` : chat) + dialogHtml();
 }
 function phoneHtml() {
   const Ph = ui.phone, scr = Ph.screen;
@@ -1342,7 +1351,7 @@ function toggleCollapse(k) {
 const ACTS = {
   // A draft being described goes aside while they look at Found, and comes back with the Belong tab.
   "nav": el => { if (el.dataset.to === "belong") unpark(); else park();
-    ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
+    ui.mode = "dashboard"; ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
   "new-listing": () => newListing(),
   "select": el => select(el.dataset.id),
   "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() && !chatFirst() ? "user-chip" : "menu-btn"); render(); },
@@ -1493,7 +1502,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (ui.dialog) { ui.dialog = null; render(); return; }
     if (ui.reactOpen) { const k = ui.reactOpen.split(":"); ui.reactOpen = null; ui.focusNext = `rb-${k[0]}-${k[1]}`; render(); return; }
-    if (ui.menu) { ui.menu = false; ui.focusNext = isDesk() ? "user-chip" : "menu-btn"; render(); return; }
+    if (ui.menu) { ui.menu = false; ui.focusNext = isDesk() && !chatFirst() ? "user-chip" : "menu-btn"; render(); return; }
     if (ui.gear) { if (ui.gearConfirm) { ui.gearConfirm = false; ui.focusNext = "gear-del"; } else { ui.gear = false; ui.focusNext = "gear-btn"; } render(); return; }
     if (ui.editing) { cancelEdit(); return; }
   }

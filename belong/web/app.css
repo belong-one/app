@@ -400,6 +400,7 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 
 /* ---------- the phone layout (narrow windows) ---------- */
 /* The chat the page opens on: full screen on every layout, its column no wider than reads well, the menu top right. */
+.desk-shell > .chat-app { flex: 1; min-width: 0; }
 .chat-app { height: 100%; display: flex; flex-direction: column; background: var(--surface-ground); --bubble: 18px; --bubble-tail: 5px; }
 .chat-top { position: relative; z-index: 12; display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0;
             padding: calc(var(--space-3) + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) var(--space-3) max(16px, env(safe-area-inset-left, 0px));

@@ -482,10 +482,20 @@ class TheChat(_Page, unittest.TestCase):
                 html = out["html"]
                 self.assertIn('id="chat-main"', html)
                 self.assertIn('id="comp-main"', html)
-                self.assertNotIn("app-rail", html)
+                # The far-left rail stays at desktop widths, with neither tab current.
+                self.assertEqual("app-rail" in html, width >= 1024)
+                self.assertNotIn('aria-current="page"', html)
                 self.assertNotIn('class="tabbar"', html)
                 self.assertFalse(out["tour"])
                 self.assertNotIn(self.canary["Bea"], html)
+
+    def test_a_tab_on_the_rail_opens_the_dashboard_there(self):
+        for tab in ("found", "belong"):
+            with self.subTest(tab=tab):
+                out = self.run_page(f"""env.click("nav-{tab}"); await env.advance(10);
+  out.chat = !!env.el("chat-main"); out.on = env.el("nav-{tab}").getAttribute("aria-current");""", self.ada, width=1440)
+                self.assertFalse(out["chat"])
+                self.assertEqual(out["on"], "page")
 
     def test_the_menu_switches_to_the_dashboard_and_back_keeping_the_account(self):
         lid = self.lids["Ada"]

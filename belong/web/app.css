@@ -81,8 +81,8 @@ input.switch:disabled { opacity: .5; cursor: default; }
    design-system colors, no periwinkle (that marks agent output); each initial keeps its contrast in either theme. Round.
    In the dark theme cream stays true cream (paper, under ink text) and ink a lighter navy with a hairline, so neither
    sinks into the dark ground; the rings' coral center is wide enough that the initial sits wholly on it. */
-.monogram[class*=" av-"] { border-radius: var(--radius-md); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); }
-:root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); }
+.monogram[class*=" av-"] { border-radius: var(--radius-md); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
+:root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
 .monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
 .monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
 .monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
@@ -96,9 +96,9 @@ input.switch:disabled { opacity: .5; cursor: default; }
 .monogram.av-seafoam { background: var(--av-seafoam); color: var(--av-dark); }
 .monogram.av-sand { background: var(--av-sand); color: var(--av-dark); }
 .monogram.av-slate { background: var(--av-slate); color: var(--av-paper); }
-.monogram.av-dusk { background: linear-gradient(135deg, var(--accent-default) 50%, var(--av-ink) 50%); color: var(--text-on-accent); }
+.monogram.av-dusk { background: linear-gradient(135deg, var(--accent-default) 50%, var(--av-ink) 50%); color: var(--av-white); }
 .monogram.av-stripes { background: repeating-linear-gradient(135deg, var(--accent-olive) 0 6px, var(--av-cream) 6px 12px); color: var(--text-on-accent); }
-.monogram.av-azure { background: var(--av-azure); color: var(--av-dark); }
+.monogram.av-azure { background: var(--av-azure); color: var(--av-white); }
 .pop-row.av-row { flex-wrap: wrap; cursor: default; }
 .pop-row.av-row:hover { background: none; }
 .av-swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); }

@@ -440,6 +440,8 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-app .composer-side { flex-direction: row; align-items: center; }
 .chat-app .composer-bar .btn { height: 32px; padding: 0 var(--space-3); font-size: 12.5px; background: none; border-color: transparent; color: var(--text-secondary); }
 .chat-app .composer-bar .btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sidebar); }
+/* The column has a hairline either side once there's room beside it (the owner's choice). */
+@media (min-width: 840px) { .chat-app .chat-col { border-inline: 1px solid var(--border-default); } }
 @keyframes term-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .chat-app .chat-pane .bubble.typing span { animation: none; } }
 .phone-app { height: 100%; display: flex; flex-direction: column; background: var(--phone-bg); }

@@ -45,7 +45,7 @@ def ask_text(category: str, city: str, many: bool) -> str:
     person's own shown info and their own place, "many" only when the Warden's Demand backs it; never anything about a
     particular person."""
     return (f"We noticed {category} in your info, and {'many' if many else 'some'} people near {city} are looking for "
-            "that. Would you like to match up with them? Say yes and I'll show you opportunities on your Belong tab, "
+            "that. Would you like to match up with them? Say yes and I'll show you opportunities, "
             "and tell me anything you'd like me to include or leave out. Nobody is told unless you say you're "
             "interested in one.")
 
@@ -59,8 +59,7 @@ def greeted_reply(added: list) -> str:
             "what you're looking for and I'll start a listing.")
 
 
-ASK_YES = ("Opportunities are on: they're on your Belong tab. Tell me anytime what to include or leave out, and I'll "
-           "keep to it.")
+ASK_YES = "Opportunities are on. Tell me anytime what to include or leave out, and I'll keep to it."
 
 
 def ask_no(category: str) -> str:

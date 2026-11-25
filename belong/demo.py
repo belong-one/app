@@ -133,13 +133,11 @@ PERSONA_REPLIES = 30  # a simulated person replies at most this many times in on
 REACTIONS = ("👍", "❤️", "😂", "😮", "🙏")  # the only reactions a message can get
 # What a listing's own agent says when Belong has news for it: (one, several), by kind (DemoSession._tell).
 NOTICES = {
-    "match": ("Belong found someone for this listing. Go back to Belong to see them.",
-              "Belong found {n} people for this listing. Go back to Belong to see them."),
-    "question": ("Belong has a question for this listing. Go back to Belong to answer it.",
-                 "Belong has {n} questions for this listing. Go back to Belong to answer them."),
+    "match": ("Belong found someone for this listing.", "Belong found {n} people for this listing."),
+    "question": ("Belong has a question for this listing.", "Belong has {n} questions for this listing."),
     # Once per listing at most (the Warden asks "include close matches?" only once), so one sentence either way.
     "close": ("No match yet, so I've included close matches for this listing, as your settings ask. They're one-way: "
-              "they aren't told about you. You can turn them off with the gear on this listing.",) * 2,
+              "they aren't told about you. You can turn them off on this listing.",) * 2,
 }
 # The person's account settings (the menu's Settings), all off until they turn one on. They only set a listing's own
 # choices, which the Warden enforces: "questions" is where a new listing's questions start; "close" turns a listing's
@@ -627,6 +625,17 @@ def _ai_redacted(reply):
             out["refresh_token"] = _ai_hashed(out["refresh_token"])
         return out
     return reply
+
+
+# A typed message that is a bare answer to a yes-or-no question and nothing else ("yes", "no thanks", "sure, please"),
+# never a request that only starts like one ("Please find me ...", "No, I want ...").
+_BARE_WORDS = frozenset("yes yeah yep yup sure ok okay please no nope nah not now thanks thank you show me go ahead "
+                        "definitely of course".split())
+
+
+def _bare_answer(text) -> bool:
+    words = re.findall(r"[a-z]+", str(text or "").lower())
+    return bool(words) and all(w in _BARE_WORDS for w in words) and agent.yes_or_no(text) is not None
 
 
 class DemoSession:
@@ -4937,7 +4946,8 @@ class DemoSession:
         refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
         info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
         A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
-        any turn lets the question go."""
+        any turn lets the question go. Otherwise, with no model, a plain yes or no answers its question about
+        opportunities while that is waiting (_opportunity_ask)."""
         with self.lock:
             st = self._signed_up(slot)
             if not (context is None or context in ("me", "new") or (
@@ -4951,7 +4961,13 @@ class DemoSession:
             self._hold_if_paused(st)
             # Before their message: the question they answer is in it, and what they have open.
             ctx = main_agent.context(self.phone_state(slot), context)
-            offered = st.offered_suggestion
+            offered, asking = st.offered_suggestion, st.asking
+            # Its question about opportunities is answered by typing only in the turn right after it, with nothing open
+            # (a listing's own agent gets what is typed to it), and only by a message that is the answer and nothing
+            # else: the same one-turn hold as the suggestion's, so words meant for anything else never decide it.
+            last_agent = next((m for m in reversed(st.main_chat) if m.get("from") == "agent"), None)
+            if not (context is None and last_agent is not None and last_agent.get("ask") and _bare_answer(text)):
+                asking = None
             # Each turn keeps what it was about (a listing of theirs, their profile, a new listing, the suggestion it
             # answers) and when, so their phone can set subjects apart and show one subject's history on its own.
             about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
@@ -4989,6 +5005,14 @@ class DemoSession:
             elif offered is not None and agent.yes_or_no(text) is not None:
                 # The rule-based agent, answering the suggestion it asked about: a yes starts it, a no lets it go.
                 reply = self._main_offer_answer(slot, generation, agent.yes_or_no(text), opened)
+            elif asking is not None:
+                # The rule-based agent, answering its question about opportunities (_opportunity_ask) in the turn right
+                # after it: a bare yes or no is the answer, as its buttons are (answer_ask), never a new listing.
+                try:
+                    reply = self._main_answer_opportunity_question(slot, generation, {"yes": agent.yes_or_no(text)},
+                                                                   done, refused, opened, text)
+                except DemoError:
+                    reply = None
             elif context == "me" or (greeted and context is None):
                 # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
                 # listing they have open says what the message is about) or with their profile open: what it can read

@@ -510,7 +510,7 @@ class TheChat(_Page, unittest.TestCase):
         self.assertTrue(out["back"])
         self.assertTrue(out["chat"])
 
-    def test_a_listing_the_agent_opens_shows_as_one_card_in_the_chat_that_opens_on_the_dashboard(self):
+    def test_a_listing_the_agent_opens_shows_as_one_card_that_opens_in_place(self):
         lid = self.lids["Ada"]
         out = self.run_page(f"""
   const v = JSON.parse(JSON.stringify(env.view())); v.version = "v9";
@@ -522,13 +522,192 @@ class TheChat(_Page, unittest.TestCase):
   const h = env.app(); out.cards = h.split('class="card chat-card"').length - 1;
   out.after = h.indexOf("chat-card") > h.indexOf("Done again.");
   out.chat = !!env.el("chat-main");
+  out.introsBefore = h.split('data-intro="i0000"').length - 1;
   env.click("cl-open-{lid}"); await env.advance(10);
-  out.dash = env.app().includes("app-rail"); out.selected = !!env.el("pane-profile");""", self.ada)
+  const o = env.app();
+  out.open = {{ chat: !!env.el("chat-main") && !!env.el("comp-main"), dash: o.includes("pane-profile"), more: !!env.el("cl-more-{lid}"),
+    expanded: env.el("cl-open-{lid}").getAttribute("aria-expanded"),
+    intros: o.split('data-intro="i0000"').length - 1, inCard: !!env.el("cl-more-{lid}").querySelector('[data-intro="i0000"]') }};
+  env.change("cl-close-{lid}", true); await env.advance(10);
+  env.change("cl-active-{lid}", false); await env.advance(10);
+  env.click("cl-del-{lid}"); await env.advance(10); out.confirm = !!env.el("cl-del-go-{lid}") && env.app().includes("Delete this listing?");
+  env.click("cl-del-cancel-{lid}"); await env.advance(10); out.cancelled = !env.el("cl-del-go-{lid}") && !!env.el("cl-del-{lid}");
+  env.click("cl-del-{lid}"); await env.advance(10); env.click("cl-del-go-{lid}"); await env.advance(10);
+  out.posts = env.calls.filter(c => c.method === "POST" && !/main_message|app_opened/.test(c.url)).map(c => [c.url, c.body]);
+  out.still = !!env.el("chat-main");""", self.ada)
         self.assertEqual(out["sent"], [{"text": "Change my rowing listing", "context": None}])
         self.assertEqual(out["cards"], 1)          # once, under the latest reply that names it
         self.assertTrue(out["after"])
         self.assertTrue(out["chat"])               # a listing from the chat never switches screens by itself
-        self.assertEqual((out["dash"], out["selected"]), (True, True))
+        self.assertEqual(out["introsBefore"], 1)
+        # Open unfolds the card where it is: its matches (the match now inside it, still once) and its settings.
+        self.assertEqual(out["open"], {"chat": True, "dash": False, "more": True, "expanded": "true", "intros": 1, "inCard": True})
+        self.assertTrue(out["confirm"])
+        self.assertTrue(out["cancelled"])
+        self.assertEqual(out["posts"], [["/me/do/set_prefs", {"listing_id": lid, "close": True}],
+                                        ["/me/do/set_active", {"listing_id": lid, "active": False}],
+                                        ["/me/do/delete_listing", {"listing_id": lid}]])
+        self.assertTrue(out["still"])
+
+    # Each open item renders once, under the latest entry that refers to it, else at the end (chatItems).
+    COUNT = """const keys = [...env.ctx.document.querySelectorAll("[data-chat-item]")].map(e => e.getAttribute("data-chat-item"));
+  out.keys = keys; out.once = new Set(keys).size === keys.length;"""
+
+    def test_a_match_notice_shows_its_match_card_once_and_its_buttons_post_decide(self):
+        out = self.run_page(f"""{self.COUNT}
+  const h = env.app(); out.under = h.indexOf('data-chat-item="intro:i0000"') > h.indexOf("Belong found someone for this listing.");
+  out.atEnd = !!env.ctx.document.querySelector(".chat-open");
+  out.buttons = [env.el("cyes-i0000").textContent, env.el("cno-i0000").textContent];
+  env.click("cno-i0000"); await env.advance(1500);
+  env.click("cyes-i0000"); await env.advance(1500);
+  out.posts = env.calls.filter(c => c.url === "/me/do/decide").map(c => c.body);
+  out.html = env.app();""", self.ada)
+        self.assertEqual(out["keys"], ["intro:i0000"])
+        self.assertTrue(out["once"])
+        self.assertTrue(out["under"])
+        self.assertFalse(out["atEnd"])
+        self.assertEqual(out["buttons"], ["Say yes", "Not now"])
+        # Not now goes after its blink; pressing again meanwhile does nothing more than one answer each.
+        self.assertEqual(out["posts"][0], {"intro_id": "i0000", "yes": False})
+        self.assertNotIn(self.canary["Bea"], out["html"])
+
+    def test_a_match_said_yes_to_keeps_its_card_with_its_live_status(self):
+        view = json.loads(json.dumps(self.ada))
+        out = self.run_page("""const v = JSON.parse(JSON.stringify(env.view()));
+  env.onAct = (name) => { v.version = "v" + Math.random(); v.phone.listings[0].intros[0].status = "waiting"; env.view = () => v; return { body: v }; };
+  env.click("cyes-i0000"); await env.advance(1500);
+  out.post = env.calls.filter(c => c.url === "/me/do/decide").map(c => c.body);
+  out.html = env.app();""", view)
+        self.assertEqual(out["post"], [{"intro_id": "i0000", "yes": True}])
+        self.assertIn("Waiting on the other person", out["html"])
+        self.assertIn('data-chat-item="intro:i0000"', out["html"])
+
+    def test_an_item_with_nothing_referring_to_it_still_shows_once_at_the_end(self):
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l["chat"] = l["chat"][:1]  # its opening line alone, which belongs to its own chat: nothing in the log is about it
+        out = self.run_page(f"""{self.COUNT}
+  const end = env.ctx.document.querySelector(".chat-open");
+  out.inEnd = !!end && !!end.querySelector('[data-intro="i0000"]');
+  out.last = env.app().lastIndexOf("bubble agent") < env.app().indexOf("chat-open");""", view)
+        self.assertEqual(out["keys"], ["intro:i0000"])
+        self.assertTrue(out["inEnd"])
+        self.assertTrue(out["last"])
+
+    def test_question_cards_post_answer_in_the_wardens_words(self):
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        lid = l["id"]
+        l["followups"] = [
+            {"question_id": "q-yn", "question_text": "Would you also meet online?", "answer": {"type": "yes_no"}},
+            {"question_id": "q-age", "question_text": "What ages would you like to meet?", "answer": {"type": "age_range"}},
+            {"question_id": "broaden", "question_text": "Include close matches?", "answer": {"type": "yes_no"}}]
+        l["wants"] = {"default": [30, 40]}
+        l["chat"].append({"from": "agent", "text": "Belong has 3 questions for this listing.", "notice": "question", "count": 3})
+        view["chat_seq"]["listings"][lid].append(view["chat_seq"]["listings"][lid][-1] + 1)
+        k = f"{lid}-q-age"
+        out = self.run_page(f"""{self.COUNT}
+  const h = env.app();
+  out.under = ["Would you also meet online?", "What ages would you like to meet?", "Include close matches?"].map(t => h.indexOf(t) > h.indexOf("Belong has 3 questions"));
+  const yes = [...env.ctx.document.querySelectorAll('[data-q="q-yn"]')].find(b => b.textContent === "Yes"); yes.click(); await env.advance(10);
+  env.el("fu-min-{k}").value = "28"; env.el("fu-max-{k}").value = "45";
+  env.ctx.document.querySelector('[data-act="answer-ages"]').click(); await env.advance(10);
+  env.click("br-no-{lid}"); await env.advance(10);
+  out.posts = env.calls.filter(c => c.url === "/me/do/answer").map(c => c.body);""", view)
+        self.assertTrue(out["once"])
+        self.assertEqual(sorted(out["keys"]), sorted(["intro:i0000", f"q:{lid}:q-yn", f"q:{lid}:q-age", f"q:{lid}:broaden"]))
+        self.assertEqual(out["under"], [True, True, True])
+        self.assertEqual(out["posts"], [
+            {"listing_id": lid, "question_id": "q-yn", "answer": {"yes": True}},
+            {"listing_id": lid, "question_id": "q-age", "answer": {"min": 28, "max": 45}},
+            {"listing_id": lid, "question_id": "broaden", "answer": {"yes": False}}])
+
+    def test_the_question_about_opportunities_has_yes_and_no_that_post_its_answer(self):
+        view = json.loads(json.dumps(self.ada))
+        view["main_chat"].append({"from": "agent", "text": "Would you like opportunities?", "ask": True})
+        view["chat_seq"]["main"].append(view["chat_seq"]["main"][-1] + 10 ** 9)
+        view["asking"] = "a word of theirs"
+        for yes in (True, False):
+            with self.subTest(yes=yes):
+                out = self.run_page(f"""{self.COUNT}
+  const h = env.app(); out.under = h.indexOf('data-chat-item="ask"') > h.indexOf("Would you like opportunities?");
+  out.words = [env.el("ask-yes").textContent, env.el("ask-no").textContent];
+  env.click("{'ask-yes' if yes else 'ask-no'}"); await env.advance(10);
+  out.posts = env.calls.filter(c => c.url === "/me/do/opportunity_ask").map(c => c.body);""", view)
+                self.assertTrue(out["once"])
+                self.assertIn("ask", out["keys"])
+                self.assertTrue(out["under"])
+                self.assertEqual(out["words"], ["Yes, show me", "No thanks"])
+                self.assertEqual(out["posts"], [{"yes": yes}])
+
+    def test_opportunity_cards_ask_what_is_missing_then_post_take_or_dismiss(self):
+        view = json.loads(json.dumps(self.ada))
+        view["tab"]["opportunities"] = True
+        view["opportunities"] = [{"id": "op1", "category": "a word", "missing": ["Shift"],
+                                  "view": {"fields": {"first_name": "Cy", "seeking": "a night porter",
+                                                      "them:shift": {"values": ["Mornings", "Evenings"]}},
+                                           "reason": "You both show Bergen."}}]
+        out = self.run_page(f"""{self.COUNT}
+  out.before = env.el("opp-take-op1").disabled;
+  env.click("opp-pick-op1-0-1"); await env.advance(10);
+  out.after = env.el("opp-take-op1").disabled; out.on = env.el("opp-pick-op1-0-1").getAttribute("aria-pressed");
+  env.click("opp-take-op1"); await env.advance(10);
+  env.click("opp-no-op1"); await env.advance(10);
+  out.posts = env.calls.filter(c => /opportunity/.test(c.url)).map(c => [c.url, c.body]);""", view)
+        self.assertTrue(out["once"])
+        self.assertIn("opp:op1", out["keys"])
+        self.assertEqual((out["before"], out["after"], out["on"]), (True, False, "true"))
+        self.assertEqual(out["posts"], [["/me/do/take_opportunity", {"id": "op1", "answers": {"shift": "Evenings"}}],
+                                        ["/me/do/dismiss_opportunity", {"id": "op1"}]])
+
+    def test_interested_says_a_match_went_out_only_when_one_did(self):
+        view = json.loads(json.dumps(self.ada))
+        view["tab"]["opportunities"] = True
+        view["opportunities"] = [{"id": "op1", "category": "a word", "missing": [],
+                                  "view": {"fields": {"first_name": "Cy", "seeking": "a night porter"}, "reason": ""}}]
+        for sent in (True, False):
+            with self.subTest(sent=sent):
+                out = self.run_page(f"""const v = JSON.parse(JSON.stringify(env.view()));
+  env.onAct = () => {{ v.version = "v" + Math.random(); v.phone.opportunities = [];
+    const made = JSON.parse(JSON.stringify(v.phone.listings[0])); made.id = "lnew"; made.chat = made.chat.slice(0, 1);
+    made.intros = {'[{ ...made.intros[0], intro_id: "i9", status: "waiting" }]' if sent else '[]'};
+    v.phone.listings.push(made); env.view = () => v; return {{ body: v }}; }};
+  env.click("opp-take-op1"); await env.advance(10);
+  out.toast = env.el("toast").textContent;""", view)
+                self.assertIn("Match sent with your yes" if sent else "Listing made from your info.", out["toast"])
+                if not sent:
+                    self.assertNotIn("Match sent", out["toast"])
+
+    def test_a_listing_a_notice_is_about_has_its_card_and_settings_in_the_chat(self):
+        """A listing no reply of the agent named (made on the dashboard) still shows once under its latest notice, and
+        opens in place to its close matches switch."""
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        lid = l["id"]
+        view["main_chat"] = [m for m in view["main_chat"] if lid not in (m.get("listings") or [])]
+        l["chat"].append({"from": "agent", "text": "Belong turned on close matches.", "notice": "close", "count": 1})
+        view["chat_seq"]["listings"][lid].append(view["chat_seq"]["listings"][lid][-1] + 1)
+        out = self.run_page(f"""const h = env.app(); out.cards = h.split('class="card chat-card"').length - 1;
+  out.under = h.indexOf("chat-card") > h.indexOf("Belong turned on close matches.");
+  env.click("cl-open-{lid}"); await env.advance(10);
+  out.close = !!env.el("cl-close-{lid}"); out.chat = !!env.el("chat-main");""", view)
+        self.assertEqual(out["cards"], 1)
+        self.assertTrue(out["under"])
+        self.assertTrue(out["close"])
+        self.assertTrue(out["chat"])
+
+    def test_the_suggestion_starts_through_the_agent_or_goes(self):
+        view = json.loads(json.dumps(self.ada))
+        view["suggestion"] = {"seeking": "a night porter", "city": "Bergen"}
+        out = self.run_page(f"""{self.COUNT}
+  out.text = env.app().includes("A night porter is wanted in Bergen.");
+  env.click("suggest-start"); await env.advance(10); env.click("suggest-no"); await env.advance(10);
+  out.posts = env.calls.filter(c => /suggest/.test(c.url)).map(c => [c.url, c.body]); out.chat = !!env.el("chat-main");""", view)
+        self.assertTrue(out["once"])
+        self.assertIn("suggest", out["keys"])
+        self.assertTrue(out["text"])
+        self.assertEqual(out["posts"], [["/me/do/suggest_ask", {}], ["/me/do/dismiss_suggestion", {}]])
+        self.assertTrue(out["chat"])
 
     def test_pages_open_over_the_chat_and_back(self):
         out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);

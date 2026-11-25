@@ -809,9 +809,22 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **One chat that can do what the person can do.** In the web app it is the screen the page opens on, full screen on
   every layout, with the menu (Profile, Settings, Account, Receipts, Dashboard, Log out) in its top bar; the dashboard
   (the Belong and Found tabs, their listings, matches and chats with matches) is a menu item away and shows the same
-  account, its own Concierge docked beside it. A listing the agent opens shows in the chat as a card with its profile
-  (Start matching while it is a draft; Open shows it on the dashboard), once, under the latest reply naming it. On the
-  demo's phone it is opened from the chat icon beside the profile icon on every screen. Its conversation is kept per
+  account, its own Concierge docked beside it. The dashboard is optional: everything the phone holds works in the chat by
+  taps except chats with matches, which still open on the dashboard's Found, posting the same `POST /me/do/<action>` the dashboard does (no other action, no other view key). A listing the
+  agent opens shows in the chat as a card with its profile (Start matching while it is a draft), once, under the latest
+  reply naming it, and any other listing an entry of the chat is about (a notice of it, its agent's words) the same
+  way, under the latest such entry; Open unfolds it in place to its matches, questions and settings (close matches, active, delete
+  after an in-card confirm). Every other open item (a match waiting on them, a question, what's offered to change, a
+  show request, the agent's question about opportunities, an opportunity card, the suggestion) shows once, from the
+  phone's current view, by one rule (app.js `chatItems`): under the latest entry of the chat that refers to it (an
+  entry about its listing, or the question itself), else in a block at the end. A match: Say yes / Not now (`decide`),
+  then its live status (waiting, introduced) while the page is open, never who said no; a question: its buttons or ages
+  (`answer`), in the Warden's words; the question about opportunities: Yes, show me / No thanks (`opportunity_ask`);
+  an opportunity card: its missing wishes picked from what that listing shows, then Interested (`take_opportunity`)
+  or Not interested (`dismiss_opportunity`); the suggestion: Start a listing (`suggest_ask`) or Dismiss
+  (`dismiss_suggestion`). Interested says a match was sent only when the new listing's match really went out, else
+  that the listing was made from their info; a wish picked on the card goes on that listing as shown, and says so. A listing's notices say what arrived and point nowhere else ("Belong found someone for this
+  listing."), so they are true in the chat and on the dashboard alike. On the demo's phone it is opened from the chat icon beside the profile icon on every screen. Its conversation is kept per
   person, on their phone only.
 - **Connected to the listing agents, not replacing them.** A new listing is started (`new_listing`) and the request
   goes to that listing's own agent (`agent_message`), which writes it and is held to `build_draft`; a change to a
@@ -828,14 +841,18 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
   refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
   (`main_agent.reply`).
-- **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so. A model
+- **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except
+  that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
+  question about opportunities (that turn only, with no listing open, and only a message that is the answer and
+  nothing else: "Please find me ..." or "No, I want ..." starts its listing as usual). A model
   that can't be reached part-way starts nothing, and the listing agents stay as they are.
 - **A single-phone page** gets only its own phone's state, from its GET and from every POST (`?phone=`).
 - **The first sign-in** opens the main agent on a fixed greeting (`main_agent.greeting`) that asks where they live,
   what they do, hobbies, skills and languages, as much or as little as they want; what they answer goes to Your info by
   its own rules (`update_info`, or `your_info.items_from_rules` without a model). Its icon shows the phone's red dot
   while it has a message they haven't seen.
-- **Opportunities hidden until asked.** The Opportunities section isn't on the Belong tab until the person says yes.
+- **Opportunities hidden until asked.** Opportunities aren't shown anywhere (the Belong tab, the web app's chat) until
+  the person says yes.
   When a card would pass for them now, the agent asks once per word of their own shown info (`main_agent.ask_text`:
   fixed words, their word, their place, "many people" only when the Warden's Demand backs what one listing behind it
   looks for in that place, otherwise "some"). The place is one of theirs that every listing behind it shows it is near

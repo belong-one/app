@@ -777,8 +777,8 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
 
     @staticmethod
     def found(n):
-        return ("Belong found someone for this listing. Go back to Belong to see them." if n == 1 else
-                f"Belong found {n} people for this listing. Go back to Belong to see them.")
+        return ("Belong found someone for this listing." if n == 1 else
+                f"Belong found {n} people for this listing.")
 
     def test_the_person_is_told_in_their_listing_chat(self):
         s = DemoSession(seed=7, agent=None)
@@ -856,7 +856,7 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
         s.run_matchmaker(quiet=True)
         self.assertEqual(len(mine()["followups"]), 1)
         self.assertEqual(mine()["chat"][-1]["text"],
-                         "Belong has a question for this listing. Go back to Belong to answer it.")
+                         "Belong has a question for this listing.")
 
     def test_a_new_line_once_something_else_is_said(self):
         """Notices of one kind collapse only while nothing else is said; other kinds keep their own line,
@@ -867,11 +867,11 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
         tell(listing, "question", 1)
         tell(listing, "match", 2)
         self.assertEqual([m["text"] for m in listing.chat[1:]], [
-            "Belong has a question for this listing. Go back to Belong to answer it.",
-            "Belong found 2 people for this listing. Go back to Belong to see them."])
+            "Belong has a question for this listing.",
+            "Belong found 2 people for this listing."])
         tell(listing, "question", 2)
         self.assertEqual(listing.chat[-1]["text"],
-                         "Belong has 2 questions for this listing. Go back to Belong to answer them.")
+                         "Belong has 2 questions for this listing.")
         self.assertEqual(len(listing.chat), 3)
         listing.chat.append({"from": "me", "text": "Thanks"})
         tell(listing, "match", 1)

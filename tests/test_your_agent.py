@@ -152,6 +152,52 @@ class TheQuestionBeforeOpportunities(unittest.TestCase):
         s.set_tab("A", {"opportunities": True})  # they can always turn them on later
         self.assertTrue(s.phone_state("A")["opportunities"])
 
+    def test_without_a_model_a_typed_yes_or_no_answers_it_and_starts_no_listing(self):
+        for typed, on in (("yes", True), ("No thanks", False)):
+            with self.subTest(typed=typed):
+                s = asked_session()
+                before = len(s.slots["A"].listings)
+                s.main_message("A", typed)
+                p = s.phone_state("A")
+                self.assertEqual(len(s.slots["A"].listings), before)  # never a new listing from "yes"
+                self.assertIsNone(p["asking"])
+                self.assertEqual(p["tab"]["opportunities"], on)
+                self.assertEqual(p["main_chat"][-1]["text"], main_agent.ASK_YES if on else main_agent.ask_no("bookbinding"))
+                self.assertFalse(any(m.get("ask") for m in p["main_chat"]))  # its buttons go
+                report = s.room_state()["leak_report"]
+                self.assertTrue(report["ok"], report["findings"])
+
+    def test_without_a_model_only_a_bare_answer_right_after_it_answers_it(self):
+        """Words meant for something else never decide it: a request that only starts like yes or no, a yes typed to
+        one of their listings, or a yes once another turn has passed."""
+        def left_open(s):
+            p = s.phone_state("A")
+            self.assertIsNotNone(p["asking"])
+            self.assertFalse(p["tab"]["opportunities"])
+            self.assertEqual(s.slots["A"].declined, set())
+
+        def rules_session():
+            s = asked_session()
+            s.llm = None  # no model agent at all: listings come from the rules too
+            return s
+
+        for typed in ("Please find me a tennis partner in Lisbon", "Sure, I want a running buddy",
+                      "No, I want a chess partner"):
+            with self.subTest(typed=typed):
+                s = rules_session()
+                before = len(s.slots["A"].listings)
+                s.main_message("A", typed)
+                left_open(s)
+                self.assertEqual(len(s.slots["A"].listings), before + 1)  # a request: its listing, as without the question
+        s = rules_session()
+        lid = s.slots["A"].listings[0].id
+        s.main_message("A", "yes", context=lid)
+        left_open(s)
+        s = rules_session()
+        s.main_message("A", "Please find me a tennis partner in Lisbon")
+        s.main_message("A", "yes")  # no longer the turn right after the question
+        left_open(s)
+
     def test_the_model_answers_it_with_its_tool_and_any_scope_they_give(self):
         s = asked_session()
         stub = MainStub([("answer_opportunity_question", {"yes": True}),

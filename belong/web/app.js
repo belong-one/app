@@ -237,6 +237,9 @@ const ui = {
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
+  // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
+  // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
+  chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {},
   // What the page opens on (the owner's choice): one chat with the person's agent ("chat"), and the listings, matches
   // and chats with matches a menu item away ("dashboard"). The tour shows the dashboard alone.
   mode: "chat",
@@ -541,7 +544,7 @@ function questionCard(l, q) {
 function matchesHtml(l, ctx) {
   if (statusOf(l) === "draft") return `<div class="empty"><p class="body-s secondary">Matches show here once you start matching.</p></div>`;
   const intros = shownIntros(l), qs = questionsOf(l);
-  return `${statusOf(l) === "paused" ? `<p class="body-s secondary paused-note">Paused, not matched. Turn it on from the gear.</p>` : ""}
+  return `${statusOf(l) === "paused" ? `<p class="body-s secondary paused-note">Paused, not matched.</p>` : ""}
     ${qs.length ? `<div class="stack" style="margin-bottom: var(--space-4)">${qs.map(q => questionCard(l, q)).join("")}</div>` : ""}
     ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}`;
 }
@@ -674,21 +677,25 @@ function mainProfileHtml() {
       <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
 }
 
+// A listing's own settings, the same in the gear's popover and in its card in the chat (ids: each place's own).
+const deleteNote = l => `${statusOf(l) === "live" ? "It stops being matched, and its matches and chats go." : statusOf(l) === "paused" ? "Its matches and chats go." : "The draft goes."} This can't be undone.`;
+function gearRows(l, ids) {
+  const st = statusOf(l), prefs = l.prefs || {};
+  const row = (id, label, note, checked, change, disabled) => `<label class="pop-row" for="${esc(id)}"><span class="pop-text"><span class="pop-label">${label}</span><span class="pop-note">${note}</span></span>
+      <input type="checkbox" class="switch" id="${esc(id)}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} data-on-change="${change}" data-lid="${esc(l.id)}"></label>`;
+  return `${row(ids.active, "Active", st === "draft" ? "Once you start matching" : st === "live" ? "Being matched" : "Paused, not matched", st === "live", "set-active", st === "draft")}
+    ${row(ids.close, "Close matches", "People who almost fit, both ways", !!prefs.notify_close, "set-close", false)}
+    <div class="pop-sep" role="separator"></div>`;
+}
 function gearPop(l) {
   if (!ui.gear) return "";
-  const st = statusOf(l);
   if (ui.gearConfirm) return `<div class="gear-pop confirm" role="alertdialog" aria-labelledby="del-t" aria-describedby="del-n">
       <span class="pop-label" id="del-t">Delete this listing?</span>
-      <p class="pop-note" id="del-n">${st === "live" ? "It stops being matched, and its matches and chats go." : st === "paused" ? "Its matches and chats go." : "The draft goes."} This can't be undone.</p>
+      <p class="pop-note" id="del-n">${deleteNote(l)}</p>
       <div class="pop-actions"><button class="btn secondary sm" id="del-cancel" data-act="del-cancel">Cancel</button>
         <button class="btn destructive sm" id="del-go" data-act="del-go" data-lid="${esc(l.id)}">Delete</button></div></div>`;
-  const prefs = l.prefs || {};
-  const row = (id, label, note, checked, change, disabled) => `<label class="pop-row" for="${id}"><span class="pop-text"><span class="pop-label">${label}</span><span class="pop-note">${note}</span></span>
-      <input type="checkbox" class="switch" id="${id}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} data-on-change="${change}" data-lid="${esc(l.id)}"></label>`;
   return `<div class="gear-pop" role="dialog" aria-label="Settings for ${esc(l.title)}">
-    ${row("gear-active", "Active", st === "draft" ? "Once you start matching" : st === "live" ? "Being matched" : "Paused, not matched", st === "live", "set-active", st === "draft")}
-    ${row("gear-close", "Close matches", "People who almost fit, both ways", !!prefs.notify_close, "set-close", false)}
-    <div class="pop-sep" role="separator"></div>
+    ${gearRows(l, { active: "gear-active", close: "gear-close" })}
     <button class="pop-row danger" id="gear-del" data-act="gear-del">${TRASH}<span>Delete listing</span></button></div>`;
 }
 
@@ -721,18 +728,32 @@ function conciergeBubbles() {
   let said = 0;
   const log = conciergeLog().map(m => ({ ...m, said: m.from === "me" ? ++said : null })).filter(m => !only || aboutNow(m, ctx));
   // On the chat's own screen, a listing the agent opened shows as a card under the latest reply that names it.
-  const cardAt = {};
-  if (chatFirst()) log.forEach((m, n) => { for (const id of (m.from === "agent" && Array.isArray(m.listings) ? m.listings : [])) if (L(id)) cardAt[id] = n; });
+  // Any other listing the log refers to (a notice of it, its agent's words) shows under the latest entry about it, so
+  // every listing a line mentions can be opened, with its settings, right there.
+  const cardAt = {}, aboutAt = {};
+  if (chatFirst()) log.forEach((m, n) => {
+    for (const id of (m.from === "agent" && Array.isArray(m.listings) ? m.listings : [])) if (L(id)) cardAt[id] = n;
+    for (const id of [m.lid, m.led]) if (id && L(id) && hasProfile(L(id))) aboutAt[id] = n;
+  });
+  for (const id of Object.keys(aboutAt)) if (!(id in cardAt)) cardAt[id] = aboutAt[id];
   const cardsFor = n => Object.keys(cardAt).filter(id => cardAt[id] === n).map(id => chatListingCard(L(id))).join("");
+  // And every open item the phone holds, once: under the latest entry that refers to it, else at the end (chatItems).
+  const items = chatFirst() ? chatItems(lid => lid in cardAt) : [], itemAt = {}, atEnd = [];
+  for (const it of items) {
+    let at = -1;
+    log.forEach((m, n) => { if (it.of(m)) at = n; });
+    if (at < 0) atEnd.push(it); else (itemAt[at] = itemAt[at] || []).push(it);
+  }
+  const itemsFor = list => (list || []).map(chatItemHtml).join("");
   let lastLid = null;
   const out = log.map((m, n) => {
     const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
     const next = log[n + 1], runEnds = !next || (next.from === "me") !== (m.from === "me") || subjectOf(next) !== subject;
     const time = runEnds && m.at ? `<span class="msg-time ${m.from === "me" ? "me" : ""}">${esc(msgTime(m.at))}</span>` : "";
-    if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>`; }
+    if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>${itemsFor(itemAt[n])}`; }
     const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
-    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}${cardsFor(n)}`;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}${cardsFor(n)}${itemsFor(itemAt[n])}`;
   });
   // each sits right before the first thing they said after New listing was pressed (mineCount), under a line of its
   // own: a new listing is a new subject
@@ -746,7 +767,8 @@ function conciergeBubbles() {
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
     : updating() ? `<div class="bubble agent working" role="status"><span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>Updating your profile</div>`
     : conciergeBusy() ? `<div class="bubble agent typing" aria-label="Your agent is writing"><span></span><span></span><span></span></div>` : "";
-  return out.join("") + sending + status;
+  const end = atEnd.length ? `<div class="chat-open" role="group" aria-label="Waiting on you">${itemsFor(atEnd)}</div>` : "";
+  return out.join("") + end + sending + status;
 }
 function composerHtml(id, label, disabled) {
   // The Concierge's composer has the "Show relevant chat history only" toggle above its Send button.
@@ -971,10 +993,75 @@ function conciergeHtml() {
 // ---------- the phone layout ----------
 // The listing's own profile, editable as on the dashboard, with Start matching while it is a draft; the dashboard opens
 // it with its matches.
+// In the chat, Open unfolds the card where it is (never another screen): its matches, questions and settings.
 function chatListingCard(l) {
+  const open = hasProfile(l) && !!ui.chatOpen[l.id];
   const top = `<div class="listing-title-row"><h3 class="heading-s grow">${esc(titleOf(l))}</h3>${statusBadge(l)}
-      <button class="btn ghost sm" id="cl-open-${esc(l.id)}" data-act="open-listing" data-lid="${esc(l.id)}">Open</button></div>`;
-  return `<div class="card chat-card" data-pane="chat-${esc(l.id)}">${hasProfile(l) ? listingProfileHtml(l, top) : `${top}<p class="caption secondary" style="margin:0">Putting your profile together</p>`}</div>`;
+      ${hasProfile(l) ? `<button class="btn ghost sm" id="cl-open-${esc(l.id)}" aria-expanded="${open}" data-act="cl-toggle" data-lid="${esc(l.id)}">${open ? "Close" : "Open"}</button>` : ""}</div>`;
+  return `<div class="card chat-card" data-pane="chat-${esc(l.id)}">${hasProfile(l) ? listingProfileHtml(l, top) : `${top}<p class="caption secondary" style="margin:0">Putting your profile together</p>`}
+    ${open ? `<div class="chat-more" id="cl-more-${esc(l.id)}">${statusOf(l) !== "draft" ? `<div class="chat-matches">${matchesHtml(l, "c")}</div>` : ""}${chatGear(l)}</div>` : ""}</div>`;
+}
+function chatGear(l) {
+  const id = esc(l.id);
+  if (ui.chatDel === l.id) return `<div class="chat-gear" role="alertdialog" aria-labelledby="cl-del-t-${id}" aria-describedby="cl-del-n-${id}">
+      <span class="pop-label" id="cl-del-t-${id}">Delete this listing?</span><p class="pop-note" id="cl-del-n-${id}">${deleteNote(l)}</p>
+      <div class="pop-actions"><button class="btn secondary sm" id="cl-del-cancel-${id}" data-act="cl-del-cancel" data-lid="${id}">Cancel</button>
+        <button class="btn destructive sm" id="cl-del-go-${id}" data-act="del-go" data-lid="${id}">Delete</button></div></div>`;
+  return `<div class="chat-gear" role="group" aria-label="Settings for ${esc(l.title)}">${gearRows(l, { active: `cl-active-${l.id}`, close: `cl-close-${l.id}` })}
+    <button class="pop-row danger" id="cl-del-${id}" data-act="cl-del" data-lid="${id}">${TRASH}<span>Delete listing</span></button></div>`;
+}
+// Every open item the person's phone holds, from its current view (so each shows its live status), with what in the
+// log refers to it: a match waiting on them (and one they said yes to on this visit, to show how it goes), a question,
+// what's offered to change, a show request, the agent's question about opportunities, an opportunity card and the
+// suggestion. One rule places them all (conciergeBubbles): under the latest entry that refers to each, else at the end.
+// A listing whose card is in the chat holds its own offers and show requests (its profile), and while it is open, its
+// matches and questions too, so nothing shows twice. carded(lid): whether that listing's card is in the chat.
+function chatItems(carded) {
+  const out = [], tab = (P && P.tab) || {};
+  for (const l of listings()) {
+    if (!hasProfile(l)) continue;
+    const of = m => m.lid === l.id || m.led === l.id || (m.from === "agent" && Array.isArray(m.listings) && m.listings.includes(l.id));
+    const held = carded(l.id), open = held && !!ui.chatOpen[l.id];
+    if (!open) {
+      if (statusOf(l) !== "paused") for (const i of shownIntros(l)) {
+        if (i.status === "pending" || ui.deciding[i.intro_id] || ui.chatKept[i.intro_id]) out.push({ key: "intro:" + i.intro_id, of, html: () => introCard(l, i, "c") });
+      }
+      for (const q of l.followups || []) out.push({ key: `q:${l.id}:${q.question_id}`, of, html: () => q.question_id === "broaden" ? broadenHtml(l) : questionCard(l, q) });
+    }
+    if (!held && (l.offers || []).length) out.push({ key: "offers:" + l.id, of, html: () => offersHtml(l) });
+    if (!held && (l.show_requests || []).length) out.push({ key: "show:" + l.id, of, html: () => showRequestsHtml(l) });
+  }
+  if (P && P.asking) out.push({ key: "ask", of: m => m.from === "agent" && !!m.ask, html: askHtml });
+  if (tab.opportunities && !hide().includes("opportunities")) for (const o of P.opportunities || []) out.push({ key: "opp:" + o.id, of: () => false, html: () => opportunityCard(o) });
+  if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", of: () => false, html: suggestionCard });
+  return out;
+}
+const chatItemHtml = it => `<div class="chat-item" data-chat-item="${esc(it.key)}">${it.html()}</div>`;
+const askHtml = () => `<div class="row"><button class="btn secondary sm" id="ask-yes" data-act="opp-ask" data-yes="1">Yes, show me</button><button class="btn ghost sm" id="ask-no" data-act="opp-ask" data-yes="0">No thanks</button></div>`;
+const suggestionCard = () => `<div class="card sm intro"><p class="body-s" style="margin:0">${esc(cap(P.suggestion.seeking))} is wanted in ${esc(P.suggestion.city)}.</p>
+    <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="suggest-start" data-act="suggest">Start a listing</button><button class="btn ghost sm" id="suggest-no" data-act="suggest-dismiss">Dismiss</button></div></div>`;
+// An opportunity card (demo.html's): who, what they're looking for, and what they'd like that your info lacks, asked
+// right here from the choices their own listing shows; once picked, Interested is a direct match.
+function oppAsks(o) {
+  const f = (o.view && o.view.fields) || {};
+  return (o.missing || []).map(label => {
+    const key = Object.keys(f).find(k => /^(them|both):/.test(k) && k.split(":").slice(1).join(":").toLowerCase() === String(label).toLowerCase());
+    const v = key ? f[key] : null;
+    const opts = [].concat(isDetail(v) ? v.values || [] : v == null ? [] : v).filter(x => typeof x === "string");
+    return { label, name: key ? key.split(":").slice(1).join(":") : String(label).toLowerCase(), opts };
+  });
+}
+function opportunityCard(o) {
+  const f = (o.view && o.view.fields) || {}, { facts, wishes } = matchFacts(f, false), id = esc(o.id);
+  const picks = ui.oppPicks[o.id] || {}, asks = oppAsks(o), ready = asks.every(a => picks[a.name]);
+  return `<div class="card sm intro opp-card"><div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3></div>
+    ${hasValue(f.seeking) && !isDetail(f.seeking) ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">Looking for ${esc(val(f.seeking))}</p>` : ""}
+    ${facts.length ? `<div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>` : ""}
+    ${wishes.length ? `<p class="caption secondary" style="margin: var(--space-3) 0 var(--space-1)">What they'd like</p><div>${wishes.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>` : ""}
+    ${o.view && o.view.reason ? `<p class="reason">${esc(o.view.reason)}</p>` : ""}
+    ${asks.map((a, k) => `<div style="margin-top: var(--space-3)"><p class="caption secondary" style="margin: 0 0 var(--space-1)">Your ${esc(low(a.label))}? (shown)</p>
+      <div role="group" aria-label="Your ${esc(low(a.label))}, shown">${a.opts.map((v, n) => `<button class="tag${picks[a.name] === v ? " on" : ""}" aria-pressed="${picks[a.name] === v}" id="opp-pick-${id}-${k}-${n}" data-act="opp-pick" data-id="${id}" data-k="${k}" data-n="${n}">${esc(v)}</button>`).join("")}</div></div>`).join("")}
+    <div class="row" style="margin-top: var(--space-4)"><button class="btn secondary sm" id="opp-take-${id}" data-act="opp-take" data-id="${id}" ${ready ? "" : "disabled"}>Interested</button><button class="btn ghost sm" id="opp-no-${id}" data-act="opp-dismiss" data-id="${id}">Not interested</button></div></div>`;
 }
 // The page opens on this (the owner's choice): one chat with the person's agent, full screen on every layout, the menu
 // (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
@@ -1055,6 +1142,9 @@ function render() {
   if (!P) { app.innerHTML = `<div class="loading" role="status">Loading</div>`; return; }
   const ae = document.activeElement;
   const fid = ae && ae.id && app.contains && app.contains(ae) ? ae.id : null;
+  // A tap on a card in the chat that takes the card (or its buttons) away hands focus to the chat's composer, never to
+  // the page itself.
+  const inCard = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest(".chat-item, .chat-card"));
   let sel = null;
   if (fid && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) { try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; } }
   const scrolls = {};
@@ -1074,7 +1164,8 @@ function render() {
     } else if (was) el.scrollTop = was.top;
   });
   ui.resetScroll = null; ui.justShown = null;
-  const target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
+  let target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
+  if (!target && !ui.focusNext && inCard && chatFirst() && !ui.page) target = $("comp-main");
   ui.focusNext = null;
   if (target && target.focus) {
     target.focus({ preventScroll: true });
@@ -1123,7 +1214,7 @@ function applyWidths() {
 }
 
 // ---------- actions ----------
-function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; }
+function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; ui.chatDel = null; }
 function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
 // Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
 // choice go (and the card leave). Pressing again while that plays does nothing.
@@ -1133,6 +1224,7 @@ const DECLINE_MS = 1000, YES_MS = 900;
 function decide(id, yes) {
   if (ui.deciding[id]) return;
   const mine = ui.deciding[id] = { yes, at: now() };
+  if (yes) ui.chatKept[id] = true;
   render();
   const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
   if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
@@ -1365,12 +1457,14 @@ const ACTS = {
   "gear-del": () => { ui.gearConfirm = true; ui.focusNext = "del-cancel"; render(); },
   "del-cancel": () => { ui.gearConfirm = false; ui.focusNext = "gear-del"; render(); },
   "save-birthday": async () => { const v = $("me-birthday") && $("me-birthday").value; if (!v) { toast("Please enter your birthday."); return; } if (await act("set_birthday", { birthday: v })) { ui.birthday = ""; toast("Birthday saved"); } },
-  "del-go": async el => { const lid = el.dataset.lid; closeAll(); render(); if (await act("delete_listing", { listing_id: lid })) { toast("Listing deleted"); if (!isDesk()) ui.phone = { screen: "belong" }; ui.selected = null; render(); } },
+  "del-go": async el => { const lid = el.dataset.lid, inChat = chatFirst(); if (!inChat) { closeAll(); render(); }
+    if (await act("delete_listing", { listing_id: lid })) { toast("Listing deleted"); closeAll(); if (inChat) ui.focusNext = "comp-main"; else if (!isDesk()) ui.phone = { screen: "belong" }; ui.selected = null; render(); } },
   "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
   "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
     act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
-  "open-chat": el => openChat(el.dataset.id),
+  // From the chat, a chat with a match opens on the dashboard's Found (the chat has no threads of its own yet).
+  "open-chat": el => { const id = el.dataset.id; if (!F(id)) return; if (chatFirst()) goMode("dashboard"); openChat(id); },
   "open-concierge": () => openConcierge(),
   "edit": el => startEdit(el.dataset.lid, el.dataset.key),
   "edit-info": el => startInfoEdit(el.dataset.id),
@@ -1398,9 +1492,25 @@ const ACTS = {
   "c-min": () => { const C = ui.concierge; C.open = !C.open; saveLayout(); ui.focusNext = C.open ? "comp-main" : "c-min"; render(); },
   "collapse": el => toggleCollapse(el.dataset.k),
   "c-history": () => { ui.cRelevant = !ui.cRelevant; render(); },
-  "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
+  "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk() && !chatFirst()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
   "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
-  "open-listing": el => goMode("dashboard", el.dataset.lid),
+  "cl-toggle": el => { const lid = el.dataset.lid; ui.chatOpen[lid] = !ui.chatOpen[lid]; if (ui.chatDel === lid) ui.chatDel = null; ui.focusNext = el.id; render(); },
+  "cl-del": el => { ui.chatDel = el.dataset.lid; ui.focusNext = "cl-del-cancel-" + el.dataset.lid; render(); },
+  "cl-del-cancel": el => { ui.chatDel = null; ui.focusNext = "cl-del-" + el.dataset.lid; render(); },
+  "opp-ask": el => act("opportunity_ask", { yes: el.dataset.yes === "1" }),
+  "opp-pick": el => { const o = ((P && P.opportunities) || []).find(x => x.id === el.dataset.id), a = o && oppAsks(o)[+el.dataset.k];
+    if (!a || a.opts[+el.dataset.n] === undefined) return;
+    ui.oppPicks[o.id] = { ...(ui.oppPicks[o.id] || {}), [a.name]: a.opts[+el.dataset.n] }; ui.focusNext = el.id; render(); },
+  "opp-take": async el => { const id = el.dataset.id, had = new Set(listings().map(l => l.id));
+    if (await act("take_opportunity", { id, answers: ui.oppPicks[id] || {} })) {
+      delete ui.oppPicks[id];
+      // Said only when its match really went out (demo.html's rule): the new listing is live with a match waiting.
+      const made = listings().find(l => !had.has(l.id));
+      toast(made && made.listed && shownIntros(made).some(i => i.status === "waiting" || i.status === "connected")
+        ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
+    } },
+  "opp-dismiss": el => { delete ui.oppPicks[el.dataset.id]; act("dismiss_opportunity", { id: el.dataset.id }); },
+  "suggest-dismiss": () => act("dismiss_suggestion", {}),
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),
   "phone-back": () => phoneBack(),
   "toast-act": () => { const fn = toastFn; hideToast(); if (fn) fn(); },
@@ -1418,8 +1528,8 @@ const CHANGES = {
   "sort": el => { ui.sort = el.value; render(); },
   "birthday": el => { ui.birthday = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
-  "set-active": el => { ui.focusNext = "gear-active"; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
-  "set-close": el => { ui.focusNext = "gear-close"; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
+  "set-active": el => { ui.focusNext = el.id; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
+  "set-close": el => { ui.focusNext = el.id; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
   // set_settings replaces every setting from what it is sent: the others go as they are.
   "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: Object.assign({}, (P && P.settings) || {}, { always_close: el.checked, always_questions: el.checked }) }); },
   "set-suggestions": el => { ui.focusNext = "set-suggest"; act("tab_settings", { settings: { ...((P && P.tab) || {}), suggestions: el.checked } }); },
@@ -1503,6 +1613,7 @@ document.addEventListener("keydown", e => {
     if (ui.dialog) { ui.dialog = null; render(); return; }
     if (ui.reactOpen) { const k = ui.reactOpen.split(":"); ui.reactOpen = null; ui.focusNext = `rb-${k[0]}-${k[1]}`; render(); return; }
     if (ui.menu) { ui.menu = false; ui.focusNext = isDesk() && !chatFirst() ? "user-chip" : "menu-btn"; render(); return; }
+    if (ui.chatDel) { const lid = ui.chatDel; ui.chatDel = null; ui.focusNext = "cl-del-" + lid; render(); return; }
     if (ui.gear) { if (ui.gearConfirm) { ui.gearConfirm = false; ui.focusNext = "gear-del"; } else { ui.gear = false; ui.focusNext = "gear-btn"; } render(); return; }
     if (ui.editing) { cancelEdit(); return; }
   }

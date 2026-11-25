@@ -677,7 +677,7 @@ class Channel:
             error = "Your message was empty, so there was nothing to pass on."
         else:
             try:
-                self.s.main_message(slot, text)
+                self.s.main_message(slot, text, cards=False)  # a message draws no cards
             except DemoError as e:
                 error = str(e)
         with self._lock():
@@ -697,8 +697,8 @@ class Channel:
 
     @staticmethod
     def _main_footer() -> str:
-        return ("\n\n--\nReply to this message to talk to your agent: it can start a listing, change one, or answer a "
-                "match for you.")
+        return ("\n\n--\nReply to this message to talk to your agent: it can start a listing or change one. To answer "
+                "a match, reply to that match's own message.")
 
     def _to_listing(self, slot: str, listing_id: str, text: str, via: str) -> str:
         """Messages to one listing's reply address: "start" goes live through the Warden's entry check, a yes or no

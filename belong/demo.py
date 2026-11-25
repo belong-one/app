@@ -527,6 +527,7 @@ class _Slot:
         # call: only their phone ever shows it.
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
         self.main_conversation, self.main_busy = [], False
+        self.main_cards = True  # whether this turn's surface draws the chat's cards (main_message's `cards`)
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
         self.greeted = False
         # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
@@ -700,6 +701,8 @@ class DemoSession:
         self.payments = None
         self.stripe_hosts = None  # the server's host names, for the audit of Stripe's return addresses (A21)
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
+        # Without a store (the demo's own phones), a receipt's account hash is keyed with this session's own random key.
+        self._local_ref_key = secrets.token_bytes(32)
         # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
         # to (server.allowed_hosts), so a connection made at a name it no longer answers to stops counting. ai_replies:
         # what a connection showed or sent (the consent page, Settings' list, the return to the AI, its tokens, every
@@ -1827,7 +1830,8 @@ class DemoSession:
     def _staff_ref(self, account_id: str) -> str:
         """The account as a receipt's commitment holds it: a keyed hash, so the public log never names it and an auditor
         with the audit key can't confirm a username guess, only that the same account came up twice."""
-        return hmac.new(self._account_key, f"admin|{account_id}".encode(), hashlib.sha256).hexdigest()
+        key = self._account_key if self._account_key is not None else self._local_ref_key
+        return hmac.new(key, f"admin|{account_id}".encode(), hashlib.sha256).hexdigest()
 
     def _staff_told(self, account_id: str, receipts: list, line: str) -> None:
         """What Belong staff did, for the account's own phone: its receipts and a fixed line with the day in its main
@@ -4947,12 +4951,13 @@ class DemoSession:
 
     # -- the main agent (main_agent.py, SPEC §6.2) ----------------------------------------
 
-    def main_message(self, slot: str, text: str, context=None) -> None:
+    def main_message(self, slot: str, text: str, context=None, cards: bool = True) -> None:
         """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
-        the rule-based agent starts a new listing from the message and says so; a model that can't be reached part-way
+        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked), and otherwise starts
+        a new listing from the message and says so; a model that can't be reached part-way
         starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
         any listing's agent off. The reply never claims what didn't happen (main_agent.reply).
 
@@ -4962,7 +4967,11 @@ class DemoSession:
         info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
         A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
         any turn lets the question go. Otherwise, with no model, a plain yes or no answers its question about
-        opportunities while that is waiting (_opportunity_ask)."""
+        opportunities while that is waiting (_opportunity_ask).
+
+        cards: whether the surface the message came from draws the chat's cards (the web app does; the message channel
+        and the demo's phone don't). Where it doesn't, show_cards and every tool that only puts a card on screen
+        (main_agent.DRAWS_CARDS) are refused with fixed words, so no reply points at a card that isn't drawn."""
         with self.lock:
             st = self._signed_up(slot)
             if not (context is None or context in ("me", "new") or (
@@ -4976,6 +4985,8 @@ class DemoSession:
             self._hold_if_paused(st)
             # Before their message: the question they answer is in it, and what they have open.
             ctx = main_agent.context(self.phone_state(slot), context)
+            if not cards:
+                ctx += "\n" + main_agent.NO_CARDS_CONTEXT
             offered, asking = st.offered_suggestion, st.asking
             # Its question about opportunities is answered by typing only in the turn right after it, with nothing open
             # (a listing's own agent gets what is typed to it), and only by a message that is the answer and nothing
@@ -4988,7 +4999,7 @@ class DemoSession:
             about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
             at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
-            st.main_busy = True
+            st.main_busy, st.main_cards = True, bool(cards)
             generation, llm = self.generation, self.llm
             name, conversation = st.name, st.main_conversation
             greeted, st.greeted = st.greeted, False
@@ -5028,6 +5039,17 @@ class DemoSession:
                                                                    done, refused, opened, text)
                 except DemoError:
                     reply = None
+            elif main_agent.show_asked(text) is not None:
+                # The rule-based agent, asked plainly to see something (main_agent.show_asked: their own typed words
+                # only): that card in the chat, as show_cards puts it, never a new listing. Matches or questions asked
+                # for with one of their listings open are that listing's.
+                kind = main_agent.show_asked(text)
+                mine = context if context not in (None, "me", "new") else None
+                if kind == "listing" and mine is None:
+                    kind = "listings"  # one listing, with none open: their listings, to pick from
+                lid = mine if kind in ("matches", "questions", "listing") else None
+                self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
+                                opened, text)
             elif context == "me" or (greeted and context is None):
                 # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
                 # listing they have open says what the message is about) or with their profile open: what it can read
@@ -5064,8 +5086,14 @@ class DemoSession:
                         reply = main_agent.reply(None, done, refused)
                     entry = {"from": "agent", "text": reply, "about": about,
                              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-                    if opened:
-                        entry["listings"] = list(dict.fromkeys(opened))
+                    # What the turn put on screen: listings it opened (ids), and cards (main_agent.CARD_KINDS, each a
+                    # fixed kind and an id of their own), drawn by their phone under this reply from what it shows.
+                    listed = [x for x in opened if isinstance(x, str)]
+                    cards = [x for x in opened if isinstance(x, dict)]
+                    if listed:
+                        entry["listings"] = list(dict.fromkeys(listed))
+                    if cards:
+                        entry["cards"] = [dict(c) for c in {(c["kind"], c["id"]): c for c in cards}.values()]
                     st.main_chat.append(entry)
                     # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
                     self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
@@ -5169,7 +5197,11 @@ class DemoSession:
                   "start_suggestion": "start that listing",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
                   "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
-                  "you get", "set_view": "change your layout"}
+                  "you get", "set_view": "change your layout", "show_cards": "show that",
+                  "start_matching": "bring up that listing", "set_visibility": "change what that listing shows",
+                  "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
+                  "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
+                  "your info shows", "edit_info": "change your info"}
 
     def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list,
                    typed: str = "") -> tuple:
@@ -5182,13 +5214,18 @@ class DemoSession:
         if tool not in main_agent.TOOL_NAMES or not isinstance(args, dict):
             refused.append(("do that", "It isn't something I can do here."))
             return False, "Refused: unknown tool, or its arguments aren't an object."
+        if tool in main_agent.DRAWS_CARDS and not getattr(self.slots.get(slot), "main_cards", True):
+            refused.append((self._MAIN_WHAT[tool], main_agent.NO_CARDS_HERE))
+            return False, "Refused: " + main_agent.NO_CARDS_HERE
         before = len(refused)
         try:
             text = getattr(self, "_main_" + tool)(slot, generation, args, done, refused, opened, typed)
         except DemoError as e:
             refused.append((self._MAIN_WHAT[tool], str(e)))
             return False, f"Refused: {e}"
-        return len(refused) == before, text
+        # A card left for their own tap (main_agent.HELD) is what the tool was for: the model is told it went as asked,
+        # and the reply is still the tools' own fixed words (main_agent.reply).
+        return all(r == main_agent.HELD for r in refused[before:]), text
 
     def _main_check(self, slot: str, generation: int) -> _Slot:
         """Call with the lock held: the person, unless the demo was reset since the turn began."""
@@ -5326,7 +5363,8 @@ class DemoSession:
             f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
     def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:
-        names = {"always_close": "always include close matches", "opportunities": "opportunities"}
+        names = {"always_close": "always include close matches", "opportunities": "opportunities",
+                 "suggestions": "suggestions"}
         if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
             raise DemoError("Each setting is on, off, or kept as it is.")
         asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}
@@ -5336,53 +5374,219 @@ class DemoSession:
             st = self._main_check(slot, generation)
             if any(k in asked for k in SETTINGS):
                 self.set_settings(slot, {**st.settings, **{k: v for k, v in asked.items() if k in SETTINGS}})
-            if "opportunities" in asked:
-                self.set_tab(slot, {"opportunities": asked["opportunities"]})
+            tab = {k: asked[k] for k in TAB_SETTINGS if k in asked}
+            if tab:
+                self.set_tab(slot, tab)
         done.append("I turned " + ", ".join(f"{names[k]} {'on' if v else 'off'}" for k, v in asked.items()) + ".")
         return "Changed."
 
+    # What a tool that would reach another person tells the model (main_agent.REACHES_OTHERS): the card is on screen and
+    # nothing went to anyone.
+    _FOR_TAP = (" Nothing was sent to anyone: only their own tap on it does that. Tell them briefly it's there for "
+                "their tap; never say it was done.")
+
     def _main_answer_match(self, slot, generation, args, done, refused, opened, typed) -> str:
-        """Only an explicit tool call answers a match (the model is told: only when the person asked), and only one
-        waiting on this person's answer on their own phone; decide does the rest, as their own tap does."""
+        """A match waiting on this person's answer on their own phone, put in the chat with its own Say yes and Not now
+        buttons (main_agent.REACHES_OTHERS): it answers nothing. Only their own tap (decide) does, so nothing the model
+        is told or tricked into reaches the other person."""
         if not isinstance(args.get("yes"), bool):
             raise DemoError("Say yes or no.")
         with self.lock:
             self._main_check(slot, generation)
-            waiting = {i["intro_id"]: i for _, i in main_agent.pending_matches(self.phone_state(slot))}
-            intro = waiting.get(args.get("intro_id")) if isinstance(args.get("intro_id"), str) else None
-            if intro is None:
+            phone = self.phone_state(slot)
+            waiting = {i["intro_id"]: (l, i) for l, i in main_agent.pending_matches(phone)}
+            found = waiting.get(args.get("intro_id")) if isinstance(args.get("intro_id"), str) else None
+            if found is None:
                 raise DemoError("That isn't a match waiting on your answer.")
-            self.decide(slot, intro["intro_id"], args["yes"])
+            mine, intro = found
+            if mine.get("listed") and not mine.get("active"):
+                raise DemoError("That listing is paused: resume it to answer its matches.")
         who = intro["view"]["fields"].get("first_name") or "them"
-        done.append(f"I said {'yes' if args['yes'] else 'no'} to {who}.")
-        return "Answered."
+        opened.append({"kind": "match", "id": intro["intro_id"]})
+        refused.append(main_agent.HELD)
+        done.append(f"Here's {who}: tap {'Say yes' if args['yes'] else 'Not now'} to answer.")
+        return f"{who}'s match card, with its Say yes and Not now buttons, is on screen under your reply." + self._FOR_TAP
 
     def _main_take_opportunity(self, slot, generation, args, done, refused, opened, typed) -> str:
-        """Only an explicit tool call takes an opportunity (the model is told: only when the person asked), and only a
-        card on this person's own phone; take_opportunity does the rest, as their own tap does."""
+        """An opportunity card on this person's own phone, put in the chat with its choices and its Interested button
+        (main_agent.REACHES_OTHERS): it takes nothing. Only their own tap (take_opportunity) makes the direct match."""
         answers = args.get("answers") if args.get("answers") is not None else []
         if not isinstance(answers, list) or not all(isinstance(a, dict) and isinstance(a.get("name"), str)
                                                     and isinstance(a.get("value"), str) for a in answers):
             raise DemoError("Pick one of the choices.")
         with self.lock:
-            st = self._main_check(slot, generation)
+            self._main_check(slot, generation)
             cards = {c["id"]: c for c in self.phone_state(slot)["opportunities"]}
             card = cards.get(args.get("card_id")) if isinstance(args.get("card_id"), str) else None
             if card is None:
                 raise DemoError("That opportunity isn't open any more.")
-            lid = self.take_opportunity(slot, card["id"], {a["name"]: a["value"] for a in answers} or None)
-            mine = st.listing(lid)
-            live, sent = lid in self.board, bool(mine.intro_ids)
         who = card["view"]["fields"].get("first_name") or "them"
-        if sent:
-            done.append(f"I sent your yes to {who}. You're connected if they say yes too.")
-            return "Done."
-        # Less than asked: a listing, but no yes went to anyone. Said as not done, so no reply can claim it went.
-        opened.append(lid)
-        done.append(f"I made a listing for {who}'s opportunity.")
-        refused.append((f"send your yes to {who}", "The match couldn't go out just now." if live else
-                        "I need to ask you something first: answer it in that listing."))
-        return "A listing was made, but no match went out: no yes was sent."
+        opened.append({"kind": "opportunity", "id": card["id"]})
+        refused.append(main_agent.HELD)
+        done.append(f"Here's {who}'s opportunity: tap Interested to send your yes.")
+        return f"{who}'s opportunity card, with its choices and its Interested button, is on screen under your reply." + \
+            self._FOR_TAP
+
+    def _main_start_matching(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """One of their listings put in the chat with its own Start matching (or Save changes) button
+        (main_agent.REACHES_OTHERS): it submits nothing. Only their own tap (submit) puts it on the board, through the
+        Warden's entry check."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            state = self._listing_state(mine)
+        title = state["title"] or "your draft"
+        if state["listed"] and not state["unsaved"]:
+            raise DemoError(f"{title} is already matching.")
+        if not state["ready"]:
+            raise DemoError("It isn't ready yet: it still needs " + ", ".join(map(str, state["needs"] or ["more"])) +
+                            ".")
+        button = "Save changes" if state["listed"] else "Start matching"
+        opened.append({"kind": "listing", "id": mine.id})
+        done.append(f"Here's {title}: tap {button} when you're ready.")
+        refused.append(main_agent.HELD)
+        return f"The listing {title}, with its {button} button, is on screen under your reply." + self._FOR_TAP
+
+    def _main_show_cards(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A card in the chat under the reply, from the person's own phone as it is now (main_agent.show_card): a fixed
+        kind and, for a listing's own, one of their listing ids. The model is told what was put on screen."""
+        with self.lock:
+            self._main_check(slot, generation)
+            phone = self.phone_state(slot)
+        try:
+            card, said, told = main_agent.show_card(phone, args.get("kind"), args.get("listing_id") or None)
+        except ValueError as e:
+            raise DemoError(str(e))
+        if card is not None:
+            opened.append(card)
+        done.append(said)
+        return told
+
+    def _main_set_visibility(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Details of their listing shown or hidden by key, through the same path as their own AI's
+        (ai_request_shown, the editor's set_visibility): hiding, and showing a detail that isn't sensitive, apply at
+        once, each made shown leaving a receipt, a line in the listing's chat and its value watched in what their AI
+        sends (Warden.exit_ai_text); a sensitive detail is never shown by it, only asked for, and its Show it is put on
+        screen for their own tap (confirm_shown)."""
+        details = args.get("details")
+        if not isinstance(details, list) or not details or not all(
+                isinstance(d, dict) and isinstance(d.get("key"), str) and isinstance(d.get("shown"), bool)
+                for d in details):
+            raise DemoError("Say which details to show or hide.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            fields = {f["key"]: f for f in (mine.draft or {}).get("fields", [])}
+            asked = {d["key"]: SHOWN if d["shown"] else HIDDEN for d in details if d["key"] in fields}
+            unknown = [d["key"] for d in details if d["key"] not in fields]
+            if not asked:
+                raise DemoError("That listing has no such detail.")
+            waiting = self.ai_request_shown(slot, mine.id, asked, "Your agent")
+            after = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+            label = lambda k: (fields[k].get("label") or agent.label_for(k)) if k in fields else k
+            unsaved = mine.id in self.board and self._unsaved(mine)
+            title = self._listing_state(mine)["title"] or "your draft"
+            cards = st.main_cards
+        made = [k for k, v in asked.items() if after.get(k) == v and k not in waiting]
+        stuck = [k for k in asked if k not in made and k not in waiting]
+        told = []
+        for vis in (SHOWN, HIDDEN):
+            keys = [k for k in made if asked[k] == vis]
+            if keys:
+                done.append(f"In {title}, {', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now "
+                            f"{vis}.")
+                told.append(f"Now {vis}: {', '.join(keys)}.")
+        if waiting:
+            opened.append({"kind": "listing", "id": mine.id})
+            done.append(f"Showing {', '.join(label(k) for k in waiting)} waits for your tap on Show it.")
+            refused.append(main_agent.HELD)
+            told.append(f"Sensitive, so not shown: {', '.join(waiting)}. " + (
+                "Its Show it button is on screen under your reply for their own tap." if cards else
+                "Its Show it waits on that listing for their own tap."))
+        if unsaved and made:
+            opened.append({"kind": "listing", "id": mine.id})
+            done.append("Matching sees it once you tap Save changes.")
+            told.append("The listing is live: matching sees this once they tap Save changes" +
+                        (", on screen under your reply." if cards else ", on that listing."))
+        refused += [(f"change {label(k)!r} that way", "That detail stays as it is.") for k in stuck]
+        refused += [(f"change {k!r}", "That listing has no such detail.") for k in unknown]
+        return " ".join(told) or "Nothing changed."
+
+    def _main_set_listing_options(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A listing's close matches, with its questions (the app's one switch), through set_prefs as the gear's own
+        switch, re-checked by the Warden on a live listing."""
+        if not isinstance(args.get("close_matches"), bool):
+            raise DemoError("Say on or off.")
+        on = args["close_matches"]
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            self.set_prefs(slot, mine.id, {"notify_close": on, "notify_questions": on})
+            title = self._listing_state(mine)["title"] or "your draft"
+        done.append(f"I turned close matches {'on' if on else 'off'} for {title}.")
+        return f"Close matches {'on' if on else 'off'}."
+
+    def _main_answer_question(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """One of Belong's questions on their listing, answered as its own card answers it (answer_followup): yes or
+        no, or an age range. A question about also offering something reaches another person either way (a yes changes
+        what the listing offers; a no lets the other person be asked): it is only put on screen for their own tap
+        (main_agent.REACHES_OTHERS)."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            q = next((q for q in mine.followups if q["question_id"] == args.get("question_id")), None)
+            if q is None:
+                raise DemoError("That isn't one of Belong's questions for that listing.")
+            if q["question_id"] == "also_offer":
+                if not st.main_cards:
+                    raise DemoError(main_agent.NO_CARDS_HERE)
+                opened.append({"kind": "questions", "id": mine.id})
+                refused.append(main_agent.HELD)
+                done.append("Here's Belong's question: tap Yes or No to answer it.")
+                return "Belong's question, with its Yes and No buttons, is on screen under your reply." + self._FOR_TAP
+            if self._answer_type(q["question_id"])["type"] == "age_range":
+                lo, hi = args.get("min_age"), args.get("max_age")
+                if not (isinstance(lo, int) and isinstance(hi, int)) or isinstance(lo, bool) or isinstance(hi, bool):
+                    raise DemoError("Say the age range.")
+                self.answer_followup(slot, q["question_id"], {"min": lo, "max": hi}, mine.id)
+                said = f"ages {lo} to {hi}" if hi < 99 else f"ages {lo} or older"
+            else:
+                if not isinstance(args.get("yes"), bool):
+                    raise DemoError("Say yes or no.")
+                self.answer_followup(slot, q["question_id"], {"yes": args["yes"]}, mine.id)
+                said = "yes" if args["yes"] else "no"
+        done.append(f"I answered Belong's question: {said}.")
+        return f"Answered: {said}."
+
+    def _main_dismiss_opportunity(self, slot, generation, args, done, refused, opened, typed) -> str:
+        with self.lock:
+            self._main_check(slot, generation)
+            cards = {c["id"]: c for c in self.phone_state(slot)["opportunities"]}
+            card = cards.get(args.get("card_id")) if isinstance(args.get("card_id"), str) else None
+            if card is None:
+                raise DemoError("That opportunity isn't open any more.")
+            self.dismiss_opportunity(slot, card["id"])
+        done.append(f"I let {card['view']['fields'].get('first_name') or 'that'}'s opportunity go.")
+        return "Dismissed."
+
+    def _main_set_info_visibility(self, slot, generation, args, done, refused, opened, typed) -> str:
+        if not isinstance(args.get("shown"), bool) or not isinstance(args.get("key"), str):
+            raise DemoError("Say which item, and shown or hidden.")
+        with self.lock:
+            self._main_check(slot, generation)
+            self.set_info_visibility(slot, args["key"], SHOWN if args["shown"] else HIDDEN)
+        done.append(f"{agent.label_for(args['key'])} in your info is now {'shown' if args['shown'] else 'hidden'}.")
+        return "Changed."
+
+    def _main_edit_info(self, slot, generation, args, done, refused, opened, typed) -> str:
+        values = args.get("values")
+        if not isinstance(args.get("shown"), bool) or not isinstance(args.get("key"), str) or not isinstance(values, list):
+            raise DemoError("Say which item, which side and its values.")
+        with self.lock:
+            self._main_check(slot, generation)
+            self.edit_info(slot, args["key"], SHOWN if args["shown"] else HIDDEN, values)
+        done.append(f"I changed {agent.label_for(args['key'])} in your info.")
+        return "Changed."
 
     def _main_answer_opportunity_question(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("yes"), bool):
@@ -6166,7 +6370,9 @@ class DemoSession:
                 "info": your_info.rows_for_phone(st.info),
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 # Their chat with their main agent (main_agent.py), theirs alone.
-                "main_chat": st.main_chat, "main_busy": st.main_busy,
+                # Each reply's cards kept only while they are still theirs to draw (main_agent.chat_cards_kept).
+                "main_chat": main_agent.chat_cards_kept(st.main_chat, listings, [c[0]["id"] for c in cards]),
+                "main_busy": st.main_busy,
                 # When each entry of their chats was said (Chat.seq_of), beside the chats, never in them: the web app
                 # merges its Concierge log by it; the phone ignores it.
                 "chat_seq": {"main": st.main_chat.seqs(), "info": st.info_chat.seqs(),

@@ -239,7 +239,7 @@ const ui = {
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
-  chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {},
+  chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
   // What the page opens on (the owner's choice): one chat with the person's agent ("chat"), and the listings, matches
   // and chats with matches a menu item away ("dashboard"). The tour shows the dashboard alone.
   mode: "chat",
@@ -692,7 +692,7 @@ function mainProfileHtml() {
   const facts = shown.filter(i => i !== city || isEd(i));
   return `<div class="profile-top"><div class="hello">${helloHtml()}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
     <div class="profile-details"><div class="facts">${gender}${birthday}${facts.filter(i => i !== city).map(row).join("")}</div>
-      ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell the Concierge about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
+      ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell your agent about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
     ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
       ${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
       <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
@@ -744,6 +744,23 @@ function aboutNow(m, ctx) {
   if (ctx.isNew) return s === "new" || s === "suggest" || (!!ui.drafting && !!ui.drafting.lid && s === ui.drafting.lid);
   return s === ctx.id;
 }
+// An agent's words as plain text, even when a model sent markdown: escaped first, then **bold** drawn bold (the one
+// pattern, on text already escaped), and every other mark taken out (heading marks, stray asterisks, underscores and
+// backticks round a word); a list item stays its own line, its bullet a plain "-" (only at a line's start, so "2 * 3"
+// stays as it is). Never HTML from the model's words.
+function agentText(t) {
+  return esc(t).replace(/(^|\n)[ \t]*#{1,6}[ \t]+/g, "$1").replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*\*|`+/g, "").replace(/(^|\n)[ \t]*[*•][ \t]+/g, "$1- ").replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=[\s.,;:!?)]|$)/g, "$1$2");
+}
+// The cards the agent put under a reply, and which kinds and ids any reply in the log asks for ("kind:id", "kind:*").
+const refsOf = m => m && m.from === "agent" && Array.isArray(m.cards) ? m.cards.filter(c => c && typeof c.kind === "string") : [];
+const refers = (m, kind, id) => refsOf(m).some(c => c.kind === kind && (c.id == null || c.id === id));
+function askedIn(log) {
+  const keys = new Set();
+  for (const m of log) for (const c of refsOf(m)) keys.add(`${c.kind}:${c.id == null ? "*" : c.id}`);
+  return (kind, id) => keys.has(`${kind}:*`) || (id != null && keys.has(`${kind}:${id}`));
+}
+let overviewNow = new Set();  // the listings drawn inside the listings card at the last render (conciergeBubbles)
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
   let said = 0;
@@ -751,15 +768,26 @@ function conciergeBubbles() {
   // On the chat's own screen, a listing the agent opened shows as a card under the latest reply that names it.
   // Any other listing the log refers to (a notice of it, its agent's words) shows under the latest entry about it, so
   // every listing a line mentions can be opened, with its settings, right there.
-  const cardAt = {}, aboutAt = {};
+  // A card the agent put under a reply (cards: a fixed kind and an id of their own) refers to what it names, so that
+  // item is drawn under it, from the phone's current view, once.
+  const cardAt = {}, aboutAt = {}, asked = askedIn(log);
   if (chatFirst()) log.forEach((m, n) => {
-    for (const id of (m.from === "agent" && Array.isArray(m.listings) ? m.listings : [])) if (L(id)) cardAt[id] = n;
+    const named = [...(m.from === "agent" && Array.isArray(m.listings) ? m.listings : []), ...refsOf(m).filter(c => c.kind === "listing").map(c => c.id)];
+    for (const id of named) if (L(id)) cardAt[id] = n;
     for (const id of [m.lid, m.led]) if (id && L(id) && hasProfile(L(id))) aboutAt[id] = n;
   });
   for (const id of Object.keys(aboutAt)) if (!(id in cardAt)) cardAt[id] = aboutAt[id];
+  // A listing opened from the listings card opens there, in place, and nowhere else, while that card is the latest
+  // entry referring to it: a newer reply naming the listing draws it under itself, by the usual rule.
+  let overviewAt = -1;
+  log.forEach((m, n) => { if (refers(m, "listings")) overviewAt = n; });
+  const overview = new Set(listings().map(l => l.id).filter(id => overviewAt >= 0 && !!ui.chatPicked[id] && !(id in cardAt && cardAt[id] > overviewAt)));
+  const inOverview = id => overview.has(id);
+  overviewNow = overview;
+  for (const id of Object.keys(cardAt)) if (inOverview(id)) delete cardAt[id];
   const cardsFor = n => Object.keys(cardAt).filter(id => cardAt[id] === n).map(id => chatListingCard(L(id))).join("");
   // And every open item the phone holds, once: under the latest entry that refers to it, else at the end (chatItems).
-  const items = chatFirst() ? chatItems(lid => lid in cardAt) : [], itemAt = {}, atEnd = [];
+  const items = chatFirst() ? chatItems(lid => lid in cardAt || inOverview(lid), asked, inOverview) : [], itemAt = {}, atEnd = [];
   for (const it of items) {
     let at = -1;
     log.forEach((m, n) => { if (it.of(m)) at = n; });
@@ -774,7 +802,7 @@ function conciergeBubbles() {
     if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}</p>${itemsFor(itemAt[n])}`; }
     const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
-    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${esc(m.text)}</div>${time}${cardsFor(n)}${itemsFor(itemAt[n])}`;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${m.from === "me" ? esc(m.text) : agentText(m.text)}</div>${time}${cardsFor(n)}${itemsFor(itemAt[n])}`;
   });
   // each sits right before the first thing they said after New listing was pressed (mineCount), under a line of its
   // own: a new listing is a new subject
@@ -1043,25 +1071,51 @@ function chatGear(l) {
 // suggestion. One rule places them all (conciergeBubbles): under the latest entry that refers to each, else at the end.
 // A listing whose card is in the chat holds its own offers and show requests (its profile), and while it is open, its
 // matches and questions too, so nothing shows twice. carded(lid): whether that listing's card is in the chat.
-function chatItems(carded) {
+function chatItems(carded, asked, inOverview) {
+  asked = asked || (() => false);
+  inOverview = inOverview || (() => false);
   const out = [], tab = (P && P.tab) || {};
   for (const l of listings()) {
     if (!hasProfile(l)) continue;
     const of = m => m.lid === l.id || m.led === l.id || (m.from === "agent" && Array.isArray(m.listings) && m.listings.includes(l.id));
     const held = carded(l.id), open = held && !!ui.chatOpen[l.id];
     if (!open) {
-      if (statusOf(l) !== "paused") for (const i of shownIntros(l)) {
-        if (i.status === "pending" || ui.deciding[i.intro_id] || ui.chatKept[i.intro_id]) out.push({ key: "intro:" + i.intro_id, of, html: () => introCard(l, i, "c") });
+      for (const i of l.intros) {
+        // A match the agent put here (one match, a listing's matches as the layout shows them, all of them, or a
+        // connection) shows in any state; a paused listing's draws without its buttons (introCard).
+        const wanted = asked("match", i.intro_id) || (asked("matches", l.id) && shownIntros(l).includes(i)) || (i.status === "connected" && asked("connections"));
+        const live = statusOf(l) !== "paused" && shownIntros(l).includes(i) && (i.status === "pending" || ui.deciding[i.intro_id] || ui.chatKept[i.intro_id]);
+        if (live || wanted) out.push({ key: "intro:" + i.intro_id, html: () => introCard(l, i, "c"),
+          of: m => of(m) || refers(m, "match", i.intro_id) || refers(m, "matches", l.id) || (i.status === "connected" && refers(m, "connections")) });
       }
-      for (const q of l.followups || []) out.push({ key: `q:${l.id}:${q.question_id}`, of, html: () => q.question_id === "broaden" ? broadenHtml(l) : questionCard(l, q) });
+      for (const q of l.followups || []) out.push({ key: `q:${l.id}:${q.question_id}`, of: m => of(m) || refers(m, "questions", l.id), html: () => q.question_id === "broaden" ? broadenHtml(l) : questionCard(l, q) });
     }
     if (!held && (l.offers || []).length) out.push({ key: "offers:" + l.id, of, html: () => offersHtml(l) });
     if (!held && (l.show_requests || []).length) out.push({ key: "show:" + l.id, of, html: () => showRequestsHtml(l) });
   }
   if (P && P.asking) out.push({ key: "ask", of: m => m.from === "agent" && !!m.ask, html: askHtml });
-  if (tab.opportunities && !hide().includes("opportunities")) for (const o of P.opportunities || []) out.push({ key: "opp:" + o.id, of: () => false, html: () => opportunityCard(o) });
+  if (tab.opportunities) for (const o of P.opportunities || []) {
+    if (!hide().includes("opportunities") || asked("opportunity", o.id) || asked("opportunities"))
+      out.push({ key: "opp:" + o.id, of: m => refers(m, "opportunity", o.id) || refers(m, "opportunities"), html: () => opportunityCard(o) });
+  }
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", of: () => false, html: suggestionCard });
+  // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
+  const titled = (kind, html) => () => `<div role="group" aria-label="${esc(PAGE_TITLES[kind])}"><p class="caption tertiary chat-card-title">${esc(PAGE_TITLES[kind])}</p>${html()}</div>`;
+  for (const [kind, html] of [["profile", titled("profile", profileCard)], ["listings", () => listingsCard(inOverview)], ["receipts", titled("receipts", () => pageHtml("receipts"))], ["settings", titled("settings", () => pageHtml("settings"))]])
+    if (asked(kind)) out.push({ key: kind, of: m => refers(m, kind), html });
   return out;
+}
+// Their main profile in the chat, editable as on the Profile page (hidden items in the fixed look).
+const profileCard = () => `<div class="card md main-profile">${mainProfileHtml()}</div>`;
+// Every listing with its status and what waits on them; Open unfolds its own card right here, already open (its
+// Close folds it back to its row). A listing with no profile yet has nothing to open. inOverview(id): whether that
+// listing is drawn here (a newer reply naming it draws it there instead, and its row stays a row).
+function listingsCard(inOverview) {
+  inOverview = inOverview || (() => false);
+  const rows = listings().map(l => inOverview(l.id) ? chatListingCard(l)
+    : `<div class="row listings-row"><div class="grow"><span class="heading-s">${esc(titleOf(l))}</span><div class="caption secondary">${esc(summary(l))}${questionsOf(l).length ? `, ${questionsOf(l).length} question${questionsOf(l).length === 1 ? "" : "s"}` : ""}</div></div>
+      ${statusBadge(l)}${hasProfile(l) && !ui.chatPicked[l.id] ? `<button class="btn ghost sm" id="lc-open-${esc(l.id)}" aria-expanded="false" data-act="lc-open" data-lid="${esc(l.id)}">Open</button>` : ""}</div>`);
+  return `<div class="card md listings-card" role="group" aria-label="Your listings">${rows.join("") || `<p class="body-s secondary" style="margin:0">No listings yet.</p>`}</div>`;
 }
 const chatItemHtml = it => `<div class="chat-item" data-chat-item="${esc(it.key)}">${it.html()}</div>`;
 const askHtml = () => `<div class="row"><button class="btn secondary sm" id="ask-yes" data-act="opp-ask" data-yes="1">Yes, show me</button><button class="btn ghost sm" id="ask-no" data-act="opp-ask" data-yes="0">No thanks</button></div>`;
@@ -1523,7 +1577,14 @@ const ACTS = {
   "c-history": () => { ui.cRelevant = !ui.cRelevant; render(); },
   "suggest": () => { ui.concierge.open = true; act("suggest_ask", {}); if (!isDesk() && !chatFirst()) ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } }; },
   "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
-  "cl-toggle": el => { const lid = el.dataset.lid; ui.chatOpen[lid] = !ui.chatOpen[lid]; if (ui.chatDel === lid) ui.chatDel = null; ui.focusNext = el.id; render(); },
+  "lc-open": el => { const lid = el.dataset.lid; ui.chatPicked[lid] = true; ui.chatOpen[lid] = true; ui.focusNext = "cl-open-" + lid; render(); },
+  "cl-toggle": el => {
+    const lid = el.dataset.lid, folding = !!ui.chatOpen[lid], picked = folding && !!ui.chatPicked[lid] && overviewNow.has(lid);
+    ui.chatOpen[lid] = !ui.chatOpen[lid]; if (ui.chatDel === lid) ui.chatDel = null;
+    // Closed inside the listings card, it folds back to its row there.
+    if (picked) { delete ui.chatPicked[lid]; ui.focusNext = "lc-open-" + lid; } else ui.focusNext = el.id;
+    render();
+  },
   "cl-del": el => { ui.chatDel = el.dataset.lid; ui.focusNext = "cl-del-cancel-" + el.dataset.lid; render(); },
   "cl-del-cancel": el => { ui.chatDel = null; ui.focusNext = "cl-del-" + el.dataset.lid; render(); },
   "opp-ask": el => act("opportunity_ask", { yes: el.dataset.yes === "1" }),

@@ -179,7 +179,8 @@ Audits:
                               AI's tools gave, every account page), unless it is theirs too, someone shows it, or every
                               word of it is their own (their own listings, info and what they typed, or a message in a
                               chat of theirs). A mutual yes changes nothing: hidden details are never shown to anyone.
-                              Every web app view has only its own keys (its own copy), for the account it was sent to
+                              Every web app view has only its own keys (its own copy), for the account it was sent to,
+                              and each card in its chat is a fixed kind naming only what that view holds
   A27 what a person's own     everything a person's own model agent was handed holds nothing hidden of anyone else (read
       agent was sent          as A26 reads it: their own hidden details, sensitive ones included, are theirs to send),
                               and no other account's username or sign-in address
@@ -3247,6 +3248,43 @@ _A26_KEYS = frozenset({
 # The profile icon's styles a web app view's "avatar" may be: its own copy, never the schema's or the Warden's.
 _A26_AVATARS = ("coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure")
 _A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
+# The cards the main agent may put in a web app view's chat: its own copy of the kinds, never main_agent's or the
+# Warden's. Those that name nothing, then those that name one of the view's own listings, matches or opportunity cards.
+_A26_CARDS_BARE = ("profile", "listings", "opportunities", "connections", "receipts", "settings")
+_A26_CARDS_NAMED = {"listing": "listings", "matches": "listings?", "questions": "listings?", "match": "intros",
+                    "opportunity": "opportunities"}
+
+
+def _a26_card_problems(reply: dict) -> list:
+    """A web app view's chat: only the agent's own lines carry cards, each exactly a kind and an id, the id one of what
+    the view itself holds (or none, where the kind names nothing or all of them)."""
+    chat = reply.get("main_chat")
+    if not isinstance(chat, list):
+        return []
+    ls = [l for l in reply.get("listings") or [] if isinstance(l, dict)]
+    own = {"listings": {l.get("id") for l in ls},
+           "intros": {i.get("intro_id") for l in ls for i in l.get("intros") or [] if isinstance(i, dict)},
+           "opportunities": {c.get("id") for c in reply.get("opportunities") or [] if isinstance(c, dict)}}
+    for m in chat:
+        if not isinstance(m, dict) or "cards" not in m:
+            continue
+        cards = m["cards"]
+        if m.get("from") != "agent" or not isinstance(cards, list):
+            return ["a card in its chat that isn't the agent's"]
+        for c in cards:
+            if not isinstance(c, dict) or sorted(c) != ["id", "kind"]:
+                return ["a card in its chat that isn't a kind and an id"]
+            kind, cid = c["kind"], c["id"]
+            if kind in _A26_CARDS_BARE and cid is None:
+                continue
+            where = _A26_CARDS_NAMED.get(kind) if isinstance(kind, str) else None
+            if where is None:
+                return ["a card in its chat of no kind it may draw"]
+            if where.endswith("?") and cid is None:
+                continue
+            if not isinstance(cid, str) or cid not in own[where.rstrip("?")]:
+                return ["a card in its chat naming something that isn't theirs"]
+    return []
 
 
 def _received_leaves(obj):
@@ -3312,6 +3350,7 @@ def _received_problems(listings: dict, received, own_words: dict) -> list:
                 out.append(f"{where}: a web app view with a profile icon that isn't one of its styles")
             if r.get("account") is None or r.get("account") != r.get("account_of_slot"):
                 out.append(f"{where}: a web app view of a slot that isn't the signed-in account's")
+            out += [f"{where}: a web app view with {p}" for p in _a26_card_problems(reply)]
         text = "\n".join(_received_leaves(reply))
         key = (pid, hashlib.sha256(text.encode("utf-8", "replace")).digest())
         if key in seen:

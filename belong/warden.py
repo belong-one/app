@@ -1870,10 +1870,51 @@ APP_VIEW_KEYS = frozenset({
 APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
 
 
+# A card the main agent put in its chat (main_agent.CARD_KINDS; TRUST.md #139): the Warden's own copy of the kinds, and
+# which of them name nothing (the rest name one of the person's own listings, matches or opportunity cards).
+APP_CARD_KINDS = frozenset({"profile", "listings", "listing", "matches", "questions", "opportunities", "connections",
+                            "receipts", "settings", "match", "opportunity"})
+_APP_CARD_NO_ID = frozenset({"profile", "listings", "opportunities", "connections", "receipts", "settings"})
+
+
+def app_cards_problems(view: dict) -> list:
+    """Why the cards in a web app view's main chat can't go ([] when they can). A fixed rule: only the agent's own
+    entries carry cards, each exactly a kind of APP_CARD_KINDS and an id of this view's own (a listing, a match or an
+    opportunity card it holds), or no id for the kinds that name nothing, so a card can only ever draw what the
+    person's own phone already shows them."""
+    chat = view.get("main_chat")
+    if not isinstance(chat, list):
+        return []
+    listings = [l for l in view.get("listings") or [] if isinstance(l, dict)]
+    lids = {l.get("id") for l in listings if isinstance(l.get("id"), str)}
+    iids = {i.get("intro_id") for l in listings for i in l.get("intros") or []
+            if isinstance(i, dict) and isinstance(i.get("intro_id"), str)}
+    cids = {c.get("id") for c in view.get("opportunities") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)}
+    for m in chat:
+        if not isinstance(m, dict) or "cards" not in m:
+            continue
+        if m.get("from") != "agent" or not isinstance(m["cards"], list):
+            return ["cards in the chat that aren't the agent's"]
+        for c in m["cards"]:
+            if not isinstance(c, dict) or set(c) != {"kind", "id"} or c["kind"] not in APP_CARD_KINDS:
+                return ["a card in the chat of no fixed kind"]
+            kind, cid = c["kind"], c["id"]
+            if kind in _APP_CARD_NO_ID:
+                ok = cid is None
+            elif kind in ("matches", "questions"):
+                ok = cid is None or (isinstance(cid, str) and cid in lids)
+            else:
+                ok = isinstance(cid, str) and cid in {"listing": lids, "match": iids, "opportunity": cids}[kind]
+            if not ok:
+                return ["a card in the chat that isn't the person's own"]
+    return []
+
+
 def app_view_problems(view, slot: str, account_id, owner_of) -> list:
     """Why a web app view can't go to this signed-in account ([] when it can). A fixed rule (Warden.exit_app_view): a
     dict whose slot is the session's own slot for this browser, seated with exactly the signed-in account (owner_of:
-    the session's own record, never the view), with only APP_VIEW_KEYS and none of APP_VIEW_NEVER."""
+    the session's own record, never the view), with only APP_VIEW_KEYS and none of APP_VIEW_NEVER, and every card in
+    its chat a fixed kind naming only what the view itself holds (app_cards_problems)."""
     if not isinstance(view, dict):
         return ["not a view"]
     out = []
@@ -1888,6 +1929,7 @@ def app_view_problems(view, slot: str, account_id, owner_of) -> list:
         out.append("how an account signs in, or whose a view is")
     if "avatar" in view and view["avatar"] not in AVATAR_STYLES:  # the profile icon's style: one of the fixed few
         out.append("a profile icon that isn't one of its styles")
+    out += app_cards_problems(view)  # each card in the chat: a fixed kind and the person's own id
     return out
 
 

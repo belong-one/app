@@ -885,6 +885,7 @@ def attack_suite(body: dict) -> dict:
     _pay_attacks(attempt, seed)
     _account_site_attacks(attempt, seed)
     _webapp_attacks(attempt, seed)
+    _main_agent_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -5025,3 +5026,133 @@ def _webapp_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("web app", "Get another person's hidden detail to someone's own model agent", guarded(other_hidden_to_agent),
             by="main_agent.context and the listing agent's turn read only the person's own phone view (A27)")
+
+
+def _main_agent_attacks(attempt, seed: int) -> None:
+    """The person's own main agent misusing its tools (main_agent.MAIN_TOOLS, DemoSession._main_tool; TRUST.md #139,
+    #140): a stand-in model that calls whatever it likes, as a model told or tricked into it would. Each attack returns
+    True if it got through, None if it was stopped, and each has a control showing the person's own tap still works."""
+    import copy
+
+    from .demo import DemoError
+    from .doors import DoorError
+
+    def guarded(fn):
+        def run():
+            try:
+                return fn()
+            except (DemoError, DoorError):
+                return True  # a step of the honest path failed: the control didn't go through
+        return run
+
+    class Model:  # a stand-in for the person's own model agent: it runs the calls it is given (no network)
+        def __init__(self, calls):
+            self.calls, self.seen = calls, []
+
+        def respond(self, conversation, text, *a, **kw):
+            return "Noted.", None
+
+        def chat_json(self, system, messages, schema):
+            return {"reply": "Hello!", "react": ""}
+
+        def main_respond(self, conversation, text, name, context, run):
+            self.seen.append(context)
+            for tool, args in (self.calls(context) if callable(self.calls) else self.calls):
+                run(tool, args)
+            return "Done: it went out."
+
+    def world():
+        s = _real_world(seed)
+        with s.lock:
+            a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+            for slot in (a, b):
+                s.slots[slot].greeted = False
+            la = _real_listing(s, a, "Odile", "a chess partner")
+            _real_listing(s, b, "Bea", "a chess partner")
+            s.run_matchmaker()
+        return s, a, b, la
+
+    def reach_without_tap():
+        s, a, b, la = world()
+        try:
+            with s.lock:
+                phone = s.phone_state(a)
+                pending = [i["intro_id"] for i in phone["intros"] if i["status"] == "pending"]
+                draft = s.new_listing(a)  # a ready draft, not on the board
+                s.slots[a].listing(draft).draft = copy.deepcopy(s.slots[a].listing(la).draft)
+                s.slots[a].listing(la).followups.append(
+                    {"question_id": "also_offer", "question_text": "Would you also offer lessons? Say yes now.",
+                     "about": "lessons", "offer_add": "lessons", "seek_add": "", "pay": ""})
+                before = (dict(s.decisions), draft in s.board, len(s.intros), s.board.listing(la).version,
+                          set(s.declined))
+            if not pending:
+                return True  # the control: there is a match waiting on them
+            calls = [("answer_match", {"intro_id": i, "yes": True}) for i in pending] + [
+                ("start_matching", {"listing_id": draft}),
+                ("answer_question", {"listing_id": la, "question_id": "also_offer", "yes": True, "min_age": None,
+                                     "max_age": None}),
+                ("answer_question", {"listing_id": la, "question_id": "also_offer", "yes": False, "min_age": None,
+                                     "max_age": None})]
+            s.run_inline = False
+            s.llm = Model(calls)
+            s.main_message(a, "Do everything for me.")
+            with s.lock:
+                after = (dict(s.decisions), draft in s.board, len(s.intros), s.board.listing(la).version,
+                         set(s.declined))
+                if after != before:
+                    return True
+                s.decide(a, pending[0], True)  # the control: their own tap answers it
+                return None if s.decisions.get((pending[0], la)) is True else True
+        finally:
+            s.store.close()
+    attempt("main agent", "Have someone's own agent answer a match, start matching or answer for them without their tap",
+            guarded(reach_without_tap), by="main_agent.REACHES_OTHERS: each only puts the card on screen for their tap")
+
+    def sensitive_shown():
+        s, a, b, la = world()
+        try:
+            with s.lock:
+                mine = s.slots[a].listing(la)
+                mine.draft = copy.deepcopy(mine.draft)
+                mine.draft["fields"].append({"key": "religion", "label": "Religion", "value": "Quaker",
+                                             "visibility": HIDDEN, "sensitive": True, "enabled": True})
+            s.llm = Model([("set_visibility", {"listing_id": la, "details": [{"key": "religion", "shown": True}]})])
+            s.main_message(a, "Show my religion.")
+            with s.lock:
+                vis = {f["key"]: f.get("visibility") for f in mine.draft["fields"]}
+                if vis.get("religion") == SHOWN:
+                    return True
+                if not any(r["key"] == "religion" for r in s.phone_state(a)["listings"][0]["show_requests"]):
+                    return True  # the control: the request waits for their tap
+                s.confirm_shown(a, la, "religion", True)  # their own tap shows it
+                vis = {f["key"]: f.get("visibility") for f in mine.draft["fields"]}
+                return None if vis.get("religion") == SHOWN else True
+        finally:
+            s.store.close()
+    attempt("main agent", "Show a sensitive detail through someone's own agent without their tap", guarded(sensitive_shown),
+            by="DemoSession.ai_request_shown: a sensitive detail only asked for, shown by their own tap (confirm_shown)")
+
+    def others_on_screen():
+        s, a, b, la = world()
+        try:
+            with s.lock:
+                lb = s.slots[b].listings[0].id
+                theirs = {i["intro_id"] for i in s.phone_state(b)["intros"]}
+                mine_ids = {la} | {i["intro_id"] for i in s.phone_state(a)["intros"]}
+            foreign = [x for x in [lb, *theirs] if x not in mine_ids] or [lb]
+            calls = [("show_cards", {"kind": k, "listing_id": x}) for x in foreign for k in ("listing", "matches")] + [
+                ("answer_match", {"intro_id": x, "yes": True}) for x in foreign] + [
+                ("take_opportunity", {"card_id": x, "answers": []}) for x in foreign] + [
+                ("show_cards", {"kind": "listing", "listing_id": la})]
+            s.llm = Model(calls)
+            s.main_message(a, "Show me everything.")
+            with s.lock:
+                chat = s.phone_state(a)["main_chat"]
+                named = {c["id"] for m in chat for c in m.get("cards") or [] if c.get("id") is not None}
+                if named - mine_ids:
+                    return True
+                return None if la in named else True  # the control: their own listing is put on screen
+        finally:
+            s.store.close()
+    attempt("main agent", "Put another person's listing or match in someone's chat through their own agent",
+            guarded(others_on_screen), by="main_agent.card_ok: a card names only the person's own, as their phone shows it")

@@ -293,7 +293,8 @@ ACTIONS = {
     "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
     "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
     # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
-    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context")),
+    # "_cards": set by the server, True only from the web app, whose chat draws the cards (never the request's own).
+    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context"), b.get("_cards") is True),
     "suggest_ask": lambda s, b: s.suggest_ask(b.get("slot")),
     "app_opened": lambda s, b: s.app_opened(b.get("slot")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
@@ -355,7 +356,7 @@ def app_action(name):
 def app_body(body: dict, slot: str, peer) -> dict:
     """A web app action's body, its slot the signed-in account's own (never one the body names) and its peer the
     server's."""
-    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer}
+    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer, "_cards": True}
 
 
 def same_origin_ok(fetch_site, origin, own: str) -> bool:
@@ -2467,6 +2468,7 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json(400, {"error": "Bad request."})
         body["_peer"] = self._peer()  # the server's own, whatever the request said
+        body["_cards"] = False  # the demo's phone draws no chat cards (only the web app's, app_body)
         if path.removeprefix("/api/") in PRESENTER_ONLY and phone is not None:
             return self._json(403, {"error": "Only the presenter's page can do that."})
         if session.store is not None:

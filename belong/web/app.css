@@ -481,6 +481,16 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-app .chat-more { border-top: 1px dashed var(--border-default); margin-top: var(--space-4); padding-top: var(--space-4); }
 .chat-app .chat-gear { margin-top: var(--space-4); }
 .chat-app .chat-gear .pop-row { padding: var(--space-2) var(--space-3); margin: 0 calc(-1 * var(--space-3)); width: calc(100% + 2 * var(--space-3)); }
+/* What the agent puts here when asked (chatItems): the profile, the listings (each opening in place), receipts and
+   settings, in the same dashed card. */
+.chat-app .chat-item > .card.md, .chat-app .chat-item > [role="group"] > .card.md, .chat-app .chat-item .page-wrap > .card { background: var(--surface-app); border: 1px dashed var(--border-default);
+  border-radius: var(--radius-sm); box-shadow: none; }
+.chat-app .chat-item .page-wrap { max-width: none; }
+.chat-app .listings-row { gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px dashed var(--border-subtle); }
+.chat-app .listings-row:last-child { border-bottom: 0; }
+.chat-app .listings-card .chat-card { margin-left: 0; border: 0; padding-inline: 0; }
+.chat-card-title { font-family: var(--font-mono); margin: var(--space-3) 0 var(--space-1); }
+.chat-app .chat-pane .bubble strong { font-weight: 600; }
 .chat-app .chat-item .tag, .chat-app .chat-card .tag, .chat-app .chat-item .reason, .chat-app .chat-more .reason { font-family: var(--font-mono); }
 .chat-app .composer-bar { position: relative; align-items: center; border-top: 1px solid var(--border-subtle); background: var(--surface-app); }
 .chat-app .composer-bar::before { content: ">"; font: var(--text-mono-s); font-size: 13.5px; color: var(--border-accent); flex-shrink: 0; }

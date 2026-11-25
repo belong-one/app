@@ -860,6 +860,62 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
 
+    def test_the_main_agent_attacks_have_controls(self):
+        """Each attack of someone's own main agent misusing its tools (probe._main_agent_attacks; TRUST.md #139, #140) is
+        stopped by the rule it names: without it, the attack gets through. Each has a control (the person's own tap,
+        their own listing on screen) that must go through, so an agent that did nothing wouldn't count as blocking."""
+        from belong import main_agent
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._main_agent_attacks(attempt, 2)
+            return got
+        reach = "Have someone's own agent answer a match, start matching or answer for them without their tap"
+        sensitive = "Show a sensitive detail through someone's own agent without their tap"
+        others = "Put another person's listing or match in someone's chat through their own agent"
+        normal = outcome()
+        self.assertEqual(set(normal), {reach, sensitive, others})
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "main agent"}, set(normal))
+
+        # The rule removed, one tool at a time: a tool that reached the other person itself gets through.
+        def answers(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                self.decide(slot, args["intro_id"], args["yes"])
+            return "Answered."
+
+        def starts(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                mine = self.slots[slot].listing(args["listing_id"])
+                self.submit(slot, mine.draft, mine.id)
+            return "Started."
+
+        def says_no(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                self.answer_followup(slot, args["question_id"], {"yes": False}, args["listing_id"])
+            return "Answered."
+        for name, fn in (("_main_answer_match", answers), ("_main_start_matching", starts),
+                         ("_main_answer_question", says_no)):
+            with self.subTest(tool=name):
+                self.assertFalse(outcome(mock.patch.object(DemoSession, name, fn))[reach])
+        # A sensitive detail shown as if the person had confirmed it.
+        real_set = DemoSession.set_visibility
+
+        def confirmed(self, slot, listing_id, visibility, label):
+            real_set(self, slot, listing_id, visibility, list(visibility))
+            return []
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "ai_request_shown", confirmed))[sensitive])
+        # Any id let through as a card: another person's listing lands in the chat.
+        self.assertFalse(outcome(mock.patch.object(main_agent, "card_ok", lambda *a: True))[others])
+
     def test_the_web_app_attacks_have_controls(self):
         """Each web app attack (probe._webapp_attacks; TRUST.md #131 on) is stopped by the rule it names: without it, the
         attack gets through. Each has a control that must go through, so a server that matched nobody, showed nothing or

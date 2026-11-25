@@ -841,11 +841,30 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Through the same methods as the person's taps**, so every Warden check applies unchanged: pause, resume
   (`set_active`) and delete (`delete_listing`) a listing; add to and take out of their info by Your info's own rules
   (`your_info.items_from_model`, `removals_from_model`); their settings and Opportunities on or off (`set_settings`,
-  `set_tab`); answer a match (`decide`) and take an opportunity (`take_opportunity`), these two only by an explicit
-  tool call when the person clearly asked in that message, since they reach another person.
+  `set_tab`, suggestions too); a listing's details shown or hidden (`set_visibility`, through
+  `ai_request_shown`: a sensitive detail only asked for, its Show it put on screen for their tap); a listing's close
+  matches (`set_prefs`, the app's one switch); Belong's questions answered with their answer (`answer_followup`); an
+  opportunity let go (`dismiss_opportunity`); an item of their info shown, hidden or changed (`set_info_visibility`,
+  `edit_info`).
+- **Anything that reaches another person is their own tap.** Answering a match, taking an opportunity, starting
+  matching and answering a question about also offering something (`main_agent.REACHES_OTHERS`) only put that card in
+  the chat with its buttons (`decide`, `take_opportunity`, `submit`, `answer` stay the person's taps); the reply is then
+  the tool's own fixed words, that the card waits for their tap (`main_agent.HELD`). Belong's other questions (close
+  matches, an age range) are the listing's own preferences, answered with their answer (`answer_followup`), re-checked
+  by the Warden and live at once on a live listing. Where the chat draws no cards (the message channel, the demo's
+  phone), the tools that only put a card on screen are refused in fixed words (`main_agent.DRAWS_CARDS`).
+- **It shows anything on request.** `show_cards` puts a card of a fixed kind (`main_agent.SHOW_KINDS`: profile,
+  listings, listing, matches, questions, opportunities, connections, receipts, settings) under its reply, as
+  `{"kind", "id"}` with an id only of their own (`card_ok`); the page draws it from the current view by `chatItems`'
+  rule, each thing once, under the latest reply referring to it. The model is told what was put on screen and replies
+  in plain text (the page also draws any markdown as plain text, bold kept). A card whose thing has gone is no longer
+  sent (`chat_cards_kept`), and the Warden lets the view out only with such cards (`app_cards_problems`). Without a
+  model, a message that plainly asks to see one (`show_asked`) shows that card instead of starting a listing.
 - **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
-  refused with a short reason. The model is told only their own phone's view (`main_agent.context`), as data after its
-  instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
+  refused with a short reason. The model is told only their own phone's view (`main_agent.context`: their listings
+  with every detail shown or hidden, options and Belong's questions; their info and settings; their matches in every
+  state and connections by first name, listing, status and the Warden's reason, never a message between two people;
+  their opportunity cards and receipts count), as data after its instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
   refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
   (`main_agent.reply`).
 - **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except

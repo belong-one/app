@@ -72,7 +72,7 @@ class TheTurn(unittest.TestCase):
         # The main agent is told the sample's own account, as main_agent.context reads it, and what is open.
         conversation, text, name, ctx = stub.contexts[0]
         self.assertEqual((text, name), ("Find me a chess partner for weekend mornings", "Maya"))
-        self.assertEqual(ctx, main_agent.context(tour_agent.sample_of(SAMPLE), "new"))
+        self.assertEqual(ctx, main_agent.context(tour_agent.sample_of(SAMPLE), "new") + "\n" + tour_agent.TOUR_NOTE)
         self.assertTrue(all(m["role"] in ("user", "assistant") and isinstance(m["content"], str) for m in conversation))
 
     def test_a_listings_change_builds_on_its_draft_and_its_chat(self):
@@ -228,7 +228,7 @@ class TheTurn(unittest.TestCase):
     def test_a_context_that_isnt_the_samples_is_nothing_open(self):
         stub = Stub()
         tour_agent.turn(stub, sample(), "hello", "someone-elses-listing")
-        self.assertEqual(stub.contexts[0][3], main_agent.context(tour_agent.sample_of(SAMPLE), None))
+        self.assertEqual(stub.contexts[0][3], main_agent.context(tour_agent.sample_of(SAMPLE), None) + "\n" + tour_agent.TOUR_NOTE)
 
     def test_it_reads_nothing_of_any_session(self):
         """tour_agent keeps no state and takes no session: only the sample it is handed."""

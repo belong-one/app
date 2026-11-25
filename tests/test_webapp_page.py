@@ -765,6 +765,125 @@ class TheChat(_Page, unittest.TestCase):
         self.assertEqual(out["posts"], [["/me/do/suggest_ask", {}], ["/me/do/dismiss_suggestion", {}]])
         self.assertTrue(out["chat"])
 
+    # The agent's cards (main_chat "cards": a fixed kind and an id of their own; main_agent.show_card): each draws
+    # from the current view under the latest reply that refers to it, once.
+    def with_reply(self, *replies):
+        view = json.loads(json.dumps(self.ada))
+        for text, cards in replies:
+            view["main_chat"].append({"from": "agent", "text": text, "cards": cards})
+            view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        return view
+
+    def test_a_reply_with_a_profile_card_draws_the_profile_once_under_the_latest_reply(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here it is again.", [{"kind": "profile", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False},
+                        {"key": "me:allergy", "label": "Allergy", "values": ["pollen"], "visibility": "hidden", "sensitive": False}]
+        out = self.run_page(f"""{self.COUNT}
+  const h = env.app(); out.under = h.indexOf('data-chat-item="profile"') > h.indexOf("Here it is again.");
+  out.profiles = h.split('class="card md main-profile"').length - 1;
+  out.hidden = h.includes("Used for matching, never shown"); out.city = h.includes("I live in");
+  env.click("w-me-city"); await env.advance(10); out.editing = !!env.el("edit-input");""", view)
+        self.assertTrue(out["once"])
+        self.assertEqual(out["keys"].count("profile"), 1)
+        self.assertEqual(out["profiles"], 1)
+        self.assertTrue(out["under"])
+        self.assertTrue(out["hidden"])  # hidden items in the fixed look
+        self.assertTrue(out["city"])
+        self.assertTrue(out["editing"])  # editable as on the Profile page
+
+    def test_a_reply_with_a_listing_card_draws_that_listing_once_under_it(self):
+        lid = self.lids["Ada"]
+        view = self.with_reply(("Here's your listing.", [{"kind": "listing", "id": lid}]))
+        out = self.run_page("""const h = env.app(); out.cards = h.split('class="card chat-card"').length - 1;
+  out.under = h.lastIndexOf("chat-card") > h.indexOf("Here's your listing.");""", view)
+        self.assertEqual(out["cards"], 1)
+        self.assertTrue(out["under"])
+
+    def test_a_reply_with_a_matches_card_moves_the_match_under_it_and_shows_any_state(self):
+        view = self.with_reply(("Here are your matches.", [{"kind": "matches", "id": None}]))
+        out = self.run_page(f"""{self.COUNT}
+  const h = env.app(); out.under = h.indexOf('data-chat-item="intro:i0000"') > h.indexOf("Here are your matches.");""", view)
+        self.assertEqual(out["keys"], ["intro:i0000"])
+        self.assertTrue(out["under"])
+        waiting = json.loads(json.dumps(view))
+        waiting["listings"][0]["intros"][0]["status"] = "waiting"  # said yes: it shows once asked for, in its state
+        out = self.run_page(f"""{self.COUNT} out.html = env.app();""", waiting)
+        self.assertEqual(out["keys"], ["intro:i0000"])
+        self.assertIn("Waiting on the other person", out["html"])
+        plain = json.loads(json.dumps(self.ada))
+        plain["listings"][0]["intros"][0]["status"] = "waiting"
+        out = self.run_page(f"""{self.COUNT}""", plain)
+        self.assertEqual(out["keys"], [])  # without the card, a match said yes to isn't drawn again
+
+    def test_the_listings_card_opens_each_listing_in_place(self):
+        lid = self.lids["Ada"]
+        view = self.with_reply(("Here are your listings.", [{"kind": "listings", "id": None}]))
+        out = self.run_page(f"""{self.COUNT}
+  out.row = !!env.el("lc-open-{lid}"); out.before = env.app().split('class="card chat-card"').length - 1;
+  env.click("lc-open-{lid}"); await env.advance(10);
+  const h = env.app(); out.after = h.split('class="card chat-card"').length - 1;
+  out.inCard = !!env.ctx.document.querySelector('[data-chat-item="listings"] .chat-card');""", view)
+        self.assertTrue(out["once"])
+        self.assertIn("listings", out["keys"])
+        self.assertTrue(out["row"])
+        self.assertEqual(out["after"], 1)  # once, in place inside the listings card
+        self.assertTrue(out["inCard"])
+
+    def test_a_newer_reply_naming_a_listing_opened_in_the_listings_card_draws_it_under_itself(self):
+        lid = self.lids["Ada"]
+        view = self.with_reply(("Here are your listings.", [{"kind": "listings", "id": None}]))
+        newer = self.with_reply(("Here are your listings.", [{"kind": "listings", "id": None}]),
+                                ("Here it is: tap Start matching.", [{"kind": "listing", "id": lid}]))
+        out = self.run_page(f"""env.click("lc-open-{lid}"); await env.advance(10);
+  out.unfolded = env.el("cl-open-{lid}").textContent.trim();
+  env.click("cl-open-{lid}"); await env.advance(10);
+  out.folded = !!env.el("lc-open-{lid}") && !env.ctx.document.querySelector('[data-chat-item="listings"] .chat-card');""", view)
+        self.assertEqual(out["unfolded"], "Close")  # one step: it opens already unfolded
+        self.assertTrue(out["folded"])  # and Close folds it back to its row
+        # A newer reply names the listing: picking it in the older listings card draws it under that reply, once.
+        out = self.run_page(f"""env.click("lc-open-{lid}"); await env.advance(10);
+  const h = env.app(); out.cards = h.split('class="card chat-card"').length - 1;
+  out.under = h.lastIndexOf('class="card chat-card"') > h.indexOf("Here it is: tap Start matching.");
+  out.inOverview = !!env.ctx.document.querySelector('[data-chat-item="listings"] .chat-card');""", newer)
+        self.assertEqual(out["cards"], 1)
+        self.assertTrue(out["under"])
+        self.assertFalse(out["inOverview"])
+
+    def test_settings_and_receipts_cards_draw_in_the_chat(self):
+        view = self.with_reply(("Here are your settings.", [{"kind": "settings", "id": None}, {"kind": "receipts", "id": None}]))
+        out = self.run_page(f"""{self.COUNT} out.switch = !!env.el("set-close"); out.chat = !!env.el("comp-main");""", view)
+        self.assertTrue(out["once"])
+        self.assertTrue({"settings", "receipts"} <= set(out["keys"]))
+        self.assertTrue(out["switch"])
+        self.assertTrue(out["chat"])
+
+    def test_markdown_from_the_agent_is_drawn_as_plain_text_and_never_as_html(self):
+        view = json.loads(json.dumps(self.ada))
+        view["main_chat"].append({"from": "agent", "text": "### Your profile **Location: Tokyo** - *Age:* 30 `x` <script>alert(1)</script> <b>no</b>"})
+        view["chat_seq"]["main"].append(view["chat_seq"]["main"][-1] + 10 ** 9)
+        view["main_chat"].append({"from": "me", "text": "**mine** stays as typed"})
+        view["chat_seq"]["main"].append(view["chat_seq"]["main"][-1] + 10 ** 9 + 1)
+        out = self.run_page("""const b = [...env.ctx.document.querySelectorAll(".bubble.agent")].map(e => e.innerHTML);
+  out.agent = b.find(x => x.includes("Tokyo")); out.me = [...env.ctx.document.querySelectorAll(".bubble.me")].map(e => e.innerHTML).pop();
+  out.scripts = env.ctx.document.querySelectorAll(".chat-pane script, .chat-pane b").length;""", view)
+        self.assertIn("<strong>Location: Tokyo</strong>", out["agent"])
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", out["agent"])
+        self.assertIn("&lt;b&gt;no&lt;/b&gt;", out["agent"])
+        for mark in ("**", "###", "`", "*Age"):
+            self.assertNotIn(mark, out["agent"])
+        self.assertIn("Age:", out["agent"])
+        self.assertEqual(out["scripts"], 0)
+        self.assertIn("**mine**", out["me"])  # the person's own words are drawn exactly as typed
+
+    def test_a_list_from_the_agent_keeps_its_lines_and_a_lone_asterisk_mid_line_stays(self):
+        view = json.loads(json.dumps(self.ada))
+        view["main_chat"].append({"from": "agent", "text": "Here it is:\n* Location: Tokyo\n* Level: one\nThat is 2 * 3 sets"})
+        view["chat_seq"]["main"].append(view["chat_seq"]["main"][-1] + 10 ** 9)
+        out = self.run_page("""out.agent = [...env.ctx.document.querySelectorAll(".bubble.agent")].map(e => e.innerHTML).find(x => x.includes("Tokyo"));""", view)
+        self.assertIn("\n- Location: Tokyo\n- Level: one\n", out["agent"])
+        self.assertIn("2 * 3", out["agent"])
+
     def test_pages_open_over_the_chat_and_back(self):
         out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
   out.page = !!env.el("set-close") && !!env.el("chat-main") && !env.el("comp-main");

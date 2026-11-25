@@ -24,6 +24,12 @@ NOT_IN_TOUR = "That isn't part of this sample tour."
 MAX_NEW = 3           # new listings in one turn
 WENT_WRONG = "Something went wrong with that one."
 UNREACHED = "Its agent couldn't be reached just now. Please try again in a moment."
+# What the model is told on the tour, after the sample's own context: there is nobody real to reach and no card is
+# drawn, so its answer_match answers the sample's match at once (and the reply may say so), and the tools the shared
+# instructions describe as putting a card on screen are refused here.
+TOUR_NOTE = ("This is a sample tour in the visitor's browser, with no real people and no cards: here answer_match "
+             "answers the sample's match at once (nobody real is reached), so say it was answered; show_cards, "
+             "start_matching and anything else the tour has no part of are refused, so say that plainly.")
 
 
 class Refuse(Exception):
@@ -350,7 +356,7 @@ class _Turn:
             found["status"] = "waiting" if yes else "declined"
             self.effects.append({"op": "answer", "intro_id": iid, "yes": yes})
             self.done.append("I said yes to that match." if yes else "I said not now to that match.")
-            return "Done."
+            return "Answered at once: this is the sample tour, so nobody real is reached. Say it was answered."
         raise Refuse(NOT_IN_TOUR)
 
 
@@ -374,7 +380,7 @@ def turn(llm, raw_sample, text, context=None, call=None, check=None) -> dict:
     if not (context is None or context in ("me", "new") or context in ids):
         context = None
     try:
-        ctx = main_agent.context(sample, context)
+        ctx = main_agent.context(sample, context) + "\n" + TOUR_NOTE
     except (KeyError, TypeError, AttributeError, ValueError):
         raise ValueError("Bad request.")
     t = _Turn(llm, sample, text, call, check, looking=context)

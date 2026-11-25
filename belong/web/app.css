@@ -412,6 +412,36 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-col .composer-bar { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); }
 .chat-page { overflow-y: auto; padding: var(--space-4) max(16px, env(safe-area-inset-left, 0px)) var(--space-8); }
 .chat-card { margin: var(--space-3) 0; }
+/* The chat's terminal look (the owner's choice, option A): white ground, every line in the design system's mono, no
+   bubbles, a prompt before each line (the agent's in its color, the person's in the deeper coral) and a bare prompt with
+   a coral caret to type at. Only on the chat; the dashboard and the phone keep their bubbles. */
+.chat-app { background: var(--surface-app); }
+.chat-app .chat-pane, .chat-app .composer-bar .textarea, .chat-app .composer-bar .btn, .chat-app .msg-time, .chat-app .change-line,
+.chat-app .assembling, .chat-app .chat-pane .caption { font-family: var(--font-mono); }
+.chat-app .chat-pane .bubble { max-width: none; margin: 0 0 var(--space-2); padding: 0 0 0 8ch; text-indent: -8ch; background: none; border: 0; border-radius: 0;
+  font: var(--text-mono-s); font-size: 13.5px; line-height: 1.6; color: var(--text-primary); }
+.chat-app .chat-pane .bubble::before { display: inline-block; width: 8ch; text-indent: 0; }
+.chat-app .chat-pane .bubble.agent::before { content: "belong>"; color: var(--accent-ai); }
+.chat-app .chat-pane .bubble.me::before { content: "you>"; color: var(--border-accent); }
+.chat-app .chat-pane .bubble.typing { display: block; padding: 0 0 0 8ch; }
+.chat-app .chat-pane .bubble.typing span { display: inline-block; width: 7px; height: 14px; border-radius: 0; margin-left: 0; vertical-align: -2px; background: var(--accent-ai); animation: term-blink 1s steps(1) infinite; }
+.chat-app .chat-pane .bubble.typing span + span { display: none; }
+.chat-app .chat-pane .bubble.working .typing { display: none; }
+.chat-app .chat-pane .msg-time, .chat-app .chat-pane .msg-time.me { margin: -4px 0 var(--space-3); padding-left: calc(8 * 0.6 * 13.5px); font: var(--text-mono-s); font-size: 11px; color: var(--text-tertiary); text-align: left; }
+.chat-app .topic-break { border-top-style: dashed; }
+.chat-app .change-line { text-align: left; padding-left: 8ch; }
+.chat-app .chat-card { border: 1px dashed var(--border-default); border-radius: var(--radius-sm); box-shadow: none; margin-left: 8ch; }
+.chat-app .composer-bar { position: relative; align-items: center; border-top: 1px solid var(--border-subtle); background: var(--surface-app); }
+.chat-app .composer-bar::before { content: ">"; font: var(--text-mono-s); font-size: 13.5px; color: var(--border-accent); flex-shrink: 0; }
+.chat-app .composer-bar .textarea { border: 0; background: none; box-shadow: none; padding: 6px 0; min-height: 0; resize: none;
+  font: var(--text-mono-s); font-size: 13.5px; line-height: 1.6; caret-color: var(--accent-default); caret-shape: block; }
+.chat-app .composer-bar .textarea:focus { outline: none; box-shadow: none; }
+.chat-app .composer-bar:focus-within { border-top-color: var(--border-accent); }
+.chat-app .composer-side { flex-direction: row; align-items: center; }
+.chat-app .composer-bar .btn { height: 32px; padding: 0 var(--space-3); font-size: 12.5px; background: none; border-color: transparent; color: var(--text-secondary); }
+.chat-app .composer-bar .btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sidebar); }
+@keyframes term-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .chat-app .chat-pane .bubble.typing span { animation: none; } }
 .phone-app { height: 100%; display: flex; flex-direction: column; background: var(--phone-bg); }
 .ptop { position: relative; z-index: 12; display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; background: var(--phone-bg);
         padding: calc(var(--space-3) + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--space-3) max(16px, env(safe-area-inset-left));

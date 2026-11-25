@@ -425,6 +425,9 @@ def context(phone: dict, open_now=None) -> str:
     if phone.get("age_band") or phone.get("gender"):  # account facts: known, never asked
         lines.append(f"Account facts: age band {_line(phone.get('age_band'), 10)}, gender "
                      f"{_line(phone.get('gender'), 10)}.")
+    if phone.get("age_band"):  # true of every account; the birthday itself is never sent (TRUST.md #137)
+        lines.append("Their age band is shown on their listings. Their birthday is always hidden: no one else ever "
+                     "sees it, and it only gives the age band. Neither can be changed or hidden by a tool.")
     listings = [l for l in phone.get("listings", []) if l.get("listed") or l.get("draft")
                 or any(m.get("from") in ("me", "main") for m in l.get("chat", []))]
     lines.append("Listings:" if listings else "Listings: none yet.")

@@ -792,6 +792,19 @@ class TheChat(_Page, unittest.TestCase):
         self.assertTrue(out["city"])
         self.assertTrue(out["editing"])  # editable as on the Profile page
 
+    def test_the_profile_shows_the_age_band_and_keeps_the_birthday_in_the_hidden_band(self):
+        """The age band is what listings show of their age; the birthday is never shown to anyone (TRUST.md #137), so
+        the profile draws it with what is hidden, never among the shown facts."""
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        view["age_band"], view["birthday"], view["info"] = "40-49", "1985-11-20", []
+        out = self.run_page("""const h = env.app(); const facts = h.indexOf('<div class="facts">'), band = h.indexOf('class="hidden-band"', facts);
+  out.band = band; out.born = h.indexOf("Birthday", facts); out.facts = facts;
+  out.seg = h.slice(out.facts, band);""", view)
+        self.assertGreater(out["band"], -1)
+        self.assertGreater(out["born"], out["band"])  # the birthday sits in the hidden band
+        self.assertIn(">Age<", out["seg"])  # the age band is a shown fact
+        self.assertIn("40\u201349", out["seg"])
+
     def test_a_reply_with_a_listing_card_draws_that_listing_once_under_it(self):
         lid = self.lids["Ada"]
         view = self.with_reply(("Here's your listing.", [{"kind": "listing", "id": lid}]))
@@ -1256,7 +1269,7 @@ class TheTour(_Page, unittest.TestCase):
   const movies = A.view.listings.find(l => l.id === "t-movies");
   out.lucia = movies.intros.find(i => i.intro_id === "i-lucia").status;
   out.lena = movies.intros.some(i => i.intro_id === "i-lena");
-  out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));""", self.empty, seen=False)
+  out.sent = env.writes().filter(c => !c.url.startsWith("/me/phone"));""", self.empty, seen=False, hash="#tour")
         self.assertTrue(out["tennis"])
         # The part is named as its label reads on the profile, never lowercased into the sentence.
         self.assertEqual(out["change"], ["You changed \u201cWhen\u201d on your profile."])
@@ -1396,7 +1409,8 @@ class TheTour(_Page, unittest.TestCase):
     def test_the_whole_tour_plays_on_the_dashboard(self):
         for width in (1440, 1024):
             with self.subTest(width=width):
-                out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False)
+                # From the tour link: the tour alone, with no real page started first, so anything sent is the tour's.
+                out = self.run_page(self.PLAY_ALL, self.empty, width=width, seen=False, hash="#tour")
                 self.assertEqual(out["missed"], [])
                 self.assertEqual(out["warned"], [])
                 self.assertTrue(out["done"])

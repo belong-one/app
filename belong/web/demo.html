@@ -1290,15 +1290,14 @@ const SCREENS = {
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
-          ${p.birthday ? `<div class="profile-line"><span class="label tertiary">Birthday</span><span class="body-s">${esc(birthdayText(p.birthday))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
-      ${hiddenItems.length ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
-          <div style="margin-top: var(--space-2)">${hiddenItems.map(row).join("")}</div>
+      ${hiddenItems.length || p.birthday ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
+          <div style="margin-top: var(--space-2)">${p.birthday ? `<div class="profile-line"><span class="label tertiary">Birthday</span><span class="body-s">${esc(birthdayText(p.birthday))}</span></div>` : ""}${hiddenItems.map(row).join("")}</div>
           <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}</div>
       ${infoChatHtml(slot, p, L)}`;
   },

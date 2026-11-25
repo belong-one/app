@@ -571,11 +571,12 @@ function matchesHtml(l, ctx) {
 }
 
 // ---------- a profile: the listing's own, or the person's main profile (Your info) ----------
-function helloHtml() {
+// noAge: the profile, where the age is its own shown row.
+function helloHtml(noAge) {
   const [first, ...rest] = String((P && P.name) || "").trim().split(/\s+/);
   return `<div class="hello-head"><span class="monogram lg" aria-hidden="true">${esc((first || "?").charAt(0).toUpperCase())}</span>
       <div class="grow"><h3 class="hello-name">Hi, I'm <span class="drop">${esc(first)}</span>${rest.length ? " " + esc(rest.join(" ")) : ""}.</h3>
-        ${P && P.age_band ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(P.age_band).replace("-", "–"))}</div>` : ""}</div></div>`;
+        ${P && P.age_band && !noAge ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(P.age_band).replace("-", "–"))}</div>` : ""}</div></div>`;
 }
 const ALWAYS_SHOWN = f => ["seeking", "offering"].includes(f.key) || (detailParts(f.key) && detailParts(f.key).about !== "me");
 function editorValue(f) {
@@ -683,18 +684,21 @@ function mainProfileHtml() {
   const row = i => isEd(i) ? editorFor(i)
     : `<div class="fact-row"><span class="label tertiary">${esc(i.label)}</span><span><button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></span></div>`;
   const gender = P && P.gender ? `<div class="fact-row"><span class="label tertiary">Gender</span><span><span class="fact">${esc(GENDER_LABELS[P.gender] || P.gender)}</span></span></div>` : "";
-  // Their own birthday (an account fact only their own view carries; matches see the age band alone).
+  // Their age band: what every listing shows of their age.
+  const age = P && P.age_band ? `<div class="fact-row"><span class="label tertiary">Age</span><span><span class="fact">${esc(String(P.age_band).replace("-", "–"))}</span></span></div>` : "";
+  // Their own birthday: an account fact only their own view carries, never shown to anyone (it only gives the age
+  // band), so it sits with what is hidden.
   const born = P && P.birthday ? String(P.birthday).split("-").map(Number) : null;
   // An unverified account kept from before birthdays adds its own once (set_birthday), so its age band keeps up.
   const addBirthday = !born && !tourOn && P && P.account && !P.id_verified;
-  const birthday = born ? `<div class="fact-row"><span class="label tertiary">Birthday</span><span><span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></span></div>`
+  const birthday = born ? `<div class="body-s hidden-row">Birthday: <span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></div>`
     : addBirthday ? `<div class="fact-row"><label class="label tertiary" for="me-birthday">Birthday</label><span class="row"><input class="input" id="me-birthday" type="date" autocomplete="bday" value="${esc(ui.birthday || "")}" data-on-input="birthday" data-on-change="birthday"><button class="btn secondary sm" id="me-birthday-save" data-act="save-birthday">Save</button></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
-  return `<div class="profile-top"><div class="hello">${helloHtml()}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
-    <div class="profile-details"><div class="facts">${gender}${birthday}${facts.filter(i => i !== city).map(row).join("")}</div>
+  return `<div class="profile-top"><div class="hello">${helloHtml(true)}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
+    <div class="profile-details"><div class="facts">${age}${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
       ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell your agent about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
-    ${hidden.length ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
-      ${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
+    ${hidden.length || birthday ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
+      ${birthday}${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
       <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
 }
 

@@ -338,7 +338,7 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   phone's own layout. Menu: Profile (the main profile, Your info, with the Concierge), Settings, Account, Receipts,
   Tour, Log out. Light and dark themes from the design system's tokens.
 - **Profile icon** (Settings, "Profile icon"): the person's own round button and user chip draw their initial in one of
-  six fixed styles (`schema.AVATAR_STYLES`: coral, the default, mint, ink, cream, split, rings), chosen from a radio
+  fifteen fixed styles (`schema.AVATAR_STYLES`: coral, the default, mint, ink, cream, split, rings, ember, peach, forest, seafoam, sand, slate, dusk, stripes, azure), chosen from a radio
   group of swatches and applied at once through the one action `set_avatar` (anything off the list is refused, nothing
   kept). It is kept with the account's settings in the store (`DemoSession.set_avatar`, `_facts`, `seat`), never one of
   the switches, and shown only to the person (`phone_state["avatar"]`): never on the board, a listing, a match, another

@@ -32,11 +32,13 @@ def two() -> DemoSession:
 
 class TheStyle(unittest.TestCase):
     def test_a_fixed_few_the_first_the_default_and_the_pages_copies_agree(self):
-        self.assertEqual(AVATAR_STYLES, ("coral", "mint", "ink", "cream", "split", "rings"))
+        self.assertEqual(AVATAR_STYLES, ("coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure"))
         self.assertEqual(leaks._A26_AVATARS, AVATAR_STYLES)  # the audit's own copy
         app = (Path(__file__).resolve().parent.parent / "belong" / "web" / "app.js").read_text()
         self.assertIn('const AVATARS = [["coral", "Coral"], ["mint", "Mint"], ["ink", "Ink"], ["cream", "Cream"], '
-                      '["split", "Coral and mint"], ["rings", "Coral rings"]];', app)
+                      '["split", "Coral and mint"], ["rings", "Coral rings"], ["ember", "Ember"], ["peach", "Peach"], '
+                      '["forest", "Forest"], ["seafoam", "Seafoam"], ["sand", "Sand"], ["slate", "Slate"], '
+                      '["dusk", "Coral and ink"], ["stripes", "Mint stripes"], ["azure", "Azure"]];', app)
         self.assertEqual(two().phone_state("A")["avatar"], "coral")
 
     def test_only_a_style_of_the_list_is_kept_and_anything_else_stores_nothing(self):

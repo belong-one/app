@@ -494,7 +494,7 @@ const agentAvatar = big => `<span class="avatar ai" aria-hidden="true">${big ? C
 const firstName = () => String((P && P.name) || "").trim().split(/\s+/)[0] || "";
 // The profile icon's styles (Settings; TRUST.md #138), the first the default: the server keeps its own copy
 // (schema.AVATAR_STYLES) and takes only one of these. Drawn only for the person themselves, never for anyone else.
-const AVATARS = [["coral", "Coral"], ["mint", "Mint"], ["ink", "Ink"], ["cream", "Cream"], ["split", "Coral and mint"], ["rings", "Coral rings"]];
+const AVATARS = [["coral", "Coral"], ["mint", "Mint"], ["ink", "Ink"], ["cream", "Cream"], ["split", "Coral and mint"], ["rings", "Coral rings"], ["ember", "Ember"], ["peach", "Peach"], ["forest", "Forest"], ["seafoam", "Seafoam"], ["sand", "Sand"], ["slate", "Slate"], ["dusk", "Coral and ink"], ["stripes", "Mint stripes"], ["azure", "Azure"]];
 // (ui.avatar: a choice shown at once, on its way to the account; the account's own style once it is kept or refused)
 const myAvatar = () => { const k = ui.avatar || (P && P.avatar); return AVATARS.some(([a]) => a === k) ? k : AVATARS[0][0]; };
 // The profile icon's style: shown at once, kept on the account with one set_avatar once the choice rests (a click sends

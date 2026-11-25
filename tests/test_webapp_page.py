@@ -237,7 +237,7 @@ class TheDashboard(_Page, unittest.TestCase):
         out = self.run_page("""out.chip = env.el("user-chip").innerHTML;""", {**phone, "avatar": "teal"})
         self.assertIn('class="monogram av-coral"', out["chip"])  # anything off the list draws the default
 
-    def test_settings_offers_six_profile_icons_as_a_radio_group_and_choosing_one_posts_it(self):
+    def test_settings_offers_the_profile_icons_as_a_radio_group_and_choosing_one_posts_it(self):
         out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
   out.html = env.app();
   let n = 1; env.onAct = (what, body) => { const v = JSON.parse(JSON.stringify(env.view())); if (what === "set_avatar") v.phone.avatar = body.style;
@@ -253,16 +253,16 @@ class TheDashboard(_Page, unittest.TestCase):
         html = out["html"]
         self.assertIn(">Profile icon<", html)
         self.assertEqual(html.count('role="radiogroup"'), 1)
-        self.assertEqual(re.findall(r'role="radio" id="av-(\w+)"', html), ["coral", "mint", "ink", "cream", "split", "rings"])
+        self.assertEqual(re.findall(r'role="radio" id="av-(\w+)"', html), ["coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure"])
         self.assertIn('id="av-coral" aria-checked="true"', html)  # the default
         self.assertEqual(html.count('aria-checked="true"'), 1)
         self.assertIn('id="av-ink" aria-checked="true"', out["after"])  # at once
         self.assertIn('class="monogram av-ink"', out["chip"])
         # A click sends at once; a burst of arrows shows each step at once and sends one call, where it stops.
         self.assertEqual(out["burst"], 1)
-        self.assertIn('class="monogram av-rings"', out["mid"])
-        self.assertIn('class="monogram av-rings"', out["rested"])
-        self.assertEqual([b["style"] for b in out["sent"]], ["ink", "rings"])
+        self.assertIn('class="monogram av-azure"', out["mid"])  # left from the first wraps to the last
+        self.assertIn('class="monogram av-azure"', out["rested"])
+        self.assertEqual([b["style"] for b in out["sent"]], ["ink", "azure"])
         self.assertEqual(out["settings"], 0)  # never the switches' save
 
     def test_a_profile_icon_belong_doesnt_keep_is_put_back(self):

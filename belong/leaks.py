@@ -3245,7 +3245,7 @@ _A26_KEYS = frozenset({
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
     "chat_seq", "offered_suggestion", "avatar"})
 # The profile icon's styles a web app view's "avatar" may be: its own copy, never the schema's or the Warden's.
-_A26_AVATARS = ("coral", "mint", "ink", "cream", "split", "rings")
+_A26_AVATARS = ("coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure")
 _A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
 
 

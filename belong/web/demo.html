@@ -273,8 +273,8 @@
               border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
               font-family: var(--font-display); font-weight: 700; font-size: 18px; }
   /* The person's own profile icon (chosen in the web app's Settings; TRUST.md #138), drawn only for themselves. */
-  .monogram[class*=" av-"] { border-radius: var(--radius-pill); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; }
-  :root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); }
+  .monogram[class*=" av-"] { border-radius: var(--radius-md); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); }
+  :root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); }
   .monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
   .monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
   .monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
@@ -282,6 +282,15 @@
   .monogram.av-split { background: linear-gradient(135deg, var(--accent-default) 50%, var(--accent-olive) 50%); color: var(--text-on-accent); }
   .monogram.av-rings { background: radial-gradient(circle closest-side, var(--accent-default) 0 52%, var(--av-cream) 52% 66%, var(--accent-default) 66% 80%, var(--av-cream) 80% 90%, var(--accent-default) 90%);
                        color: var(--text-on-accent); }
+  .monogram.av-ember { background: var(--av-ember); color: var(--av-paper); }
+  .monogram.av-peach { background: var(--av-peach); color: var(--av-dark); }
+  .monogram.av-forest { background: var(--av-forest); color: var(--av-paper); }
+  .monogram.av-seafoam { background: var(--av-seafoam); color: var(--av-dark); }
+  .monogram.av-sand { background: var(--av-sand); color: var(--av-dark); }
+  .monogram.av-slate { background: var(--av-slate); color: var(--av-paper); }
+  .monogram.av-dusk { background: linear-gradient(135deg, var(--accent-default) 50%, var(--av-ink) 50%); color: var(--text-on-accent); }
+  .monogram.av-stripes { background: repeating-linear-gradient(135deg, var(--accent-olive) 0 6px, var(--av-cream) 6px 12px); color: var(--text-on-accent); }
+  .monogram.av-azure { background: var(--av-azure); color: var(--av-dark); }
   .profile-line { display: grid; grid-template-columns: 84px 1fr; gap: var(--space-2); margin-top: var(--space-3); align-items: baseline; }
   .progress-row { margin-top: var(--space-4); }
   .progress { height: 4px; background: var(--surface-sunken); border-radius: var(--radius-pill); overflow: hidden; margin-top: var(--space-2); }
@@ -587,7 +596,7 @@
 // Sign-up's three choices, and how the account shows the gender the ID check gave (schema.GENDERS).
 const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
 // The profile icon's styles (schema.AVATAR_STYLES), the first the default: the person's own icon, drawn only for them.
-const AVATARS = ["coral", "mint", "ink", "cream", "split", "rings"];
+const AVATARS = ["coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure"];
 const genderLabel = g => (GENDER_CHOICES.find(([v]) => v === g) || [g, g || ""])[1];
 const SCENARIOS = {
   blank: { label: "Blank (type your own)", A: {}, B: {} },

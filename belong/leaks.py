@@ -3243,7 +3243,9 @@ _A26_KEYS = frozenset({
     "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
-    "chat_seq", "offered_suggestion"})
+    "chat_seq", "offered_suggestion", "avatar"})
+# The profile icon's styles a web app view's "avatar" may be: its own copy, never the schema's or the Warden's.
+_A26_AVATARS = ("coral", "mint", "ink", "cream", "split", "rings")
 _A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
 
 
@@ -3306,6 +3308,8 @@ def _received_problems(listings: dict, received, own_words: dict) -> list:
                 out.append(f"{where}: a web app view with keys of no web app view: {extra}")
             if any(k in reply for k in _A26_SECRET_KEYS):
                 out.append(f"{where}: a web app view carries how an account signs in or whose it is")
+            if "avatar" in reply and reply["avatar"] not in _A26_AVATARS:
+                out.append(f"{where}: a web app view with a profile icon that isn't one of its styles")
             if r.get("account") is None or r.get("account") != r.get("account_of_slot"):
                 out.append(f"{where}: a web app view of a slot that isn't the signed-in account's")
         text = "\n".join(_received_leaves(reply))

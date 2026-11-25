@@ -259,6 +259,10 @@ MATCH_KINDS = ("dating", "other")
 UNDERSTOOD_FIELDS = ("kind", "wants_gender", "wants_age")
 # The gender field's values, and the only values of "wants_gender" (all three: open to anyone).
 GENDERS = ("woman", "man", "nonbinary")
+# The profile icon's styles (SPEC §3, Settings; TRUST.md #138): a fixed list, the first the default. Only the person's own
+# phone and pages draw their own icon in it; it is never on the board, a listing, a match or anyone else's phone. The
+# web app has its own copy (AVATARS in belong/web/app.js) and leaks.py its own.
+AVATAR_STYLES = ("coral", "mint", "ink", "cream", "split", "rings")
 # How every page, message and agent shows those values: Female, Male and Other (the stored values above stay as they are,
 # internal, so every Warden and matching rule reads exactly what it always read). All three together: "Anyone".
 GENDER_LABELS = {"woman": "Female", "man": "Male", "nonbinary": "Other"}

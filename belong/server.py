@@ -260,6 +260,8 @@ ACTIONS = {
                                           {"notify_close": b["close"] is True, "notify_questions": b["close"] is True}
                                           if isinstance(b.get("close"), bool) else b.get("prefs")),
     "settings": lambda s, b: s.set_settings(b.get("slot"), b.get("settings")),
+    # The person's profile icon's style, one of schema.AVATAR_STYLES (TRUST.md #138).
+    "set_avatar": lambda s, b: s.set_avatar(b.get("slot"), b.get("style")),
     "message": lambda s, b: s.send_message(b.get("slot"), b.get("intro_id"), b.get("text")),
     "react": lambda s, b: s.react(b.get("slot"), b.get("intro_id"), b.get("index"), b.get("emoji")),
     "open_listing": lambda s, b: s.open_listing(b.get("slot"), b.get("listing_id")),
@@ -332,7 +334,7 @@ APP_PHONE_ACTIONS = frozenset({
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday"})
+    "set_birthday", "set_avatar"})
 
 
 class AppLimits(connected.Limits):

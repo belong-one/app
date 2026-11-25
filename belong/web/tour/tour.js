@@ -208,6 +208,7 @@ const ACTIONS = {
   info_remove(b) { state.info = state.info.filter(x => !(x.key === b.key && x.visibility === b.visibility)); return true; },
   settings(b) { Object.assign(state.settings, b.settings || {}); return true; },
   tab_settings(b) { Object.assign(state.tab, b.settings || {}); return true; },
+  set_avatar(b) { state.avatar = b.style; return true; },  // the sample's own profile icon, in this browser alone
   suggest_ask() {
     if (state.suggestion) { state.offered_suggestion = clone(state.suggestion); reply(fill(data.concierge.suggest, state.suggestion), { about: "suggest", at: new Date().toISOString() }); }
     return true;

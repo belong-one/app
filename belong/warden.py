@@ -48,7 +48,7 @@ from .clients import KNOWN_AIS
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import km_between, placed
-from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
@@ -1865,7 +1865,7 @@ APP_VIEW_KEYS = frozenset({
     "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
-    "chat_seq", "offered_suggestion"})
+    "chat_seq", "offered_suggestion", "avatar"})
 # How an account signs in, and whose a view is: never in a web app view.
 APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
 
@@ -1886,6 +1886,8 @@ def app_view_problems(view, slot: str, account_id, owner_of) -> list:
         out.append("keys of no web app view")
     if any(k in view for k in APP_VIEW_NEVER):
         out.append("how an account signs in, or whose a view is")
+    if "avatar" in view and view["avatar"] not in AVATAR_STYLES:  # the profile icon's style: one of the fixed few
+        out.append("a profile icon that isn't one of its styles")
     return out
 
 

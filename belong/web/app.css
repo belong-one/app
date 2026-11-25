@@ -77,6 +77,28 @@ input.switch:disabled { opacity: .5; cursor: default; }
             border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
             font-family: var(--font-display); font-weight: 700; font-size: 18px; }
 .monogram.lg { width: 56px; height: 56px; font-size: 26px; }
+/* The person's own profile icon (Settings; TRUST.md #138): one of a fixed few styles, drawn only for themselves. Flat
+   design-system colors, no periwinkle (that marks agent output); each initial keeps its contrast in either theme. Round.
+   In the dark theme cream stays true cream (paper, under ink text) and ink a lighter navy with a hairline, so neither
+   sinks into the dark ground; the rings' coral center is wide enough that the initial sits wholly on it. */
+.monogram[class*=" av-"] { border-radius: var(--radius-pill); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; }
+:root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); }
+.monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
+.monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
+.monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
+.monogram.av-cream { background: var(--av-cream); color: var(--text-on-accent); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.monogram.av-split { background: linear-gradient(135deg, var(--accent-default) 50%, var(--accent-olive) 50%); color: var(--text-on-accent); }
+.monogram.av-rings { background: radial-gradient(circle closest-side, var(--accent-default) 0 52%, var(--av-cream) 52% 66%, var(--accent-default) 66% 80%, var(--av-cream) 80% 90%, var(--accent-default) 90%);
+                     color: var(--text-on-accent); }
+.pop-row.av-row { flex-wrap: wrap; cursor: default; }
+.pop-row.av-row:hover { background: none; }
+.av-swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.av-swatch { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-pill); cursor: pointer;
+             border: 2px solid transparent; }
+.av-swatch .monogram { width: 34px; height: 34px; font-size: 15px; }
+.av-swatch[aria-checked="true"] { border-color: var(--border-accent); }
+.av-swatch:hover:not([aria-checked="true"]) { border-color: var(--border-default); }
+.av-swatch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .hello-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 28px; line-height: 1.15; letter-spacing: var(--tracking-tight); }
 .hello-name .drop { text-shadow: var(--shadow-text-ember); }
 .age-label { text-transform: uppercase; letter-spacing: var(--tracking-wider); font-weight: 600; color: var(--text-tertiary); margin-right: 6px; }

@@ -272,6 +272,16 @@
   .monogram { width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
               border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
               font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+  /* The person's own profile icon (chosen in the web app's Settings; TRUST.md #138), drawn only for themselves. */
+  .monogram[class*=" av-"] { border-radius: var(--radius-pill); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; }
+  :root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); }
+  .monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
+  .monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
+  .monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
+  .monogram.av-cream { background: var(--av-cream); color: var(--text-on-accent); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .monogram.av-split { background: linear-gradient(135deg, var(--accent-default) 50%, var(--accent-olive) 50%); color: var(--text-on-accent); }
+  .monogram.av-rings { background: radial-gradient(circle closest-side, var(--accent-default) 0 52%, var(--av-cream) 52% 66%, var(--accent-default) 66% 80%, var(--av-cream) 80% 90%, var(--accent-default) 90%);
+                       color: var(--text-on-accent); }
   .profile-line { display: grid; grid-template-columns: 84px 1fr; gap: var(--space-2); margin-top: var(--space-3); align-items: baseline; }
   .progress-row { margin-top: var(--space-4); }
   .progress { height: 4px; background: var(--surface-sunken); border-radius: var(--radius-pill); overflow: hidden; margin-top: var(--space-2); }
@@ -576,6 +586,8 @@
 // ---------------------------------------------------------------------------------
 // Sign-up's three choices, and how the account shows the gender the ID check gave (schema.GENDERS).
 const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
+// The profile icon's styles (schema.AVATAR_STYLES), the first the default: the person's own icon, drawn only for them.
+const AVATARS = ["coral", "mint", "ink", "cream", "split", "rings"];
 const genderLabel = g => (GENDER_CHOICES.find(([v]) => v === g) || [g, g || ""])[1];
 const SCENARIOS = {
   blank: { label: "Blank (type your own)", A: {}, B: {} },
@@ -1355,7 +1367,7 @@ const SCREENS = {
   me(slot, p, L) {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
-      <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
+      <div class="card md"><div class="row"><span class="monogram av-${AVATARS.includes(p.avatar) ? p.avatar : AVATARS[0]}" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
         <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"

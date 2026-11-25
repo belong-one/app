@@ -75,7 +75,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .schema import calendar_date
+from .schema import AVATAR_STYLES, calendar_date
 
 SCHEMA_VERSION = "7"
 KEY_CHECK = b"belong account key check"
@@ -539,7 +539,10 @@ class AccountStore:
     @staticmethod
     def _row_args(facts: dict) -> tuple:
         settings = facts.get("settings") or {}
+        avatar = settings.get("avatar")
         settings = {k: settings.get(k) is True for k in SETTINGS_KEYS}
+        if avatar in AVATAR_STYLES[1:]:  # the profile icon's style, only one of the fixed few (the default isn't kept)
+            settings["avatar"] = avatar
         if facts["door"] not in DOOR_NAMES or facts["plan"] not in PLAN_NAMES or facts["front"] not in FRONTS:
             raise StoreError("That account can't be kept.")
         verified = bool(facts["verified"])

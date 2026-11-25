@@ -492,6 +492,27 @@ const assembling = () => !!(ui.drafting && ui.drafting.revealAt);
 const avatar = (name, cls = "") => `<span class="avatar${cls}" aria-hidden="true">${esc(String(name || "?").charAt(0).toUpperCase())}</span>`;
 const agentAvatar = big => `<span class="avatar ai" aria-hidden="true">${big ? CHAT : CHAT_S}</span>`;
 const firstName = () => String((P && P.name) || "").trim().split(/\s+/)[0] || "";
+// The profile icon's styles (Settings; TRUST.md #138), the first the default: the server keeps its own copy
+// (schema.AVATAR_STYLES) and takes only one of these. Drawn only for the person themselves, never for anyone else.
+const AVATARS = [["coral", "Coral"], ["mint", "Mint"], ["ink", "Ink"], ["cream", "Cream"], ["split", "Coral and mint"], ["rings", "Coral rings"]];
+// (ui.avatar: a choice shown at once, on its way to the account; the account's own style once it is kept or refused)
+const myAvatar = () => { const k = ui.avatar || (P && P.avatar); return AVATARS.some(([a]) => a === k) ? k : AVATARS[0][0]; };
+// The profile icon's style: shown at once, kept on the account with one set_avatar once the choice rests (a click sends
+// it straight away; arrows through the swatches send only where they stop), and put back if Belong doesn't keep it.
+let avatarTimer = 0;
+function chooseAvatar(k, wait) {
+  if (!AVATARS.some(([a]) => a === k) || !P) return;
+  ui.focusNext = "av-" + k; ui.avatar = k; render();
+  clearTimeout(avatarTimer); avatarTimer = 0;
+  if (wait) avatarTimer = setTimeout(sendAvatar, wait); else sendAvatar();
+}
+function sendAvatar() {
+  const k = ui.avatar; avatarTimer = 0;
+  if (!k || !P) { ui.avatar = null; return; }
+  if (P.avatar === k) { ui.avatar = null; render(); return; }
+  act("set_avatar", { style: k }).then(() => { if (ui.avatar === k && !avatarTimer) { ui.avatar = null; render(); } });
+}
+const myMonogram = () => `<span class="monogram av-${myAvatar()}" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>`;
 
 function introCard(l, i, ctx) {
   const f = (i.view && i.view.fields) || {};
@@ -824,7 +845,7 @@ function menuHtml(up, side) {
 }
 function userChip() {
   return `<div class="user-foot"><button class="user-chip" id="user-chip" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" data-act="menu-toggle">
-      <span class="monogram" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>
+      ${myMonogram()}
       <span class="grow user-text"><span class="label">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption tertiary">${esc(account.username)}</span>` : ""}</span>
       <span class="chevron" aria-hidden="true" style="transform: rotate(-135deg); margin-top: 4px"></span></button>${menuHtml(true)}</div>`;
 }
@@ -836,7 +857,12 @@ function pageHtml(p) {
     const s = (P && P.settings) || {}, t = (P && P.tab) || {};
     const row = (id, label, note, checked, change) => `<label class="pop-row" for="${id}"><span class="pop-text"><span class="pop-label">${label}</span><span class="pop-note">${note}</span></span>
       <input type="checkbox" class="switch" id="${id}" ${checked ? "checked" : ""} data-on-change="${change}"></label>`;
+    const mine = myAvatar(), initial = esc(firstName().charAt(0).toUpperCase());
+    const swatch = ([k, label]) => `<button type="button" class="av-swatch" role="radio" id="av-${k}" aria-checked="${k === mine}" aria-label="${label}" title="${label}" tabindex="${k === mine ? 0 : -1}" data-act="set-avatar" data-style="${k}" data-on-key="av-key"><span class="monogram av-${k}" aria-hidden="true">${initial}</span></button>`;
     return `<div class="page-wrap"><div class="card pop-rows">
+      <div class="pop-row av-row"><span class="pop-text"><span class="pop-label" id="av-label">Profile icon</span></span>
+        <div class="av-swatches" role="radiogroup" aria-labelledby="av-label">${AVATARS.map(swatch).join("")}</div></div>
+      <div class="pop-sep" role="separator"></div>
       ${row("set-close", "Always include close matches", "New listings start with them on", !!s.always_close, "set-always-close")}
       <div class="pop-sep" role="separator"></div>
       ${row("set-suggest", "Suggestions", "One line below your listings", t.suggestions !== false, "set-suggestions")}
@@ -871,7 +897,7 @@ function isDark() { return document.documentElement.dataset.theme === "dark"; }
 function appRail() {
   const chat = chatFirst();
   const tab = (k, label, count) => `<button id="nav-${k}" class="rail-tab${ui.nav === k ? " on" : ""}" aria-current="${ui.nav === k ? "page" : "false"}" data-act="nav" data-to="${k}">${count}<span class="logo-tab">${label}<span class="stop-t">.</span></span></button>`;
-  const me = chat ? `<span class="rail-me-wrap"><button class="rail-me" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" title="${esc(P && P.name)}" data-act="menu-toggle"><span class="monogram" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span></button>${menuHtml(false, true)}</span>` : "";
+  const me = chat ? `<span class="rail-me-wrap"><button class="rail-me" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" title="${esc(P && P.name)}" data-act="menu-toggle">${myMonogram()}</button>${menuHtml(false, true)}</span>` : "";
   return `<nav class="app-rail" aria-label="Main">${BICON}
       ${chat ? "" : tab("belong", "Belong", railCount(beltCount(), "waiting on you")) + tab("found", "Found", railCount(foundCount(), "unread"))}
       <span class="grow"></span>
@@ -1449,6 +1475,8 @@ const ACTS = {
   "select": el => select(el.dataset.id),
   "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() && !chatFirst() ? "user-chip" : "menu-btn"); render(); },
   "menu-item": el => openPage(el.dataset.page),
+  // The profile icon's style (set_avatar takes only one of AVATARS).
+  "set-avatar": el => chooseAvatar(el.dataset.style, 0),
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
   "dlg-cancel": () => { ui.dialog = null; render(); },
@@ -1539,6 +1567,10 @@ const CHANGES = {
 const KEYS = {
   "comp-key": (el, e) => { if (e.key === "Enter" && !e.shiftKey && !composing(e)) { e.preventDefault(); el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id); } },
   "edit-key": (el, e) => { if (composing(e)) return; if (e.key === "Enter") { e.preventDefault(); doneEdit(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelEdit(); } },
+  // The profile icon's swatches, a radio group: arrows move the choice (shown at once, kept once it rests), wrapping round.
+  "av-key": (el, e) => { const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!step) return;
+    e.preventDefault(); const i = AVATARS.findIndex(([k]) => k === el.dataset.style);
+    chooseAvatar(AVATARS[(i + step + AVATARS.length) % AVATARS.length][0], 600); },
   "part-key": (el, e) => { if (!composing(e) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } },
   "sep-key": (el, e) => { const k = el.dataset.k;
     if (e.key === "Enter") { e.preventDefault(); toggleCollapse(k); return; }

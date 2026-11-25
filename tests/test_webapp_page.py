@@ -230,6 +230,50 @@ class TheDashboard(_Page, unittest.TestCase):
   out.tour = !!env.ctx.window.BelongTour.active; out.legend = !!env.el("tour-legend");""", self.ada)
         self.assertEqual((out["row"], out["tour"], out["legend"]), (True, True, True))
 
+    def test_the_user_chip_draws_their_chosen_profile_icon(self):
+        phone = {**json.loads(json.dumps(self.ada)), "avatar": "split"}
+        out = self.run_page("""out.chip = env.el("user-chip").innerHTML;""", phone)
+        self.assertIn('class="monogram av-split"', out["chip"])
+        out = self.run_page("""out.chip = env.el("user-chip").innerHTML;""", {**phone, "avatar": "teal"})
+        self.assertIn('class="monogram av-coral"', out["chip"])  # anything off the list draws the default
+
+    def test_settings_offers_six_profile_icons_as_a_radio_group_and_choosing_one_posts_it(self):
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.html = env.app();
+  let n = 1; env.onAct = (what, body) => { const v = JSON.parse(JSON.stringify(env.view())); if (what === "set_avatar") v.phone.avatar = body.style;
+    v.version = "v" + (++n); env.view = () => v; return { body: v }; };
+  env.click("av-ink"); out.after = env.app(); out.chip = env.el("user-chip").innerHTML; await env.advance(10);
+  env.key("av-ink", "ArrowRight"); await env.advance(10); env.key("av-cream", "ArrowLeft"); await env.advance(10);
+  env.key("av-ink", "ArrowLeft"); await env.advance(10); env.key("av-mint", "ArrowLeft"); await env.advance(10);
+  env.key("av-coral", "ArrowLeft"); await env.advance(10);
+  out.burst = env.calls.filter(c => c.url === "/me/do/set_avatar").length; out.mid = env.el("user-chip").innerHTML;
+  await env.advance(700); out.rested = env.el("user-chip").innerHTML;
+  out.sent = env.calls.filter(c => c.url === "/me/do/set_avatar").map(c => c.body);
+  out.settings = env.calls.filter(c => c.url === "/me/do/settings").length;""", self.ada)
+        html = out["html"]
+        self.assertIn(">Profile icon<", html)
+        self.assertEqual(html.count('role="radiogroup"'), 1)
+        self.assertEqual(re.findall(r'role="radio" id="av-(\w+)"', html), ["coral", "mint", "ink", "cream", "split", "rings"])
+        self.assertIn('id="av-coral" aria-checked="true"', html)  # the default
+        self.assertEqual(html.count('aria-checked="true"'), 1)
+        self.assertIn('id="av-ink" aria-checked="true"', out["after"])  # at once
+        self.assertIn('class="monogram av-ink"', out["chip"])
+        # A click sends at once; a burst of arrows shows each step at once and sends one call, where it stops.
+        self.assertEqual(out["burst"], 1)
+        self.assertIn('class="monogram av-rings"', out["mid"])
+        self.assertIn('class="monogram av-rings"', out["rested"])
+        self.assertEqual([b["style"] for b in out["sent"]], ["ink", "rings"])
+        self.assertEqual(out["settings"], 0)  # never the switches' save
+
+    def test_a_profile_icon_belong_doesnt_keep_is_put_back(self):
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  env.onAct = () => ({ status: 400, body: { error: "That isn't one of the styles." } });
+  env.click("av-mint"); out.during = env.el("user-chip").innerHTML; await env.advance(50);
+  out.after = env.el("user-chip").innerHTML; out.html = env.app();""", self.ada)
+        self.assertIn('class="monogram av-mint"', out["during"])  # shown at once
+        self.assertIn('class="monogram av-coral"', out["after"])  # and put back when it isn't kept
+        self.assertIn('id="av-coral" aria-checked="true"', out["html"])
+
     def test_the_gear_has_one_close_matches_switch_that_sets_both(self):
         out = self.run_page("""env.click("gear-btn"); await env.advance(10); out.html = env.app();
   env.change("gear-close", true); await env.advance(10); out.calls = env.calls.filter(c => c.method === "POST");""", self.ada)
@@ -502,6 +546,12 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn("mi-dashboard", out["items"])
         self.assertTrue(out["tabs"])  # the dashboard keeps its tabs
         self.assertFalse(out["chat"])
+
+    def test_the_rails_own_button_draws_their_chosen_profile_icon_and_nobody_elses(self):
+        phone = {**json.loads(json.dumps(self.ada)), "avatar": "rings"}
+        out = self.run_page("""out.me = env.el("menu-btn").innerHTML; out.html = env.app();""", phone, width=1440)
+        self.assertIn('class="monogram av-rings"', out["me"])
+        self.assertEqual(out["html"].count("av-rings"), 1)  # their own button alone
 
     def test_the_menu_switches_to_the_dashboard_and_back_keeping_the_account(self):
         lid = self.lids["Ada"]

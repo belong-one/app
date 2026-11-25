@@ -337,6 +337,12 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   Matches and its Listing profile; the Concierge beneath (pinned, floating or minimized). Phone-sized windows get the
   phone's own layout. Menu: Profile (the main profile, Your info, with the Concierge), Settings, Account, Receipts,
   Tour, Log out. Light and dark themes from the design system's tokens.
+- **Profile icon** (Settings, "Profile icon"): the person's own round button and user chip draw their initial in one of
+  six fixed styles (`schema.AVATAR_STYLES`: coral, the default, mint, ink, cream, split, rings), chosen from a radio
+  group of swatches and applied at once through the one action `set_avatar` (anything off the list is refused, nothing
+  kept). It is kept with the account's settings in the store (`DemoSession.set_avatar`, `_facts`, `seat`), never one of
+  the switches, and shown only to the person (`phone_state["avatar"]`): never on the board, a listing, a match, another
+  phone, an agent's context or a connected AI's tools (TRUST.md #138).
 - **The Concierge** is the person's main agent (§6.2) in one chat: every message carries what is open (`context`:
   "me" for their profile, "new" for a new listing, one of their listing ids, or none), and its log merges the main
   chat with each listing's own by `chat_seq` (a listing agent's reply to a relayed turn is marked `via: "main"`). A new
@@ -433,7 +439,8 @@ Person
                              #   (Marketboard.person_as_of), so audits read the person as they were
 
 Account (on the account only: never on the board, never sent to anyone else)
-  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches)
+  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches, and the
+  profile icon's style, one of AVATAR_STYLES, shown only to the person)
 
 Listing                      # several per person (at most 5 live), versioned
   person_id, owner_id

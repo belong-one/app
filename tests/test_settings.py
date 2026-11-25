@@ -557,6 +557,15 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
         self.assertRegex(out["out"], r'data-switch="always_close" class="switch" checked')
         self.assertRegex(out["out"], r'data-switch="always_verified" class="switch" checked')
 
+    def test_the_profile_page_draws_their_own_profile_icon(self):
+        state = json.loads(json.dumps(self.two))
+        state["phones"]["A"]["avatar"] = "mint"
+        page = self.phone(state, 'menuGo("A", "me"); var out = phone("A");')["out"]
+        self.assertIn('class="monogram av-mint"', page)
+        self.assertEqual(page.count("av-mint"), 1)
+        state["phones"]["A"]["avatar"] = "neon"  # off the list: the default
+        self.assertIn('class="monogram av-coral"', self.phone(state, 'menuGo("A", "me"); var out = phone("A");')["out"])
+
     def test_the_settings_page_has_one_switch_for_close_matches_off_by_default(self):
         out = self.phone(self.two, 'menuGo("A", "settings"); var out = phone("A");')
         page = out["out"]

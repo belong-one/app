@@ -106,7 +106,7 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
                      name_problems, split_key, value_to_json,
@@ -517,6 +517,7 @@ class _Slot:
         self.last_n = 0  # the highest listing number this person has used, deleted listings included
         self.settings = {k: False for k in SETTINGS}  # account-wide, all off until they turn one on (set_settings)
         self.tab = dict(TAB_SETTINGS)  # suggestions on, opportunities off, until they change them (set_tab)
+        self.avatar = AVATAR_STYLES[0]  # their profile icon's style (set_avatar): kept with their settings, theirs alone
         # Their own info (your_info.py): only their phone ever shows it. Items, the values they removed (never gathered
         # again from their listings), how many times it changed, and their chat with their agent about it.
         self.info, self.info_removed, self.info_rev = [], set(), 0
@@ -2064,7 +2065,8 @@ class DemoSession:
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
                              **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS},
-                             **{f"said_{k}": k in st.said for k in SAID_ONCE}},
+                             **{f"said_{k}": k in st.said for k in SAID_ONCE},
+                             "avatar": st.avatar if st.avatar in AVATAR_STYLES else AVATAR_STYLES[0]},
                 "channel_address": mine["address"] if confirmed else None,
                 "channel_on": confirmed and mine.get("on") is True,
                 "channel_updates": confirmed and mine.get("updates") is True, "front": st.front,
@@ -2104,6 +2106,7 @@ class DemoSession:
         st.settings = {k: kept.get(k) is True for k in SETTINGS}
         st.tab = {k: kept.get(f"tab_{k}", v) is True for k, v in TAB_SETTINGS.items()}
         st.said = {k for k in SAID_ONCE if kept.get(f"said_{k}") is True}
+        st.avatar = kept.get("avatar") if kept.get("avatar") in AVATAR_STYLES else AVATAR_STYLES[0]
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
@@ -2754,6 +2757,18 @@ class DemoSession:
                     f"Always include close matches {'on' if st.settings['always_close'] else 'off'}"
                     + (f", always verified people only {'on' if st.settings['always_verified'] else 'off'}"
                        if self.verify_on else "") + ". They set a listing's own choices, which the Warden enforces.",
+                    slots=[slot])
+
+    def set_avatar(self, slot: str, style) -> None:
+        """The person's profile icon's style (SPEC §3, Settings; TRUST.md #138): one of the fixed AVATAR_STYLES, anything
+        else refused with nothing changed. Kept with their account's settings (never one of the switches, which it leaves
+        as they are), shown only on their own phone and pages; never on the board, a listing, a match, another phone, an
+        agent or a connected AI's tools. Lock held."""
+        st = self._signed_up(slot)
+        if not isinstance(style, str) or style not in AVATAR_STYLES:
+            raise DemoError("That isn't one of the profile icon's styles.")
+        st.avatar = style
+        self._event("in", f"{st.name} changed their profile icon", "Kept on their account, shown only to them.",
                     slots=[slot])
 
     def set_tab(self, slot: str, settings) -> None:
@@ -6141,6 +6156,8 @@ class DemoSession:
                 # ref, an id or an address. None otherwise.
                 "pay": self._phone_pay(slot),
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
+                # Their own profile icon's style (set_avatar), one of AVATAR_STYLES: drawn only for themselves.
+                "avatar": st.avatar if st.avatar in AVATAR_STYLES else AVATAR_STYLES[0],
                 # Their own address for the message channel and its choices (channel.py), or None: theirs alone.
                 # Not there at all while the channel is off.
                 **({"channel": self.channel.state_for(slot)} if self.channel_on else {}),

@@ -272,6 +272,12 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .rail-tab.on .stop-t { color: var(--accent-default); }
 .rail-count { display: inline-block; margin: 0 0 auto; font: 700 13px/1 var(--font-display); color: var(--notify); writing-mode: vertical-rl; transform: rotate(180deg); }
 .app-rail .theme-btn { height: 32px; }
+.rail-me-wrap { position: relative; margin-top: var(--space-2); }
+.rail-me { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; }
+.rail-me .monogram { width: 28px; height: 28px; font-size: 13px; }
+.rail-me:hover .monogram, .rail-me[aria-expanded="true"] .monogram { outline: 2px solid var(--border-default); outline-offset: 1px; }
+.rail-me:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.menu.side { top: auto; bottom: 0; right: auto; left: calc(100% + var(--space-2)); }
 
 /* The listings column (and Found's "Your matches"): the card's ground, a header, one row of controls, rows of one shape. */
 .pane-listings { background: var(--surface-frame); border-right: 1px solid var(--border-default); }

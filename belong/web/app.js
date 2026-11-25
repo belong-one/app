@@ -814,11 +814,11 @@ function personHtml(i) {
     ${i.view && i.view.reason ? `<p class="reason">${esc(i.view.reason)}</p>` : ""}`;
 }
 
-function menuHtml(up) {
+function menuHtml(up, side) {
   if (!ui.menu) return "";
   const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"]];
   if (!tourOn) items.push(chatFirst() ? ["dashboard", "Dashboard"] : ["chat", "Chat"]);
-  return `<div class="menu${up ? " up" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
+  return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
     ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
     <button role="menuitem" class="sep" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
 }
@@ -865,16 +865,17 @@ const suggestionLine = cls => P && P.suggestion && (P.tab || {}).suggestions !==
 const railCount = (n, what) => n ? `<span class="rail-count" aria-label="${n} ${what}">${n > 9 ? "9+" : n}</span>` : "";
 // Light unless the person chose dark with the button (the owner's choice: the system's setting is never followed).
 function isDark() { return document.documentElement.dataset.theme === "dark"; }
-// The far-left rail, on the dashboard and on the chat at desktop widths (the owner's choice). On the chat neither tab is
-// current, and either one opens the dashboard there.
+// The far-left rail. On the dashboard: the B. mark, the Belong and Found tabs, light and dark. On the chat at desktop
+// widths (the owner's choice): no tabs, and under light and dark the person's own button with the menu (the dashboard
+// among its items); the chat then has no menu button of its own.
 function appRail() {
-  const on = k => !chatFirst() && ui.nav === k;
-  const tab = (k, label, count) => `<button id="nav-${k}" class="rail-tab${on(k) ? " on" : ""}" aria-current="${on(k) ? "page" : "false"}" data-act="nav" data-to="${k}">${count}<span class="logo-tab">${label}<span class="stop-t">.</span></span></button>`;
+  const chat = chatFirst();
+  const tab = (k, label, count) => `<button id="nav-${k}" class="rail-tab${ui.nav === k ? " on" : ""}" aria-current="${ui.nav === k ? "page" : "false"}" data-act="nav" data-to="${k}">${count}<span class="logo-tab">${label}<span class="stop-t">.</span></span></button>`;
+  const me = chat ? `<span class="rail-me-wrap"><button class="rail-me" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" title="${esc(P && P.name)}" data-act="menu-toggle"><span class="monogram" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span></button>${menuHtml(false, true)}</span>` : "";
   return `<nav class="app-rail" aria-label="Main">${BICON}
-      ${tab("belong", "Belong", railCount(beltCount(), "waiting on you"))}
-      ${tab("found", "Found", railCount(foundCount(), "unread"))}
+      ${chat ? "" : tab("belong", "Belong", railCount(beltCount(), "waiting on you")) + tab("found", "Found", railCount(foundCount(), "unread"))}
       <span class="grow"></span>
-      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button></nav>`;
+      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button>${me}</nav>`;
 }
 function deskHtml() {
   const showConcierge = (ui.nav === "belong" && !ui.page) || ui.page === "profile";
@@ -1067,7 +1068,7 @@ function opportunityCard(o) {
 // (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
 function chatHtml() {
   const desk = isDesk();
-  const top = `<header class="chat-top">${desk ? "" : WORDMARK}<span class="grow"></span>
+  const top = desk ? "" : `<header class="chat-top">${WORDMARK}<span class="grow"></span>
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></header>`;
   const body = ui.page
     ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
@@ -1590,7 +1591,7 @@ document.addEventListener("click", e => {
   const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
   let again = false;
   if (ui.reactOpen && !(t.closest && t.closest(".react-picker, .react-btn, .reaction"))) { ui.reactOpen = null; again = true; }
-  if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .user-chip"))) { ui.menu = false; again = true; }
+  if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .rail-me, .user-chip"))) { ui.menu = false; again = true; }
   if (ui.gear && !(t.closest && t.closest(".gear-pop, .gear"))) { ui.gear = false; ui.gearConfirm = false; again = true; }
   if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
   if (again && document.body.contains(t)) render();

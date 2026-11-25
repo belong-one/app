@@ -489,13 +489,19 @@ class TheChat(_Page, unittest.TestCase):
                 self.assertFalse(out["tour"])
                 self.assertNotIn(self.canary["Bea"], html)
 
-    def test_a_tab_on_the_rail_opens_the_dashboard_there(self):
-        for tab in ("found", "belong"):
-            with self.subTest(tab=tab):
-                out = self.run_page(f"""env.click("nav-{tab}"); await env.advance(10);
-  out.chat = !!env.el("chat-main"); out.on = env.el("nav-{tab}").getAttribute("aria-current");""", self.ada, width=1440)
-                self.assertFalse(out["chat"])
-                self.assertEqual(out["on"], "page")
+    def test_on_the_chat_the_rail_has_no_tabs_and_its_own_button_opens_the_menu(self):
+        out = self.run_page("""out.before = env.app(); env.click("menu-btn"); await env.advance(10);
+  out.items = [...env.ctx.document.querySelectorAll(".app-rail .menu [role=menuitem]")].map(b => b.id);
+  out.top = !!env.ctx.document.querySelector(".chat-top");
+  env.click("mi-dashboard"); await env.advance(10);
+  out.tabs = !!env.el("nav-belong") && !!env.el("nav-found"); out.chat = !!env.el("chat-main");""", self.ada, width=1440)
+        self.assertNotIn('id="nav-belong"', out["before"])
+        self.assertNotIn('id="nav-found"', out["before"])
+        self.assertIn('class="rail-me"', out["before"])
+        self.assertFalse(out["top"])
+        self.assertIn("mi-dashboard", out["items"])
+        self.assertTrue(out["tabs"])  # the dashboard keeps its tabs
+        self.assertFalse(out["chat"])
 
     def test_the_menu_switches_to_the_dashboard_and_back_keeping_the_account(self):
         lid = self.lids["Ada"]

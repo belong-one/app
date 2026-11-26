@@ -849,12 +849,20 @@ function sideHtml() {
 // voice: each fills the composer and sends nothing. Which ones follow from what they have, by one rule: a prompt about
 // something only once they have it (matches with a live listing, their listings with one). Fixed words, no AI; each
 // gets its answer with or without a model (main_agent.start_asked, show_asked).
+const hasLive = () => listings().some(l => statusOf(l) === "live");
 const PROMPTS = [
   ["new", "Make a new listing", () => true],
-  ["matches", "Any new matches?", () => listings().some(l => statusOf(l) === "live")],
+  ["matches", "Any new matches?", hasLive],
+  ["questions", "Any new questions?", hasLive],
   ["listings", "Show my listings", () => listings().length > 0],
+  ["edit-listings", "Edit my listings", () => listings().length > 0],
+  ["all-matches", "Show my matches", () => listings().length > 0],
+  ["connections", "Show my connections", () => listings().some(l => (l.intros || []).some(i => i.status === "connected"))],
+  ["opportunities", "Any opportunities?", () => !!(P && P.tab && P.tab.opportunities)],
+  ["show-profile", "Show my profile", () => true],
   ["profile", "Update my profile", () => true],
   ["settings", "Show my settings", () => true],
+  ["receipts", "Show my receipts", () => true],
 ];
 function promptsHtml() {
   const list = PROMPTS.filter(([, , when]) => when());

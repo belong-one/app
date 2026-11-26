@@ -1313,9 +1313,9 @@ class TheSuggestions(_Page, unittest.TestCase):
       live: g ? !!g.closest("[aria-live]") || g.hasAttribute("aria-live") : null }; };"""
 
     def test_the_suggestions_sit_beside_the_chat_and_follow_what_the_person_has(self):
-        for listed, ids in ((None, ["pr-new", "pr-profile", "pr-settings"]),
-                            (True, ["pr-new", "pr-matches", "pr-listings", "pr-profile", "pr-settings"]),
-                            (False, ["pr-new", "pr-listings", "pr-profile", "pr-settings"])):
+        for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
+                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
+                            (False, ["pr-new", "pr-listings", "pr-edit-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
   out.words = [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent.trim());""", self.view(listed))
@@ -1323,7 +1323,8 @@ class TheSuggestions(_Page, unittest.TestCase):
                 self.assertEqual(a["ids"], ids)
                 self.assertFalse(a["panel"])
                 self.assertEqual((a["role"], a["labelled"], a["caption"], a["live"]), ("group", "h-prompts", "Suggestions", False))
-        self.assertEqual(out["words"], ["Make a new listing", "Show my listings", "Update my profile", "Show my settings"])
+        self.assertEqual(out["words"], ["Make a new listing", "Show my listings", "Edit my listings", "Show my matches", "Show my profile",
+                                        "Update my profile", "Show my settings", "Show my receipts"])
 
     def test_the_panel_takes_their_place_and_they_come_back_once_it_closes(self):
         out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -1333,7 +1334,7 @@ class TheSuggestions(_Page, unittest.TestCase):
   out.b = look(); env.click("side-close"); await env.advance(10); out.c = look();""", self.view())
         self.assertEqual((out["a"]["panel"], bool(out["a"]["ids"])), (False, True))
         self.assertEqual((out["b"]["panel"], out["b"]["ids"]), (True, None))  # one or the other, never both
-        self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-profile", "pr-settings"]))
+        self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]))
 
     def test_a_suggestion_fills_the_composer_sends_nothing_and_never_loses_what_was_typed(self):
         out = self.run_page(f"""{self.LOOK}

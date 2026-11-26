@@ -8,7 +8,6 @@
 <link rel="stylesheet" href="ds/tokens.css">
 <link rel="stylesheet" href="ds/belong.css">
 <link rel="stylesheet" href="site.css">
-<link rel="stylesheet" href="badges.css">
 <link rel="icon" type="image/svg+xml" href="ds/logo/belong-icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <!--#include _gate.html-->
@@ -36,11 +35,6 @@
      instead of staying pinned, so no text ever passes under it. */
   .site-top { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .web { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: 0.5; pointer-events: none; }
-
-  /* What makes Belong different: four cards, two by two. */
-  #diff-title { text-align: center; margin-bottom: var(--space-10); }
-  .diff .card { padding: var(--space-8); }
-  @media (max-width: 640px) { #diff-title { margin-bottom: var(--space-6); } .diff .card { padding: var(--space-5); } }
 
   /* Hidden details: the words on the left, and the Belong app on a phone on the right. */
   .hidden-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-16); align-items: center; }
@@ -231,29 +225,9 @@
   }
 
 
-  /* On this page the gray band, the palette's lightest gray at 40% strength, multiplies over the web, like ink on
-     paper: the web stays fully visible through it, only tinted. The gray sits on a layer of its own behind the band's
-     content, so
-     the cards keep their own color, and it fades in and out over the band's top and bottom padding, so it has no hard
-     edge. In the dark theme the band is the raised surface screened over the web instead, like light on a dark page. */
-  .band { position: relative; background: none; --band-tint: var(--sf-char-100); --band-blend: multiply;
-    --diff-tint: color-mix(in srgb, var(--text-primary) 55%, var(--surface-app)); }
-  :root[data-theme="dark"] .band { --band-tint: var(--surface-raised); --band-blend: screen; --diff-tint: var(--surface-raised); }
-  .band::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--band-tint);
-    mix-blend-mode: var(--band-blend); opacity: 0.4;
-    -webkit-mask-image: linear-gradient(transparent, black 30px, black calc(100% - var(--space-24)), transparent);
-    mask-image: linear-gradient(transparent, black 30px, black calc(100% - var(--space-24)), transparent); }
-  /* What makes Belong different sits on a mid gray instead: ink thinned with the ground, multiplied over the web so it
-     shows as darker lines, with hard edges and a heading in the inverse text color (in the dark theme, the raised
-     surface screened over the web, lighter than the ground). A filled band reads tighter, so its padding is smaller. */
-  #different.band::before { background: var(--diff-tint);
-    mix-blend-mode: var(--band-blend); opacity: 1; -webkit-mask-image: none; mask-image: none; }
-  #different #diff-title { color: var(--text-inverse); }
-  #different { padding: var(--space-16) 0; }
-  @media (max-width: 640px) { #different { padding: var(--space-12) 0; } }
-  /* Every section below it sits on a faint ink tint that lightly blurs the web behind it. */
-  #different ~ .section { position: relative; }
-  #different ~ .section::before { content: ""; position: absolute; inset: 0; z-index: -1;
+  /* Every section below the hero sits on a faint ink tint that lightly blurs the web behind it. */
+  .hero ~ .section { position: relative; }
+  .hero ~ .section::before { content: ""; position: absolute; inset: 0; z-index: -1;
     background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
   .hidden-grid .actions { margin-top: var(--space-6); }
@@ -400,30 +374,6 @@
     </div>
   </section>
 
-  <section id="different" class="section band" aria-labelledby="diff-title">
-    <div class="wrap">
-      <h2 id="diff-title" class="display-m">What makes Belong different</h2>
-      <div class="diff grid two">
-        <div class="card">
-          <h3>Matched both ways</h3>
-          <p>You only meet people who are looking for someone like you, and who are what you're looking for.</p>
-        </div>
-        <!--#verify--><div class="card">
-          <h3>Real people, one account each</h3>
-          <p>Everyone passes an ID check before they can list anything, so there are no fake accounts.</p>
-        </div><!--#/verify-->
-        <div class="card">
-          <h3>No cold messages</h3>
-          <p>Nobody can message you before you both say yes, and nobody is ever told who said no.</p>
-        </div>
-        <div class="card">
-          <h3>Seen only by your matches</h3>
-          <p>There are no profiles to scroll and nobody can look you up. Your listing only reaches the people it fits.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <section class="section ways-section" aria-labelledby="use-title">
     <div class="wrap hidden-grid">
       <div>
@@ -517,19 +467,6 @@
       </div>
     </div>
   </section>
-
-  <section id="build" class="section" aria-labelledby="private-title">
-    <div class="wrap">
-      <h2 id="private-title" class="display-m">Build on Belong.</h2>
-      <p class="intro">An organization or group creates its own badges, decides who holds them, and can build its own app around Belong.</p>
-      <!--#include _badges.html-->
-      <div class="build-foot">
-        <a class="btn lg secondary" href="use.html#private-badges">Learn more</a>
-      </div>
-    </div>
-  </section>
-
-
 </main>
 
 <footer class="site-foot">

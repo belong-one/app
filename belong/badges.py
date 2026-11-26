@@ -26,7 +26,7 @@ An issuer gets counts, never people: floored (floor_count) from the daily snapsh
 account holds its badge. Store-less sessions (tests, the connector) keep the same tables in memory.
 
 Public badges (SPEC §2, "Badges", "Public badges"): owned by no one, checked by Belong. Anyone asks for one through their
-main agent (DemoSession._main_ask_for_badge): the person says what they want a badge for, in their own words, and their
+main agent (DemoSession._main_apply_for_badge): the person says what they want a badge for, in their own words, and their
 agent chooses the badge's name and the proof it proposes (fixed PROOF_KINDS, and whether it lapses). Every ask first meets
 a fixed rule (public_name_problem: Belong's trust words, official wording, contact details, a slur, more than
 PUBLIC_NAME_WORDS words, letters mixed with digits or with another script inside a word, a sensitive category; and
@@ -38,9 +38,23 @@ ASKS_PER_DAY, under a keyed hash of the account and the day. Once interest reach
 (plans.NUMBERS "public_badge_interest") the proposal waits for Belong's review (badge_review.py, or Belong staff in the
 admin panel without one), which may keep the proposed proof, correct it or refuse; approved, the fixed rule runs again
 and the badge is made with its proof written down once for everyone, as fixed kinds (PROOF_KINDS) and whether it lapses,
-never anyone's free text. Nobody but Belong's review makes a badge: an agent's choice is only a proposal. A person sees
-only their own asks and three states (asked, made, refused), never a count. Applying for and holding a public badge
-come later.
+never anyone's free text. Nobody but Belong's review makes a badge: an agent's choice is only a proposal.
+
+Applying (SPEC §2, "Public badges"): what a person asks for is a badge to hold, so their ask is their application. For a
+badge Belong has made, it starts at once; for one not made yet, it waits, and when Belong makes the badge every account
+that asked gets an application started (public_decide, under the same keyed hash as its ask), never a holding. An
+application waits for its own proof (APP_START), which the person sends through the chat card: a photo (proof_problem:
+an image of PROOF_TYPES, at most PROOF_MAX_BYTES) and/or a short line of text (a register or license number; never an
+email address). The proof is held in memory only (BadgeBook._proofs), never in the store, until Belong's proof-check AI
+(proof_check.py) decides, and never PROOF_HOLD_HOURS or more (public_expire_proofs), at most PROOFS_HELD_MAX at once; a
+new book on a store sends applications left being checked back to waiting for proof (_proofs_lost); nobody else decides an application, Belong staff included. A strict approve makes them hold the
+badge (until a year at most, or the proof's own day, when the badge lapses); a refusal closes it with a fixed reason
+(APP_CLOSED); anything else is tried again, CHECK_TRIES times, then closes. The proof is dropped at the decision. A person
+sees only their own applications, in five states (waiting for the badge, send proof, being checked, held, closed), never
+a count, and can leave a badge or withdraw an application at any time, one still waiting for its badge included (their
+ask then no longer counts: public_leave). A proposal still waiting after PUBLIC_WAITING_DAYS closes for its askers
+("not_opened"). Public badges held show only on their application cards for now: holders-only listings take private
+badges alone.
 
   public_badges       its random ref, its name (the first ask's wording, tidied: public_display) and key, its state
                       (waiting, reviewing, made, refused, removed), its days, who reviewed it ("agent", "staff" or
@@ -48,7 +62,10 @@ come later.
                       (asked_proof, asked_lapses), Belong's own once made (proof, lapses), its number once made, and
                       when a review last failed.
   public_badge_asks   the ref, the asker's keyed hash, the name and proof their agent asked with, and the day.
-  public_badge_quota  the day's ask count under a keyed hash of the account and the day.
+  public_badge_quota  the day's ask count under a keyed hash of the account and the day (and the day's proof count
+                      under another).
+  public_badge_apps   the ref, the applicant's keyed hash (their ask's), the state (proof, checking, held, closed), a
+                      closure's code, its days, failed checks, who decided ("agent") and the day a held badge runs out.
 
 Standard library only (and accounts.py, schema.py).
 """
@@ -249,6 +266,22 @@ class BadgeBook:
         self._store, self._own = store, store is None  # without a store, one in memory, made when first needed
         self._key = key if isinstance(key, bytes) and len(key) >= 32 else secrets.token_bytes(32)
         self.attempts = Attempts()
+        # Proof sent for a public badge application (photo bytes, its type, text), in memory only, never in the store:
+        # {(ref, app_key): {"id", "photo", "mime", "text", "at"}}, dropped at the decision (public_check_decide), or once
+        # held PROOF_HOLD_HOURS (public_expire_proofs).
+        self._proofs = {}
+        if store is not None:
+            self._proofs_lost()
+
+    def _proofs_lost(self) -> None:
+        """A new book on a store: no proof is held yet (they live in memory only), so an application the store still
+        says is being checked lost its proof when the server restarted or the demo was reset: it waits for proof
+        again."""
+        try:
+            self._tx(lambda db: db.execute("UPDATE public_badge_apps SET state='proof', tries=0, failed_at=NULL WHERE "
+                                           "state='checking'"))
+        except Exception:
+            pass
 
     @property
     def store(self) -> AccountStore:
@@ -755,9 +788,10 @@ class BadgeBook:
         "state"}. outcome: "limit" (ASKS_PER_DAY reached: nothing looked up), "refused" (the fixed rule on the name or
         the proof, kinds being those Belong can check now, a badge Belong removed, or one this account's own ask already saw
         refused: the same words either way, the reason a REFUSALS code; ref None for the fixed rule, which stores nothing
-        but the count; a name someone else asked for and Belong refused starts a new proposal, read like any new name), "made" (it exists
-        already), "already" (this account asked before) or "asked" (counted: a new proposal and one others asked for read
-        the same). Every ask counts against the day's limit."""
+        but the count; a name someone else asked for and Belong refused starts a new proposal, read like any new name),
+        "asked" (counted: a new proposal and one others asked for read
+        the same), "applied" (it exists already: their application started at once) or "already" (this account asked
+        before, or already has an application under way or holds it). Every ask counts against the day's limit."""
         day = _day(now)
         qk = self._quota_key(account, day)
         name = public_display(name)
@@ -778,13 +812,22 @@ class BadgeBook:
                                   "substr(name_key, 1, ?)=?)", (key, len(key) + 1, key + "|")).fetchall():
                 if got is not None and got["state"] == "made":
                     break
-                if db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?",
+                if old["why"] != "not_opened" and db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?",
                               (old["ref"], self.asker_key(old["ref"], account))).fetchone():
                     # their own ask was refused: the same answer again, whatever others asked since
                     return {"ref": old["ref"], "outcome": "refused", "reason": old["why"] or "unchecked",
                             "state": "refused"}
             if got is not None and got["state"] == "made":
-                return {"ref": got["ref"], "outcome": "made", "reason": None, "state": "made"}
+                # It exists: the ask is their application, started at once (one per person per badge; a closed one
+                # starts again).
+                ak = self.asker_key(got["ref"], account)
+                app = db.execute("SELECT state FROM public_badge_apps WHERE ref=? AND app_key=?",
+                                 (got["ref"], ak)).fetchone()
+                if app is not None and app["state"] != "closed":
+                    return {"ref": got["ref"], "outcome": "already", "reason": None, "state": "made"}
+                db.execute("INSERT OR REPLACE INTO public_badge_apps(ref, app_key, state, started_on) VALUES (?, ?, ?, ?)",
+                           (got["ref"], ak, APP_START, day))
+                return {"ref": got["ref"], "outcome": "applied", "reason": None, "state": "made"}
             if got is not None and got["state"] == "refused":
                 # Someone else's refused proposal is never told apart from a new name (it would say that someone asked
                 # for it): the refused one keeps its answer for its own askers under a key no name has, and this ask
@@ -816,24 +859,41 @@ class BadgeBook:
     def _interest(db, ref: str) -> int:
         return db.execute("SELECT COUNT(*) FROM public_badge_asks WHERE ref=?", (ref,)).fetchone()[0]
 
-    def public_asks_of(self, account: str) -> list:
-        """This account's own asks, for its own phone only: [{ref, name (the name their agent asked with until it is
-        made, then the badge's name), state ("asked", "made" or "refused"), proof ({kinds, lapses}: what their agent
-        proposed while asked, Belong's own once made, None once refused), why (a REFUSALS code once refused)}]. Never a
-        count, never anyone else's."""
+    def public_applications_of(self, account: str) -> list:
+        """This account's own applications for public badges, for its own phone only: [{ref, name, state, proof, why,
+        until}]. state: "waiting" (they asked; the badge isn't open yet: the name and proof their agent chose), "proof"
+        (send proof), "checking" (being checked), "held" (they hold it) or "closed" (why: a REFUSALS code when Belong
+        refused the badge, else an APP_CLOSED code). proof: {kinds, lapses}, Belong's own once the badge is made, None
+        once closed. until: the day a held badge that lapses runs out, else None. Never a count, never anyone else's."""
         out = []
-        for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused') "
-                            "ORDER BY proposed_on, ref"):
+        for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused', "
+                            "'removed') ORDER BY proposed_on, ref"):
+            key = self.asker_key(b["ref"], account)
+            app = self._rows("SELECT state, why, until FROM public_badge_apps WHERE ref=? AND app_key=?", (b["ref"], key))
             mine = self._rows("SELECT wording, proof, lapses FROM public_badge_asks WHERE ref=? AND asker_key=?",
-                              (b["ref"], self.asker_key(b["ref"], account)))
-            if not mine:
+                              (b["ref"], key))
+            proof = lambda src: {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
+                                 "lapses": bool(src["lapses"])}
+            if b["state"] in ("waiting", "reviewing") and mine:
+                row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None}
+            elif b["state"] == "refused" and mine:
+                row = {"name": mine[0]["wording"], "state": "closed", "proof": None,
+                       "why": b["why"] if b["why"] in REFUSALS else "unchecked", "until": None}
+            elif b["state"] in ("made", "removed") and app:
+                a = app[0]
+                state = a["state"] if a["state"] in APP_STATES else "closed"
+                if state == "checking" and (b["ref"], key) not in self._proofs:
+                    state = "proof"  # its proof was lost (a restart): they send it again
+                if b["state"] == "removed":
+                    state = "closed"
+                why = None
+                if state == "closed":
+                    why = "removed" if b["state"] == "removed" else (a["why"] if a["why"] in APP_CLOSED else "unchecked_proof")
+                row = {"name": b["name"], "state": state, "proof": proof(b) if state != "closed" else None, "why": why,
+                       "until": a["until"] if state == "held" and _DAY.fullmatch(str(a["until"] or "")) else None}
+            else:
                 continue
-            state = {"waiting": "asked", "reviewing": "asked"}.get(b["state"], b["state"])
-            src = b if state == "made" else mine[0]
-            out.append({"ref": b["ref"], "name": b["name"] if state == "made" else mine[0]["wording"], "state": state,
-                        "proof": {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
-                                  "lapses": bool(src["lapses"])} if state != "refused" else None,
-                        "why": (b["why"] if b["why"] in REFUSALS else "unchecked") if state == "refused" else None})
+            out.append({"ref": b["ref"], **row})
         return out[-200:]
 
     def public_reevaluate(self, threshold: int) -> None:
@@ -914,7 +974,8 @@ class BadgeBook:
         Belong staff's): ("approve", proof kinds, lapses) or ("refuse", code). Taken only while it is still in review;
         an approval meets the fixed rule again first (a word added to the list since it was asked refuses it, by
         "rules"), then the badge is made with its proof kinds, its expiry rule and a new number. Returns the state it
-        ends in ("made" or "refused"), or None if nothing changed."""
+        ends in ("made" or "refused"), or None if nothing changed. Made, every account that asked has an application
+        started (APP_START: waiting for its proof), never a holding."""
         if by not in ("agent", "staff") or not isinstance(verdict, tuple) or not verdict:
             return None
         day = _day(now)
@@ -946,6 +1007,10 @@ class BadgeBook:
                            "made_on=?, reviewed_by=? WHERE ref=?",
                            (",".join(k for k in PROOF_KINDS if k in verdict[1]), int(verdict[2]), number, day, day, by,
                             ref))
+                # Everyone who asked gets an application, started now under the same keyed hash as their ask (no second
+                # ask): each waits for its own proof. Making a badge never grants it to anyone.
+                db.execute("INSERT OR IGNORE INTO public_badge_apps(ref, app_key, state, started_on) SELECT ref, asker_key, "
+                           "?, ? FROM public_badge_asks WHERE ref=?", (APP_START, day, ref))
                 return "made"
             db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by=? WHERE ref=?",
                        (verdict[1], day, by, ref))
@@ -958,16 +1023,30 @@ class BadgeBook:
         self._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=? WHERE ref=? AND state='reviewing'",
                                        (str(now), ref)))
 
-    def public_remove(self, ref) -> bool:
+    def public_remove(self, ref, now=None) -> bool:
         """Belong takes a made public badge away (the admin panel): it reads as removed, and its name can't be asked
-        for again until Belong clears it."""
-        return bool(self._tx(lambda db: db.execute("UPDATE public_badges SET state='removed' WHERE ref=? AND "
-                                                   "state='made'", (ref,)).rowcount))
+        for again until Belong clears it. Every application of it closes ("removed"), its holders' included, and any
+        proof held for one is dropped."""
+        day = _day(now) if now else datetime.utcnow().date().isoformat()
+
+        def run(db):
+            n = db.execute("UPDATE public_badges SET state='removed' WHERE ref=? AND state='made'", (ref,)).rowcount
+            if n:
+                db.execute("UPDATE public_badge_apps SET state='closed', why='removed', decided_on=? WHERE ref=? AND "
+                           "state!='closed'", (day, ref))
+            return n
+        done = bool(self._tx(run))
+        if done:
+            self._drop_proofs(ref)
+        return done
 
     def public_clear(self, ref) -> bool:
         """Belong deletes a refused or removed proposal (and its asks), so its name can be asked for again."""
-        return bool(self._tx(lambda db: db.execute("DELETE FROM public_badges WHERE ref=? AND state IN ('refused', "
+        done = bool(self._tx(lambda db: db.execute("DELETE FROM public_badges WHERE ref=? AND state IN ('refused', "
                                                    "'removed')", (ref,)).rowcount, delete=True))
+        if done:
+            self._drop_proofs(ref)
+        return done
 
     def public_rows(self, limit: int = 200) -> list:
         """For Belong's admin panel: each proposal's ref, name, state, exact interest (the caller floors it), days,
@@ -983,16 +1062,254 @@ class BadgeBook:
                                   "lapses": bool(r["asked_lapses"])},
                         "proof": {"kinds": [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS],
                                   "lapses": bool(r["lapses"])} if r["state"] in ("made", "removed") else None,
-                        "why": r["why"] if r["state"] == "refused" else None})
+                        "why": r["why"] if r["state"] == "refused" else None,
+                        "applications": self._app_counts(r["ref"])})
         return out
+
+    def _app_counts(self, ref=None) -> dict:
+        """Exact counts of applications by state (of one badge, or of all), for Belong's admin panel only (the caller
+        floors them)."""
+        rows = self._rows("SELECT state, COUNT(*) AS n FROM public_badge_apps " + ("WHERE ref=? " if ref else "") +
+                          "GROUP BY state", (ref,) if ref else ())
+        by = {r["state"]: r["n"] for r in rows}
+        return {s: by.get(s, 0) for s in APP_STATES}
+
+    def public_app_counts(self) -> dict:
+        return self._app_counts()
 
     def public_counts(self) -> dict:
         """Exact counts of proposals by state, for Belong's admin panel only (the caller floors them)."""
         by = {r["state"]: r["n"] for r in self._rows("SELECT state, COUNT(*) AS n FROM public_badges GROUP BY state")}
         return {s: by.get(s, 0) for s in PUBLIC_STATES}
 
+    # -- applying for a made public badge (the module docstring's "Applying") -----------------------------------------
+
+    def _drop_proofs(self, ref) -> None:
+        for k in [k for k in self._proofs if k[0] == ref]:
+            self._proofs.pop(k, None)
+
+    def held_proofs(self, now=None) -> list:
+        """The (ref, app_key) of every proof held now, for the audit (leaks A30), with now how many hours each has been
+        held: never the proof itself."""
+        if now is None:
+            return list(self._proofs)
+        return [(k[0], k[1], round(_minutes_since(v.get("at"), now) / 60, 3)) for k, v in self._proofs.items()]
+
+    def public_expire_proofs(self, now) -> list:
+        """A proof held PROOF_HOLD_HOURS without a decision (the day's CHECKS_PER_DAY used up, or the checker down): its
+        application closes ("unchecked_proof") and the proof is dropped, so no proof is held longer than that. The
+        (ref, app_key) of each closed."""
+        old = [k for k, v in self._proofs.items() if _minutes_since(v.get("at"), now) >= PROOF_HOLD_HOURS * 60]
+        if not old:
+            return []
+        day = _day(now)
+
+        def run(db):
+            return [k for k in old if db.execute(
+                "UPDATE public_badge_apps SET state='closed', why='unchecked_proof', decided_on=?, decided_by='agent' "
+                "WHERE ref=? AND app_key=? AND state='checking'", (day, k[0], k[1])).rowcount]
+        closed = self._tx(run)
+        for k in old:
+            self._proofs.pop(k, None)
+        return closed
+
+    def public_proof(self, account: str, ref, photo, mime, text, now) -> str:
+        """Their proof for their own application: the fixed rule first (proof_problem: an image of an allowed type and
+        size, and/or a short plain line of text), PROOFS_PER_DAY a day, and only for an application waiting for proof
+        (or one being checked whose proof was lost when the server restarted). The proof is held in memory only (never in
+        the store), with a random id of its own, until Belong's proof check decides; the application is then "checking".
+        BadgeError with fixed words otherwise."""
+        problem = proof_problem(photo, mime, text)
+        if problem:
+            raise BadgeError(PROOF_PROBLEMS[problem])
+        if not isinstance(ref, str) or not _REF.fullmatch(ref):
+            raise BadgeError(NO_APPLICATION)
+        key, day = self.asker_key(ref, account), _day(now)
+        qk = self._h("proof-quota", account, day)
+        if len(self._proofs) >= PROOFS_HELD_MAX and (ref, key) not in self._proofs:
+            raise BadgeError(PROOF_BUSY)
+
+        def run(db):
+            app = db.execute("SELECT a.state FROM public_badge_apps a JOIN public_badges b USING(ref) WHERE a.ref=? AND "
+                             "a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+            if app is None or not (app["state"] == "proof" or (app["state"] == "checking" and
+                                                               (ref, key) not in self._proofs)):
+                raise BadgeError(NO_APPLICATION)
+            row = db.execute("SELECT n FROM public_badge_quota WHERE key=?", (qk,)).fetchone()
+            n = row[0] if row else 0
+            if n >= PROOFS_PER_DAY:
+                raise BadgeError(PROOF_LIMIT)
+            db.execute("INSERT OR REPLACE INTO public_badge_quota(key, day, n) VALUES (?, ?, ?)", (qk, day, n + 1))
+            db.execute("UPDATE public_badge_apps SET state='checking', tries=0, failed_at=NULL WHERE ref=? AND app_key=?",
+                       (ref, key))
+        self._tx(run)
+        self._proofs[(ref, key)] = {"id": secrets.token_hex(8), "photo": bytes(photo) if photo else None,
+                                    "mime": mime if photo else None,
+                                    "text": " ".join(text.split()) if isinstance(text, str) and text.strip() else None,
+                                    "at": str(now)}
+        return "checking"
+
+    def _checks_today(self, day: str) -> int:
+        rows = self._rows("SELECT value FROM meta WHERE key='proof_checks'")
+        if not rows or not str(rows[0]["value"]).startswith(day + "|"):
+            return 0
+        return int(str(rows[0]["value"]).split("|")[1])
+
+    def public_check_spend(self, now) -> bool:
+        """One of Belong's proof checks today, under CHECKS_PER_DAY: whether it may run (and it is counted)."""
+        day = _day(now)
+
+        def run(db):
+            row = db.execute("SELECT value FROM meta WHERE key='proof_checks'").fetchone()
+            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
+            if n >= CHECKS_PER_DAY:
+                return False
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('proof_checks', ?)", (f"{day}|{n + 1}",))
+            return True
+        return self._tx(run)
+
+    def public_checks_pending(self, now, limit: int = 3) -> list:
+        """Applications being checked whose proof is held, not failed in the last CHECK_RETRY_MINUTES, at most limit and
+        what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, lapses, photo, mime, text}]. One being
+        checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
+        application no longer being checked is dropped."""
+        left = max(0, min(limit, CHECKS_PER_DAY - self._checks_today(_day(now))))
+        rows = self._rows("SELECT a.ref, a.app_key, a.failed_at, b.name, b.proof, b.lapses FROM public_badge_apps a JOIN "
+                          "public_badges b USING(ref) WHERE a.state='checking' AND b.state='made' ORDER BY a.started_on, "
+                          "a.ref")
+        checking = {(r["ref"], r["app_key"]) for r in rows}
+        for k in [k for k in self._proofs if k not in checking]:
+            self._proofs.pop(k, None)
+        lost = [k for k in checking if k not in self._proofs]
+        if lost:
+            self._tx(lambda db: [db.execute("UPDATE public_badge_apps SET state='proof' WHERE ref=? AND app_key=? AND "
+                                            "state='checking'", k) for k in lost])
+        out = []
+        for r in rows:
+            held = self._proofs.get((r["ref"], r["app_key"]))
+            if held is None or len(out) >= left:
+                continue
+            if r["failed_at"] and _minutes_since(r["failed_at"], now) < CHECK_RETRY_MINUTES:
+                continue
+            out.append({"ref": r["ref"], "key": r["app_key"], "proof_id": held["id"], "name": r["name"],
+                        "kinds": [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS],
+                        "lapses": bool(r["lapses"]), "photo": held["photo"], "mime": held["mime"],
+                        "text": held["text"]})
+        return out
+
+    def public_check_decide(self, ref, key, proof_id, verdict, now):
+        """Belong's proof check decided one application (its verdict as proof_check.read_verdict read it): ("approve",
+        the day the proof runs out or None) or ("refuse", a CHECK_REFUSALS code). Taken only for an application still
+        being checked with that very proof held (check_open): a verdict for another application, or for a proof since
+        replaced, changes nothing. Approved, they hold the badge, until min(the proof's day, a year) when the badge
+        lapses; a proof whose day has passed closes it as expired. The proof is dropped either way. Returns "held",
+        "closed", or None if nothing changed."""
+        if not isinstance(verdict, tuple) or len(verdict) != 2:
+            return None
+        if verdict[0] == "approve":
+            if not (verdict[1] is None or (isinstance(verdict[1], str) and _DAY.fullmatch(verdict[1]))):
+                return None
+        elif not (verdict[0] == "refuse" and verdict[1] in CHECK_REFUSALS):
+            return None
+        day = _day(now)
+
+        def run(db):
+            row = db.execute("SELECT a.state, b.lapses FROM public_badge_apps a JOIN public_badges b USING(ref) WHERE "
+                             "a.ref=? AND a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+            if not check_open(row, self._proofs.get((ref, key)), proof_id):
+                return None
+            if verdict[0] == "approve":
+                expires = verdict[1]
+                if expires is not None and expires <= day:
+                    db.execute("UPDATE public_badge_apps SET state='closed', why='expired', decided_on=?, "
+                               "decided_by='agent' WHERE ref=? AND app_key=?", (day, ref, key))
+                    return "closed"
+                until = None
+                if row["lapses"]:
+                    cap = (datetime.fromisoformat(day) + timedelta(days=HELD_DAYS)).date().isoformat()
+                    until = min(expires, cap) if expires else cap
+                db.execute("UPDATE public_badge_apps SET state='held', why=NULL, decided_on=?, decided_by='agent', "
+                           "until=? WHERE ref=? AND app_key=?", (day, until, ref, key))
+                return "held"
+            db.execute("UPDATE public_badge_apps SET state='closed', why=?, decided_on=?, decided_by='agent' WHERE ref=? "
+                       "AND app_key=?", (verdict[1], day, ref, key))
+            return "closed"
+        state = self._tx(run)
+        if state is not None:
+            self._proofs.pop((ref, key), None)
+        return state
+
+    def public_check_failed(self, ref, key, proof_id, now):
+        """A check that gave no verdict (the checker unreachable, unsure, or an answer that isn't one): the application
+        stays being checked and is tried again after CHECK_RETRY_MINUTES, CHECK_TRIES times in all; then it closes
+        ("unchecked_proof") and the proof is dropped. Never a pass. Returns its state, or None if it wasn't open."""
+        day = _day(now)
+
+        def run(db):
+            row = db.execute("SELECT a.state, a.tries FROM public_badge_apps a JOIN public_badges b USING(ref) WHERE "
+                             "a.ref=? AND a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+            if not check_open(row, self._proofs.get((ref, key)), proof_id):
+                return None
+            if row["tries"] + 1 >= CHECK_TRIES:
+                db.execute("UPDATE public_badge_apps SET state='closed', why='unchecked_proof', tries=?, decided_on=?, "
+                           "decided_by='agent' WHERE ref=? AND app_key=?", (row["tries"] + 1, day, ref, key))
+                return "closed"
+            db.execute("UPDATE public_badge_apps SET tries=?, failed_at=? WHERE ref=? AND app_key=?",
+                       (row["tries"] + 1, str(now), ref, key))
+            return "checking"
+        state = self._tx(run)
+        if state == "closed":
+            self._proofs.pop((ref, key), None)
+        return state
+
+    def public_leave(self, account: str, ref, threshold: int | None = None) -> None:
+        """They leave a public badge they hold, or withdraw an application of theirs at any time (its ask goes with it,
+        and any proof held): deleted at once (overwritten). An application still waiting for its badge to open is their
+        ask alone: withdrawn, it no longer counts as interest, and in the same transaction a proposal not yet reviewed
+        that has no ask left goes too, and with the threshold one in review that no longer has enough waits again
+        (forget_asker's rule). A closed one of a badge Belong refused is dismissed the same way. Asking again starts a
+        new application. BadgeError (LEAVE_NONE) if there is none."""
+        if not isinstance(ref, str) or not _REF.fullmatch(ref):
+            raise BadgeError(LEAVE_NONE)
+        key = self.asker_key(ref, account)
+
+        def run(db):
+            n = db.execute("DELETE FROM public_badge_apps WHERE ref=? AND app_key=?", (ref, key)).rowcount
+            if n:
+                db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key))
+                return n
+            row = db.execute("SELECT state, reviewed_on FROM public_badges WHERE ref=?", (ref,)).fetchone()
+            if row is None or not (row["state"] == "refused" or (row["state"] in ("waiting", "reviewing")
+                                                                 and row["reviewed_on"] is None)):
+                return 0
+            n = db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key)).rowcount
+            if n and row["state"] != "refused":
+                self._recheck_interest(db, threshold)
+            return n
+        if not self._tx(run, delete=True):
+            raise BadgeError(LEAVE_NONE)
+        self._proofs.pop((ref, key), None)
+
+    def _recheck_interest(self, db, threshold) -> None:
+        """Inside a transaction, after asks were taken back: every proposal not yet reviewed with no ask left is
+        deleted (the name and proof its askers' agents chose go with it); with the threshold, one in review that no
+        longer has enough asks waits again (public_reevaluate's rule)."""
+        db.execute("DELETE FROM public_badges WHERE state IN ('waiting', 'reviewing') AND reviewed_on IS NULL AND "
+                   "ref NOT IN (SELECT ref FROM public_badge_asks)")
+        if threshold is not None:
+            for (ref,) in db.execute("SELECT ref FROM public_badges WHERE state='reviewing' AND reviewed_on IS "
+                                     "NULL").fetchall():
+                if self._interest(db, ref) < threshold:
+                    db.execute("UPDATE public_badges SET state='waiting' WHERE ref=?", (ref,))
+
+    def public_app_keys(self, ref) -> list:
+        """The keyed hashes of a badge's applications (for their receipts, under a hash of each): never an account."""
+        return [r["app_key"] for r in self._rows("SELECT app_key FROM public_badge_apps WHERE ref=? ORDER BY app_key",
+                                                 (ref,))]
+
     def forget_asker(self, account: str, threshold: int | None = None) -> int:
-        """An account is deleted: its asks of every public badge, gone at once (overwritten), and in the same
+        """An account is deleted: its asks and applications of every public badge (and any proof held for one), gone at
+        once (overwritten), and in the same
         transaction every proposal not yet reviewed that has no ask left (the name their agent chose and the proof it
         proposed go with it); with the threshold, one in review that no longer has enough asks waits again
         (public_reevaluate's rule). How many asks."""
@@ -1000,27 +1317,36 @@ class BadgeBook:
 
         def run(db):
             n = sum(db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", k).rowcount for k in keys)
-            db.execute("DELETE FROM public_badges WHERE state IN ('waiting', 'reviewing') AND reviewed_on IS NULL AND "
-                       "ref NOT IN (SELECT ref FROM public_badge_asks)")
-            if threshold is not None:
-                for (ref,) in db.execute("SELECT ref FROM public_badges WHERE state='reviewing' AND reviewed_on IS "
-                                         "NULL").fetchall():
-                    if self._interest(db, ref) < threshold:
-                        db.execute("UPDATE public_badges SET state='waiting' WHERE ref=?", (ref,))
+            for k in keys:
+                db.execute("DELETE FROM public_badge_apps WHERE ref=? AND app_key=?", k)
+            self._recheck_interest(db, threshold)
             return n
-        return self._tx(run, delete=True)
+        n = self._tx(run, delete=True)
+        for k in keys:  # only once the rows are gone: never an application left being checked with no proof
+            self._proofs.pop(k, None)
+        return n
 
     def _public_daily(self, db, today: str) -> None:
-        """Part of the daily update: asks of a made or refused badge after ASKS_KEPT_DAYS, proposals still waiting after
-        PUBLIC_WAITING_DAYS, proposals not yet reviewed with no ask left, and earlier days' ask counts, deleted."""
+        """Part of the daily update: asks of a made or refused badge ASKS_KEPT_DAYS after the ask and the decision,
+        proposals not yet reviewed with no ask left, and earlier days' ask counts, deleted. A proposal still waiting
+        after PUBLIC_WAITING_DAYS closes for its askers ("not_opened", in fixed words on their card), and is deleted
+        ASKS_KEPT_DAYS later."""
         old = _day_before(today, ASKS_KEPT_DAYS)
         db.execute("DELETE FROM public_badge_asks WHERE asked_on<? AND ref IN (SELECT ref FROM public_badges WHERE "
-                   "state IN ('made', 'refused', 'removed'))", (old,))
-        db.execute("DELETE FROM public_badges WHERE state='waiting' AND (proposed_on<? OR ref NOT IN (SELECT ref FROM "
-                   "public_badge_asks))", (_day_before(today, PUBLIC_WAITING_DAYS),))
+                   "state IN ('made', 'refused', 'removed') AND COALESCE(reviewed_on, '')<?)", (old, old))
+        db.execute("DELETE FROM public_badges WHERE state='waiting' AND ref NOT IN (SELECT ref FROM public_badge_asks)")
+        db.execute("UPDATE public_badges SET state='refused', why='not_opened', reviewed_on=?, reviewed_by='rules' "
+                   "WHERE state='waiting' AND proposed_on<?", (today, _day_before(today, PUBLIC_WAITING_DAYS)))
+        db.execute("DELETE FROM public_badges WHERE state='refused' AND why='not_opened' AND reviewed_on<?", (old,))
         db.execute("DELETE FROM public_badges WHERE state='reviewing' AND reviewed_on IS NULL AND ref NOT IN (SELECT ref "
                    "FROM public_badge_asks)")
         db.execute("DELETE FROM public_badge_quota WHERE day<?", (today,))
+        # Applications: a held badge that lapses runs out on its day; a closed application is kept for its applicant
+        # APP_KEPT_DAYS, then deleted.
+        db.execute("UPDATE public_badge_apps SET state='closed', why='lapsed', decided_on=? WHERE state='held' AND until "
+                   "IS NOT NULL AND until<?", (today, today))
+        db.execute("DELETE FROM public_badge_apps WHERE state='closed' AND COALESCE(decided_on, started_on)<?",
+                   (_day_before(today, APP_KEPT_DAYS),))
 
 
 # -- public badges (SPEC §2, "Badges", "Public badges") ------------------------------------------------------------------
@@ -1034,6 +1360,9 @@ ASKS_KEPT_DAYS = NOTICE_DAYS  # asks of a made or refused badge are deleted afte
 MADE_NAMES_MAX = 200  # made badges' names a person's agent is given at most
 PUBLIC_STATES = ("waiting", "reviewing", "made", "refused", "removed")
 PROOF_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms")
+# Proof kinds no review may choose and no agent propose yet: a code sent to an email address needs Belong to send that
+# code, which it doesn't yet (an address alone never shows it is theirs), so a badge proven only by one could never be held.
+PROOF_NOT_YET = ("email_code",)
 # Why Belong can't make a public badge, in fixed words (the chat says "Belong can't make that badge: <words>."). The
 # first five come from the fixed rule at once; the rest from Belong's review (badge_review.REVIEW_CODES).
 REFUSALS = {
@@ -1046,10 +1375,86 @@ REFUSALS = {
     "sensitive": "it says something sensitive about people",
     "impersonation": "it would speak for a person or an organization",
     "singles_out": "it would single out one person",
-    "small_group": "a badge for one group or organization is a private badge, made on the badge dashboard",
+    "small_group": "a badge for one group or organization is a private badge, set up on the badge dashboard",
     "unchecked": "Belong couldn't check it",
     "proof": "Belong can't check it with that proof",
+    "not_opened": "not enough people asked for it in time",
 }
+# Applying for a made public badge (the module docstring's "Applying"; SPEC §2, "Public badges"). An application's states
+# in the store and on the person's phone ("waiting" too, on the phone only, while the badge they asked for isn't open).
+APP_STATES = ("proof", "checking", "held", "closed")
+APP_START = "proof"  # every application starts waiting for its own proof: making a badge grants it to no one
+# Why an application closed, in fixed words (the card says "Closed: <words>."): Belong's proof check refused it, couldn't
+# check it, the badge was removed, or a held badge ran out. A badge Belong refused closes its asks with REFUSALS' words.
+APP_CLOSED = {
+    "not_shown": "the proof didn't show it",
+    "not_genuine": "the proof didn't look genuine",
+    "expired": "the proof has expired",
+    "unreadable": "the proof couldn't be read",
+    "wrong_kind": "that isn't the proof this badge needs",
+    "unchecked_proof": "Belong couldn't check the proof",
+    "removed": "Belong removed the badge",
+    "lapsed": "it ran out",
+}
+CHECK_REFUSALS = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind")  # what the proof check may refuse for
+CHECKS_PER_DAY = 100  # Belong's proof checks a day across the whole store (a cost cap)
+CHECK_TRIES = 3  # checks that give no verdict before an application closes ("unchecked_proof")
+CHECK_RETRY_MINUTES = 30
+PROOFS_PER_DAY = 5  # proofs an account may send a day
+PROOF_HOLD_HOURS = 24  # a proof held this long without a decision is dropped and its application closes
+PROOFS_HELD_MAX = 200  # proofs held at once across the whole store; past it a new one waits
+HELD_DAYS = 365  # a badge that lapses is held at most this long from its check
+APP_KEPT_DAYS = NOTICE_DAYS  # a closed application stays on its applicant's phone this long
+PROOF_TYPES = ("image/jpeg", "image/png", "image/webp")
+PROOF_MAX_BYTES = 4 * 1024 * 1024
+PROOF_TEXT_MAX = 120
+NO_APPLICATION = "That application isn't waiting for proof."
+LEAVE_NONE = "There's no application or badge of yours to leave."
+PROOF_LIMIT = f"You can send proof at most {PROOFS_PER_DAY} times a day."
+PROOF_BUSY = "Belong is checking a lot of proof right now. Try again later."
+PROOF_PROBLEMS = {
+    "none": "Send a photo or the text your proof needs.",
+    "email": "Belong can't check an email address yet. Send a photo, or a register or license number.",
+    "photo": f"A photo is a JPEG, PNG or WebP image of at most {PROOF_MAX_BYTES // (1024 * 1024)} MB.",
+    "text": f"The text is one line of at most {PROOF_TEXT_MAX} characters.",
+}
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_MAGIC = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",)}
+
+
+def proof_problem(photo, mime, text):
+    """The fixed rule on proof sent for an application: a PROOF_PROBLEMS code, or None. A photo is bytes of at most
+    PROOF_MAX_BYTES whose type is one of PROOF_TYPES and whose first bytes say so; text is one plain line of at most
+    PROOF_TEXT_MAX characters (a register or license number: an email address is refused, as Belong sends no code to
+    one yet and an address alone never shows it is theirs); at least one of the two."""
+    has_photo, has_text = photo not in (None, b""), text not in (None, "")
+    if not (has_photo or has_text):
+        return "none"
+    if has_photo:
+        if not isinstance(photo, (bytes, bytearray)) or not 0 < len(photo) <= PROOF_MAX_BYTES or mime not in PROOF_TYPES:
+            return "photo"
+        head = bytes(photo[:12])
+        if mime == "image/webp":
+            if not (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
+                return "photo"
+        elif not any(head.startswith(m) for m in _MAGIC[mime]):
+            return "photo"
+    if has_text:
+        if not isinstance(text, str) or not text.strip() or len(text) > PROOF_TEXT_MAX \
+                or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
+            return "text"
+        if any(c in text for c in "@\uff20\ufe6b"):
+            return "email"
+    return None
+
+
+def check_open(row, held, proof_id) -> bool:
+    """Whether a proof check's verdict may be taken for an application: it is still being checked, a proof is held for
+    it, and that proof is the one the check was sent (its random id)."""
+    return (row is not None and row["state"] == "checking" and isinstance(held, dict) and isinstance(proof_id, str)
+            and hmac.compare_digest(str(held.get("id")), proof_id))
+
+
 RULE_CODES = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "proof")
 _REF = re.compile(r"[0-9a-f]{12}")
 _JOINERS = "'’-"

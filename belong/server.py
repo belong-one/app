@@ -151,6 +151,7 @@ Trust API (for people and their agents; see the trust page for examples):
 """
 from __future__ import annotations
 
+import base64
 import collections
 import hashlib
 import hmac
@@ -169,6 +170,7 @@ from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
                passkeys, payments, places, plans, probe, signin, stripe_api, switches, tour_agent, usage, usernames)
+from . import badges as badges_module
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
@@ -227,11 +229,13 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 
 # How many synthetic people the demo starts with (BELONG_PEOPLE; tests use DemoSession's own 300).
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
-SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto")
+SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto")
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
 # synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
-# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto")
+# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
+# badge applications is opt-in here as everywhere (BELONG_PROOF_CHECK=ai with OPENAI_API_KEY; TRUST.md #145): a key alone
+# never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
+APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto", proof_checker="auto")
 
 # action -> function(session, body)
 ACTIONS = {
@@ -321,6 +325,9 @@ ACTIONS = {
     "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
     "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
     "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
+    # Public badges (badges.py, "Applying"): leave one held, or withdraw an application. Proof goes only through the web
+    # app's own upload path (POST /me/proof), never through an action.
+    "badge_public_leave": lambda s, b: s.badge_public_leave(b.get("slot"), b.get("ref")),
     # Stripe (payments.py): back from Stripe's page (the page's own same-origin check: a ref, or none for the account's
     # own ID check under way), and the person's own gender when their document gave none. Only with Stripe keys and
     # kept accounts (_pay_post); otherwise there is nothing to finish.
@@ -337,7 +344,7 @@ APP_PHONE_ACTIONS = frozenset({
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday", "set_avatar"})
+    "set_birthday", "set_avatar", "badge_public_leave"})
 
 
 class AppLimits(connected.Limits):
@@ -1800,6 +1807,27 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
     return {"banned_extra": banned_rows_shown()}
 
 
+# Proof for a public badge application (POST /me/proof): one image as a data URL, its body at most this.
+PROOF_BODY_MAX = (badges_module.PROOF_MAX_BYTES * 4) // 3 + 8 * 1024
+
+
+def proof_photo(value) -> tuple:
+    """A proof photo sent as a data URL ("data:image/jpeg;base64,..."): (bytes, its type), (None, None) when none was
+    sent, or (False, None) when it isn't one of badges.PROOF_TYPES in base64. badges.proof_problem checks the bytes."""
+    if value is None or value == "":
+        return None, None
+    if not isinstance(value, str) or not value.startswith("data:") or ";base64," not in value[:40]:
+        return False, None
+    head, data = value[5:].split(";base64,", 1)
+    if head not in badges_module.PROOF_TYPES:
+        return False, None
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        return False, None
+    return raw, head
+
+
 def admin_badges(session: DemoSession = None) -> dict:
     """Private badges, for the admin panel: counts only (badges by status, holdings in all), each under COUNT_FLOOR said
     only as "fewer than 20". Never a badge's holders. And public badges: counts by state and each proposal's name, state,
@@ -1814,9 +1842,11 @@ def _public_admin(session: DemoSession) -> dict:
     """Call with the session's lock held: the admin panel's public badges (TRUST.md #141: names and floored interest,
     never who asked)."""
     from . import badge_review
-    rows = [{**r, "asks": floored(r["asks"])} for r in session.badges.public_rows()]
-    return {"counts": floored(session.badges.public_counts()), "rows": rows,
+    apps, per = session.public_admin_applications(floored)
+    rows = [{**r, "asks": floored(r["asks"]), "applications": per.get(r["ref"])} for r in session.badges.public_rows()]
+    return {"counts": floored(session.badges.public_counts()), "rows": rows, "applications": apps,
             "threshold": session.plan_numbers["public_badge_interest"], "reviewer": session.badge_reviewer is not None,
+            "checker": session.proof_checker is not None,
             "kinds": list(badge_review.allowed_kinds(session.verify_on)), "reasons": list(badge_review.REVIEW_CODES)}
 
 
@@ -2654,6 +2684,12 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._same_origin():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
             return self._tour_concierge()
+        if path == "/me/proof":
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            if self._no_store():
+                return
+            return self._proof_upload()
         if path.startswith("/me/"):
             if not (self._same_origin() or (site_me(path) and self._from_site())):
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -2898,6 +2934,45 @@ class _Handler(BaseHTTPRequestHandler):
                 if st is not None and meter is not None:
                     APP._charge(st, meter.tokens, st.main_chat)  # its plan's notice where the Concierge's turns put it
         return self._json(200, out)
+
+    def _proof_upload(self):
+        """POST /me/proof, from the web app's own page only: {"ref", "photo": a data URL of an image or null, "text": a
+        line or null}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
+        most PROOF_BODY_MAX (the only route that takes more than MAX_BODY). Decoded here and handed on in memory: never
+        written to disk or logged, never in an answer. The reply is the new view."""
+        length = self._body_length()
+        if length is None:
+            return self._json(400, {"error": "Bad request: Content-Length"})
+        if length > PROOF_BODY_MAX:
+            return self._json(413, {"error": badges_module.PROOF_PROBLEMS["photo"]})
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self._json(400, {"error": "Bad request."})
+        photo, mime = proof_photo(body.get("photo"))
+        if photo is False:
+            return self._json(400, {"error": badges_module.PROOF_PROBLEMS["photo"]})
+        session = APP
+        with session.lock:
+            who = self._browser(session)
+            phone = who.resolve("me")
+            if phone.kind != "account":
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            if not APP_LIMITS.allow([("any", phone.account), ("write", phone.account)]):
+                return self._json(429, {"error": connected.TOO_MANY})
+            try:
+                session.badge_proof(phone.slot, body.get("ref"), photo, mime, body.get("text"))
+            except DemoError as e:
+                return self._json(400, {"error": str(e)})
+            finally:
+                body = photo = None  # the request's own copy of the proof goes now
+            session.changes += 1
+            found = self._app_view(session, who, phone)
+        if found is None:
+            return self._json(500, {"error": "Belong couldn't show that safely."})
+        return self._json(200, {"phone": found[0], "version": found[1], "result": None})
 
     def _me_post(self, name: str):
         """/me/<name>: the account page's changes, each for this browser's own signed-in account, the reply its new
@@ -3868,6 +3943,7 @@ def _match_if_due(session: DemoSession) -> None:
     its last run sent something, plus once a minute anyway. Call with the session's lock held."""
     session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
     session._reviews_soon()  # Belong's review of public badges waiting for it, on a thread of its own
+    session._checks_soon()  # Belong's proof checks of applications waiting for it, likewise
     now, last = time.monotonic(), _last_match.get(id(session))
     if last is not None:
         changed = last["more"] or _activity(session) != last["seen"]

@@ -811,13 +811,14 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
   always audit real outputs.
 
-**Public badges** (`badges.py` public_*, `badge_review.py`; the product: site content, BADGES.md, "Public badges"): owned
-by no one, checked by Belong, proposed through the chat. The person tells their main agent what they want a badge for, in
+**Public badges** (`badges.py` public_*, `badge_review.py`, `proof_check.py`; the product: site content, BADGES.md,
+"Public badges"): owned by no one, checked by Belong, applied for through the chat. The person tells their main agent what they want a badge for, in
 their own words; the agent (a model) chooses the badge's name (a short neutral name for the role or status, reusing a
 made badge's name that fits: it is given the made badges' names, public, after `main_agent.MADE_BADGES_PREFIX`, through
 `Warden.exit_public_badge_names`; never a name still waiting) and the proof it proposes (`PROOF_KINDS`: identity
 document, email code, public register, the issuer confirms; an identity document only while the ID check is on) and
-whether it lapses, and calls `ask_for_badge` (`DemoSession._main_ask_for_badge`). Every ask meets fixed rules first
+whether it lapses, and calls `apply_for_badge` (`DemoSession._main_apply_for_badge`; exactly those three fields:
+`main_agent.badge_args_ok`). Every ask meets fixed rules first
 (`public_name_problem`: Belong's trust words, official wording, contact details, a slur, 1 to 5 plain words, no word
 mixing letters with digits or another script, nothing sensitive; `public_proof_problem`); asks with one key
 (`public_key`: case, widths, accents, look-alike letters and a plural last word read as one) are one proposal; a name someone else asked for and Belong refused starts a new proposal (the refused one keeps its answer for its own askers), so asking never tells that someone asked; an account's deletion takes its asks and any proposal left with none, and sends one in review below the number back to waiting. Tables
@@ -831,10 +832,41 @@ JSON call; `DemoSession(badge_reviewer=...)`, "auto" on the server, `BELONG_BADG
 anything else left in review and tried again after 30 minutes, at most 50 reviews a day; or, without one, Belong staff in
 the admin panel's Public badges card (approve with proof kinds and lapses, refuse with a reason, remove, clear; each an
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
-is made with its proof written down as fixed kinds. The person's phone, web app and agent see only their own asks
-(`badges.asks`, three states, `Warden.exit_badge_asks`), in the chat a `badge_ask` card; the agent's reply is fixed
-words (`main_agent.BADGE_*`, `FIXED`). Without a model the rule-based agent says it needs Belong's AI agent
-(`BADGE_NO_AGENT`) and asks for nothing. Audited by A29. Applying for and holding a public badge come later.
+is made with its proof written down as fixed kinds.
+
+*Applying* (`badges.py` "Applying"; TRUST.md #141, #145, #146). What the person asks for is a badge to hold, so the ask
+is their application. A badge Belong has made: the application starts at once. One not made: it waits ("Your application
+waits until the badge opens", the same words whatever the count), and when the badge is made every asker gets an
+application started under the same keyed hash as their ask (`public_decide`; table `public_badge_apps`), waiting for its
+own proof (`APP_START`), never held. Opening a badge writes two public receipts (reviewed, made) whatever how many asked,
+never one per application. A badge still waiting after 180 days closes for its askers (`not_opened`) and is deleted 30
+days later. The person can withdraw at any time (`badge_public_leave` -> `public_leave`): a waiting application is their
+ask alone, so it stops counting as interest, a proposal with no ask left goes, and one in review below the threshold
+waits again. The person sends proof on the application's card in the web app (`badgeAppCard`): a photo, shrunk and saved
+again as a JPEG on their own device, and, for a badge a public register shows, a register or license number, through
+POST /me/proof (`_proof_upload`, its own body cap; `badges.proof_problem`: JPEG, PNG or WebP of at most 4 MB, text of at
+most 120 characters, never an email address; 5 a day), held in memory only (`BadgeBook._proofs`) until the decision,
+never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed as unchecked), at most 200 at once
+(`PROOFS_HELD_MAX`); a new book on a store sends applications left being checked back to waiting for proof
+(`_proofs_lost`). A code sent to an email address isn't a proof kind yet (`badge_review.NOT_YET`). Belong's proof-check
+AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): a research request once per badge (name and proof kinds
+only, with web search), then an examination (badge, proof kinds, research notes and the proof) with web search only by
+`search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
+strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, or no verdict); no verdict is tried
+again 3 times at 30 minutes, then closes; at most 100 checks a day; a verdict counts only for the proof it was sent
+(`check_open`). The checker is opt-in: only `BELONG_PROOF_CHECK=ai` with `OPENAI_API_KEY` (`checker_from_env`); turned
+on, the proof (a photo of a real document included) goes to OpenAI. Approved: held, until a year at most or the proof's
+own day when the badge lapses (`HELD_DAYS`); leaving or withdrawing deletes it (`badge_public_leave`), each asked first on
+the card. Without a checker nothing is granted and the card and the agent's reply say checking needs Belong's AI. No
+staff decide an application: the admin panel shows application counts by state, floored
+(`Warden.exit_admin_applications`). The person's phone, web app and agent see only their own applications
+(`badges.applications`, five states: waiting, proof, checking, held, closed; `Warden.exit_badge_applications`), in the
+web app's chat a `badge_application` card, or all of them through `show_cards` kind `badges`; a held public badge shows
+only there (not on the demo's phone or its Badges page). The agent's reply is fixed words (`main_agent.BADGE_*`,
+`FIXED`; `BADGE_APPLIED_IN_APP` where the chat draws no cards, `BADGE_APPLIED_NO_CHECK` without a checker). Without a
+model the rule-based agent says it needs Belong's AI agent (`BADGE_NO_AGENT`) and applies for nothing. Audited by A29
+and A30 (A30 also: keyed digests tie each examination to its own application's proof and the badge's notes; no proof
+held 24 hours; each decision's fixed receipt count). Public badges held don't yet count for holders-only listings.
 
 ### 6.2 Your main agent (the chat icon in the top bar)
 

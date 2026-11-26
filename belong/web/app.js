@@ -245,6 +245,8 @@ const ui = {
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
+  // A public badge application's proof before it is sent (a photo made smaller, and a line of text), in memory only.
+  proofPhoto: {}, proofText: {}, leaveAsk: null,
   // On wide screens what the agent shows opens beside the chat (sideOn): the entry the person opened there (pick), whether
   // they closed it, every entry that has had something to open (known: only one new to it, last in the log, ends their
   // choice), whether a newer one waits while they work in the panel (held), and the control that opened it.
@@ -401,6 +403,15 @@ const realTransport = {
     if (r.status === 401) { location.replace(data.signin || "/"); return null; }
     if (r.status === 429) return null;  // read again a moment later
     if (!r.ok) throw new Error(data.error || "Belong couldn't be reached.");
+    return data;
+  },
+  // Proof for a public badge application: its own path, the only one that takes a photo.
+  async proof(body) {
+    const r = await fetch("/me/proof", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
+    if (!r.ok) return { error: data.error || "That didn't work. Try again." };
     return data;
   },
   async act(name, body) {
@@ -1286,9 +1297,10 @@ function chatItems(carded, asked, inOverview) {
     if (!hide().includes("opportunities") || asked("opportunity", o.id) || asked("opportunities"))
       out.push({ key: "opp:" + o.id, label: "opportunities", of: m => refers(m, "opportunity", o.id) || refers(m, "opportunities"), html: () => opportunityCard(o) });
   }
-  // Their own asks for public badges, each once the agent put its card here (a fixed kind and a ref of their own).
-  for (const b of ((P && P.badges) || {}).asks || []) if (asked("badge_ask", b.ref))
-    out.push({ key: "bask:" + b.ref, label: "badge", of: m => refers(m, "badge_ask", b.ref), html: () => badgeAskCard(b) });
+  // Their own public badge applications, each once the agent put its card here (a fixed kind and a ref of their own), or
+  // all of them when it showed their badges.
+  for (const b of ((P && P.badges) || {}).applications || []) if (asked("badge_application", b.ref) || asked("badges"))
+    out.push({ key: "bapp:" + b.ref, label: "badge", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b) });
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", label: "suggestion", of: () => false, html: suggestionCard });
   // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
   const titled = (kind, html) => () => `<div role="group" aria-label="${esc(PAGE_TITLES[kind])}"><p class="caption tertiary chat-card-title">${esc(PAGE_TITLES[kind])}</p>${html()}</div>`;
@@ -1323,24 +1335,84 @@ function oppAsks(o) {
     return { label, name: key ? key.split(":").slice(1).join(":") : String(label).toLowerCase(), opts };
   });
 }
-// A public badge they asked for (badges.py, "Public badges"): the name their agent chose (the made badge's once made), its
-// state, and the proof from fixed words (what their agent proposed while asked, what Belong wrote down once made); once
-// refused, why, in Belong's fixed words. Never a count. No buttons yet: applying comes later.
+// A public badge application of theirs (badges.py, "Applying"): the badge's name, its proof in fixed words, and its state:
+// waiting for the badge to open, send your proof (a photo, and a register or license number where a register shows it,
+// held only until Belong's proof check decides), being checked, held (with Leave), or closed with Belong's fixed reason.
+// Withdraw (any time before it closes) and Leave ask first, then a destructive button does it. Never a count, never who
+// else asked.
 const PROOF_WORDS = {identity_document: "an identity document", email_code: "a code sent to an email address",
   public_register: "a public register", issuer_confirms: "the issuer confirming it"};
-const REFUSAL_WORDS = {trust: "It would look like Belong speaks for it.", official: "It would look official.",
-  wording: "That wording isn't allowed.", contact: "It looks like contact details.", shape: "A name is 1 to 5 plain words.",
-  look_alike: "A word in it mixes letters with digits or with another alphabet.",
-  sensitive: "It says something sensitive about people.", impersonation: "It would speak for a person or an organization.",
-  singles_out: "It would single out one person.",
-  small_group: "A badge for one group or organization is a private badge, made on the badge dashboard.",
-  unchecked: "Belong couldn't check it.", proof: "Belong can't check it with that proof."};
-function badgeAskCard(b) {
-  const made = b.state === "made", refusedNow = b.state === "refused";
-  const pill = made ? badge("success", "Made") : refusedNow ? badge("error", "Refused") : badge("", "Asked");
-  const proof = b.proof ? `<p class="caption secondary">${made ? "Proof" : "Proof suggested"}: ${esc(b.proof.kinds.map(k => PROOF_WORDS[k] || k).join(", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
-  const why = refusedNow ? `<p class="caption secondary">${esc(REFUSAL_WORDS[b.why] || REFUSAL_WORDS.unchecked)}</p>` : "";
-  return `<div class="card sm intro">${pill}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(made ? b.name + ", checked by Belong" : b.name)}</h3>${proof}${why}</div>`;
+const CLOSED_WORDS = {trust: "it would look like Belong speaks for it", official: "it would look official",
+  wording: "that wording isn't allowed", contact: "it looks like contact details", shape: "a name is 1 to 5 plain words",
+  look_alike: "a word in it mixes letters with digits or with another alphabet",
+  sensitive: "it says something sensitive about people", impersonation: "it would speak for a person or an organization",
+  singles_out: "it would single out one person",
+  small_group: "a badge for one group or organization is a private badge, set up on the badge dashboard",
+  unchecked: "Belong couldn't check it", proof: "Belong can't check it with that proof",
+  not_shown: "the proof didn't show it", not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
+  unreadable: "the proof couldn't be read", wrong_kind: "that isn't the proof this badge needs",
+  unchecked_proof: "Belong couldn't check the proof", removed: "Belong removed the badge", lapsed: "it ran out",
+  not_opened: "not enough people asked for it in time"};
+const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
+const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "You hold it"], closed: ["error", "Closed"]};
+function badgeAppCard(b) {
+  const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
+  // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
+  const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.closed;
+  const proof = b.proof ? `<p class="caption secondary">Proof: ${esc(b.proof.kinds.map(k => PROOF_WORDS[k] || k).join(", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
+  // Withdraw or Leave: the first tap asks, then Cancel or a destructive button that does it.
+  const leave = word => ui.leaveAsk === b.ref
+    ? `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bcancel-${id}" data-act="leave-public-cancel">Cancel</button>
+      <button class="btn destructive sm" id="bgo-${id}" data-act="leave-public" data-ref="${id}">${word}</button></div>`
+    : `<div class="row" style="margin-top: var(--space-3)"><button class="btn ghost sm" id="bleave-${id}" data-act="leave-public-ask" data-ref="${id}">${word}</button></div>`;
+  let body = "";
+  if (b.state === "waiting") body = `<p class="body-s">Your application waits until the badge opens.</p>${leave("Withdraw")}`;
+  else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${leave("Withdraw")}`;
+  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${leave("Leave")}`;
+  else if (b.state === "closed") body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>`;
+  else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
+  else if (b.state === "proof") {
+    const added = !!(ui.proofPhoto || {})[b.ref], register = !!b.proof && b.proof.kinds.includes("public_register");
+    body = `<label class="field-label" for="proof-file-${id}">Photo of your proof</label>
+      <input class="input" type="file" id="proof-file-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-photo" data-ref="${id}">
+      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}
+      ${register ? `<label class="field-label" for="proof-text-${id}" style="margin-top: var(--space-3)">Register or license number</label>
+      <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}
+      <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">Send proof</button></div>
+      ${leave("Withdraw")}`;
+  }
+  return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}</div>`;
+}
+// A proof photo, made smaller and saved again as a JPEG on this page before it is sent (so it is never more than it
+// needs to be, and carries none of the file's own data, such as where it was taken). In this page's memory only.
+function shrinkPhoto(file) {
+  return new Promise(resolve => {
+    if (!file || !/^image\//.test(file.type)) return resolve(null);
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+async function sendProof(ref) {
+  const photo = (ui.proofPhoto || {})[ref] || null, text = ((ui.proofText || {})[ref] || "").trim() || null;
+  if (!photo && !text) { toast("Add your proof first."); return; }
+  if (!transport.proof) { toast("Proof is sent from your own account."); return; }
+  const mine = epoch;
+  pending++; lastInput = now();
+  try {
+    const out = await transport.proof({ ref, photo, text });
+    if (mine !== epoch) return;
+    if (out && out.error) { toast(out.error); return; }
+    delete ui.proofPhoto[ref]; delete ui.proofText[ref];
+    take(out);
+  } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
+  finally { if (mine === epoch) { pending--; afterChange(); } }
 }
 function opportunityCard(o) {
   const f = (o.view && o.view.fields) || {}, { facts, wishes } = matchFacts(f, false), id = esc(o.id);
@@ -1739,6 +1811,10 @@ function toggleCollapse(k) {
 
 // Every click a control can make: its data-act names one of these, with its data-* as arguments.
 const ACTS = {
+  "send-proof": el => sendProof(el.dataset.ref),
+  "leave-public-ask": el => { ui.leaveAsk = el.dataset.ref; ui.focusNext = "bcancel-" + el.dataset.ref; render(); },
+  "leave-public-cancel": () => { const ref = ui.leaveAsk; ui.leaveAsk = null; ui.focusNext = "bleave-" + ref; render(); },
+  "leave-public": el => { ui.leaveAsk = null; act("badge_public_leave", { ref: el.dataset.ref }); },
   // A draft being described goes aside while they look at Found, and comes back with the Belong tab.
   "nav": el => { if (el.dataset.to === "belong") unpark(); else park();
     ui.mode = "dashboard"; ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
@@ -1840,12 +1916,20 @@ const ACTS = {
 };
 // What a field does as it's typed into or changed.
 const INPUTS = {
+  "proof-text": el => { (ui.proofText = ui.proofText || {})[el.dataset.ref] = el.value; },
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },
   "birthday": el => { ui.birthday = el.value; },
 };
 const CHANGES = {
+  "proof-photo": async el => {
+    const ref = el.dataset.ref, file = el.files && el.files[0];
+    const photo = file ? await shrinkPhoto(file) : null;
+    if (file && !photo) { toast("That photo couldn't be read."); return; }
+    (ui.proofPhoto = ui.proofPhoto || {})[ref] = photo;
+    render();
+  },
   "filter": el => { ui.filter = el.value; render(); },
   "sort": el => { ui.sort = el.value; render(); },
   "birthday": el => { ui.birthday = el.value; },

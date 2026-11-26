@@ -32,6 +32,12 @@ the files 0600):
              ask's agent proposed, Belong's own once made, and its number; who asked only as a keyed hash of the ref and
              their account (different for each badge, so one person's asks can't be joined), with the name and proof
              their agent chose; the day's ask count only under a keyed hash of the account and the day.
+  public_badge_apps
+             applications for made public badges (badges.py, "Applying"): the badge's ref, the applicant only as the same
+             keyed hash of the ref and their account as their ask, the application's state (send proof, being checked,
+             held, closed), a closure's code, its days, how many checks failed, when one last failed, who decided
+             ("agent": Belong's proof-check AI, the only one that grants), and the day a lapsing badge runs out. Never
+             the proof itself: a photo or text sent as proof is held in memory only until the decision.
   oauth_clients, oauth_grants, oauth_spent
              the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
              the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
@@ -247,6 +253,19 @@ CREATE TABLE IF NOT EXISTS public_badge_quota (
   key          TEXT PRIMARY KEY,
   day          TEXT NOT NULL,
   n            INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public_badge_apps (
+  ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
+  app_key      TEXT NOT NULL,
+  state        TEXT NOT NULL,
+  why          TEXT,
+  started_on   TEXT NOT NULL,
+  decided_on   TEXT,
+  decided_by   TEXT,
+  tries        INTEGER NOT NULL DEFAULT 0,
+  failed_at    TEXT,
+  until        TEXT,
+  PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS account_notices (
   account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -565,6 +584,7 @@ class AccountStore:
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
                 "SELECT 1 FROM public_badge_asks UNION ALL SELECT 1 FROM public_badge_quota UNION ALL "
+                "SELECT 1 FROM public_badge_apps UNION ALL "
                 "SELECT 1 FROM username_holds UNION ALL SELECT 1 FROM id_holds UNION ALL "
                 "SELECT 1 FROM payments WHERE id_key IS NOT NULL LIMIT 1").fetchone()
             if row is not None and keyed is not None:

@@ -109,9 +109,11 @@ their region, and plain Python.
   could meet the listing, so the demo's seeded badge is the one to try it with. The presenter panel shows
   the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #97.
 - **Public badges.** Tell your agent in the chat what you want a badge for; your agent picks the badge's name and the
-  proof it proposes, and asks Belong for it. Once enough different people asked (an admin number, 1 for now), Belong's
-  review (its review agent with a model, else staff in the admin panel's Public badges card) makes or refuses it, with
-  its proof written down once for everyone. Applying for and holding a public badge come later. TRUST.md #141 to #144.
+  proof it proposes, and applies for it for you. A badge that doesn't exist yet opens once enough different people
+  asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
+  Public badges card) approves it; then everyone who asked has an application. Send your proof (a photo, or a register number) on
+  the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
+  with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. TRUST.md #141 to #146.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live

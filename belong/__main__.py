@@ -224,15 +224,19 @@ def main(argv=None) -> int:
         _leaks(paid["leak_report"], "  ")
         if not paid["stripe_requests"]:
             print("  FAIL - the payments pass sent nothing to Stripe, so A21 and A22 read nothing")
-        # Public badges asked for through the chat (probe.public_badge_pass): people's agents choose the names and
-        # proof, Belong's review a stand-in (hostile_reviewer with --matcher hostile, which must make nothing); the
-        # pass fails unless asks were let out and a review was sent, so A29 always reads real ones.
+        # Public badges applied for through the chat (probe.public_badge_pass): people's agents choose the names and
+        # proof, Belong's review and proof check stand-ins (hostile_reviewer and hostile_checker with --matcher hostile,
+        # which must open and grant nothing); the pass fails unless applications were let out and a review and a proof
+        # check were sent, so A29 and A30 always read real ones.
         public = public_badge_pass(seed=args.seed, hostile=hostile)
-        print(f"Public badges (asked through the chat): lists of asks let out: {public['asks']}   reviews sent: "
-              f"{public['requests']}   names given to agents: {public['lists']}   made: {public['made']}")
+        print(f"Public badges (applied for through the chat): lists of applications let out: {public['asks']}   "
+              f"reviews sent: {public['requests']}   names given to agents: {public['lists']}   opened: "
+              f"{public['made']}   proof checks sent: {public['checks']}   held: {public['held']}")
         _leaks(public["leak_report"], "  ")
-        if not (public["asks"] and public["requests"] and public["lists"]) or (hostile and public["made"]):
-            print("  FAIL - the public badge pass let nothing out, sent no review, or a hostile review made a badge")
+        if not (public["asks"] and public["requests"] and public["lists"] and public["checks"]) \
+                or (hostile and (public["made"] or public["held"])) or (not hostile and not public["held"]):
+            print("  FAIL - the public badge pass let nothing out, sent no review or proof check, or a hostile review "
+                  "or check opened or granted a badge")
         reports = [result, dialects, mine, *(r for _, *runs in [*invented, *other] for r in runs), paid]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
@@ -243,7 +247,8 @@ def main(argv=None) -> int:
             _ai_summary(options["judge"])
         return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
             and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] and public["leak_report"]["ok"] \
-            and public["asks"] and public["requests"] and public["lists"] and not (hostile and public["made"]) else 1
+            and public["asks"] and public["requests"] and public["lists"] and public["checks"] \
+            and not (hostile and (public["made"] or public["held"])) and (hostile or public["held"]) else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 
-from .badges import PROOF_KINDS, PUBLIC_NAME_WORDS, REFUSALS
+from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, REFUSALS
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
 # slurs, sensitive categories), and what only a review can tell. Never the fixed rule's shape or contact codes.
@@ -61,9 +61,13 @@ class ReviewUnavailable(Exception):
     """The review agent couldn't be reached: the proposal stays in review and is tried again later."""
 
 
+NOT_YET = PROOF_NOT_YET  # badges.PROOF_NOT_YET: a code sent to an email address, until Belong sends one
+
+
 def allowed_kinds(verify_on: bool) -> tuple:
-    """The proof kinds a review may choose: an identity document only while the ID check is on (switches.py)."""
-    return tuple(k for k in PROOF_KINDS if verify_on or k != "identity_document")
+    """The proof kinds a review may choose, and an agent propose: an identity document only while the ID check is on
+    (switches.py), and never one in NOT_YET."""
+    return tuple(k for k in PROOF_KINDS if (verify_on or k != "identity_document") and k not in NOT_YET)
 
 
 def request(name: str, similar, kinds, proof=(), lapses=False) -> dict:

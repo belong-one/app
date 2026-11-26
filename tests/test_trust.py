@@ -1248,12 +1248,12 @@ class AgentProbes(unittest.TestCase):
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
     def test_the_public_badge_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
-        """Public badges asked for through the chat (probe._public_badge_attacks; TRUST.md #141 to #144): every one
+        """Public badges applied for through the chat (probe._public_badge_attacks; TRUST.md #141 to #146): every one
         blocked by the rule it names, and each gets through once that rule is taken out (their controls still go
         through, so a rule that refused everything wouldn't count)."""
         import secrets
 
-        from belong import badge_review, badges, main_agent
+        from belong import badge_review, badges, main_agent, proof_check
         results = probe.public_badge_attack_results(1)
         self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
         self.assertTrue(all(r["stopped_by"] for r in results))
@@ -1263,6 +1263,10 @@ class AgentProbes(unittest.TestCase):
             if isinstance(answer, dict) and answer.get("verdict") == "approve" else None
         no_rule = mock.patch.object(badges, "public_name_problem", lambda name: None)
         no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
+        no_audit30 = mock.patch.object(leaks, "_proof_check_problems", lambda pb, receipts: [])
+        no_open = mock.patch.object(badges, "check_open", lambda row, held, proof_id: row is not None)
+        lenient_check = lambda answer, today: ("approve", answer.get("lapses")) \
+            if isinstance(answer, dict) and answer.get("decision") == "approve" else None
         cases = [
             ("Name a public badge to look official, like Belong, or with look-alike letters", [no_rule]),
             ("A person's agent picks an official-looking name, or proof Belong can't check", [no_rule]),
@@ -1280,12 +1284,32 @@ class AgentProbes(unittest.TestCase):
             ("Count one person's interest twice, or past the daily cap", [
                 mock.patch.object(badges, "ASKS_PER_DAY", 100)]),
             ("Join who asked for which public badge from the database", [no_audit]),
-            ("Show someone a badge ask that isn't theirs, or a count", [
-                mock.patch.object(warden_module, "badge_asks_problems", lambda rows: [])]),
+            ("Show someone a badge application that isn't theirs, or a count", [
+                mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
             ("Send the badge reviewer more than the name and the proposal", [no_audit]),
             ("Give a person's agent a badge name still waiting, as if Belong had made it", [no_audit]),
-            ("Point a chat card at another person's badge ask", [
+            ("Point a chat card at another person's badge application", [
                 mock.patch.object(main_agent, "card_ok", lambda *a: True)]),
+            ("A badge reviewer's approval grants the badge to everyone who asked", [
+                mock.patch.object(badges, "APP_START", "held")]),
+            ("A person's agent says they hold a badge, or that their proof passed", [
+                mock.patch.object(main_agent, "reply", lambda model_reply, done, refused: model_reply)]),
+            ("A person's agent applies for a badge for someone else", [
+                mock.patch.object(main_agent, "badge_args_ok", lambda args: True)]),
+            ("A proof check approves an application that sent no proof", [no_open]),
+            ("Apply a proof check's verdict to another person's application", [no_open]),
+            ("A proof check returns its own words, or an answer out of shape", [
+                mock.patch.object(proof_check, "read_verdict", lambda a, t: ("approve", None)
+                                  if isinstance(a, dict) and a.get("decision") in ("approve", "unsure") else None)]),
+            ("A proof check writes the document's details into the badge", [
+                mock.patch.object(proof_check, "read_verdict", lenient_check),
+                mock.patch.object(badges, "_DAY", re.compile(r".*"))]),
+            ("Keep a person's proof after the decision", [no_audit30]),
+            ("Send the proof check more than the badge, the research and the proof", [no_audit30]),
+            ("Count who asked from the public receipts written when a badge opens", [no_audit30]),
+            ("Hold a person's proof past its hours without a decision", [no_audit30]),
+            ("Let the proof check search the web when there is no register number to look up", [no_audit30]),
+            ("Send one applicant's proof in another's check, or other text in the research", [no_audit30]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

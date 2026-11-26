@@ -896,7 +896,7 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual([(h["number"], h["state"]) for h in held], [(number, "pending")])
         self.assertEqual(set(held[0]), {"number", "name", "issuer_name", "description", "state"})
         self.assertEqual(s.phone_state("B")["badges"], {"held": [], "offer": None, "notices": [], "can_hold": False,
-                                                        "asks": [], "can_ask": False})
+                                                        "applications": [], "can_apply": False, "can_check": False})
         s.badge_batches(force=True)
         self.assertEqual(s.phone_state("A")["badges"]["held"][0]["state"], "live")
         s.badge_leave("A", number)

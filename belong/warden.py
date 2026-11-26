@@ -1625,43 +1625,66 @@ def badge_counts_problems(reply) -> list:
     return out
 
 
-# A person's own asks for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141): the
-# Warden's own copy of the shape, the states, the proof kinds and the refusal codes (badges.py has its own).
-BADGE_ASK_KEYS = frozenset({"ref", "name", "state", "proof", "why"})
-BADGE_ASK_STATES = ("asked", "made", "refused")
+# A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
+# #145): the Warden's own copy of the shape, the states, the proof kinds and the closure codes (badges.py has its own).
+BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until"})
+BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms")
-BADGE_ASK_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "impersonation",
-                 "singles_out", "small_group", "unchecked", "proof")
+BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "impersonation",
+                 "singles_out", "small_group", "unchecked", "proof", "not_shown", "not_genuine", "expired", "unreadable",
+                 "wrong_kind", "unchecked_proof", "removed", "lapsed", "not_opened")
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")
+_APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def badge_asks_problems(rows) -> list:
-    """A person's own public badge asks, as their phone may show them: a list of at most BADGE_ASKS_MAX rows, each
-    exactly its keys; a 12-hex ref; a name of plain short text (no board token, no account id or keyed hash); a state
-    of three; the proof (what their agent proposed while asked, Belong's once made) as exactly its fixed kinds and
-    whether it lapses, and none once refused; a refusal's code only once refused. Never a count: no number anywhere."""
+def badge_applications_problems(rows) -> list:
+    """A person's own public badge applications, as their phone may show them: a list of at most BADGE_ASKS_MAX rows,
+    each exactly its keys; a 12-hex ref; a name of plain short text (no board token, no account id or keyed hash); a
+    state of five; the proof (what their agent proposed while waiting, Belong's once the badge is open) as exactly its
+    fixed kinds and whether it lapses, and none once closed; a closure's code only once closed; a day it runs out only
+    while held, as a day. Never a count: no number anywhere, and never the proof they sent."""
     if not isinstance(rows, list) or len(rows) > BADGE_ASKS_MAX:
-        return ["a person's badge asks are a short list"]
+        return ["a person's badge applications are a short list"]
     for r in rows:
-        if not isinstance(r, dict) or set(r) != BADGE_ASK_KEYS:
-            return ["a badge ask has exactly its keys"]
+        if not isinstance(r, dict) or set(r) != BADGE_APP_KEYS:
+            return ["a badge application has exactly its keys"]
         if not (isinstance(r["ref"], str) and _ASK_REF.fullmatch(r["ref"])):
-            return ["a badge ask's ref isn't one"]
+            return ["a badge application's ref isn't one"]
         if not _badge_text_ok(r["name"], "name") or not r["name"].strip():
-            return ["a badge ask's name isn't plain short text"]
-        if r["state"] not in BADGE_ASK_STATES:
-            return ["a badge ask's state isn't one of its three"]
+            return ["a badge application's name isn't plain short text"]
+        if r["state"] not in BADGE_APP_STATES:
+            return ["a badge application's state isn't one of its five"]
         p = r["proof"]
-        if r["state"] != "refused":
+        if r["state"] != "closed":
             if not (isinstance(p, dict) and set(p) == {"kinds", "lapses"} and type(p["lapses"]) is bool
                     and isinstance(p["kinds"], list) and p["kinds"] and len(p["kinds"]) <= len(BADGE_ASK_PROOF)
                     and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in p["kinds"])):
-                return ["a badge ask's proof isn't its fixed kinds"]
+                return ["a badge application's proof isn't its fixed kinds"]
         elif p is not None:
-            return ["a refused badge ask carries proof"]
-        if (r["why"] in BADGE_ASK_WHY) != (r["state"] == "refused") or (r["state"] != "refused" and r["why"] is not None):
-            return ["a badge ask's reason isn't a known one, or isn't refused"]
+            return ["a closed badge application carries proof"]
+        if (r["state"] == "closed") != (r["why"] in BADGE_APP_WHY) or (r["state"] != "closed" and r["why"] is not None):
+            return ["a badge application's reason isn't a known one, or it isn't closed"]
+        u = r["until"]
+        if u is not None and not (r["state"] == "held" and isinstance(u, str) and _APP_DAY.fullmatch(u)):
+            return ["a badge application's day isn't a day of a held badge"]
+    return []
+
+
+# The admin panel's application counts (TRUST.md #145): by state only, each floored, never who.
+ADMIN_APP_STATES = ("proof", "checking", "held", "closed")
+ADMIN_FLOOR_WORDS = re.compile(r"fewer than \d+")
+
+
+def admin_applications_problems(counts) -> list:
+    """Application counts for Belong's admin panel: exactly a dict of the four stored states, each a whole number of at
+    least the floor or the floor's own words ("fewer than 20"). Never a person, a ref or a proof."""
+    if not isinstance(counts, dict) or set(counts) != set(ADMIN_APP_STATES):
+        return ["application counts are exactly one per state"]
+    for v in counts.values():
+        if isinstance(v, bool) or not ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and
+                                                                             ADMIN_FLOOR_WORDS.fullmatch(v))):
+            return ["an application count isn't floored"]
     return []
 
 
@@ -1933,7 +1956,7 @@ APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password"
 # A card the main agent put in its chat (main_agent.CARD_KINDS; TRUST.md #139): the Warden's own copy of the kinds, and
 # which of them name nothing (the rest name one of the person's own listings, matches or opportunity cards).
 APP_CARD_KINDS = frozenset({"profile", "listings", "listing", "matches", "questions", "opportunities", "connections",
-                            "receipts", "settings", "match", "opportunity", "badge_ask"})
+                            "receipts", "settings", "match", "opportunity", "badge_application"})
 _APP_CARD_NO_ID = frozenset({"profile", "listings", "opportunities", "connections", "receipts", "settings"})
 
 
@@ -1951,7 +1974,8 @@ def app_cards_problems(view: dict) -> list:
             if isinstance(i, dict) and isinstance(i.get("intro_id"), str)}
     cids = {c.get("id") for c in view.get("opportunities") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)}
     badges = view.get("badges") if isinstance(view.get("badges"), dict) else {}
-    aids = {a.get("ref") for a in badges.get("asks") or [] if isinstance(a, dict) and isinstance(a.get("ref"), str)}
+    aids = {a.get("ref") for a in badges.get("applications") or [] if isinstance(a, dict)
+            and isinstance(a.get("ref"), str)}
     for m in chat:
         if not isinstance(m, dict) or "cards" not in m:
             continue
@@ -1967,7 +1991,7 @@ def app_cards_problems(view: dict) -> list:
                 ok = cid is None or (isinstance(cid, str) and cid in lids)
             else:
                 ok = isinstance(cid, str) and cid in {"listing": lids, "match": iids, "opportunity": cids,
-                                                      "badge_ask": aids}[kind]
+                                                      "badge_application": aids}[kind]
             if not ok:
                 return ["a card in the chat that isn't the person's own"]
     return []
@@ -2684,11 +2708,13 @@ class Warden:
         number only inside the commitment. Nothing about anyone who held it."""
         self._receipt("admin_badge_revoked", True, {"badge": number})
 
-    PUBLIC_BADGE_RECEIPTS = ("public_badge_asked", "public_badge_reviewed", "public_badge_made", "admin_public_badge")
+    PUBLIC_BADGE_RECEIPTS = ("public_badge_asked", "public_badge_reviewed", "public_badge_made", "admin_public_badge",
+                             "public_badge_applied", "public_badge_checked", "public_badge_left")
 
     def record_public_badge(self, check: str, ref: str, more=None) -> None:
         """A public badge's step (SPEC §2, "Badges", "Public badges"): asked (with a keyed hash of the asker made for
-        that badge alone), reviewed (its outcome and by whom), made (its number) or a Belong staff action. Only the
+        that badge alone), reviewed (its outcome and by whom), made (its number), a Belong staff action, an application
+        started, checked (its outcome code and "agent": only Belong's proof check decides) or left. Only the
         proposal's ref and those inside the commitment: the public log shows that something happened and when, never
         what was asked for or by whom."""
         if check not in self.PUBLIC_BADGE_RECEIPTS:
@@ -2794,13 +2820,21 @@ class Warden:
             return None
         return list(names)
 
-    def exit_badge_asks(self, rows):
-        """A person's own public badge asks, for their own phone, the web app and their main agent's context (SPEC §2,
-        "Badges", "Public badges"): a copy if they have exactly their fixed shape (badge_asks_problems: never a count,
-        never anyone else's), else None and nothing is shown. No receipt: looking is never recorded."""
-        if badge_asks_problems(rows):
+    def exit_badge_applications(self, rows):
+        """A person's own public badge applications, for their own phone, the web app and their main agent's context
+        (SPEC §2, "Badges", "Public badges"): a copy if they have exactly their fixed shape (badge_applications_problems:
+        never a count, never anyone else's, never their proof), else None and nothing is shown. No receipt: looking is
+        never recorded."""
+        if badge_applications_problems(rows):
             return None
         return json.loads(json.dumps(rows))
+
+    def exit_admin_applications(self, counts):
+        """Application counts for Belong's admin panel (TRUST.md #145): a copy if they are exactly one floored count per
+        state (admin_applications_problems), else None and nothing is shown."""
+        if admin_applications_problems(counts):
+            return None
+        return dict(counts)
 
     # -- the person's own AIs: what a connection shows (fixed shapes; leaks.py A19 audits them again) -----------------
 

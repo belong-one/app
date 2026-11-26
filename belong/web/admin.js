@@ -219,7 +219,12 @@ const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", w
                        sensitive: "Sensitive", impersonation: "Impersonation", singles_out: "Singles out one person",
                        small_group: "One group: a private badge", unchecked: "Can't be checked",
                        trust: "Looks like Belong speaks for it", contact: "Contact details",
-                       shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check"};
+                       shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check",
+                       not_opened: "Too few asked in time"};
+// Applications (badges.py, "Applying"): counts by state only, floored, never who and never a proof. Belong's proof-check
+// AI decides each one; there is nothing here to approve or refuse an application.
+const APP_LABELS = {proof: "Waiting for proof", checking: "Being checked", held: "Held", closed: "Closed"};
+const appLine = a => a ? Object.entries(APP_LABELS).map(([k, label]) => `${label.toLowerCase()} ${fmt(a[k])}`).join(" · ") : "";
 let publicData = null, publicOpen = null, publicConfirm = null;
 function publicSay(text, error) {
   $("public-status").className = error ? "err" : "ok";
@@ -228,7 +233,9 @@ function publicSay(text, error) {
 function renderPublic(p) {
   publicData = p;
   $("public-counts").replaceChildren(...Object.entries(p.counts).flatMap(([k, n]) => [el("dt", "", PUBLIC_STATES[k] || k), el("dd", "", fmt(n))]));
-  $("public-review").textContent = p.reviewer ? "Belong's review agent reviews each one." : "No review agent runs here: review each one by hand.";
+  $("public-review").textContent = (p.reviewer ? "Belong's review agent reviews each one." : "No review agent runs here: review each one by hand.") +
+    " Applications are decided by Belong's proof-check AI" + (p.checker ? "" : ", which isn't on here") + ".";
+  $("public-apps").replaceChildren(...Object.entries(APP_LABELS).flatMap(([k, label]) => [el("dt", "", label), el("dd", "", fmt((p.applications || {})[k]))]));
   const list = $("public-list");
   list.replaceChildren(...p.rows.map(r => {
     const li = el("li", "found");
@@ -237,6 +244,7 @@ function renderPublic(p) {
       (!r.proof && r.asked && r.state !== "refused" ? ` · proposed: ${r.asked.kinds.map(k => PROOF_LABELS[k] || k).join(", ")}` : "") +
       (r.proof ? ` · ${r.proof.kinds.map(k => PROOF_LABELS[k] || k).join(", ")} · ${r.proof.lapses ? "lapses" : "doesn't lapse"}` : "") +
       (r.why ? ` · ${REASON_LABELS[r.why] || r.why}` : "")));
+    if (r.applications && (r.state === "made" || r.state === "removed")) li.append(el("p", "caption secondary", "Applications: " + appLine(r.applications)));
     const actions = el("div", "row-actions");
     const button = (label, cls, act) => { const b = el("button", `btn ${cls} sm`, label); b.type = "button"; b.dataset.public = act; b.dataset.ref = r.ref; actions.append(b); };
     if (r.state === "reviewing") {

@@ -8,6 +8,9 @@ os.environ["BELONG_MATCHMAKER"] = "rules"
 # Belong's review of public badge names likewise (badge_review.py): none unless a test passes a stub reviewer
 # (DemoSession(badge_reviewer=stub)), so a model agent's key never makes a test ask a model to review a name.
 os.environ["BELONG_BADGE_REVIEW"] = "rules"
+# Belong's proof check of public badge applications likewise (proof_check.py): none unless a test passes a stub checker
+# (DemoSession(proof_checker=stub)) or a stub HTTP layer (OpenAIProofChecker(post=stub)), so no test sends a proof anywhere.
+os.environ["BELONG_PROOF_CHECK"] = "rules"
 # Text messages and the ID check (belong/switches.py) are off unless BELONG_VERIFY=on, and off is the server's default.
 # The suite's tests that exercise them (signing up by text message, the ID check, Verified marks, verified people only,
 # staff verification) run with the switch on, set here whatever the shell exports; tests/test_verify_off.py turns it

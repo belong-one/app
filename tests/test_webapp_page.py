@@ -557,6 +557,19 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn('class="monogram av-rings"', out["me"])
         self.assertEqual(out["html"].count("av-rings"), 1)  # their own button alone
 
+    def test_receipts_open_from_settings_and_account_opens_in_a_new_tab(self):
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10);
+  const a = env.el("mi-account"); out.account = [a.tagName, a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel"), a.textContent.trim(), !!a.querySelector("svg")];
+  out.receiptsInMenu = !!env.el("mi-receipts");
+  env.click("mi-settings"); await env.advance(10); env.click("set-receipts"); await env.advance(10);
+  out.title = (env.el("h-page") || {}).textContent;
+  env.click("page-back"); await env.advance(10);
+  out.back = [(env.el("h-page") || {}).textContent, env.ctx.document.activeElement && env.ctx.document.activeElement.id];""", self.ada)
+        self.assertEqual(out["account"], ["A", "/account", "_blank", "noopener", "Account, opens in a new tab", True])
+        self.assertFalse(out["receiptsInMenu"])
+        self.assertEqual(out["title"], "Receipts")
+        self.assertEqual(out["back"], ["Settings", "set-receipts"])  # back from receipts returns to Settings
+
     def test_the_menu_switches_to_the_dashboard_and_back_keeping_the_account(self):
         lid = self.lids["Ada"]
         out = self.run_page("""env.click("menu-btn"); await env.advance(10);
@@ -565,7 +578,7 @@ class TheChat(_Page, unittest.TestCase):
   out.dash = env.app().includes("app-rail") && !env.el("chat-main");
   env.click("user-chip"); await env.advance(10); out.back = !!env.el("mi-chat");
   env.click("mi-chat"); await env.advance(10); out.chat = !!env.el("chat-main");""", self.ada)
-        self.assertEqual(out["items"], ["mi-profile", "mi-settings", "mi-account", "mi-receipts", "mi-dashboard", "mi-logout"])
+        self.assertEqual(out["items"], ["mi-profile", "mi-settings", "mi-dashboard", "mi-account", "mi-logout"])
         self.assertTrue(out["dash"])
         self.assertTrue(out["back"])
         self.assertTrue(out["chat"])

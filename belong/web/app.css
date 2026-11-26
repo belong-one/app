@@ -36,9 +36,9 @@ svg { flex-shrink: 0; }
 .home-btn .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--notify); }
 .menu { position: absolute; top: calc(100% + 4px); right: var(--space-3); z-index: 20; min-width: 200px; background: var(--surface-card);
         border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-md); padding: var(--space-1) 0; }
-.menu button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: var(--space-3) var(--space-4); cursor: pointer; font: var(--text-body-s); }
-.menu button:hover, .menu button:focus-visible { background: var(--surface-raised); }
-.menu button.sep { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); color: var(--text-secondary); }
+.menu a, .menu button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: var(--space-3) var(--space-4); cursor: pointer; font: var(--text-body-s); }
+.menu a:hover, .menu a:focus-visible, .menu button:hover, .menu button:focus-visible { background: var(--surface-raised); }
+.menu a.sep, .menu button.sep { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); color: var(--text-secondary); }
 .menu .menu-who { padding: var(--space-3) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-subtle); margin-bottom: var(--space-1); }
 .menu .menu-who span { display: block; overflow-wrap: anywhere; }
 .menu.up { top: auto; bottom: calc(100% + 4px); left: var(--space-2); right: var(--space-2); }
@@ -568,18 +568,14 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .cs-swatch[aria-checked="true"] { border-color: var(--border-accent); }
 .cs-swatch:hover:not([aria-checked="true"]) { border-color: var(--border-default); }
 .cs-swatch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.cs-prev { box-sizing: border-box; width: 26px; height: 26px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 5px;
-  border-radius: var(--radius-sm); border: 1px solid var(--border-default); background: var(--surface-app); overflow: hidden; }
-.cs-prev span { display: block; height: 3px; border-radius: var(--radius-pill); background: var(--text-tertiary); }
-.cs-prev span:first-child { width: 70%; background: var(--accent-ai); }
-.cs-prev span + span { width: 50%; background: var(--border-accent); }
-.cs-prev-hybrid span { border-left: 4px solid var(--accent-ai); background: var(--text-tertiary); border-radius: 0; }
-.cs-prev-hybrid span:first-child { background: var(--text-tertiary); }
-.cs-prev-hybrid span + span { border-left-color: var(--text-tertiary); width: 80%; }
-.cs-prev-messenger { gap: 3px; padding: 0 4px; }
-.cs-prev-messenger span { height: 6px; border-radius: var(--radius-pill); }
-.cs-prev-messenger span:first-child { width: 60%; background: var(--surface-bubble-agent); border: 1px solid var(--border-default); }
-.cs-prev-messenger span + span { width: 55%; align-self: flex-end; background: var(--surface-bubble-me); border: 1px solid var(--border-default); }
+.cs-prev { box-sizing: border-box; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; gap: 2px;
+  border-radius: var(--radius-sm); overflow: hidden; line-height: 1; }
+.cs-prev-mono { background: var(--surface-inverse); color: var(--text-inverse); }
+.cs-g-mono { font: 600 12px var(--font-mono); letter-spacing: -0.5px; }
+.cs-prev-hybrid { background: var(--accent-ai); color: var(--text-primary); }
+.cs-g-col { font: 600 11px var(--font-mono); padding-right: 2px; border-right: 1px solid currentColor; }
+.cs-g-sans { font: 600 12px var(--font-body); }
+.cs-prev-messenger { background: var(--accent-default); color: var(--text-on-accent); }
 @keyframes term-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cs-lined .chat-pane .bubble.typing span { animation: none; } }
 .phone-app { height: 100%; display: flex; flex-direction: column; background: var(--phone-bg); }
@@ -715,3 +711,9 @@ html.tour-playing:not(.tour-pointer-moved), html.tour-playing:not(.tour-pointer-
 .composer-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
 .chat-pane .msg-time { display: block; margin: 2px 0 var(--space-2); font: var(--text-caption); color: var(--text-tertiary); }
 .chat-pane .msg-time.me { text-align: right; }
+
+/* A menu item that opens a new tab: its name and the new-tab mark on one line. */
+.menu a { display: flex; align-items: center; gap: var(--space-2); color: var(--text-primary); }
+.menu a svg { color: var(--text-tertiary); flex-shrink: 0; }
+.menu a.sep { color: var(--text-primary); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

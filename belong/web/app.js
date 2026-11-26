@@ -42,6 +42,7 @@ const HOUSE = svg('<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d
 const CHAT = svg('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', 20);
 const CHAT_S = svg('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', 15);
 const SMILE_PLUS = svg('<path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/><path d="M16 5h6"/><path d="M19 2v6"/>', 16);
+const NEW_TAB = svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>', 14);
 const X_ICON = svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 14);
 const CHEV_L = svg('<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', 16);
 const CHEV_R = svg('<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>', 16);
@@ -534,8 +535,14 @@ function chooseChatStyle(k) {
 }
 // Its switch, a radio group at the bottom right of the chat on the desktop layout (the phone's has no room beside its
 // composer; the choice made there holds on any layout). Each swatch is a small picture of its look.
+// Each look's tile: its own fill and mark, so the three tell apart at a glance (a prompt, a name column, bubbles).
+const CS_GLYPHS = {
+  mono: '<span class="cs-g-mono">&gt;_</span>',
+  hybrid: '<span class="cs-g-col">&gt;</span><span class="cs-g-sans">Aa</span>',
+  messenger: svg('<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>', 16),
+};
 function chatStylePicker() {
-  const swatch = ([k, label]) => `<button type="button" class="cs-swatch" role="radio" id="cs-${k}" aria-checked="${k === chatStyle}" aria-label="${label}" title="${label}" tabindex="${k === chatStyle ? 0 : -1}" data-act="set-chat-style" data-style="${k}" data-on-key="cs-key"><span class="cs-prev cs-prev-${k}" aria-hidden="true"><span></span><span></span></span></button>`;
+  const swatch = ([k, label]) => `<button type="button" class="cs-swatch" role="radio" id="cs-${k}" aria-checked="${k === chatStyle}" aria-label="${label}" title="${label}" tabindex="${k === chatStyle ? 0 : -1}" data-act="set-chat-style" data-style="${k}" data-on-key="cs-key"><span class="cs-prev cs-prev-${k}" aria-hidden="true">${CS_GLYPHS[k] || ""}</span></button>`;
   return `<div class="cs-pick" role="radiogroup" aria-label="Chat style">${CHAT_STYLES.map(swatch).join("")}</div>`;
 }
 const myMonogram = () => `<span class="monogram av-${myAvatar()}" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>`;
@@ -947,11 +954,12 @@ function personHtml(i) {
 
 function menuHtml(up, side) {
   if (!ui.menu) return "";
-  const items = [["profile", "Profile"], ["settings", "Settings"], ["account", "Account"], ["receipts", "Receipts"]];
+  const items = [["profile", "Profile"], ["settings", "Settings"]];
   if (!tourOn) items.push(chatFirst() ? ["dashboard", "Dashboard"] : ["chat", "Chat"]);
   return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
     ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
-    <button role="menuitem" class="sep" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
+    <a role="menuitem" class="sep" id="mi-account" href="/account" target="_blank" rel="noopener" data-act="menu-out"><span class="grow">Account</span>${NEW_TAB}<span class="sr-only">, opens in a new tab</span></a>
+    <button role="menuitem" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
 }
 function userChip() {
   return `<div class="user-foot"><button class="user-chip" id="user-chip" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" data-act="menu-toggle">
@@ -977,6 +985,8 @@ function pageHtml(p) {
       <div class="pop-sep" role="separator"></div>
       ${row("set-suggest", "Suggestions", "One line below your listings", t.suggestions !== false, "set-suggestions")}
       ${row("set-opps", "Opportunities", "Listings looking for what you could offer", !!t.opportunities, "set-opportunities")}
+      <div class="pop-sep" role="separator"></div>
+      <button class="pop-row" id="set-receipts" data-act="menu-item" data-page="receipts"><span class="pop-text"><span class="pop-label">Receipts</span><span class="pop-note">Every check the Warden ran</span></span></button>
       ${isDesk() ? `<div class="pop-sep" role="separator"></div>
       <button class="pop-row" id="set-tour" data-act="menu-item" data-page="tour"><span class="pop-text"><span class="pop-label">Tour</span><span class="pop-note">Watch it again</span></span></button>` : ""}</div></div>`;
   }
@@ -1611,6 +1621,8 @@ const ACTS = {
   "select": el => select(el.dataset.id),
   "menu-toggle": () => { ui.menu = !ui.menu; ui.focusNext = ui.menu ? "mi-profile" : (isDesk() && !chatFirst() ? "user-chip" : "menu-btn"); render(); },
   "menu-item": el => openPage(el.dataset.page),
+  // A link out of the page (Account, in a new tab): the browser opens it; the menu closes after.
+  "menu-out": () => { setTimeout(() => { ui.menu = false; render(); }, 0); },
   // The profile icon's style (set_avatar takes only one of AVATARS).
   "set-avatar": el => chooseAvatar(el.dataset.style, 0),
   // The chat's look (CHAT_STYLES): kept in this browser alone.
@@ -1665,7 +1677,7 @@ const ACTS = {
   "side-open": el => { ui.side.pick = el.dataset.key; ui.side.closed = false; ui.side.held = false; ui.side.from = el.id; ui.focusNext = "h-side"; render(); },
   "side-close": () => { const from = ui.side.from; ui.side.pick = null; ui.side.closed = true; ui.side.held = false; ui.side.from = null;
     ui.focusNext = from && $(from) ? from : "comp-main"; render(); },
-  "page-back": () => { ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
+  "page-back": () => { if (ui.page === "receipts") { ui.page = "settings"; ui.focusNext = "set-receipts"; render(); return; } ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
   "lc-open": el => { const lid = el.dataset.lid; ui.chatPicked[lid] = true; ui.chatOpen[lid] = true; ui.focusNext = "cl-open-" + lid; render(); },
   "cl-toggle": el => {
     const lid = el.dataset.lid, folding = !!ui.chatOpen[lid], picked = folding && !!ui.chatPicked[lid] && overviewNow.has(lid);

@@ -237,7 +237,7 @@ let P = null;          // the person's own view: their phone's, from the server 
 let version = null;
 let account = null;    // their username, for the chip (GET /me/state), best effort
 const ui = {
-  nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, page: null, editing: null, gear: false, gearConfirm: false,
+  nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
@@ -531,7 +531,8 @@ const chatStyleOf = k => CHAT_STYLES.some(([a]) => a === k) ? k : CHAT_STYLES[0]
 let chatStyle = chatStyleOf(store.get(CHAT_STYLE_KEY));
 function chooseChatStyle(k) {
   if (!CHAT_STYLES.some(([a]) => a === k)) return;
-  chatStyle = k; store.set(CHAT_STYLE_KEY, k); ui.focusNext = "cs-" + k; render();
+  // The tiles stay open after a choice (closed only by a click outside them or on the button again).
+  chatStyle = k; store.set(CHAT_STYLE_KEY, k); ui.csOpen = true; ui.csShut = false; ui.focusNext = "cs-" + k; render();
 }
 // Its switch, a radio group at the bottom right of the chat on the desktop layout (the phone's has no room beside its
 // composer; the choice made there holds on any layout). Each swatch is a small picture of its look.
@@ -544,7 +545,7 @@ const CS_GLYPHS = {
 // The rail's chat style button (above dark mode): its three tiles open beside it on hover, or on a click or Enter for
 // touch and the keyboard (focus then goes to the chosen tile; Escape closes it and goes back to the button).
 function chatStyleMenu() {
-  return `<span class="rail-cs-wrap${ui.csOpen ? " open" : ""}"><button class="icon-sq rail-cs" id="cs-btn" aria-label="Chat style" title="Chat style" aria-haspopup="true" aria-expanded="${!!ui.csOpen}" data-act="cs-toggle">${CHAT_S}</button>
+  return `<span class="rail-cs-wrap${ui.csOpen ? " open" : ui.csShut ? " shut" : ""}"><button class="icon-sq rail-cs" id="cs-btn" aria-label="Chat style" title="Chat style" aria-haspopup="true" aria-expanded="${!!ui.csOpen}" data-act="cs-toggle">${CHAT_S}</button>
     <div class="cs-pop">${chatStylePicker()}</div></span>`;
 }
 function chatStylePicker() {
@@ -1633,7 +1634,11 @@ const ACTS = {
   "set-avatar": el => chooseAvatar(el.dataset.style, 0),
   // The chat's look (CHAT_STYLES): kept in this browser alone.
   "set-chat-style": el => chooseChatStyle(el.dataset.style),
-  "cs-toggle": () => { ui.csOpen = !ui.csOpen; if (ui.csOpen) ui.focusNext = "cs-" + chatStyle; render(); },
+  // The button opens the tiles and, open (by a click or by hover), closes them; closed this way, hover doesn't reopen
+  // them until the pointer has left (ui.csShut).
+  "cs-toggle": el => { let hovered = false; try { hovered = el.closest(".rail-cs-wrap").matches(":hover:not(.shut)"); } catch (e) { /* no :hover here */ }
+    const shown = ui.csOpen || hovered;
+    ui.csOpen = !shown; ui.csShut = shown; if (ui.csOpen) ui.focusNext = "cs-" + chatStyle; render(); },
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
   "dlg-cancel": () => { ui.dialog = null; render(); },
@@ -1802,6 +1807,7 @@ document.addEventListener("click", e => {
   if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
   if (again && document.body.contains(t)) render();
 });
+document.addEventListener("mouseover", e => { if (ui.csShut && !(e.target.closest && e.target.closest(".rail-cs-wrap"))) { ui.csShut = false; const w = document.querySelector(".rail-cs-wrap.shut"); if (w) w.classList.remove("shut"); } });
 document.addEventListener("input", e => { const el = e.target; if (el && el.dataset && INPUTS[el.dataset.onInput] && within(el)) INPUTS[el.dataset.onInput](el, e); });
 document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && CHANGES[el.dataset.onChange] && within(el)) CHANGES[el.dataset.onChange](el, e); });
 document.addEventListener("toggle", e => { const el = e.target; if (el && el.tagName === "DETAILS" && el.dataset && el.dataset.lid) ui.openMatches[el.dataset.lid] = el.open; }, true);

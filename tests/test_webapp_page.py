@@ -1193,6 +1193,20 @@ class TheChatStyles(_Page, unittest.TestCase):
         self.assertEqual(out["open"], ["true", True, "cs-mono"])  # focus goes to the chosen tile
         self.assertEqual(out["closed"], ["false", "cs-btn"])
 
+    def test_the_tiles_stay_open_after_a_choice_and_close_on_a_click_outside_or_the_button(self):
+        out = self.run_page("""const D = env.ctx.document, open = () => !!D.querySelector(".rail-cs-wrap.open");
+  env.click("cs-btn"); await env.advance(10); env.click("cs-hybrid"); await env.advance(10);
+  out.afterPick = [open(), (D.querySelector(".chat-app") || {}).className.includes("cs-hybrid")];
+  env.click("cs-messenger"); await env.advance(10); out.again = open();
+  env.click("comp-main"); await env.advance(10); out.outside = open();
+  env.click("cs-btn"); await env.advance(10); out.reopened = open();
+  env.click("cs-btn"); await env.advance(10); out.button = open();""", self.ada)
+        self.assertEqual(out["afterPick"], [True, True])  # choosing keeps them open
+        self.assertTrue(out["again"])
+        self.assertFalse(out["outside"])  # a click outside closes them
+        self.assertTrue(out["reopened"])
+        self.assertFalse(out["button"])  # and so does the button again
+
     def test_clicks_and_arrows_change_the_look_and_keep_it_and_send_nothing(self):
         out = self.run_page(f"""{self.LOOK} const before = env.writes().length;
   env.click("cs-hybrid"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,

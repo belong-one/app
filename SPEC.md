@@ -860,9 +860,17 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   in plain text (the page also draws any markdown as plain text, bold kept). A card whose thing has gone is no longer
   sent (`chat_cards_kept`), and the Warden lets the view out only with such cards (`app_cards_problems`). Without a
   model, a message that plainly asks to see one (`show_asked`: a word for seeing, a word for changing before what its
-  card changes, or a question whether there is any) shows that card instead of starting a listing, and a message that
-  only asks to start a listing (`start_asked`), with nothing or a new listing open, is asked what it's for, starting
-  nothing yet.
+  card changes, or a question whether there is any) shows that card instead of starting a listing; one that names one
+  of their own listings by its title, or (with no listing open) an item of their info by its label, in such a shape or
+  with a word for starting matching, pausing or resuming (`named_asked`, read only against their own phone's titles
+  and labels), shows that listing's matches or questions, its card (which holds those buttons) or their profile; and
+  a message that only asks to start a listing (`start_asked`), with nothing or a new listing open, is asked what it's
+  for, starting nothing yet. On wide screens, while nothing is open beside the chat, its place lists a few suggested
+  messages (`promptList` in app.js): first their own, built on the page from their own view by fixed rules (a listing
+  by a title of its own, never a stand-in like "New listing" (`own_title`): the open one, then those waiting on them;
+  its new matches or questions when live, resuming when paused, starting matching when ready, else editing; an item
+  of their info by its label, shown and not sensitive only, never a value), then the fixed ones, leaving out only
+  those their own already cover; a click only fills the message box.
 - **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
   refused with a short reason. The model is told only their own phone's view (`main_agent.context`: their listings
   with every detail shown or hidden, options and Belong's questions; their info and settings; their matches in every

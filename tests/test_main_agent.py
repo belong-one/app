@@ -706,6 +706,77 @@ class RulesShowCards(unittest.TestCase):
                 self.assertNotEqual(last(s)["text"], main_agent.START_WHAT)
 
 
+class RulesNamedByTitle(unittest.TestCase):
+    """Without a model, a message that names one of the person's own listings by its title, or an item of their info
+    by its label, shows that card (main_agent.named_asked): read only against their own phone's titles and labels,
+    never another person's, and anything else goes on as before."""
+
+    PHONE = {"listings": [{"id": "x1", "title": "Someone to repair old radios"}, {"id": "x2", "title": "Kayak trips"},
+                          {"id": "x3", "title": "Café owner in Évora"}],
+             "info": [{"key": "home_town", "label": "home town", "visibility": "shown", "sensitive": False},
+                      {"key": "children", "label": "Children", "visibility": "shown", "sensitive": False}]}
+
+    def test_a_listing_named_by_its_title_in_several_wordings(self):
+        for text, want in (("Any new matches for someone to repair old radios?", ("matches", "x1")),
+                           ("do I have any matches for KAYAK TRIPS yet", ("matches", "x2")),
+                           ("show me the questions on kayak trips", ("questions", "x2")),
+                           ("Any new questions for café owner in évora?", ("questions", "x3")),
+                           ("please start matching for kayak trips", ("listing", "x2")),
+                           ("begin matching kayak trips", ("listing", "x2")),
+                           ("Resume kayak trips", ("listing", "x2")),
+                           ("can you pause someone to repair old radios", ("listing", "x1")),
+                           ("edit kayak trips please", ("listing", "x2")),
+                           ("show me kayak trips", ("listing", "x2")),
+                           ("Update my home town", ("profile", None)),
+                           ("where's my home town?", ("profile", None)),
+                           ("Update children on my profile", ("profile", None)),
+                           ("can I change my home town in my info please", ("profile", None))):
+            with self.subTest(text=text):
+                self.assertEqual(main_agent.named_asked(text, self.PHONE), want)
+
+    def test_anything_else_falls_through(self):
+        for text in ("kayak trips", "I love kayak trips", "any new matches for canoe trips", "kayak trips in spring",
+                     "show me kayak", "matches for kayak trips", "update my town", "I want to start kayak trips",
+                     "someone to show me kayak trips and more", "update kayak trips on my profile",
+                     "children on my profile", "update my town on my profile", ""):
+            with self.subTest(text=text):
+                self.assertIsNone(main_agent.named_asked(text, self.PHONE))
+        # With a listing open, an item of their info isn't read (what they type there is about that listing).
+        self.assertIsNone(main_agent.named_asked("update my home town", self.PHONE, "x1"))
+        # Two of theirs with one title: the one they have open, else their listings to pick from.
+        two = {"listings": [{"id": "y1", "title": "Kayak trips"}, {"id": "y2", "title": "kayak trips!"}]}
+        self.assertEqual(main_agent.named_asked("resume kayak trips", two, "y2"), ("listing", "y2"))
+        self.assertEqual(main_agent.named_asked("resume kayak trips", two), ("listings", None))
+
+    def test_the_rule_based_agent_shows_their_own_and_never_anyone_elses(self):
+        s = matched()
+        s.llm = None
+        with s.lock:
+            other = s.new_listing("B")
+            s.submit("B", {"intent_text": "Looking for a harmonica teacher in Ghent.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": SHOWN} for k, v in {
+                    "country": "Belgium", "city": "Ghent", "seeking": "a harmonica teacher",
+                    "offering": "a harmonica student"}.items()]}, other)
+            from belong import your_info
+            your_info.absorb(s.slots["A"].info, [{"key": "me:home_town", "value": "Ghent", "visibility": SHOWN}])
+        mine = s.phone_state("A")["listings"][0]
+        label = s.phone_state("A")["info"][0]["label"]
+        n = len(s.slots["A"].listings)
+        for text, card in ((f"Any new matches for {mine['title'].lower()}?", {"kind": "matches", "id": mine["id"]}),
+                           (f"show me {mine['title'].upper()}", {"kind": "listing", "id": mine["id"]}),
+                           (f"Update my {label}", {"kind": "profile", "id": None}),
+                           (f"Update {label.lower()} on my profile", {"kind": "profile", "id": None})):
+            with self.subTest(text=text):
+                s.main_message("A", text)
+                self.assertEqual(last(s)["cards"], [card])
+                self.assertEqual(len(s.slots["A"].listings), n)
+        # Another person's title is no listing of theirs: it goes on as before (a new draft), never their card.
+        s.main_message("A", "Any new matches for a harmonica teacher?")
+        self.assertNotIn("cards", last(s))
+        self.assertEqual(len(s.slots["A"].listings), n + 1)
+        self.assertNotIn(other, json.dumps(s.phone_state("A")["main_chat"]))
+
+
 class NoCardsDrawn(unittest.TestCase):
     """Where the chat draws no cards (the message channel, the demo's phone), a tool that only puts a card on screen is
     refused in fixed words, so no reply points at a card that isn't there."""

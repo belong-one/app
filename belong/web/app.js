@@ -11,7 +11,8 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
-const low = t => t ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+// Lowercased at the start for the middle of a sentence, unless it starts with capitals together (an initialism).
+const low = t => t && !/^\p{Lu}\p{Lu}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
 const val = v => Array.isArray(v) ? v.join(", ") : v;
 const andList = v => { const a = [].concat(v).map(String); return a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || ""; };
 const orList = v => { const a = [].concat(v).map(String); return a.length > 1 ? `${a.slice(0, -1).join(", ")} or ${a[a.length - 1]}` : a[0] || ""; };
@@ -238,7 +239,7 @@ let version = null;
 let account = null;    // their username, for the chip (GET /me/state), best effort
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
-  focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
+  focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
@@ -848,7 +849,7 @@ function sideHtml() {
 // While nothing is open beside the chat, its place holds a few things to ask (the owner's choice), in the person's own
 // voice: each fills the composer and sends nothing. Which ones follow from what they have, by one rule: a prompt about
 // something only once they have it (matches with a live listing, their listings with one). Fixed words, no AI; each
-// gets its answer with or without a model (main_agent.start_asked, show_asked).
+// gets its answer with or without a model (main_agent.start_asked, show_asked, named_asked).
 const hasLive = () => listings().some(l => statusOf(l) === "live");
 const PROMPTS = [
   ["new", "Make a new listing", () => true],
@@ -864,20 +865,73 @@ const PROMPTS = [
   ["settings", "Show my settings", () => true],
   ["receipts", "Show my receipts", () => true],
 ];
+// Their own ones first, from their own view by fixed rules: a listing by its title as their phone shows it (the one
+// they have open first, then those waiting on them, then the rest in order; at most PROMPT_LISTINGS listings and
+// PROMPT_LISTING_MAX prompts), and an item of their info by its label (shown, never sensitive: never a value, never
+// anything hidden; at most PROMPT_INFO). A listing with no title of its own (own_title: not a stand-in like "New
+// listing"), a name with no letter or digit, or one too long to fit, is left out rather than cut, so each names it
+// exactly as their phone does, in words the agent without a model reads back.
+const PROMPT_LISTINGS = 2, PROMPT_LISTING_MAX = 3, PROMPT_INFO = 2, PROMPT_NAME_MAX = 40;
+const idPart = t => String(t).replace(/[^A-Za-z0-9_-]+/g, "-");
+const nameable = t => !!t && /[\p{L}\p{N}]/u.test(t) && t.length <= PROMPT_NAME_MAX;
+function personalPrompts() {
+  const out = [], named = l => !!l.own_title && nameable(l.title) && nameable(titleOf(l));
+  const cur = L(P && P.current), all = listings().filter(named);
+  const order = [...new Set([...(cur && named(cur) ? [cur] : []), ...all.filter(needsYou), ...all])].slice(0, PROMPT_LISTINGS);
+  const mine = [];
+  for (const l of order) {
+    const t = low(titleOf(l)), key = "l-" + idPart(l.id), st = statusOf(l);
+    if (st === "live") {
+      mine.push([key + "-matches", `Any new matches for ${t}?`]);
+      if (questionsOf(l).length) mine.push([key + "-questions", `Any new questions for ${t}?`]);
+    } else if (st === "paused") mine.push([key + "-resume", `Resume ${t}`]);
+    else if (canSave({ draft: l.draft }, l)) mine.push([key + "-start", `Start matching for ${t}`]);
+    else mine.push([key + "-edit", `Edit ${t}`]);
+  }
+  out.push(...mine.slice(0, PROMPT_LISTING_MAX));
+  const labels = new Set();
+  for (const i of (P && P.info) || []) {
+    if (i.sensitive || i.visibility !== "shown" || !nameable(i.label)) continue;
+    const label = low(String(i.label));
+    if (labels.has(label.toLowerCase()) || labels.size >= PROMPT_INFO) continue;
+    labels.add(label.toLowerCase());
+    out.push(["i-" + idPart(i.key), `Update ${label} on my profile`]);
+  }
+  return out;
+}
+// Every prompt now: theirs first, then the fixed ones, each text once; [key, text]. A fixed one their own already
+// cover is left out (new matches, or new questions, when every live listing has its own; editing their listings when
+// they have one and it has its own), and the fixed ones are never cut for theirs.
+function promptList() {
+  const seen = new Set(), keys = new Set(), mine = personalPrompts(), has = new Set(mine.map(([k]) => k));
+  const live = listings().filter(l => statusOf(l) === "live"), all = listings();
+  const own = l => "l-" + idPart(l.id);
+  const covered = {
+    matches: live.length > 0 && live.every(l => has.has(own(l) + "-matches")),
+    questions: live.length > 0 && live.every(l => has.has(own(l) + "-questions")),
+    "edit-listings": all.length === 1 && ["-matches", "-resume", "-start", "-edit"].some(e => has.has(own(all[0]) + e)),
+  };
+  return [...mine, ...PROMPTS.filter(([k, , when]) => !covered[k] && when())].filter(([k, t]) => {
+    const n = t.toLowerCase();
+    if (seen.has(n) || keys.has(k)) return false;
+    seen.add(n); keys.add(k); return true;
+  });
+}
 function promptsHtml() {
-  const list = PROMPTS.filter(([, , when]) => when());
+  const list = promptList();
   return `<div class="chat-prompts" id="chat-prompts" role="group" aria-labelledby="h-prompts"><p class="label tertiary" id="h-prompts">Suggestions</p>
-    <div class="prompt-list">${list.map(([k, text]) => `<button type="button" class="prompt-btn" id="pr-${k}" data-act="prompt-fill" data-key="${k}">${esc(text)}</button>`).join("")}</div></div>`;
+    <div class="prompt-list">${list.map(([k, text]) => `<button type="button" class="prompt-btn" id="pr-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}">${esc(text)}</button>`).join("")}</div></div>`;
 }
 // A prompt goes in the composer as if typed, focus there with the caret at its end. What they typed is never lost, and
-// never sent with it as one message: an empty box, or one holding only another prompt, takes it in place; anything
-// else they wrote is held aside (ui.heldMain) and comes back in the box once that message is sent.
+// never sent with it as one message: an empty box, or one holding only another prompt (one on the list now, or the
+// last one filled, which the list may since have dropped), takes it in place; anything else they wrote is held aside
+// (ui.heldMain) and comes back in the box once that message is sent.
 function fillPrompt(k) {
-  const p = PROMPTS.find(([key]) => key === k);
+  const list = promptList(), p = list.find(([key]) => key === k);
   if (!p) return;
   const typed = (ui.drafts.main || "").trim();
-  if (typed && !PROMPTS.some(([, t]) => t === typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
-  ui.drafts.main = p[1];
+  if (typed && typed !== ui.filledPrompt && !list.some(([, t]) => t === typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
+  ui.drafts.main = p[1]; ui.filledPrompt = p[1];
   ui.focusNext = "comp-main"; ui.caretEnd = true; render();
 }
 function conciergeBubbles() {
@@ -1506,7 +1560,7 @@ async function sendConcierge() {
   const text = (ui.drafts.main || "").trim();
   if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
-  ui.drafts.main = ""; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; render();
+  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; render();
   const mine = epoch;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;

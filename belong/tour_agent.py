@@ -124,8 +124,13 @@ def _title(draft) -> str:
     return DemoSession._title(draft)
 
 
+def _own_title(draft) -> bool:
+    from .demo import DemoSession
+    return DemoSession._own_title(draft)
+
+
 def _blank(lid: str, n: int) -> dict:
-    return {"id": lid, "n": n, "title": "New listing", "listed": False, "active": True, "has_profile": False,
+    return {"id": lid, "n": n, "title": "New listing", "own_title": False, "listed": False, "active": True, "has_profile": False,
             "kind": None, "draft": None, "chat": [], "intros": [], "followups": [],
             "prefs": {"notify_close": False, "notify_questions": False}, "offers": [], "show_requests": [],
             "entry": None, "unsaved": False, "agent_busy": False, "wants": None, "choices": {}}
@@ -177,7 +182,7 @@ class _Turn:
                 l["unsaved"] = True
         l["chat"] += [{"from": "main", "text": text, "typed": self.typed}, *([{"from": "agent", "text": reply}] if reply else [])]
         if not l.get("listed") and l.get("draft"):
-            l["title"] = _title(l["draft"])
+            l["title"], l["own_title"] = _title(l["draft"]), _own_title(l["draft"])
         if fresh:
             self.s["listings"].append(l)
             self.effects.append({"op": "new", "id": l["id"], "listing": {**copy.deepcopy(l), "chat": []}})

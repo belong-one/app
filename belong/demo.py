@@ -1211,9 +1211,17 @@ class DemoSession:
     @classmethod
     def _live_title(cls, listing) -> str:
         """The title of what is actually live (what matching reads), not of a draft."""
-        draft = {"kind": listing.get("kind").value if listing.get("kind") else None, "intent_text": listing.intent_text,
-                 "fields": [{"key": f.key, "value": value_to_json(f.value)} for f in listing.fields]}
-        return cls._title(draft, listing)
+        return cls._title(cls._live_draft(listing), listing)
+
+    @classmethod
+    def _live_own_title(cls, listing) -> bool:
+        """_own_title for what is actually live."""
+        return cls._own_title(cls._live_draft(listing), listing)
+
+    @staticmethod
+    def _live_draft(listing) -> dict:
+        return {"kind": listing.get("kind").value if listing.get("kind") else None, "intent_text": listing.intent_text,
+                "fields": [{"key": f.key, "value": value_to_json(f.value)} for f in listing.fields]}
 
     @staticmethod
     def _live_values(listing) -> dict:
@@ -1320,6 +1328,17 @@ class DemoSession:
             return KIND_TITLES[kind]
         text = (draft or {}).get("intent_text") or (board_listing.intent_text if board_listing else "")
         return (text[:57] + "…") if len(text) > 60 else (text or "New listing")
+
+    @staticmethod
+    def _own_title(draft, board_listing=None) -> bool:
+        """Whether _title names the listing by its own words (a headline, what it's looking for, its description),
+        not by a stand-in every such listing shares ("New listing", its kind's name). The same order _title reads."""
+        fields = {f["key"]: f["value"] for f in (draft or {}).get("fields", []) if f.get("value")}
+        if fields.get("headline") or fields.get("seeking"):
+            return True
+        if ((draft or {}).get("kind") or "") in KIND_TITLES:
+            return False
+        return bool((draft or {}).get("intent_text") or (board_listing.intent_text if board_listing else ""))
 
     # -- 1. accounts: the doors in, and the ID check (simulated) ------------------------------------------
 
@@ -4956,7 +4975,8 @@ class DemoSession:
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
-        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked), asks what a listing
+        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked) or the card of one of
+        their listings or their profile it names by title or label (main_agent.named_asked), asks what a listing
         is for when a message only asks to start one with nothing or a new listing open (main_agent.start_asked), and
         otherwise starts a new listing from the message and says so; a model that can't be reached part-way starts nothing,
         and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning any listing's
@@ -4985,7 +5005,8 @@ class DemoSession:
                 raise DemoError("Your agent is still replying.")
             self._hold_if_paused(st)
             # Before their message: the question they answer is in it, and what they have open.
-            ctx = main_agent.context(self.phone_state(slot), context)
+            phone = self.phone_state(slot)
+            ctx = main_agent.context(phone, context)
             if not cards:
                 ctx += "\n" + main_agent.NO_CARDS_CONTEXT
             offered, asking = st.offered_suggestion, st.asking
@@ -5055,6 +5076,13 @@ class DemoSession:
                 if kind == "listing" and mine is None:
                     kind = "listings"  # one listing, with none open: their listings, to pick from
                 lid = mine if kind in ("matches", "questions", "listing") else None
+                self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
+                                opened, text)
+            elif main_agent.named_asked(text, phone, context) is not None:
+                # The rule-based agent, asked about one of their own listings by its title or an item of their info by
+                # its label (main_agent.named_asked: their own typed words, read against their own phone's titles and
+                # labels): that listing's matches or questions, its card, or their profile, as show_cards puts it.
+                kind, lid = main_agent.named_asked(text, phone, context)
                 self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
                                 opened, text)
             elif context == "me" or (greeted and context is None):
@@ -6155,11 +6183,16 @@ class DemoSession:
             l = self.board.listing(mine.id)
             hidden_keys = [{"key": f.key, "label": agent.label_for(f.key)} for f in l.fields if f.visibility == HIDDEN]
         title = self._live_title(self.board.listing(mine.id)) if listed else self._title(mine.draft)
+        own_title = self._live_own_title(self.board.listing(mine.id)) if listed else self._own_title(mine.draft)
         if mine.from_opportunity:  # named by what they offer, and where it came from
             offering = (self.board.listing(mine.id).shown() if listed else self._draft_values(mine.draft)).get("offering")
             offering = offering[0] if isinstance(offering, list) else offering
-            title = f"{offering}, from an opportunity" if isinstance(offering, str) and offering else title
+            if isinstance(offering, str) and offering:
+                title, own_title = f"{offering}, from an opportunity", True
         return {"id": mine.id, "n": mine.n, "title": title, "from_opportunity": bool(mine.from_opportunity),
+                # Whether that title is the listing's own words, not a stand-in like "New listing": the page names a
+                # listing in its suggestions only then.
+                "own_title": own_title,
                 "unsaved": self._unsaved(mine),
                 "active": self.board.listing(mine.id).active if listed else True,
                 "kind": (mine.draft or {}).get("kind"), "listed": listed, "draft": mine.draft, "choices": dict(mine.choices), "chat": mine.chat,

@@ -1313,9 +1313,13 @@ class TheSuggestions(_Page, unittest.TestCase):
       live: g ? !!g.closest("[aria-live]") || g.hasAttribute("aria-live") : null }; };"""
 
     def test_the_suggestions_sit_beside_the_chat_and_follow_what_the_person_has(self):
+        lid = self.ada["listings"][0]["id"]
+        # Theirs first (here the one listing, live or a draft ready to start), then the fixed ones they don't already
+        # cover (new matches and editing their listings, when the one listing has its own), none cut.
+        self.assertTrue(self.ada["listings"][0]["own_title"])  # the server says its title is its own
         for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
-                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
-                            (False, ["pr-new", "pr-listings", "pr-edit-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])):
+                            (True, [f"pr-l-{lid}-matches", "pr-new", "pr-questions", "pr-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
+                            (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
   out.words = [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent.trim());""", self.view(listed))
@@ -1323,8 +1327,101 @@ class TheSuggestions(_Page, unittest.TestCase):
                 self.assertEqual(a["ids"], ids)
                 self.assertFalse(a["panel"])
                 self.assertEqual((a["role"], a["labelled"], a["caption"], a["live"]), ("group", "h-prompts", "Suggestions", False))
-        self.assertEqual(out["words"], ["Make a new listing", "Show my listings", "Edit my listings", "Show my matches", "Show my profile",
-                                        "Update my profile", "Show my settings", "Show my receipts"])
+        title = self.ada["listings"][0]["title"]
+        self.assertEqual(out["words"], [f"Start matching for {title[0].lower() + title[1:]}", "Make a new listing", "Show my listings",
+                                        "Show my matches", "Show my profile", "Update my profile", "Show my settings",
+                                        "Show my receipts"])
+
+    def mine(self, listings, info=(), current=None):
+        """Ada's view with these listings ((id, title, status) each, made from her own) and info rows. A title of None is
+        what the server sends for a listing with no words of its own yet: its stand-in, not its own."""
+        v = self.view(True)
+        base = v["listings"][0]
+        v["listings"] = []
+        for lid, title, status in listings:
+            l = json.loads(json.dumps(base))
+            l.update(id=lid, title=title or "New listing", own_title=title is not None, listed=status != "draft",
+                     active=status == "live", has_profile=True)
+            v["listings"].append(l)
+        v["info"] = [dict(i) for i in info]
+        v["current"] = current
+        return v
+
+    PILLS = """out.ids = [...env.ctx.document.querySelectorAll("#chat-prompts button")].map(b => b.id);
+  out.words = [...env.ctx.document.querySelectorAll("#chat-prompts button")].map(b => b.textContent);
+  out.html = env.el("chat-prompts") ? env.el("chat-prompts").innerHTML : "";"""
+
+    def test_their_own_come_first_from_their_listings_and_shown_info_by_fixed_rules(self):
+        info = [{"key": "me:home_town", "label": "home town", "values": ["Ghent"], "visibility": "shown", "sensitive": False},
+                {"key": "religion", "label": "Religion", "values": ["Quaker"], "visibility": "hidden", "sensitive": True},
+                {"key": "me:night_shift", "label": "night shift", "values": ["QZXCANARY"], "visibility": "hidden", "sensitive": False},
+                {"key": "me:favourite_tea", "label": "Favourite tea", "values": ["Oolong"], "visibility": "shown", "sensitive": False},
+                {"key": "me:third_thing", "label": "third thing", "values": ["x"], "visibility": "shown", "sensitive": False}]
+        v = self.mine([("a1", "Kayak trips", "live"), ("a2", "Pottery wheel time", "paused"),
+                       ("a3", "Someone to share a very long drive across the whole country", "live"), ("a4", None, "live"),
+                       ("a6", "\u2605 \u2605 !", "live"), ("a5", "Board game nights", "live")], info, current="a2")
+        out = self.run_page(self.PILLS, v)
+        # The open listing first, then the rest in order (at most two listings; one with no title of its own, none with a
+        # letter or digit, or too long a title left out, never cut), then shown info by label (at most two; never
+        # sensitive, never hidden), then every fixed one (none cut; here no listing covers them all).
+        self.assertEqual(out["ids"][:10], ["pr-l-a2-resume", "pr-l-a1-matches", "pr-i-me-home_town", "pr-i-me-favourite_tea",
+                                           "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-all-matches"])
+        self.assertEqual(out["ids"][-4:], ["pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])
+        self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Any new matches for kayak trips?",
+                                            "Update home town on my profile", "Update favourite tea on my profile"])
+        self.assertEqual(len(set(out["ids"])), len(out["ids"]))
+        self.assertFalse([i for i in out["ids"] if i.startswith(("pr-l-a3", "pr-l-a4", "pr-l-a6"))])
+        for word in ("QZXCANARY", "Quaker", "eligion", "night shift", "Ghent", "Oolong", "board game", "long drive", "third thing",
+                     "\u2605"):
+            self.assertNotIn(word.lower(), out["html"].lower())
+        # A draft ready to start: Start matching for it (its card holds the button; the agent only puts it there).
+        out = self.run_page(self.PILLS, self.mine([("d1", "Choir practice", "draft")]))
+        self.assertEqual(out["ids"][0], "pr-l-d1-start")
+        self.assertEqual(out["words"][0], "Start matching for choir practice")
+        # A title that starts with an initialism keeps its capitals; one live listing with its own matches pill takes
+        # the place of the fixed "Any new matches?" and "Edit my listings".
+        out = self.run_page(self.PILLS, self.mine([("u1", "DIY bike repair", "live")]))
+        self.assertEqual(out["words"][0], "Any new matches for DIY bike repair?")
+        self.assertNotIn("pr-matches", out["ids"])
+        self.assertNotIn("pr-edit-listings", out["ids"])
+        self.assertIn("pr-receipts", out["ids"])
+        # Nothing of theirs to name: only the fixed ones.
+        out = self.run_page(self.PILLS, self.mine([("a4", None, "live")], info[1:3]))
+        self.assertFalse([i for i in out["ids"] if i.startswith(("pr-l-", "pr-i-"))])
+
+    def test_a_title_is_text_and_a_click_fills_it_and_sends_nothing(self):
+        title = '<b>Bold</b> "q" & \'a\''
+        out = self.run_page(self.PILLS + """
+  const before = env.writes().length;
+  env.click("pr-l-x-y-matches"); await env.advance(10);
+  out.value = env.el("comp-main").value; out.focus = env.ctx.document.activeElement && env.ctx.document.activeElement.id;
+  out.bold = !!env.ctx.document.querySelector("#chat-prompts b");
+  out.sent = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);""",
+                            self.mine([("x.y", title, "live")]))
+        self.assertEqual(out["ids"][0], "pr-l-x-y-matches")
+        self.assertEqual(out["words"][0], f"Any new matches for {title}?")
+        self.assertFalse(out["bold"])  # drawn as text
+        self.assertEqual(out["value"], f"Any new matches for {title}?")
+        self.assertEqual(out["focus"], "comp-main")
+        self.assertEqual(out["sent"], [])
+
+    def test_a_filled_one_the_list_has_since_dropped_is_still_a_suggestion(self):
+        # A poll pauses the listing, so the pill just filled is gone from the list; another pill still takes its place
+        # and the earlier one never comes back as if typed.
+        out = self.run_page(self.PILLS + """
+  env.click("pr-l-k1-matches"); await env.advance(10); out.filled = env.el("comp-main").value;
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.listings[0].active = false;
+  env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.after = [...env.ctx.document.querySelectorAll("#chat-prompts button")].map(b => b.id);
+  env.click("pr-settings"); await env.advance(10); out.swapped = env.el("comp-main").value;
+  env.click("send-main"); await env.advance(50);
+  out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text); out.back = env.el("comp-main").value;""",
+                            self.mine([("k1", "Weekend canoe club", "live")]))
+        self.assertEqual(out["filled"], "Any new matches for weekend canoe club?")
+        self.assertNotIn("pr-l-k1-matches", out["after"])
+        self.assertEqual(out["swapped"], "Show my settings")
+        self.assertEqual(out["msgs"], ["Show my settings"])
+        self.assertEqual(out["back"], "")
 
     def test_the_panel_takes_their_place_and_they_come_back_once_it_closes(self):
         out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -1347,7 +1444,7 @@ class TheSuggestions(_Page, unittest.TestCase):
   env.click("pr-profile"); await env.advance(10); out.swapped = box().value;   // a prompt in place of a prompt
   // The box focused when a suggestion is clicked (as Safari leaves it), caret at its start: the caret still goes to the end.
   env.type("comp-main", ""); box().focus(); box().selectionStart = box().selectionEnd = 0; box()._sel = null;
-  env.click("pr-matches"); await env.advance(10); out.caret = box()._sel;
+  env.click("pr-questions"); await env.advance(10); out.caret = box()._sel;
   out.sent = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);
   // What they typed is held aside, never sent with it, and comes back once it is sent.
   env.type("comp-main", "half a thought"); env.click("pr-settings"); await env.advance(10); out.kept = box().value;
@@ -1359,7 +1456,7 @@ class TheSuggestions(_Page, unittest.TestCase):
         self.assertFalse(out["a"]["send"])  # Send ready, as if typed
         self.assertEqual(out["polled"], "Make a new listing")  # a poll keeps it
         self.assertEqual(out["swapped"], "Update my profile")
-        self.assertEqual(out["caret"], [16, 16])  # "Any new matches?": the end, not where the caret was
+        self.assertEqual(out["caret"], [18, 18])  # "Any new questions?": the end, not where the caret was
         self.assertEqual(out["sent"], [])  # filling sends nothing
         self.assertEqual(out["kept"], "Show my settings")
         self.assertEqual(out["msgs"], ["Show my settings"])  # one message, never merged with what was typed

@@ -93,6 +93,8 @@ MAIN_SYSTEM = (
     "show. When they ask to change their profile, a listing or their settings without saying what to change, show "
     "that card so they can change it there, and ask what they'd like to change. When they ask whether there are any "
     "new matches, questions or opportunities, show that card (it says so when there are none). "
+    "When they name a listing by its title (asking for its matches or questions, to see, change, pause or resume it, or "
+    "to start matching it), they mean their listing with that title in the data below: use its id. "
     "Its result says what was put on screen: say in a few words that it's there and don't describe it again. "
     "Never point at a card no tool put on screen. To answer a question about their account, use the data below.\n"
     "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
@@ -668,6 +670,109 @@ def show_asked(text: str):
     if n >= len(words) or words[n] not in _SEE_WHAT or not all(w in _AFTER for w in words[n + 1:]):
         return None
     return _SEE_WHAT[words[n]]
+
+
+# A message that names one of the person's own listings by its title, or an item of their info by its label, as their
+# phone shows it ("any new matches for <title>?", "show me <title>", "resume <title>", "start matching for <title>",
+# "update my <label>", "update <label> on my profile"): the name is read only against their own phone's titles and
+# labels (whole words, case and punctuation aside), and what comes before it must be one of the shapes show_asked
+# reads (a word for seeing or changing, a question whether there is any), a word for starting matching, or for pausing
+# or resuming, with nothing after the name but what _AFTER allows or "yet" (or, after a label, "on my profile"). Matches or questions asked for a listing are that listing's; anything
+# else asked of a listing is its card (which holds its own buttons: Start matching, its Active switch, its profile to
+# change); an item of their info is their profile, where it changes. Never another person's listing, and nothing about
+# what a listing or an item holds is read.
+_WORD = re.compile(r"[^\W_]+")
+_NAME_FOR = frozenset({"for", "on", "of", "in"})
+_ACT = frozenset({"resume", "unpause", "restart", "pause", "stop"})
+_START_MATCHING = frozenset({"start", "begin"})
+_NAME_AFTER = _AFTER | {"yet", "today"}
+
+
+def _tokens(text) -> list:
+    return _WORD.findall(str(text or "").casefold().replace("’", "'"))
+
+
+def _lead(words: list) -> int:
+    n = 0
+    while n < len(words) and words[n] in _LEAD and words[n] not in _SEE and words[n] not in _START_MATCHING:
+        n += 1
+    return n
+
+
+def _head_names(head: list, verbs: frozenset) -> bool:
+    """A short lead-in at most, one word of verbs, then "me", "my", "the" at most: a head that only asks for the name."""
+    n = _lead(head)
+    if n > 4 or n >= len(head) or head[n] not in verbs:
+        return False
+    return all(w in _BETWEEN for w in head[n + 1:])
+
+
+def _starts_matching(head: list) -> bool:
+    n = _lead(head)
+    return n <= 4 and head[n:] in (["start", "matching"], ["begin", "matching"])
+
+
+def _named_at(words: list, name: list):
+    """Where name ends the message (only _NAME_AFTER words after it): the words before it, or None."""
+    k = len(name)
+    for at in range(len(words) - k, -1, -1):
+        if words[at:at + k] == name and all(w in _NAME_AFTER for w in words[at + k:]):
+            return words[:at]
+    return None
+
+
+_ON_PROFILE = frozenset({"on", "in"}), frozenset({"my", "the"}), frozenset({"profile", "info"})
+
+
+def _off_profile(words: list) -> list:
+    """The words without a last "on my profile" ("in my info", say), with what _NAME_AFTER allows after it: where an
+    item of their info is, said after its label."""
+    end = len(words)
+    while end and words[end - 1] in _NAME_AFTER:
+        end -= 1
+    tail = words[end - 3:end] if end >= 3 else []
+    if tail and all(w in ok for w, ok in zip(tail, _ON_PROFILE)):
+        return words[:end - 3] + words[end:]
+    return words
+
+
+def named_asked(text: str, phone: dict, open_now=None):
+    """(kind, listing id or None) for a message that names one of their own listings or (with no listing open) an item
+    of their info, as above, or None."""
+    words = _tokens(text)
+    if not words:
+        return None
+    found = {}
+    for l in phone.get("listings") or []:
+        name = _tokens(l.get("title"))
+        if not name or not l.get("id"):
+            continue
+        head = _named_at(words, name)
+        if head is None:
+            continue
+        kind = None
+        if head and head[-1] in _NAME_FOR and all(re.fullmatch(r"[a-z]+", w) for w in head[:-1]):
+            asked = show_asked(" ".join(head[:-1]))
+            kind = asked if asked in ("matches", "questions", "listing") else (
+                "listing" if _starts_matching(head[:-1]) else None)
+        if kind is None and (_head_names(head, _SEE | _EDIT | _ACT) or _starts_matching(head)):
+            kind = "listing"
+        if kind is not None:
+            found.setdefault(kind, []).append(l["id"])
+    for kind, ids in found.items():
+        if len(ids) == 1:
+            return kind, ids[0]
+        if open_now in ids:
+            return kind, open_now
+        return "listings", None  # two of theirs share that title: all of them, to pick from
+    if open_now in (None, "me", "new"):
+        bare = _off_profile(words)
+        for i in phone.get("info") or []:
+            name = _tokens(i.get("label"))
+            head = _named_at(bare, name) if name else None
+            if head is not None and _head_names(head, _SEE | _EDIT):
+                return "profile", None
+    return None
 
 
 # A message that only asks to start a listing, saying nothing of what for ("make a new listing", "another listing

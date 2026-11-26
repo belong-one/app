@@ -1142,7 +1142,7 @@ class TheSidePanel(_Page, unittest.TestCase):
 
 
 class TheChatStyles(_Page, unittest.TestCase):
-    """The chat's looks (the owner's choice): a radio group at the bottom right of the chat's desktop layout flips between
+    """The chat's looks (the owner's choice): a radio group behind the rail's chat style button, above dark mode, flips between
     three, kept in this browser alone and never sent; cards draw once in each, inline and in the panel beside the chat."""
     WIDTH = 1440
     with_reply = TheChat.with_reply
@@ -1162,7 +1162,7 @@ class TheChatStyles(_Page, unittest.TestCase):
     const rs = [...g.querySelectorAll('[role="radio"]')];
     return { label: g.getAttribute("aria-label"), names: rs.map(r => r.getAttribute("aria-label")), keys: rs.map(r => r.dataset.style),
       checked: rs.filter(r => r.getAttribute("aria-checked") === "true").map(r => r.dataset.style),
-      tabbable: rs.filter(r => r.getAttribute("tabindex") === "0").map(r => r.dataset.style), inChat: !!g.closest(".chat-app") }; };
+      tabbable: rs.filter(r => r.getAttribute("tabindex") === "0").map(r => r.dataset.style), inRail: !!g.closest(".app-rail") }; };
   const root = () => { const r = D.querySelector(".chat-app"); return r ? r.className : null; };
   const kept = () => { try { return env.storage.getItem("belong.chatStyle"); } catch (e) { return "throws"; } };"""
 
@@ -1173,13 +1173,25 @@ class TheChatStyles(_Page, unittest.TestCase):
         self.assertEqual(p["keys"], self.STYLES)
         self.assertEqual(p["names"], ["Mono", "Hybrid", "Messenger"])
         self.assertEqual((p["checked"], p["tabbable"]), (["mono"], ["mono"]))
-        self.assertTrue(p["inChat"])
+        self.assertTrue(p["inRail"])
         self.assertIn("cs-mono", out["root"].split())
         self.assertIsNone(out["kept"])  # nothing stored until they choose
         css = (WEB / "app.css").read_text(encoding="utf-8")
-        rule = re.search(r"\.cs-pick \{([^}]*)\}", css).group(1)
-        for want in ("position: fixed", "right: max(var(--space-4), env(safe-area-inset-right", "bottom: max("):
-            self.assertIn(want, rule)  # at the bottom right, clear of the screen's edges
+        self.assertIn(".rail-cs-wrap:hover .cs-pop, .rail-cs-wrap.open .cs-pop { display: block; }", css)  # opens on hover
+
+    def test_the_rails_chat_style_button_sits_above_dark_mode_and_opens_its_tiles_for_touch_and_keys(self):
+        out = self.run_page("""const D = env.ctx.document, rail = D.querySelector(".app-rail");
+  const ids = [...rail.querySelectorAll("button")].map(b => b.id).filter(Boolean);
+  out.order = ids.indexOf("cs-btn") < ids.indexOf("theme-btn") && ids.indexOf("cs-btn") > -1;
+  const b = env.el("cs-btn"); out.btn = [b.getAttribute("aria-label"), b.getAttribute("aria-haspopup"), b.getAttribute("aria-expanded")];
+  env.click("cs-btn"); await env.advance(10);
+  out.open = [env.el("cs-btn").getAttribute("aria-expanded"), !!D.querySelector(".rail-cs-wrap.open"), D.activeElement && D.activeElement.id];
+  env.key("cs-mono", "Escape"); await env.advance(10);
+  out.closed = [env.el("cs-btn").getAttribute("aria-expanded"), D.activeElement && D.activeElement.id];""", self.ada)
+        self.assertTrue(out["order"])
+        self.assertEqual(out["btn"], ["Chat style", "true", "false"])
+        self.assertEqual(out["open"], ["true", True, "cs-mono"])  # focus goes to the chosen tile
+        self.assertEqual(out["closed"], ["false", "cs-btn"])
 
     def test_clicks_and_arrows_change_the_look_and_keep_it_and_send_nothing(self):
         out = self.run_page(f"""{self.LOOK} const before = env.writes().length;

@@ -237,7 +237,7 @@ let P = null;          // the person's own view: their phone's, from the server 
 let version = null;
 let account = null;    // their username, for the chip (GET /me/state), best effort
 const ui = {
-  nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, page: null, editing: null, gear: false, gearConfirm: false,
+  nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
@@ -541,6 +541,12 @@ const CS_GLYPHS = {
   hybrid: '<span class="cs-g-col">&gt;</span><span class="cs-g-sans">Aa</span>',
   messenger: svg('<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>', 16),
 };
+// The rail's chat style button (above dark mode): its three tiles open beside it on hover, or on a click or Enter for
+// touch and the keyboard (focus then goes to the chosen tile; Escape closes it and goes back to the button).
+function chatStyleMenu() {
+  return `<span class="rail-cs-wrap${ui.csOpen ? " open" : ""}"><button class="icon-sq rail-cs" id="cs-btn" aria-label="Chat style" title="Chat style" aria-haspopup="true" aria-expanded="${!!ui.csOpen}" data-act="cs-toggle">${CHAT_S}</button>
+    <div class="cs-pop">${chatStylePicker()}</div></span>`;
+}
 function chatStylePicker() {
   const swatch = ([k, label]) => `<button type="button" class="cs-swatch" role="radio" id="cs-${k}" aria-checked="${k === chatStyle}" aria-label="${label}" title="${label}" tabindex="${k === chatStyle ? 0 : -1}" data-act="set-chat-style" data-style="${k}" data-on-key="cs-key"><span class="cs-prev cs-prev-${k}" aria-hidden="true">${CS_GLYPHS[k] || ""}</span></button>`;
   return `<div class="cs-pick" role="radiogroup" aria-label="Chat style">${CHAT_STYLES.map(swatch).join("")}</div>`;
@@ -1021,7 +1027,7 @@ function appRail() {
   return `<nav class="app-rail" aria-label="Main">${BICON}
       ${chat ? "" : tab("belong", "Belong", railCount(beltCount(), "waiting on you")) + tab("found", "Found", railCount(foundCount(), "unread"))}
       <span class="grow"></span>
-      <button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button>${me}</nav>`;
+      ${chat ? chatStyleMenu() : ""}<button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button>${me}</nav>`;
 }
 function deskHtml() {
   const showConcierge = (ui.nav === "belong" && !ui.page) || ui.page === "profile";
@@ -1247,7 +1253,7 @@ function chatHtml() {
         <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
     : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
         ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>${sideOn() ? sideHtml() : ""}`;
-  const chat = `<div class="chat-app cs-${look[0]}${look[2] ? " " + look[2] : ""}">${top}<main class="chat-main" id="chat-main">${body}</main>${desk ? chatStylePicker() : ""}</div>`;
+  const chat = `<div class="chat-app cs-${look[0]}${look[2] ? " " + look[2] : ""}">${top}<main class="chat-main" id="chat-main">${body}</main></div>`;
   return (desk ? `<div class="desk-shell">${appRail()}${chat}</div>` : chat) + dialogHtml();
 }
 function phoneHtml() {
@@ -1627,6 +1633,7 @@ const ACTS = {
   "set-avatar": el => chooseAvatar(el.dataset.style, 0),
   // The chat's look (CHAT_STYLES): kept in this browser alone.
   "set-chat-style": el => chooseChatStyle(el.dataset.style),
+  "cs-toggle": () => { ui.csOpen = !ui.csOpen; if (ui.csOpen) ui.focusNext = "cs-" + chatStyle; render(); },
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
   "dlg-cancel": () => { ui.dialog = null; render(); },
@@ -1790,6 +1797,7 @@ document.addEventListener("click", e => {
   let again = false;
   if (ui.reactOpen && !(t.closest && t.closest(".react-picker, .react-btn, .reaction"))) { ui.reactOpen = null; again = true; }
   if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .rail-me, .user-chip"))) { ui.menu = false; again = true; }
+  if (ui.csOpen && !(t.closest && t.closest(".rail-cs-wrap"))) { ui.csOpen = false; again = true; }
   if (ui.gear && !(t.closest && t.closest(".gear-pop, .gear"))) { ui.gear = false; ui.gearConfirm = false; again = true; }
   if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
   if (again && document.body.contains(t)) render();
@@ -1811,6 +1819,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (ui.dialog) { ui.dialog = null; render(); return; }
     if (ui.reactOpen) { const k = ui.reactOpen.split(":"); ui.reactOpen = null; ui.focusNext = `rb-${k[0]}-${k[1]}`; render(); return; }
+    if (ui.csOpen) { ui.csOpen = false; ui.focusNext = "cs-btn"; render(); return; }
     if (ui.menu) { ui.menu = false; ui.focusNext = isDesk() && !chatFirst() ? "user-chip" : "menu-btn"; render(); return; }
     if (ui.chatDel) { const lid = ui.chatDel; ui.chatDel = null; ui.focusNext = "cl-del-" + lid; render(); return; }
     if (ui.gear) { if (ui.gearConfirm) { ui.gearConfirm = false; ui.focusNext = "gear-del"; } else { ui.gear = false; ui.focusNext = "gear-btn"; } render(); return; }

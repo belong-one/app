@@ -525,10 +525,9 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .cs-messenger .chat-pane .assembling { border-radius: var(--bubble); border-bottom-left-radius: var(--bubble-tail); }
 /* The column has a hairline either side once there's room beside it (the owner's choice). */
 @media (min-width: 840px) { .chat-app .chat-col { border-inline: 1px solid var(--border-default); } }
-/* On the desktop layout the chat is a framed window set left beside the rail, with room above and below it, and a
-   gutter at the right for the switch of looks (.cs-pick) so it never covers the chat or the panel. */
+/* On the desktop layout the chat is a framed window set left beside the rail, with room above and below it. */
 @media (min-width: 1024px) {
-  .desk-shell .chat-main { justify-content: flex-start; padding: var(--space-6); padding-right: calc(2 * var(--space-4) + 36px); }
+  .desk-shell .chat-main { justify-content: flex-start; padding: var(--space-6); }
   .desk-shell .chat-app .chat-col { border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
   .desk-shell .chat-col .composer-bar { padding-bottom: var(--space-3); }
 }
@@ -558,11 +557,15 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-app .ref-btn.on { text-decoration: underline solid var(--accent-ai); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .cs-messenger .chat-pane .bubble.me .ref-btn { color: var(--text-secondary); }
-/* The switch of looks: a column of small swatches fixed at the bottom right of the desktop layout, in the gutter the
-   chat keeps for it (each a picture of its look; the profile icon's swatches are the model). Not on the phone layout,
-   whose composer fills the bottom: the choice made on a wide screen holds there too. */
-.cs-pick { position: fixed; right: max(var(--space-4), env(safe-area-inset-right, 0px)); bottom: max(var(--space-6), env(safe-area-inset-bottom, 0px)); z-index: 11;
-  display: flex; flex-direction: column; gap: var(--space-1); }
+/* The switch of looks: the rail's chat style button, above dark mode; its tiles open in a row beside it on hover, or
+   while it is open (a click or Enter: touch and the keyboard). Only on the desktop layout, where the rail is; the choice
+   holds on the phone too. The pop's padding bridges the gap so the pointer can cross to it. */
+.rail-cs-wrap { position: relative; display: block; margin-bottom: var(--space-1); }
+.cs-pop { display: none; position: absolute; left: 100%; bottom: -4px; z-index: 30; padding-left: var(--space-2); }
+.rail-cs-wrap:hover .cs-pop, .rail-cs-wrap.open .cs-pop { display: block; }
+.cs-pick { display: flex; gap: var(--space-1); padding: var(--space-1); background: var(--surface-card); border: 1px solid var(--border-default);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+.rail-cs[aria-expanded="true"], .rail-cs-wrap:hover .rail-cs { background: var(--surface-raised); }
 .cs-swatch { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-md); cursor: pointer;
   border: 2px solid transparent; }
 .cs-swatch[aria-checked="true"] { border-color: var(--border-accent); }

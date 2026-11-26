@@ -811,6 +811,31 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
   always audit real outputs.
 
+**Public badges** (`badges.py` public_*, `badge_review.py`; the product: site content, BADGES.md, "Public badges"): owned
+by no one, checked by Belong, proposed through the chat. The person tells their main agent what they want a badge for, in
+their own words; the agent (a model) chooses the badge's name (a short neutral name for the role or status, reusing a
+made badge's name that fits: it is given the made badges' names, public, after `main_agent.MADE_BADGES_PREFIX`, through
+`Warden.exit_public_badge_names`; never a name still waiting) and the proof it proposes (`PROOF_KINDS`: identity
+document, email code, public register, the issuer confirms; an identity document only while the ID check is on) and
+whether it lapses, and calls `ask_for_badge` (`DemoSession._main_ask_for_badge`). Every ask meets fixed rules first
+(`public_name_problem`: Belong's trust words, official wording, contact details, a slur, 1 to 5 plain words, no word
+mixing letters with digits or another script, nothing sensitive; `public_proof_problem`); asks with one key
+(`public_key`: case, widths, accents, look-alike letters and a plural last word read as one) are one proposal; a name someone else asked for and Belong refused starts a new proposal (the refused one keeps its answer for its own askers), so asking never tells that someone asked; an account's deletion takes its asks and any proposal left with none, and sends one in review below the number back to waiting. Tables
+`public_badges` (ref, name, key, state waiting / reviewing / made / refused / removed, days, who reviewed, a refusal's
+code, the proof proposed and the proof made, its number), `public_badge_asks` (only a keyed hash of the ref and the
+account, the name and proof that person's agent asked with) and `public_badge_quota` (5 asks a day, under a keyed hash of
+the account and the day). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
+proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer` on the session's model agent's strict
+JSON call; `DemoSession(badge_reviewer=...)`, "auto" on the server, `BELONG_BADGE_REVIEW=ai|rules`), sent only
+`badge_review.request` (name, similar names, allowed kinds, proposed proof), answer read strictly (`read_review`),
+anything else left in review and tried again after 30 minutes, at most 50 reviews a day; or, without one, Belong staff in
+the admin panel's Public badges card (approve with proof kinds and lapses, refuse with a reason, remove, clear; each an
+`admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
+is made with its proof written down as fixed kinds. The person's phone, web app and agent see only their own asks
+(`badges.asks`, three states, `Warden.exit_badge_asks`), in the chat a `badge_ask` card; the agent's reply is fixed
+words (`main_agent.BADGE_*`, `FIXED`). Without a model the rule-based agent says it needs Belong's AI agent
+(`BADGE_NO_AGENT`) and asks for nothing. Audited by A29. Applying for and holding a public badge come later.
+
 ### 6.2 Your main agent (the chat icon in the top bar)
 
 - **One chat that can do what the person can do.** In the web app it is the screen the page opens on, full screen on

@@ -28,6 +28,7 @@ const GROUPS = [
                   ["accounts_max", "Accounts in all"],
                   ["ai_accounts_per_hour", "New accounts an hour from an AI's sign-in"],
                   ["ai_accounts_max", "Accounts from an AI's sign-in in all"]]],
+  ["Public badges", [["public_badge_interest", "People who ask before a badge is reviewed"]]],
 ];
 const DOOR_LABELS = {known_client: "Registered AI client", proof_of_work: "Compute puzzle", sms: "Text message",
                      id_check: "ID check at sign-up"};
@@ -161,6 +162,7 @@ function badgeSay(text, error) {
   $("badge-status").textContent = text;
 }
 function renderBadges(data) {
+  if (data.public) renderPublic(data.public);
   $("badge-counts").innerHTML = Object.entries(data.badges).map(([k, n]) => `<dt>${esc(BADGE_LABELS[k] || k)}</dt><dd>${esc(fmt(n))}</dd>`).join("");
   if (!found) { $("badge-found").innerHTML = ""; return; }
   $("badge-found").innerHTML = `<div class="found"${asking ? ' role="alertdialog" aria-labelledby="revoke-title"' : ""}>
@@ -205,6 +207,117 @@ async function revokeBadge() {
   found = null; asking = false;
   renderBadges(data);
 }
+
+// Public badges (badges.py, "Public badges"): counts by state, and each proposal's name, state and interest (floored),
+// never who asked. One in review gets Approve (its proof kinds and whether it lapses) and Refuse (a reason); a made one
+// Remove, a refused or removed one Clear, each confirmed first. Everything from the store is set as text. Every
+// refusal code a row can carry (badges.REFUSALS: the fixed rule's and the review's) has its label.
+const PUBLIC_STATES = {waiting: "Waiting for interest", reviewing: "In review", made: "Made", refused: "Refused", removed: "Removed"};
+const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email code", public_register: "Public register",
+                      issuer_confirms: "The issuer confirms"};
+const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
+                       sensitive: "Sensitive", impersonation: "Impersonation", singles_out: "Singles out one person",
+                       small_group: "One group: a private badge", unchecked: "Can't be checked",
+                       trust: "Looks like Belong speaks for it", contact: "Contact details",
+                       shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check"};
+let publicData = null, publicOpen = null, publicConfirm = null;
+function publicSay(text, error) {
+  $("public-status").className = error ? "err" : "ok";
+  $("public-status").textContent = text || "";
+}
+function renderPublic(p) {
+  publicData = p;
+  $("public-counts").replaceChildren(...Object.entries(p.counts).flatMap(([k, n]) => [el("dt", "", PUBLIC_STATES[k] || k), el("dd", "", fmt(n))]));
+  $("public-review").textContent = p.reviewer ? "Belong's review agent reviews each one." : "No review agent runs here: review each one by hand.";
+  const list = $("public-list");
+  list.replaceChildren(...p.rows.map(r => {
+    const li = el("li", "found");
+    li.append(el("p", "heading-s", r.name));
+    li.append(el("p", "", `${PUBLIC_STATES[r.state] || r.state} · asked by ${fmt(r.asks)} · since ${r.proposed_on}` +
+      (!r.proof && r.asked && r.state !== "refused" ? ` · proposed: ${r.asked.kinds.map(k => PROOF_LABELS[k] || k).join(", ")}` : "") +
+      (r.proof ? ` · ${r.proof.kinds.map(k => PROOF_LABELS[k] || k).join(", ")} · ${r.proof.lapses ? "lapses" : "doesn't lapse"}` : "") +
+      (r.why ? ` · ${REASON_LABELS[r.why] || r.why}` : "")));
+    const actions = el("div", "row-actions");
+    const button = (label, cls, act) => { const b = el("button", `btn ${cls} sm`, label); b.type = "button"; b.dataset.public = act; b.dataset.ref = r.ref; actions.append(b); };
+    if (r.state === "reviewing") {
+      button("Approve", "secondary", "open-approve");
+      button("Refuse", "secondary", "open-refuse");
+    } else if (r.state === "made") {
+      button(publicConfirm === r.ref ? "Remove for everyone" : "Remove", publicConfirm === r.ref ? "destructive" : "secondary", publicConfirm === r.ref ? "remove" : "ask");
+    } else if (r.state === "refused" || r.state === "removed") {
+      button(publicConfirm === r.ref ? "Clear the name" : "Clear", publicConfirm === r.ref ? "destructive" : "ghost", publicConfirm === r.ref ? "clear" : "ask");
+    }
+    if (publicConfirm === r.ref) button("Cancel", "ghost", "cancel");
+    li.append(actions);
+    if (publicOpen && publicOpen.ref === r.ref) li.append(publicSheet(r, publicOpen.kind));
+    return li;
+  }));
+}
+function publicSheet(r, kind) {
+  const form = el("form", "");
+  form.noValidate = true;
+  form.dataset.ref = r.ref;
+  form.dataset.kind = kind;
+  if (kind === "approve") {
+    const set = el("fieldset", "");
+    set.append(el("legend", "field-label", "What proof shows it"));
+    for (const k of publicData.kinds) {
+      const label = el("label", "body-s");
+      const box = el("input", "");
+      box.type = "checkbox"; box.name = "proof"; box.value = k;
+      box.checked = !!(r.asked && r.asked.kinds.includes(k));  // what the asker's agent proposed, to keep or correct
+      label.append(box, " ", PROOF_LABELS[k] || k);
+      set.append(label, el("br"));
+    }
+    const lapse = el("label", "body-s");
+    const sw = el("input", "");
+    sw.type = "checkbox"; sw.name = "lapses"; sw.checked = r.asked ? r.asked.lapses : true;
+    lapse.append(sw, " Lasts until the proof expires or a year passes");
+    form.append(set, lapse);
+  } else {
+    const select = el("select", "select");
+    select.name = "reason";
+    select.setAttribute("aria-label", "Why");
+    for (const c of publicData.reasons) { const o = el("option", "", REASON_LABELS[c] || c); o.value = c; select.append(o); }
+    form.append(select);
+  }
+  const go = el("button", "btn secondary sm", kind === "approve" ? "Approve" : "Refuse");
+  go.type = "submit";
+  const row = el("div", "row-actions");
+  row.append(go);
+  form.append(row);
+  return form;
+}
+async function publicCall(body, done) {
+  const data = await badgeCall(body);
+  if (!data) return;
+  publicOpen = null; publicConfirm = null;
+  renderBadges(data);
+  publicSay(done);
+}
+// The page's script policy allows no inline handlers (server.py, ADMIN_CSP): the public badges' buttons are found here.
+$("public-list").addEventListener("click", ev => {
+  const b = ev.target.closest("[data-public]");
+  if (!b) return;
+  const act = b.dataset.public, ref = b.dataset.ref;
+  if (act === "open-approve" || act === "open-refuse") { publicOpen = {ref, kind: act.slice(5)}; publicConfirm = null; }
+  else if (act === "ask") { publicConfirm = ref; publicOpen = null; }
+  else if (act === "cancel") publicConfirm = null;
+  else if (act === "remove") return publicCall({public: "remove", ref, confirm: true}, "Removed.");
+  else if (act === "clear") return publicCall({public: "clear", ref}, "Cleared.");
+  renderPublic(publicData);
+});
+$("public-list").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const form = ev.target, ref = form.dataset.ref;
+  if (form.dataset.kind === "approve") {
+    const proof = [...form.querySelectorAll('input[name="proof"]:checked')].map(i => i.value);
+    if (!proof.length) return publicSay("Pick the proof that shows it.", true);
+    publicCall({public: "approve", ref, proof, lapses: form.querySelector('input[name="lapses"]').checked}, "Approved.");
+  } else {
+    publicCall({public: "refuse", ref, reason: form.querySelector("select").value}, "Refused.");
+  }
+});
 
 // Belong staff's person tools (admin_people.py): for a staff account's own session, a search by part of a username,
 // and one account's card with its three actions. Everything that came from a person or the store is set with

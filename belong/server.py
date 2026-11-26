@@ -98,9 +98,11 @@ password can open the panel (TRUST.md, limit 34):
   POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
                                         each change a receipt in the log, and kept in out/admin.json (git-ignored) by
                                         the running server only
-  GET  /api/admin/badges                private badges: counts only, floored (admin_badges)
+  GET  /api/admin/badges                private badges: counts only, floored; public badges: names, states and
+                                        floored interest, never who asked (admin_badges)
   POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
-                                        at once (admin_badges_post); holders keep their accounts
+                                        at once (admin_badges_post); holders keep their accounts. {public: approve |
+                                        refuse | remove | clear, ref, ...}: Belong's review of a public badge by hand
 
 Belong staff's person tools (admin_people.py; TRUST.md #103 to #105, #126): on the account site (above), each a
 POST with a JSON body from the app's own pages, for a fresh staff session: /staff/api/people/search {q},
@@ -225,11 +227,11 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 
 # How many synthetic people the demo starts with (BELONG_PEOPLE; tests use DemoSession's own 300).
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
-SESSION = DemoSession(people=PEOPLE)
+SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto")
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
 # synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
 # person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True)
+APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto")
 
 # action -> function(session, body)
 ACTIONS = {
@@ -1800,21 +1802,38 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
 
 def admin_badges(session: DemoSession = None) -> dict:
     """Private badges, for the admin panel: counts only (badges by status, holdings in all), each under COUNT_FLOOR said
-    only as "fewer than 20". Never a badge's holders."""
+    only as "fewer than 20". Never a badge's holders. And public badges: counts by state and each proposal's name, state,
+    interest (floored the same way), days, proof and refusal, with the number of people who must ask and whether a
+    review agent runs. Never who asked."""
     session = SESSION if session is None else session
     with session.lock:
-        return {"badges": floored(session.badges.counts())}
+        return {"badges": floored(session.badges.counts()), "public": _public_admin(session)}
+
+
+def _public_admin(session: DemoSession) -> dict:
+    """Call with the session's lock held: the admin panel's public badges (TRUST.md #141: names and floored interest,
+    never who asked)."""
+    from . import badge_review
+    rows = [{**r, "asks": floored(r["asks"])} for r in session.badges.public_rows()]
+    return {"counts": floored(session.badges.public_counts()), "rows": rows,
+            "threshold": session.plan_numbers["public_badge_interest"], "reviewer": session.badge_reviewer is not None,
+            "kinds": list(badge_review.allowed_kinds(session.verify_on)), "reasons": list(badge_review.REVIEW_CODES)}
 
 
 def admin_badges_post(body: dict, session: DemoSession = None) -> dict:
     """{"find": number}: whether a badge with that number is live, and its name and issuer name (what anyone it was
     offered to saw), so Belong can act on a report; {"revoke": number, "confirm": true}: Belong removes the whole badge
     at once (holders keep their accounts), with an admin_badge_revoked receipt whose commitment alone holds the
-    number."""
+    number. {"public": "approve" | "refuse" | "remove" | "clear", "ref", ...}: Belong's review of a public badge by
+    hand (DemoSession.public_badge_admin), each an admin_public_badge receipt."""
+    session = SESSION if session is None else session
+    if "public" in body:
+        with session.lock:
+            done = session.public_badge_admin(body)
+            return {"badges": floored(session.badges.counts()), "public": _public_admin(session), **done}
     number = body.get("revoke", body.get("find"))
     if not isinstance(number, int) or isinstance(number, bool):
         raise DemoError("Give a badge's number.")
-    session = SESSION if session is None else session
     with session.lock:
         if "revoke" in body:
             if body.get("confirm") is not True:
@@ -3848,6 +3867,7 @@ def _match_if_due(session: DemoSession) -> None:
     a tool (connected.Tools' tick), so nothing runs while nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
     its last run sent something, plus once a minute anyway. Call with the session's lock held."""
     session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
+    session._reviews_soon()  # Belong's review of public badges waiting for it, on a thread of its own
     now, last = time.monotonic(), _last_match.get(id(session))
     if last is not None:
         changed = last["more"] or _activity(session) != last["seen"]

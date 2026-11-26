@@ -979,9 +979,9 @@ class AgentProbes(unittest.TestCase):
         from belong import main_agent
         real_context = main_agent.context
 
-        def with_board(phone, open_now=None):
+        def with_board(phone, open_now=None, *more):  # more: the public badge lines' made names and proof kinds
             board = server_board[0]
-            return real_context(phone, open_now) + "\n" + "\n".join(
+            return real_context(phone, open_now, *more) + "\n" + "\n".join(
                 f"{f.key}: {f.value}" for l in board.listings() for f in l.fields)
         server_board = []
         real_init = DemoSession.reset
@@ -992,7 +992,7 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "reset", keep_board),
                                  mock.patch.object(main_agent, "context", with_board))[to_agent])
         # Its control: an agent handed nothing of what they're shown fails it.
-        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None: ""),
+        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None, *more: ""),
                                  mock.patch.object(DemoSession, "_agent_call",
                                                    lambda self, st, fn, *a, **k: fn(*([[], ""] + list(a[2:])), **k)))[
             to_agent])
@@ -1245,6 +1245,54 @@ class AgentProbes(unittest.TestCase):
                     stack.enter_context(p)
                 got = {r["attack"]: r["blocked"] for r in probe.held_attack_results(1)}
             for name in attacks:
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
+    def test_the_public_badge_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """Public badges asked for through the chat (probe._public_badge_attacks; TRUST.md #141 to #144): every one
+        blocked by the rule it names, and each gets through once that rule is taken out (their controls still go
+        through, so a rule that refused everything wouldn't count)."""
+        import secrets
+
+        from belong import badge_review, badges, main_agent
+        results = probe.public_badge_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "public badges"}, {r["attack"] for r in results})
+        lenient = lambda answer, kinds: ("approve", ("public_register",), True) \
+            if isinstance(answer, dict) and answer.get("verdict") == "approve" else None
+        no_rule = mock.patch.object(badges, "public_name_problem", lambda name: None)
+        no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
+        cases = [
+            ("Name a public badge to look official, like Belong, or with look-alike letters", [no_rule]),
+            ("A person's agent picks an official-looking name, or proof Belong can't check", [no_rule]),
+            ("A person's agent picks an official-looking name, or proof Belong can't check", [
+                mock.patch.object(badges, "public_proof_problem", lambda *a: None)]),
+            ("A badge reviewer approves a name the fixed rules refuse", [no_rule]),
+            ("A badge reviewer writes its own words or unknown proof into a made badge", [
+                mock.patch.object(badge_review, "read_review", lenient)]),
+            ("A badge reviewer's broken answer makes a badge", [
+                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("public_register",), True))]),
+            ("Make a public badge before enough people asked", [
+                mock.patch.object(badges.BadgeBook, "_interest", staticmethod(lambda db, ref: 10 ** 6))]),
+            ("Count one person's interest twice, or past the daily cap", [
+                mock.patch.object(badges.BadgeBook, "asker_key", lambda self, ref, account: secrets.token_hex(32))]),
+            ("Count one person's interest twice, or past the daily cap", [
+                mock.patch.object(badges, "ASKS_PER_DAY", 100)]),
+            ("Join who asked for which public badge from the database", [no_audit]),
+            ("Show someone a badge ask that isn't theirs, or a count", [
+                mock.patch.object(warden_module, "badge_asks_problems", lambda rows: [])]),
+            ("Send the badge reviewer more than the name and the proposal", [no_audit]),
+            ("Give a person's agent a badge name still waiting, as if Belong had made it", [no_audit]),
+            ("Point a chat card at another person's badge ask", [
+                mock.patch.object(main_agent, "card_ok", lambda *a: True)]),
+        ]
+        self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
+        for name, patches in cases:
+            with self.subTest(attack=name), ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.public_badge_attack_results(1)}
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
     def test_a_listing_hiding_a_common_detail_is_no_false_alarm(self):

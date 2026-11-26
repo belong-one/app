@@ -26,6 +26,12 @@ the files 0600):
              name for it. Never anything about the device.
   badges, badge_invites, badge_holdings, badge_notices
              private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
+  public_badges, public_badge_asks, public_badge_quota
+             public badges proposed through the chat (badges.py, "Public badges"): each proposal's random ref, its name
+             and key, its state, days, how it was reviewed, a refusal's code, the proof kinds and expiry rule the first
+             ask's agent proposed, Belong's own once made, and its number; who asked only as a keyed hash of the ref and
+             their account (different for each badge, so one person's asks can't be joined), with the name and proof
+             their agent chose; the day's ask count only under a keyed hash of the account and the day.
   oauth_clients, oauth_grants, oauth_spent
              the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
              the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
@@ -211,6 +217,37 @@ CREATE TABLE IF NOT EXISTS badge_notices (
   day          TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS badge_notices_holder ON badge_notices(holder_key);
+CREATE TABLE IF NOT EXISTS public_badges (
+  ref          TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  name_key     TEXT NOT NULL UNIQUE,
+  state        TEXT NOT NULL,
+  proposed_on  TEXT NOT NULL,
+  reviewed_on  TEXT,
+  made_on      TEXT,
+  reviewed_by  TEXT,
+  why          TEXT,
+  proof        TEXT,
+  lapses       INTEGER,
+  asked_proof  TEXT,
+  asked_lapses INTEGER,
+  number       INTEGER UNIQUE,
+  review_failed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS public_badge_asks (
+  ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
+  asker_key    TEXT NOT NULL,
+  wording      TEXT NOT NULL,
+  proof        TEXT NOT NULL,
+  lapses       INTEGER NOT NULL,
+  asked_on     TEXT NOT NULL,
+  PRIMARY KEY (ref, asker_key)
+);
+CREATE TABLE IF NOT EXISTS public_badge_quota (
+  key          TEXT PRIMARY KEY,
+  day          TEXT NOT NULL,
+  n            INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS account_notices (
   account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   receipt      TEXT NOT NULL,
@@ -527,6 +564,7 @@ class AccountStore:
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
+                "SELECT 1 FROM public_badge_asks UNION ALL SELECT 1 FROM public_badge_quota UNION ALL "
                 "SELECT 1 FROM username_holds UNION ALL SELECT 1 FROM id_holds UNION ALL "
                 "SELECT 1 FROM payments WHERE id_key IS NOT NULL LIMIT 1").fetchone()
             if row is not None and keyed is not None:

@@ -46,6 +46,9 @@ NUMBERS = {
     # sign-ups (whose caps above count only the app's and the message channel's).
     "ai_accounts_per_hour": (20, 1, 1000),
     "ai_accounts_max": (500, 10, 100_000),
+    # Public badges (badges.py, "Public badges"): different people who ask for a public badge before Belong reviews and
+    # makes it; 1 for testing, a product default nearer K_CROWD later.
+    "public_badge_interest": (1, 1, 10_000),
 }
 
 

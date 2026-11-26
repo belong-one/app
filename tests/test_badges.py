@@ -793,7 +793,7 @@ class AdminBadges(unittest.TestCase):
         with s.lock:
             number = s.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd", s._real_now())
         status, got = self.call("/api/admin/badges")
-        self.assertEqual((status, set(got)), (200, {"badges"}))
+        self.assertEqual((status, set(got)), (200, {"badges", "public"}))  # public badges: tests/test_public_badges.py
         self.assertEqual(set(got["badges"]), {"live", "ended", "revoked", "holdings"})
         self.assertEqual(self.call("/api/admin/badges?phone=A")[0], 403)
         self.assertEqual(self.call("/api/admin/badges?phone=A", {"revoke": number, "confirm": True})[0], 403)
@@ -895,7 +895,8 @@ class PhoneOwn(unittest.TestCase):
         held = s.phone_state("A")["badges"]["held"]
         self.assertEqual([(h["number"], h["state"]) for h in held], [(number, "pending")])
         self.assertEqual(set(held[0]), {"number", "name", "issuer_name", "description", "state"})
-        self.assertEqual(s.phone_state("B")["badges"], {"held": [], "offer": None, "notices": [], "can_hold": False})
+        self.assertEqual(s.phone_state("B")["badges"], {"held": [], "offer": None, "notices": [], "can_hold": False,
+                                                        "asks": [], "can_ask": False})
         s.badge_batches(force=True)
         self.assertEqual(s.phone_state("A")["badges"]["held"][0]["state"], "live")
         s.badge_leave("A", number)

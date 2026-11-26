@@ -1286,6 +1286,9 @@ function chatItems(carded, asked, inOverview) {
     if (!hide().includes("opportunities") || asked("opportunity", o.id) || asked("opportunities"))
       out.push({ key: "opp:" + o.id, label: "opportunities", of: m => refers(m, "opportunity", o.id) || refers(m, "opportunities"), html: () => opportunityCard(o) });
   }
+  // Their own asks for public badges, each once the agent put its card here (a fixed kind and a ref of their own).
+  for (const b of ((P && P.badges) || {}).asks || []) if (asked("badge_ask", b.ref))
+    out.push({ key: "bask:" + b.ref, label: "badge", of: m => refers(m, "badge_ask", b.ref), html: () => badgeAskCard(b) });
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", label: "suggestion", of: () => false, html: suggestionCard });
   // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
   const titled = (kind, html) => () => `<div role="group" aria-label="${esc(PAGE_TITLES[kind])}"><p class="caption tertiary chat-card-title">${esc(PAGE_TITLES[kind])}</p>${html()}</div>`;
@@ -1319,6 +1322,25 @@ function oppAsks(o) {
     const opts = [].concat(isDetail(v) ? v.values || [] : v == null ? [] : v).filter(x => typeof x === "string");
     return { label, name: key ? key.split(":").slice(1).join(":") : String(label).toLowerCase(), opts };
   });
+}
+// A public badge they asked for (badges.py, "Public badges"): the name their agent chose (the made badge's once made), its
+// state, and the proof from fixed words (what their agent proposed while asked, what Belong wrote down once made); once
+// refused, why, in Belong's fixed words. Never a count. No buttons yet: applying comes later.
+const PROOF_WORDS = {identity_document: "an identity document", email_code: "a code sent to an email address",
+  public_register: "a public register", issuer_confirms: "the issuer confirming it"};
+const REFUSAL_WORDS = {trust: "It would look like Belong speaks for it.", official: "It would look official.",
+  wording: "That wording isn't allowed.", contact: "It looks like contact details.", shape: "A name is 1 to 5 plain words.",
+  look_alike: "A word in it mixes letters with digits or with another alphabet.",
+  sensitive: "It says something sensitive about people.", impersonation: "It would speak for a person or an organization.",
+  singles_out: "It would single out one person.",
+  small_group: "A badge for one group or organization is a private badge, made on the badge dashboard.",
+  unchecked: "Belong couldn't check it.", proof: "Belong can't check it with that proof."};
+function badgeAskCard(b) {
+  const made = b.state === "made", refusedNow = b.state === "refused";
+  const pill = made ? badge("success", "Made") : refusedNow ? badge("error", "Refused") : badge("", "Asked");
+  const proof = b.proof ? `<p class="caption secondary">${made ? "Proof" : "Proof suggested"}: ${esc(b.proof.kinds.map(k => PROOF_WORDS[k] || k).join(", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
+  const why = refusedNow ? `<p class="caption secondary">${esc(REFUSAL_WORDS[b.why] || REFUSAL_WORDS.unchecked)}</p>` : "";
+  return `<div class="card sm intro">${pill}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(made ? b.name + ", checked by Belong" : b.name)}</h3>${proof}${why}</div>`;
 }
 function opportunityCard(o) {
   const f = (o.view && o.view.fields) || {}, { facts, wishes } = matchFacts(f, false), id = esc(o.id);

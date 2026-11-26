@@ -5,6 +5,9 @@ client's one socket (stripe_api._http) raises if anything ever reaches it; tests
 import os
 
 os.environ["BELONG_MATCHMAKER"] = "rules"
+# Belong's review of public badge names likewise (badge_review.py): none unless a test passes a stub reviewer
+# (DemoSession(badge_reviewer=stub)), so a model agent's key never makes a test ask a model to review a name.
+os.environ["BELONG_BADGE_REVIEW"] = "rules"
 # Text messages and the ID check (belong/switches.py) are off unless BELONG_VERIFY=on, and off is the server's default.
 # The suite's tests that exercise them (signing up by text message, the ID check, Verified marks, verified people only,
 # staff verification) run with the switch on, set here whatever the shell exports; tests/test_verify_off.py turns it

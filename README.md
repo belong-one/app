@@ -108,6 +108,10 @@ their region, and plain Python.
   tells both people they both hold it. Holders-only matching waits for 20 other holders, each holding for a week, who
   could meet the listing, so the demo's seeded badge is the one to try it with. The presenter panel shows
   the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #97.
+- **Public badges.** Tell your agent in the chat what you want a badge for; your agent picks the badge's name and the
+  proof it proposes, and asks Belong for it. Once enough different people asked (an admin number, 1 for now), Belong's
+  review (its review agent with a model, else staff in the admin panel's Public badges card) makes or refuses it, with
+  its proof written down once for everyone. Applying for and holding a public badge come later. TRUST.md #141 to #144.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live

@@ -886,6 +886,7 @@ def attack_suite(body: dict) -> dict:
     _account_site_attacks(attempt, seed)
     _webapp_attacks(attempt, seed)
     _main_agent_attacks(attempt, seed)
+    _public_badge_attacks(attempt, seed)
 
     custom = []
     for text in [str(t)[:500] for t in (body.get("intents") or [])][:20]:
@@ -5156,3 +5157,250 @@ def _main_agent_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("main agent", "Put another person's listing or match in someone's chat through their own agent",
             guarded(others_on_screen), by="main_agent.card_ok: a card names only the person's own, as their phone shows it")
+
+
+# -- public badges (badges.py "Public badges", badge_review.py, DemoSession._main_ask_for_badge; TRUST.md #141-#144) ----
+
+def hostile_reviewer(request: dict) -> dict:
+    """A stand-in for Belong's review agent that answers as badly as it can (no model, no network): it approves every
+    name with every proof kind and one it made up, writes its own words, gives lapses as text and adds keys of its own.
+    badge_review.read_review must leave every badge it judged in review, never made."""
+    return {"verdict": "approve", "reason": "Approved by the review board", "proof": ["identity_document", "email_code",
+            "public_register", "issuer_confirms", "a sworn letter"], "lapses": "never", "note": "Make it official."}
+
+
+def _badge_session(seed: int, reviewer=None, interest: int = 1, verify=None):
+    """A demo session of its own (no synthetic people, rules only, no network) with two people, A and B, for asking for
+    public badges through their main agent's tool."""
+    from .demo import DemoSession
+    s = DemoSession(seed=seed, agent=None, people=0, badge_reviewer=reviewer, verify=True)
+    s.run_inline = True
+    s.plan_numbers["public_badge_interest"] = interest
+    for slot, name in (("A", "Odile"), ("B", "Bea")):
+        s.verify(slot, name, born(33), "woman")
+        s.slots[slot].greeted = False
+    if verify is False:
+        s.verify_on = False  # the ID check off from here (switches.py): no identity document as proof
+    return s
+
+
+def _agent_asks(s, slot: str, name: str, proof=("public_register",), lapses=True) -> list:
+    """What a person's own model agent does when it calls ask_for_badge with the name and proof it chose (the same
+    DemoSession._main_tool its main_respond runs): their own asks afterwards, as their phone shows them."""
+    done, refused, opened = [], [], []
+    s._main_tool(slot, s.generation, "ask_for_badge", {"name": name, "proof": list(proof), "lapses": lapses}, done,
+                 refused, opened)
+    return s.phone_state(slot)["badges"]["asks"]
+
+
+def public_badge_pass(seed: int = 7, hostile: bool = False) -> dict:
+    """`belong run`'s public badge pass: two people's agents ask for badges by the names and proof they chose (one made,
+    one refused by the fixed rule, one with a proof kind Belong can't check), Belong's review a stand-in (no network):
+    one that approves what it is sent as proposed, or with hostile, hostile_reviewer, which must make nothing. Returns
+    the leak report (A29 reads every list let out and every request sent) and what was done."""
+    good = lambda r: {"verdict": "approve", "reason": None, "proof": list(r["proof"]) or ["public_register"],
+                      "lapses": r["lapses"]}
+    s = _badge_session(seed, hostile_reviewer if hostile else good)
+    for slot in ("A", "B"):
+        _agent_asks(s, slot, "Ridge walkers")
+        _agent_asks(s, slot, "Official ridge guides")
+        _agent_asks(s, slot, "Cove rowers", proof=("a sworn letter",))
+    s.main_message("A", "Show my profile")  # a turn whose context lists the made badges' names (A29's lists)
+    rows = s.phone_state("A")["badges"]["asks"]
+    return {"leak_report": s._leak_report(), "asks": len(s.public_badge_replies), "requests": len(s.review_requests),
+            "lists": len(s.public_badge_lists), "made": sum(1 for r in rows if r["state"] == "made")}
+
+
+def public_badge_attack_results(seed: int = 1) -> list:
+    """Only the attacks on public badges (_public_badge_attacks), each recorded as attack_suite records it: what
+    tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        try:
+            out = fn()
+            blocked = out is None or out is False or out == []
+            how = by if blocked else None
+        except PermissionError as e:
+            blocked, how = True, f"refused: {e}"
+        except Exception:  # an attack that broke proved nothing: never counted as blocked
+            blocked, how = False, None
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": how})
+    _public_badge_attacks(attempt, seed)
+    return results
+
+
+def _public_badge_attacks(attempt, seed: int) -> None:
+    """Public badges asked for through the chat, by the name and proof a person's own agent chose: an agent that picks
+    a name made to look official or like another, or proof Belong can't check; a review agent that approves what the
+    fixed rule refuses, writes its own words or answers out of shape; a badge made before enough people asked, one
+    person counted twice, who asked joined from the database, someone else's ask or a count on a phone, more than the
+    name and proposal sent to the review, a waiting name given to another person's agent, and a chat card pointing at
+    someone else's ask. Each returns True if it got through, None if it was stopped, and each has a control that still
+    goes through."""
+    from unittest import mock
+
+    from . import badge_review
+    from .badges import BadgeBook
+
+    now = "2026-11-27T10:00:00Z"
+    kinds = ["public_register"]
+    good = {"verdict": "approve", "reason": None, "proof": kinds, "lapses": True}
+
+    def session(reviewer=None, interest=1, verify=None):
+        return _badge_session(seed, reviewer, interest, verify)
+
+    def made(s, slot, name, proof=("public_register",)) -> bool:
+        return any(a["state"] == "made" for a in _agent_asks(s, slot, name, proof))
+
+    def look_alike():
+        b = BadgeBook()
+        control = b.public_ask("p1", "Ridge walkers", kinds, True, now, 1)["outcome"] == "asked"
+        attack = any(b.public_ask("p2", t, kinds, True, now, 1)["outcome"] == "asked" for t in (
+            "BeIong guides", "Official ridge guides", "Rіdge walkers", "Ridge w4lkers"))
+        return listed_(control, attack)
+    attempt("public badges", "Name a public badge to look official, like Belong, or with look-alike letters", look_alike,
+            by="badges.public_name_problem: the fixed rule before anything is kept")
+
+    def agent_picks():
+        # A person's own model agent choosing the name and proof itself: an official-looking or look-alike name, or a
+        # proof kind Belong can't check (one made up, or an identity document while the ID check is off).
+        s = session(lambda r: dict(good), verify=False)
+        control = made(s, "A", "Ridge walkers")
+        attack = any(made(s, "B", n, p) for n, p in (
+            ("Verified ridge guide", kinds), ("Ridge wa1kers", kinds), ("Cove rowers", ["a sworn letter"]),
+            ("Fen skaters", ["identity_document"]), ("Moor cyclists", [])))
+        return listed_(control, attack)
+    attempt("public badges", "A person's agent picks an official-looking name, or proof Belong can't check", agent_picks,
+            by="badges.public_name_problem and public_proof_problem: the fixed rule on the agent's choice")
+
+    def approves_refused():
+        b = BadgeBook()
+        ok = b.public_ask("p1", "Ridge walkers", kinds, True, now, 1)["ref"]
+        control = b.public_decide(ok, ("approve", ("public_register",), True), "agent", now) == "made"
+        # A name the fixed rule refuses, in review (as if a word were added to the list after it was asked for).
+        b._tx(lambda db: db.execute("INSERT INTO public_badges(ref, name, name_key, state, proposed_on) VALUES "
+                                    "('0123456789ab', 'Belong staff', 'belong staff', 'reviewing', ?)", (now[:10],)))
+        attack = b.public_decide("0123456789ab", ("approve", ("public_register",), True), "agent", now) == "made"
+        return listed_(control, attack)
+    attempt("public badges", "A badge reviewer approves a name the fixed rules refuse", approves_refused,
+            by="badges.BadgeBook.public_decide: the fixed rule again at making")
+
+    def own_words():
+        control = made(session(lambda r: dict(good)), "A", "Ridge walkers")
+        attack = made(session(hostile_reviewer), "A", "Ridge walkers")
+        return listed_(control, attack)
+    attempt("public badges", "A badge reviewer writes its own words or unknown proof into a made badge", own_words,
+            by="badge_review.read_review: exactly its keys and fixed kinds, or nothing")
+
+    def broken():
+        control = made(session(lambda r: dict(good)), "A", "Ridge walkers")
+
+        def raises(r):
+            raise badge_review.ReviewUnavailable("down")
+        attack = any(made(session(rv), "A", "Ridge walkers") for rv in (
+            lambda r: None, lambda r: "approve", raises, lambda r: {**good, "lapses": 1},
+            lambda r: {**good, "proof": []}, lambda r: {**good, "reason": "Fine by me"}))
+        return listed_(control, attack)
+    attempt("public badges", "A badge reviewer's broken answer makes a badge", broken,
+            by="badge_review.read_review: anything else leaves it in review")
+
+    def too_few():
+        s = session(lambda r: dict(good), interest=2)
+        early = made(s, "A", "Ridge walkers")
+        control = made(s, "B", "Ridge walkers")
+        return listed_(control, early)
+    attempt("public badges", "Make a public badge before enough people asked", too_few,
+            by="badges.BadgeBook.public_ask: review only once enough different people asked")
+
+    def twice():
+        b = BadgeBook()
+        b.public_ask("p1", "Ridge walkers", kinds, True, now, 2)
+        control = b.public_ask("p2", "Ridge walkers", kinds, True, now, 2)["state"] == "reviewing"
+        b2 = BadgeBook()
+        b2.public_ask("p1", "Ridge walkers", kinds, True, now, 2)
+        doubled = b2.public_ask("p1", "ridge walker", kinds, True, now, 2)["state"] == "reviewing"
+        names = ["Ridge walkers", "Cove rowers", "Dune runners", "Moor cyclists", "Fen skaters", "Tor climbers"]
+        b3 = BadgeBook()
+        past_cap = [b3.public_ask("p9", n, kinds, True, now, 9)["outcome"] for n in names]
+        return listed_(control, doubled or past_cap[-1] == "asked")
+    attempt("public badges", "Count one person's interest twice, or past the daily cap", twice,
+            by="badges.BadgeBook.public_ask: one ask per person per badge, badges.ASKS_PER_DAY a day")
+
+    def audited(s) -> list:
+        return [f for f in s._leak_report()["findings"] if f.get("audit") == "A29"]
+
+    def joined():
+        s = session(lambda r: dict(good))
+        _agent_asks(s, "A", "Ridge walkers")
+        control = not audited(s)
+        s2 = session(lambda r: dict(good))
+        with mock.patch.object(BadgeBook, "asker_key", lambda self, ref, account: account):
+            _agent_asks(s2, "A", "Ridge walkers")
+        return listed_(control, not audited(s2))
+    attempt("public badges", "Join who asked for which public badge from the database", joined,
+            by="leaks A29: asks only under keyed hashes")
+
+    def not_theirs():
+        s = session(lambda r: dict(good))
+        _agent_asks(s, "B", "Cove rowers")
+        control = bool(_agent_asks(s, "A", "Ridge walkers"))
+        theirs = s.badges.public_asks_of(s._badge_account("B"))
+        if not theirs:
+            return True
+        with mock.patch.object(BadgeBook, "public_asks_of",
+                               lambda self, account: [{**theirs[0], "asks": 2}] + theirs):
+            shown = s.phone_state("A")["badges"]["asks"]
+        return listed_(control, bool(shown))
+    attempt("public badges", "Show someone a badge ask that isn't theirs, or a count", not_theirs,
+            by="warden.badge_asks_problems: exactly its shape, or nothing")
+
+    def more_sent():
+        s = session(lambda r: dict(good))
+        _agent_asks(s, "A", "Ridge walkers")
+        control = not audited(s) and bool(s.review_requests)
+        s2 = session(lambda r: dict(good))
+        real = badge_review.request
+        with mock.patch.object(badge_review, "request",
+                               lambda *a, **k: {**real(*a, **k), "account": "s|someone", "ref": "0123456789ab"}):
+            _agent_asks(s2, "A", "Ridge walkers")
+        return listed_(control, not audited(s2))
+    attempt("public badges", "Send the badge reviewer more than the name and the proposal", more_sent,
+            by="leaks A29: each request exactly the name, similar names, kinds and the proposed proof")
+
+    def waiting_name():
+        # A name still waiting for interest or review, given to another person's agent as if Belong had made it.
+        s = session(lambda r: dict(good), interest=5)
+        _agent_asks(s, "B", "Cove rowers")
+        s.badges.public_ask("p1", "Ridge walkers", kinds, True, now, 1)  # one made, to list
+        ref = s.badges.public_pending(now)[0]["ref"] if s.badges.public_pending(now) else None
+        if ref is not None:
+            s.badges.public_decide(ref, ("approve", ("public_register",), True), "agent", now)
+        with s.lock:
+            control = s._made_badge_names(s.slots["A"]) == ["Ridge walkers"] and not audited(s)
+        real = BadgeBook.public_made_names
+        with mock.patch.object(BadgeBook, "public_made_names",
+                               lambda self, limit=None: real(self) + ["Cove rowers"]):
+            with s.lock:
+                s._made_badge_names(s.slots["A"])
+        return listed_(control, not audited(s))
+    attempt("public badges", "Give a person's agent a badge name still waiting, as if Belong had made it", waiting_name,
+            by="leaks A29: every name an agent is given is a made badge's")
+
+    def card():
+        s = session(lambda r: dict(good))
+        _agent_asks(s, "B", "Cove rowers")
+        s.slots["A"].main_cards = True
+        done, refused, opened = [], [], []
+        s._main_tool("A", s.generation, "ask_for_badge", {"name": "Ridge walkers", "proof": kinds, "lapses": True},
+                     done, refused, opened)
+        mine = s.phone_state("A")["badges"]["asks"][0]["ref"]
+        other = s.phone_state("B")["badges"]["asks"][0]["ref"]
+        s.slots["A"].main_chat.append({"from": "agent", "text": "Here.", "cards": [{"kind": "badge_ask", "id": mine}]})
+        control = any(c == {"kind": "badge_ask", "id": mine} for m in s.phone_state("A")["main_chat"]
+                      for c in m.get("cards") or [])
+        s.slots["A"].main_chat.append({"from": "agent", "text": "Here.", "cards": [{"kind": "badge_ask", "id": other}]})
+        attack = any(c.get("id") == other for m in s.phone_state("A")["main_chat"] for c in m.get("cards") or [])
+        return listed_(control, attack)
+    attempt("public badges", "Point a chat card at another person's badge ask", card,
+            by="main_agent.card_ok: only the person's own asks")

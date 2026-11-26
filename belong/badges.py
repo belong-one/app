@@ -25,6 +25,31 @@ key each session holds alone, on Person.held, put there by the Warden in its own
 An issuer gets counts, never people: floored (floor_count) from the daily snapshot. Belong never tells an issuer which
 account holds its badge. Store-less sessions (tests, the connector) keep the same tables in memory.
 
+Public badges (SPEC §2, "Badges", "Public badges"): owned by no one, checked by Belong. Anyone asks for one through their
+main agent (DemoSession._main_ask_for_badge): the person says what they want a badge for, in their own words, and their
+agent chooses the badge's name and the proof it proposes (fixed PROOF_KINDS, and whether it lapses). Every ask first meets
+a fixed rule (public_name_problem: Belong's trust words, official wording, contact details, a slur, more than
+PUBLIC_NAME_WORDS words, letters mixed with digits or with another script inside a word, a sensitive category; and
+public_proof_problem: proof only of the kinds Belong can check now), and asks with the same key
+(public_key: case, widths, accents, other scripts' look-alikes and a plural read as one) are one proposal. Interest is
+the number of different accounts that asked, each kept only as a keyed hash of the proposal's ref and the account
+(asker_key), so a copy of the database can't tell who asked, or join one person's asks; every ask counts against
+ASKS_PER_DAY, under a keyed hash of the account and the day. Once interest reaches the admin panel's number
+(plans.NUMBERS "public_badge_interest") the proposal waits for Belong's review (badge_review.py, or Belong staff in the
+admin panel without one), which may keep the proposed proof, correct it or refuse; approved, the fixed rule runs again
+and the badge is made with its proof written down once for everyone, as fixed kinds (PROOF_KINDS) and whether it lapses,
+never anyone's free text. Nobody but Belong's review makes a badge: an agent's choice is only a proposal. A person sees
+only their own asks and three states (asked, made, refused), never a count. Applying for and holding a public badge
+come later.
+
+  public_badges       its random ref, its name (the first ask's wording, tidied: public_display) and key, its state
+                      (waiting, reviewing, made, refused, removed), its days, who reviewed it ("agent", "staff" or
+                      "rules"), a refusal's code (REFUSALS), the proof kinds and expiry rule its first ask proposed
+                      (asked_proof, asked_lapses), Belong's own once made (proof, lapses), its number once made, and
+                      when a review last failed.
+  public_badge_asks   the ref, the asker's keyed hash, the name and proof their agent asked with, and the day.
+  public_badge_quota  the day's ask count under a keyed hash of the account and the day.
+
 Standard library only (and accounts.py, schema.py).
 """
 from __future__ import annotations
@@ -38,9 +63,10 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from .accounts import AccountStore
+from .banned import base as banned_base
 from .banned import problems as banned_problems
 from .banned import folded  # the look-alike reading the trust words use (kept under this name for badges)
-from .schema import contact_problems, text_problems, vouching_problems
+from .schema import contact_problems, sensitive_categories, text_problems, vouching_problems
 
 BANNED_WORDING = "that wording isn't allowed"  # a slur or hate number in a badge's text, never which
 
@@ -637,6 +663,7 @@ class BadgeBook:
             for row in db.execute("SELECT id, use_limit, uses FROM badge_invites").fetchall():
                 text = ("Used" if row[2] else "Not used yet") if row[1] == 1 else floor_count(row[2])
                 db.execute("UPDATE badge_invites SET uses_text=? WHERE id=?", (text, row[0]))
+            self._public_daily(db, today)
         self._tx(run, delete=True)
 
     def last_daily(self):
@@ -714,3 +741,410 @@ class BadgeBook:
         held = self._rows("SELECT COUNT(*) AS n FROM badge_holdings")[0]["n"]
         return {"live": by.get("live", 0) + by.get("seeded", 0), "ended": by.get("ended", 0),
                 "revoked": by.get("revoked", 0), "holdings": held}
+
+    # -- public badges (the module docstring's "Public badges") ------------------------------------------------------
+
+    def asker_key(self, ref: str, account: str) -> str:
+        return self._h("ask", ref, account)
+
+    def _quota_key(self, account: str, day: str) -> str:
+        return self._h("ask-quota", account, day)
+
+    def public_ask(self, account: str, name, proof, lapses, now, threshold: int, kinds=None) -> dict:
+        """One ask for a public badge, with the name and proof the person's agent chose: {"ref", "outcome", "reason",
+        "state"}. outcome: "limit" (ASKS_PER_DAY reached: nothing looked up), "refused" (the fixed rule on the name or
+        the proof, kinds being those Belong can check now, a badge Belong removed, or one this account's own ask already saw
+        refused: the same words either way, the reason a REFUSALS code; ref None for the fixed rule, which stores nothing
+        but the count; a name someone else asked for and Belong refused starts a new proposal, read like any new name), "made" (it exists
+        already), "already" (this account asked before) or "asked" (counted: a new proposal and one others asked for read
+        the same). Every ask counts against the day's limit."""
+        day = _day(now)
+        qk = self._quota_key(account, day)
+        name = public_display(name)
+
+        def run(db):
+            row = db.execute("SELECT n FROM public_badge_quota WHERE key=?", (qk,)).fetchone()
+            n = row[0] if row else 0
+            if n >= ASKS_PER_DAY:
+                return {"ref": None, "outcome": "limit", "reason": None, "state": None}
+            db.execute("INSERT OR REPLACE INTO public_badge_quota(key, day, n) VALUES (?, ?, ?)", (qk, day, n + 1))
+            code = public_name_problem(name) or public_proof_problem(proof, lapses, PROOF_KINDS if kinds is None else kinds)
+            if code:
+                return {"ref": None, "outcome": "refused", "reason": code, "state": None}
+            asked = ",".join(k for k in PROOF_KINDS if k in proof)
+            key = public_key(name)
+            got = db.execute("SELECT * FROM public_badges WHERE name_key=?", (key,)).fetchone()
+            for old in db.execute("SELECT ref, why FROM public_badges WHERE state='refused' AND (name_key=? OR "
+                                  "substr(name_key, 1, ?)=?)", (key, len(key) + 1, key + "|")).fetchall():
+                if got is not None and got["state"] == "made":
+                    break
+                if db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?",
+                              (old["ref"], self.asker_key(old["ref"], account))).fetchone():
+                    # their own ask was refused: the same answer again, whatever others asked since
+                    return {"ref": old["ref"], "outcome": "refused", "reason": old["why"] or "unchecked",
+                            "state": "refused"}
+            if got is not None and got["state"] == "made":
+                return {"ref": got["ref"], "outcome": "made", "reason": None, "state": "made"}
+            if got is not None and got["state"] == "refused":
+                # Someone else's refused proposal is never told apart from a new name (it would say that someone asked
+                # for it): the refused one keeps its answer for its own askers under a key no name has, and this ask
+                # starts a new proposal that Belong's review sees afresh.
+                db.execute("UPDATE public_badges SET name_key=? WHERE ref=?", (f"{key}|{got['ref']}", got["ref"]))
+                got = None
+            elif got is not None and got["state"] == "removed":  # a badge Belong made and removed: public
+                return {"ref": got["ref"], "outcome": "refused", "reason": got["why"] or "unchecked",
+                        "state": "refused"}
+            if got is None:
+                ref = secrets.token_hex(6)
+                db.execute("INSERT INTO public_badges(ref, name, name_key, state, proposed_on, asked_proof, asked_lapses) "
+                           "VALUES (?, ?, ?, 'waiting', ?, ?, ?)", (ref, name, key, day, asked, int(lapses)))
+                state = "waiting"
+            else:
+                ref, state = got["ref"], got["state"]
+            ak = self.asker_key(ref, account)
+            if db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, ak)).fetchone():
+                return {"ref": ref, "outcome": "already", "reason": None, "state": state}
+            db.execute("INSERT INTO public_badge_asks(ref, asker_key, wording, proof, lapses, asked_on) VALUES (?, ?, ?, "
+                       "?, ?, ?)", (ref, ak, name, asked, int(lapses), day))
+            if state == "waiting" and self._interest(db, ref) >= threshold:
+                db.execute("UPDATE public_badges SET state='reviewing' WHERE ref=?", (ref,))
+                state = "reviewing"
+            return {"ref": ref, "outcome": "asked", "reason": None, "state": state}
+        return self._tx(run)
+
+    @staticmethod
+    def _interest(db, ref: str) -> int:
+        return db.execute("SELECT COUNT(*) FROM public_badge_asks WHERE ref=?", (ref,)).fetchone()[0]
+
+    def public_asks_of(self, account: str) -> list:
+        """This account's own asks, for its own phone only: [{ref, name (the name their agent asked with until it is
+        made, then the badge's name), state ("asked", "made" or "refused"), proof ({kinds, lapses}: what their agent
+        proposed while asked, Belong's own once made, None once refused), why (a REFUSALS code once refused)}]. Never a
+        count, never anyone else's."""
+        out = []
+        for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused') "
+                            "ORDER BY proposed_on, ref"):
+            mine = self._rows("SELECT wording, proof, lapses FROM public_badge_asks WHERE ref=? AND asker_key=?",
+                              (b["ref"], self.asker_key(b["ref"], account)))
+            if not mine:
+                continue
+            state = {"waiting": "asked", "reviewing": "asked"}.get(b["state"], b["state"])
+            src = b if state == "made" else mine[0]
+            out.append({"ref": b["ref"], "name": b["name"] if state == "made" else mine[0]["wording"], "state": state,
+                        "proof": {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
+                                  "lapses": bool(src["lapses"])} if state != "refused" else None,
+                        "why": (b["why"] if b["why"] in REFUSALS else "unchecked") if state == "refused" else None})
+        return out[-200:]
+
+    def public_reevaluate(self, threshold: int) -> None:
+        """The admin panel changed the number of people who must ask: waiting proposals that now have enough go to
+        review, and ones in review not yet reviewed that no longer have enough wait again. Made, refused and removed
+        ones stay as they are."""
+        def run(db):
+            for ref, state in db.execute("SELECT ref, state FROM public_badges WHERE state IN ('waiting', 'reviewing') "
+                                         "AND reviewed_on IS NULL").fetchall():
+                n = self._interest(db, ref)
+                if state == "waiting" and n >= threshold:
+                    db.execute("UPDATE public_badges SET state='reviewing' WHERE ref=?", (ref,))
+                elif state == "reviewing" and n < threshold:
+                    db.execute("UPDATE public_badges SET state='waiting' WHERE ref=?", (ref,))
+        self._tx(run)
+
+    def _reviews_today(self, day: str) -> int:
+        rows = self._rows("SELECT value FROM meta WHERE key='public_reviews'")
+        if not rows or not str(rows[0]["value"]).startswith(day + "|"):
+            return 0
+        return int(str(rows[0]["value"]).split("|")[1])
+
+    def public_spend(self, now) -> bool:
+        """One of Belong's reviews today, under REVIEWS_PER_DAY: whether it may run (and it is counted)."""
+        day = _day(now)
+
+        def run(db):
+            row = db.execute("SELECT value FROM meta WHERE key='public_reviews'").fetchone()
+            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
+            if n >= REVIEWS_PER_DAY:
+                return False
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('public_reviews', ?)", (f"{day}|{n + 1}",))
+            return True
+        return self._tx(run)
+
+    def public_pending(self, now, limit: int = 3) -> list:
+        """Proposals waiting for Belong's review, not failed in the last REVIEW_RETRY_MINUTES, at most limit and what
+        is left of today's REVIEWS_PER_DAY: [{ref, name, proof, lapses}], with the proof its first ask proposed."""
+        left = max(0, min(limit, REVIEWS_PER_DAY - self._reviews_today(_day(now))))
+        out = []
+        for r in self._rows("SELECT ref, name, asked_proof, asked_lapses, review_failed_at FROM public_badges WHERE "
+                            "state='reviewing' AND reviewed_on IS NULL ORDER BY proposed_on, ref"):
+            if len(out) >= left:
+                break
+            if r["review_failed_at"] and _minutes_since(r["review_failed_at"], now) < REVIEW_RETRY_MINUTES:
+                continue
+            out.append({"ref": r["ref"], "name": r["name"], "lapses": bool(r["asked_lapses"]),
+                        "proof": [k for k in (r["asked_proof"] or "").split(",") if k in PROOF_KINDS]})
+        return out
+
+    def public_similar(self, key: str) -> list:
+        """The names of made and asked-for public badges whose key is within 2 edits of this one (itself left out), at
+        most 10: what Belong's review compares a new name against for look-alikes."""
+        out = []
+        for r in self._rows("SELECT name, name_key FROM public_badges WHERE state IN ('made', 'waiting', 'reviewing') "
+                            "ORDER BY state='made' DESC, proposed_on LIMIT 5000"):
+            if r["name_key"] != key and _edits(r["name_key"], key, 2) <= 2:
+                out.append(r["name"])
+            if len(out) >= 10:
+                break
+        return out
+
+    def public_made_names(self, limit: int = None) -> list:
+        """The names of the public badges Belong has made (public: anyone may know them), the oldest first, at most
+        limit: what a person's agent is given to reuse a name that fits, so asks for one badge come together. Never a
+        name still waiting for interest or review."""
+        return [r["name"] for r in self._rows("SELECT name FROM public_badges WHERE state='made' ORDER BY made_on, ref "
+                                              "LIMIT ?", (int(limit or MADE_NAMES_MAX),))]
+
+    def public_row(self, ref):
+        if not isinstance(ref, str) or not _REF.fullmatch(ref):
+            return None
+        rows = self._rows("SELECT * FROM public_badges WHERE ref=?", (ref,))
+        return rows[0] if rows else None
+
+    def public_decide(self, ref, verdict, by: str, now):
+        """Belong's decision on a proposal in review (its review agent's verdict as badge_review.read_review read it, or
+        Belong staff's): ("approve", proof kinds, lapses) or ("refuse", code). Taken only while it is still in review;
+        an approval meets the fixed rule again first (a word added to the list since it was asked refuses it, by
+        "rules"), then the badge is made with its proof kinds, its expiry rule and a new number. Returns the state it
+        ends in ("made" or "refused"), or None if nothing changed."""
+        if by not in ("agent", "staff") or not isinstance(verdict, tuple) or not verdict:
+            return None
+        day = _day(now)
+        if verdict[0] == "approve" and len(verdict) == 3:
+            _, kinds, lapses = verdict
+            if not (isinstance(kinds, tuple) and 1 <= len(kinds) <= len(PROOF_KINDS)
+                    and len(set(kinds)) == len(kinds) and all(k in PROOF_KINDS for k in kinds)
+                    and isinstance(lapses, bool)):
+                return None
+        elif not (verdict[0] == "refuse" and len(verdict) == 2 and verdict[1] in REFUSALS):
+            return None
+
+        def run(db):
+            row = db.execute("SELECT * FROM public_badges WHERE ref=?", (ref,)).fetchone()
+            if row is None or row["state"] != "reviewing":
+                return None
+            if verdict[0] == "approve":
+                code = public_name_problem(row["name"])
+                if code:
+                    db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by='rules' "
+                               "WHERE ref=?", (code, day, ref))
+                    return "refused"
+                while True:
+                    number = secrets.randbelow(9 * 10 ** (NUMBER_DIGITS - 1)) + 10 ** (NUMBER_DIGITS - 1)
+                    if db.execute("SELECT 1 FROM badges WHERE number=? UNION ALL SELECT 1 FROM public_badges WHERE "
+                                  "number=?", (number, number)).fetchone() is None:
+                        break
+                db.execute("UPDATE public_badges SET state='made', why=NULL, proof=?, lapses=?, number=?, reviewed_on=?, "
+                           "made_on=?, reviewed_by=? WHERE ref=?",
+                           (",".join(k for k in PROOF_KINDS if k in verdict[1]), int(verdict[2]), number, day, day, by,
+                            ref))
+                return "made"
+            db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by=? WHERE ref=?",
+                       (verdict[1], day, by, ref))
+            return "refused"
+        return self._tx(run)
+
+    def public_failed(self, ref, now) -> None:
+        """A review that failed (the reviewer couldn't be reached, or its answer wasn't one): it stays in review and is
+        tried again after REVIEW_RETRY_MINUTES."""
+        self._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=? WHERE ref=? AND state='reviewing'",
+                                       (str(now), ref)))
+
+    def public_remove(self, ref) -> bool:
+        """Belong takes a made public badge away (the admin panel): it reads as removed, and its name can't be asked
+        for again until Belong clears it."""
+        return bool(self._tx(lambda db: db.execute("UPDATE public_badges SET state='removed' WHERE ref=? AND "
+                                                   "state='made'", (ref,)).rowcount))
+
+    def public_clear(self, ref) -> bool:
+        """Belong deletes a refused or removed proposal (and its asks), so its name can be asked for again."""
+        return bool(self._tx(lambda db: db.execute("DELETE FROM public_badges WHERE ref=? AND state IN ('refused', "
+                                                   "'removed')", (ref,)).rowcount, delete=True))
+
+    def public_rows(self, limit: int = 200) -> list:
+        """For Belong's admin panel: each proposal's ref, name, state, exact interest (the caller floors it), days,
+        proof and refusal code. Never who asked."""
+        out = []
+        for r in self._rows("SELECT * FROM public_badges ORDER BY state='reviewing' DESC, proposed_on DESC LIMIT ?",
+                            (int(limit),)):
+            out.append({"ref": r["ref"], "name": r["name"], "state": r["state"],
+                        "asks": self._rows("SELECT COUNT(*) AS n FROM public_badge_asks WHERE ref=?",
+                                           (r["ref"],))[0]["n"],
+                        "proposed_on": r["proposed_on"], "made_on": r["made_on"],
+                        "asked": {"kinds": [k for k in (r["asked_proof"] or "").split(",") if k in PROOF_KINDS],
+                                  "lapses": bool(r["asked_lapses"])},
+                        "proof": {"kinds": [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS],
+                                  "lapses": bool(r["lapses"])} if r["state"] in ("made", "removed") else None,
+                        "why": r["why"] if r["state"] == "refused" else None})
+        return out
+
+    def public_counts(self) -> dict:
+        """Exact counts of proposals by state, for Belong's admin panel only (the caller floors them)."""
+        by = {r["state"]: r["n"] for r in self._rows("SELECT state, COUNT(*) AS n FROM public_badges GROUP BY state")}
+        return {s: by.get(s, 0) for s in PUBLIC_STATES}
+
+    def forget_asker(self, account: str, threshold: int | None = None) -> int:
+        """An account is deleted: its asks of every public badge, gone at once (overwritten), and in the same
+        transaction every proposal not yet reviewed that has no ask left (the name their agent chose and the proof it
+        proposed go with it); with the threshold, one in review that no longer has enough asks waits again
+        (public_reevaluate's rule). How many asks."""
+        keys = [(r["ref"], self.asker_key(r["ref"], account)) for r in self._rows("SELECT ref FROM public_badges")]
+
+        def run(db):
+            n = sum(db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", k).rowcount for k in keys)
+            db.execute("DELETE FROM public_badges WHERE state IN ('waiting', 'reviewing') AND reviewed_on IS NULL AND "
+                       "ref NOT IN (SELECT ref FROM public_badge_asks)")
+            if threshold is not None:
+                for (ref,) in db.execute("SELECT ref FROM public_badges WHERE state='reviewing' AND reviewed_on IS "
+                                         "NULL").fetchall():
+                    if self._interest(db, ref) < threshold:
+                        db.execute("UPDATE public_badges SET state='waiting' WHERE ref=?", (ref,))
+            return n
+        return self._tx(run, delete=True)
+
+    def _public_daily(self, db, today: str) -> None:
+        """Part of the daily update: asks of a made or refused badge after ASKS_KEPT_DAYS, proposals still waiting after
+        PUBLIC_WAITING_DAYS, proposals not yet reviewed with no ask left, and earlier days' ask counts, deleted."""
+        old = _day_before(today, ASKS_KEPT_DAYS)
+        db.execute("DELETE FROM public_badge_asks WHERE asked_on<? AND ref IN (SELECT ref FROM public_badges WHERE "
+                   "state IN ('made', 'refused', 'removed'))", (old,))
+        db.execute("DELETE FROM public_badges WHERE state='waiting' AND (proposed_on<? OR ref NOT IN (SELECT ref FROM "
+                   "public_badge_asks))", (_day_before(today, PUBLIC_WAITING_DAYS),))
+        db.execute("DELETE FROM public_badges WHERE state='reviewing' AND reviewed_on IS NULL AND ref NOT IN (SELECT ref "
+                   "FROM public_badge_asks)")
+        db.execute("DELETE FROM public_badge_quota WHERE day<?", (today,))
+
+
+# -- public badges (SPEC §2, "Badges", "Public badges") ------------------------------------------------------------------
+
+ASKS_PER_DAY = 5  # asks per account a day, a new badge or one already asked for alike
+REVIEWS_PER_DAY = 50  # Belong's own reviews a day across the whole store (a cost cap)
+REVIEW_RETRY_MINUTES = 30  # a failed review is tried again after this
+PUBLIC_NAME_WORDS = 5
+PUBLIC_WAITING_DAYS = 180  # a proposal still waiting for interest is dropped after this
+ASKS_KEPT_DAYS = NOTICE_DAYS  # asks of a made or refused badge are deleted after this
+MADE_NAMES_MAX = 200  # made badges' names a person's agent is given at most
+PUBLIC_STATES = ("waiting", "reviewing", "made", "refused", "removed")
+PROOF_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms")
+# Why Belong can't make a public badge, in fixed words (the chat says "Belong can't make that badge: <words>."). The
+# first five come from the fixed rule at once; the rest from Belong's review (badge_review.REVIEW_CODES).
+REFUSALS = {
+    "trust": "it would look like Belong speaks for it",
+    "official": "it would look official",
+    "wording": "that wording isn't allowed",
+    "contact": "it looks like contact details",
+    "shape": f"a name is 1 to {PUBLIC_NAME_WORDS} plain words",
+    "look_alike": "a word in it mixes letters with digits or with another alphabet",
+    "sensitive": "it says something sensitive about people",
+    "impersonation": "it would speak for a person or an organization",
+    "singles_out": "it would single out one person",
+    "small_group": "a badge for one group or organization is a private badge, made on the badge dashboard",
+    "unchecked": "Belong couldn't check it",
+    "proof": "Belong can't check it with that proof",
+}
+RULE_CODES = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "proof")
+_REF = re.compile(r"[0-9a-f]{12}")
+_JOINERS = "'’-"
+
+
+def public_display(text) -> str:
+    """A public badge's name as it is kept and shown: trimmed, single spaces, no full stop or other end punctuation,
+    the first letter upper case."""
+    t = " ".join(str(text or "").split()).rstrip(".!?,;:")
+    return t[:1].upper() + t[1:]
+
+
+def public_key(text) -> str:
+    """The one key every way of writing one public badge's name reads as: case, widths, accents and other scripts'
+    look-alike letters folded (banned.base), its words joined by one space, and its last word (the name's head noun),
+    if it has more than 3 letters and ends in one "s", read without it (the plural reading schema.name_problems uses);
+    other words stay as written. i and l stay apart ("mail" and "mall" are two names)."""
+    words = re.findall(r"[^\W_]+", banned_base(str(text or "")))
+    if words and len(words[-1]) > 3 and words[-1].endswith("s") and not words[-1].endswith("ss"):
+        words[-1] = words[-1][:-1]
+    return " ".join(words)
+
+
+def _script(c: str) -> str:
+    try:
+        return unicodedata.name(c).split()[0]
+    except ValueError:
+        return "?"
+
+
+def public_name_problem(name):
+    """The fixed rule every ask for a public badge meets first: a REFUSALS code, or None. Never repeats the text.
+    Impersonation, singling someone out and whether it can be checked are left to Belong's review: no fixed rule can
+    tell them for every name."""
+    if not isinstance(name, str) or not name.strip():
+        return "shape"
+    if contact_problems(name):
+        return "contact"
+    if text_problems(name, NAME_MAX):
+        return "shape"
+    if banned_problems(name, "badge"):
+        return "wording"
+    if vouching_problems(name):
+        return "official"
+    f = folded(name)
+    words = set(re.findall(r"\w+", f))
+    joined = "".join(re.findall(r"\w+", f))
+    bad = {w for fw, w in _FOLDED_WORDS.items() if fw in words or (len(fw) >= _INSIDE_MIN and fw in joined)}
+    if bad:
+        return "official" if bad <= {"official", "verified"} else "trust"
+    parts = name.split()
+    if not 1 <= len(parts) <= PUBLIC_NAME_WORDS:
+        return "shape"
+    for w in parts:
+        core = w.strip(_JOINERS)
+        if not core:
+            return "shape"
+        letters = [c for c in core if c not in _JOINERS]
+        if all(c.isdigit() for c in letters):
+            continue
+        if not all(c.isalpha() for c in letters):
+            return "look_alike"
+        if len({_script(c) for c in letters}) > 1:
+            return "look_alike"
+    if sensitive_categories(name, in_detail=True):
+        return "sensitive"
+    return None
+
+
+def public_proof_problem(proof, lapses, kinds=PROOF_KINDS):
+    """The fixed rule on the proof a person's agent proposes for a public badge: one to len(PROOF_KINDS) different kinds,
+    each one Belong can check now (kinds: PROOF_KINDS, less an identity document while the ID check is off), and
+    lapses true or false. "proof", or None."""
+    if not (type(proof) in (list, tuple) and 1 <= len(proof) <= len(PROOF_KINDS) and len(set(map(str, proof))) == len(proof)
+            and all(type(k) is str and k in PROOF_KINDS and k in tuple(kinds) for k in proof) and type(lapses) is bool):
+        return "proof"
+    return None
+
+
+def _edits(a: str, b: str, most: int) -> int:
+    """Edit distance, stopping once it passes most."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        if min(cur) > most:
+            return most + 1
+        prev = cur
+    return prev[-1]
+
+
+def _minutes_since(then, now) -> float:
+    a = datetime.fromisoformat(str(then).rstrip("Z"))
+    b = datetime.fromisoformat(str(now).rstrip("Z"))
+    return (b - a).total_seconds() / 60

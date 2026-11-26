@@ -647,6 +647,64 @@ class RulesShowCards(unittest.TestCase):
         self.assertEqual(len(s.slots["A"].listings), n)
         self.assertIn("You have no listings yet." if not n else "Here are your listings.", last(s)["text"])
 
+    def test_a_word_for_changing_or_a_question_whether_there_is_any_shows_that_card(self):
+        # A word for changing before what its card changes; a question whether there is any of something.
+        for text, kind in (("edit my settings", "settings"), ("change the profile please", "profile"),
+                           ("fix my info", "profile"), ("I want to adjust my listing", "listing"),
+                           ("do I have any questions yet", "questions"), ("got any connections?", "connections"),
+                           ("Are there any more opportunities for me", "opportunities"),
+                           ("any recent receipts", "receipts")):
+            with self.subTest(text=text):
+                self.assertEqual(main_agent.show_asked(text), kind)
+        # Words that only meet those shapes stay as they were: a request, a change with what to change, a wish.
+        for text in ("change my listing to weekends", "update my matches", "any chess partners nearby?",
+                     "Are there any questions about my work", "any connections with people who sing",
+                     "edit videos with someone", "I can fix bikes and update websites"):
+            with self.subTest(text=text):
+                self.assertIsNone(main_agent.show_asked(text))
+        s = matched()
+        s.llm = None
+        n = len(s.slots["A"].listings)
+        for text, card in (("edit my settings", {"kind": "settings", "id": None}),
+                           ("are there any new matches?", {"kind": "matches", "id": None})):
+            with self.subTest(text=text):
+                s.main_message("A", text)
+                self.assertEqual(last(s)["cards"], [card])
+                self.assertEqual(len(s.slots["A"].listings), n)
+        s = two_people(None)
+        answer_greeting(s)
+        s.main_message("A", "any questions yet?")  # none to show: it says so, and starts nothing
+        self.assertNotIn("cards", last(s))
+        self.assertIn("no questions", last(s)["text"])
+        self.assertEqual(len(s.slots["A"].listings), 0)
+
+    def test_a_bare_ask_to_start_a_listing_asks_what_for_and_starts_nothing(self):
+        for text in ("start a listing", "create another listing", "new listing please", "I'd like one more listing",
+                     "ok begin a fresh listing"):
+            with self.subTest(text=text):
+                self.assertTrue(main_agent.start_asked(text))
+        # Anything that says what it's for is a listing to start from those words.
+        for text in ("Start a listing: someone to practise sign language with", "a new listing for a pottery class",
+                     "make a listing for weekend hikes", "show my listing", "listing", "another one"):
+            with self.subTest(text=text):
+                self.assertFalse(main_agent.start_asked(text))
+        s = two_people(None)
+        answer_greeting(s)
+        s.main_message("A", "create another listing")
+        self.assertEqual(last(s)["text"], main_agent.START_WHAT)
+        self.assertEqual(len(s.slots["A"].listings), 0)
+        self.assertNotIn("listings", last(s))
+        s.main_message("A", "Someone to swap houseplant cuttings with in Leuven")  # then the usual way
+        self.assertEqual(len(s.slots["A"].listings), 1)
+        self.assertTrue(last(s)["text"].startswith("I've started a draft listing from that"))
+        # With a listing or their info open the next message goes there, not to a new listing, so it is never asked.
+        lid = s.slots["A"].listings[0].id
+        self.assertTrue(main_agent.start_asked("set up a new listing"))
+        for context in (lid, "me"):
+            with self.subTest(context=context):
+                s.main_message("A", "set up a new listing", context=context)
+                self.assertNotEqual(last(s)["text"], main_agent.START_WHAT)
+
 
 class NoCardsDrawn(unittest.TestCase):
     """Where the chat draws no cards (the message channel, the demo's phone), a tool that only puts a card on screen is

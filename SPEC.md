@@ -859,7 +859,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   rule, each thing once, under the latest reply referring to it. The model is told what was put on screen and replies
   in plain text (the page also draws any markdown as plain text, bold kept). A card whose thing has gone is no longer
   sent (`chat_cards_kept`), and the Warden lets the view out only with such cards (`app_cards_problems`). Without a
-  model, a message that plainly asks to see one (`show_asked`) shows that card instead of starting a listing.
+  model, a message that plainly asks to see one (`show_asked`: a word for seeing, a word for changing before what its
+  card changes, or a question whether there is any) shows that card instead of starting a listing, and a message that
+  only asks to start a listing (`start_asked`), with nothing or a new listing open, is asked what it's for, starting
+  nothing yet.
 - **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
   refused with a short reason. The model is told only their own phone's view (`main_agent.context`: their listings
   with every detail shown or hidden, options and Belong's questions; their info and settings; their matches in every

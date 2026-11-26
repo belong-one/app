@@ -4956,10 +4956,11 @@ class DemoSession:
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
-        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked), and otherwise starts
-        a new listing from the message and says so; a model that can't be reached part-way
-        starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
-        any listing's agent off. The reply never claims what didn't happen (main_agent.reply).
+        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked), asks what a listing
+        is for when a message only asks to start one with nothing or a new listing open (main_agent.start_asked), and
+        otherwise starts a new listing from the message and says so; a model that can't be reached part-way starts nothing,
+        and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning any listing's
+        agent off. The reply never claims what didn't happen (main_agent.reply).
 
         context: what the person has open in the web app (the Concierge, SPEC §2): "me" (their main profile), "new" (a
         new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
@@ -5039,6 +5040,12 @@ class DemoSession:
                                                                    done, refused, opened, text)
                 except DemoError:
                     reply = None
+            elif context in (None, "new") and main_agent.start_asked(text):
+                # The rule-based agent, asked only to start a listing with nothing about what it's for
+                # (main_agent.start_asked): it asks what it's for, in fixed words, and starts nothing yet, so no draft
+                # is made from words that describe nothing; the next message that says what for starts it as usual. Only
+                # with nothing or a new listing open, where that next message does start one; otherwise as before.
+                reply = main_agent.START_WHAT
             elif main_agent.show_asked(text) is not None:
                 # The rule-based agent, asked plainly to see something (main_agent.show_asked: their own typed words
                 # only): that card in the chat, as show_cards puts it, never a new listing. Matches or questions asked

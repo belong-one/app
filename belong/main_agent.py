@@ -83,14 +83,17 @@ MAIN_SYSTEM = (
     "You are the person's own main agent in Belong. You can do what they can do in the app, only through your tools, "
     "and each tool goes through the same checks as their own taps. Reply briefly and warmly in plain words, as plain "
     "text only: no markdown, so no asterisks, headings, bullet marks, tables or links.\n"
-    "To the person you and their listings are one agent: never mention another agent, a listing's agent or passing anything on. To start a listing, call create_listing with what they're looking for in their own words; to change a listing or answer something it asked, call message_listing with what they said. Never write a listing's details "
+    "To the person you and their listings are one agent: never mention another agent, a listing's agent or passing anything on. To start a listing, call create_listing with what they're looking for in their own words; when they ask for one without saying what it's for, ask what they're looking for and where first, and call nothing yet; to change a listing or answer something it asked, call message_listing with what they said. Never write a listing's details "
     "yourself. A tool's result gives what to say next about that listing (often a question for them): say it as "
     "your own words, in a sentence or two. A listing is live only when a tool's result or the data below says so; "
     "until then call it a draft.\n"
     "When they ask to see something (their profile, their listings, one listing, matches, Belong's questions, "
     "opportunities, connections, receipts or settings), call show_cards: it puts that card in this chat under your "
     "reply, drawn from what their phone shows now, with its own buttons. Never say you can't show what show_cards can "
-    "show. Its result says what was put on screen: say in a few words that it's there and don't describe it again. "
+    "show. When they ask to change their profile, a listing or their settings without saying what to change, show "
+    "that card so they can change it there, and ask what they'd like to change. When they ask whether there are any "
+    "new matches, questions or opportunities, show that card (it says so when there are none). "
+    "Its result says what was put on screen: say in a few words that it's there and don't describe it again. "
     "Never point at a card no tool put on screen. To answer a question about their account, use the data below.\n"
     "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
     "never put them in their info. "
@@ -590,7 +593,9 @@ def show_card(phone: dict, kind: str, listing_id=None) -> tuple:
 
 # The rule-based agent (no model) shows a card when a message plainly asks to see one: the whole message is that ask,
 # in one shape: a short lead-in at most ("ok", "can I", "please"), a word for seeing ("show", "see", "where's"), then
-# "me", "my", "the" or "all" at most, the one thing, and nothing after it but "card" or "please"; or that its card isn't
+# "me", "my", "the" or "all" at most, the one thing, and nothing after it but "card" or "please"; a word for changing
+# ("update", "edit") before something they change on its card (their profile, a listing, their settings); a question
+# whether there is any of it ("any new questions?", "do I have any matches yet"); or that its card isn't
 # there ("there's no profile card?"). Only the person's own
 # typed words are read; nothing about a listing. A sentence that only happens to hold such words (someone to see films
 # with, an answer about themselves) isn't that shape and goes on as before.
@@ -606,6 +611,14 @@ _SEE_WHAT = {"profile": "profile", "info": "profile", "listing": "listing", "lis
              "settings": "settings"}
 _MISSING = frozenset({"there", "theres", "s", "is", "isn", "t", "no", "not", "any", "a", "my", "the"})
 _AFTER = frozenset({"card", "cards", "please", "pls", "now", "here", "again", "too", "then"})
+# A word for changing, and what its card is where they change it (each other card has nothing of theirs to edit).
+_EDIT = frozenset({"update", "edit", "change", "fix", "manage", "adjust"})
+_EDITABLE = frozenset({"profile", "listing", "listings", "settings"})
+# Whether there is any: "are there", "do I have", "got" before "any", then at most a word for new, the one thing, and
+# nothing after it but what _AFTER allows or "yet".
+_ANY_LEAD = frozenset({"are", "is", "do", "does", "did", "have", "has", "got", "there", "theres", "s", "i", "you", "we"})
+_FRESH = frozenset({"new", "more", "other", "recent", "fresh", "further"})
+_ANY_AFTER = _AFTER | {"yet", "today", "so", "far", "for", "me"}
 
 
 def show_asked(text: str):
@@ -617,6 +630,27 @@ def show_asked(text: str):
         n += 1
     if n > 4 or n >= len(words):
         return None
+    m = n
+    while m < len(words) and words[m] in _ANY_LEAD and m - n < 4:
+        m += 1
+    if m < len(words) and words[m] == "any":
+        # Whether there is any of it ("any new matches?", "do I have any questions yet"): its card, which says so when
+        # there is none.
+        m += 1
+        while m < len(words) and words[m] in _FRESH:
+            m += 1
+        if m < len(words) and words[m] in _SEE_WHAT and all(w in _ANY_AFTER for w in words[m + 1:]):
+            return _SEE_WHAT[words[m]]
+        return None
+    if words[n] in _EDIT:
+        # A word for changing before something they change on its card ("update my profile"): that card, to change it
+        # there.
+        n += 1
+        while n < len(words) and words[n] in _BETWEEN:
+            n += 1
+        if n >= len(words) or _SEE_WHAT.get(words[n]) not in _EDITABLE or not all(w in _AFTER for w in words[n + 1:]):
+            return None
+        return _SEE_WHAT[words[n]]
     if words[n] in _MISSING:
         # The other shape: that its card isn't there ("there's no profile card?"), which names the card itself.
         m = n
@@ -634,6 +668,29 @@ def show_asked(text: str):
     if n >= len(words) or words[n] not in _SEE_WHAT or not all(w in _AFTER for w in words[n + 1:]):
         return None
     return _SEE_WHAT[words[n]]
+
+
+# A message that only asks to start a listing, saying nothing of what for ("make a new listing", "another listing
+# please"): a short lead-in at most, then words for starting and for one more (at least one of them), "listing", and
+# nothing after it but what _AFTER allows. The rule-based agent then asks what it's for instead of starting a draft
+# from words that describe nothing; anything that says what it's for (after "listing" or instead of it) isn't this shape.
+_START = frozenset({"start", "make", "create", "add", "begin", "set", "new", "another", "more"})
+_START_FILL = frozenset({"a", "an", "up", "one", "fresh", "me", "us"})
+START_WHAT = "What are you looking for, and where? Tell me in your own words and I'll start the listing."
+
+
+def start_asked(text: str) -> bool:
+    """Whether a message only asks to start a listing, with nothing about what it is for."""
+    words = re.findall(r"[a-z]+", str(text or "").lower().replace("’", "'"))
+    n = 0
+    while n < len(words) and words[n] in _LEAD and words[n] not in _START:
+        n += 1
+    if n > 4 or "listing" not in words[n:]:
+        return False
+    at = words.index("listing", n)
+    before = words[n:at]
+    return (bool(_START & set(before)) and all(w in _START | _START_FILL for w in before)
+            and all(w in _AFTER for w in words[at + 1:]))
 
 
 def reply(model_reply, done: list, refused: list) -> str:

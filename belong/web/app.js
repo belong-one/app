@@ -238,7 +238,7 @@ let version = null;
 let account = null;    // their username, for the chip (GET /me/state), best effort
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
-  focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, openMatches: {}, dialog: null, focusNext: null,
+  focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
@@ -845,6 +845,33 @@ function sideHtml() {
   if (!title) return "";
   return `<aside class="chat-side" id="chat-side" role="complementary" aria-label="Cards">${head}<div class="side-body" data-scroll="chat-side">${group ? group.html() : ""}${waiting}</div></aside>`;
 }
+// While nothing is open beside the chat, its place holds a few things to ask (the owner's choice), in the person's own
+// voice: each fills the composer and sends nothing. Which ones follow from what they have, by one rule: a prompt about
+// something only once they have it (matches with a live listing, their listings with one). Fixed words, no AI; each
+// gets its answer with or without a model (main_agent.start_asked, show_asked).
+const PROMPTS = [
+  ["new", "Make a new listing", () => true],
+  ["matches", "Any new matches?", () => listings().some(l => statusOf(l) === "live")],
+  ["listings", "Show my listings", () => listings().length > 0],
+  ["profile", "Update my profile", () => true],
+  ["settings", "Show my settings", () => true],
+];
+function promptsHtml() {
+  const list = PROMPTS.filter(([, , when]) => when());
+  return `<div class="chat-prompts" id="chat-prompts" role="group" aria-labelledby="h-prompts"><p class="label tertiary" id="h-prompts">Suggestions</p>
+    <div class="prompt-list">${list.map(([k, text]) => `<button type="button" class="prompt-btn" id="pr-${k}" data-act="prompt-fill" data-key="${k}">${esc(text)}</button>`).join("")}</div></div>`;
+}
+// A prompt goes in the composer as if typed, focus there with the caret at its end. What they typed is never lost, and
+// never sent with it as one message: an empty box, or one holding only another prompt, takes it in place; anything
+// else they wrote is held aside (ui.heldMain) and comes back in the box once that message is sent.
+function fillPrompt(k) {
+  const p = PROMPTS.find(([key]) => key === k);
+  if (!p) return;
+  const typed = (ui.drafts.main || "").trim();
+  if (typed && !PROMPTS.some(([, t]) => t === typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
+  ui.drafts.main = p[1];
+  ui.focusNext = "comp-main"; ui.caretEnd = true; render();
+}
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
   let said = 0;
@@ -1253,7 +1280,7 @@ function chatHtml() {
     ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
         <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
     : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
-        ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>${sideOn() ? sideHtml() : ""}`;
+        ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>${sideOn() ? sideHtml() || promptsHtml() : ""}`;
   const chat = `<div class="chat-app cs-${look[0]}${look[2] ? " " + look[2] : ""}">${top}<main class="chat-main" id="chat-main">${body}</main></div>`;
   return (desk ? `<div class="desk-shell">${appRail()}${chat}</div>` : chat) + dialogHtml();
 }
@@ -1325,6 +1352,8 @@ function render() {
   // A tap on a card in the chat that takes the card (or its buttons) away hands focus to the chat's composer, never to
   // the page itself.
   const inCard = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest(".chat-item, .chat-card"));
+  // So does a suggestion the side panel has taken the place of (promptsHtml).
+  const inPrompts = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest("#chat-prompts"));
   let sel = null;
   if (fid && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) { try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; } }
   const scrolls = {};
@@ -1345,12 +1374,15 @@ function render() {
   });
   ui.resetScroll = null; ui.justShown = null;
   let target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
-  if (!target && !ui.focusNext && inCard && chatFirst() && !ui.page) target = $("comp-main");
+  if (!target && !ui.focusNext && (inCard || inPrompts) && chatFirst() && !ui.page) target = $("comp-main");
   ui.focusNext = null;
   if (target && target.focus) {
     target.focus({ preventScroll: true });
-    if (sel && target.id === fid) { try { target.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } }
+    // The caret at the end of what was just put in the box wins over where it was (a click that left focus there).
+    if (ui.caretEnd) { try { const n = target.value.length; target.setSelectionRange(n, n); } catch (e) { /* not a text field */ } }
+    else if (sel && target.id === fid) { try { target.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } }
   }
+  ui.caretEnd = false;
   applyPrimary();
   if (window.BelongTour && window.BelongTour.afterRender) window.BelongTour.afterRender();
 }
@@ -1482,6 +1514,8 @@ async function sendConcierge() {
     }
   }
   if (!out) ui.drafts.main = text;
+  // Words held aside for a suggestion (fillPrompt) come back once it is sent, unless something was typed meanwhile.
+  else if (ui.heldMain) { if (!ui.drafts.main) { ui.drafts.main = ui.heldMain; ui.caretEnd = true; } ui.heldMain = null; }
   checkDrafting(); ui.focusNext = "comp-main"; render();
 }
 async function sendThread(id) {
@@ -1687,6 +1721,7 @@ const ACTS = {
   // Beside the chat: a line's control opens what it refers to in the panel (focus to its heading); Close empties the panel
   // and hands focus back to the control that opened it, else to the composer.
   "side-open": el => { ui.side.pick = el.dataset.key; ui.side.closed = false; ui.side.held = false; ui.side.from = el.id; ui.focusNext = "h-side"; render(); },
+  "prompt-fill": el => fillPrompt(el.dataset.key),
   "side-close": () => { const from = ui.side.from; ui.side.pick = null; ui.side.closed = true; ui.side.held = false; ui.side.from = null;
     ui.focusNext = from && $(from) ? from : "comp-main"; render(); },
   "page-back": () => { if (ui.page === "receipts") { ui.page = "settings"; ui.focusNext = "set-receipts"; render(); return; } ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },

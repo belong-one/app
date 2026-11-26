@@ -1279,6 +1279,118 @@ class TheChatStyles(_Page, unittest.TestCase):
                         self.assertEqual(out["cards"], 1)  # the listing's card, once
 
 
+class TheSuggestions(_Page, unittest.TestCase):
+    """While nothing is open beside the chat, its place holds a few things to ask (the owner's choice): each fills the
+    composer as if typed and sends nothing; which ones follow from what the person has; the panel takes their place."""
+    WIDTH = 1440
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    def view(self, listed=None):
+        """Ada's view with nothing open beside the chat: no listings, or one listing (live, or a draft) with no matches
+        and no lines of its own in the chat (a line about it would open it there)."""
+        v = json.loads(json.dumps(self.ada))
+        if listed is None:
+            v["listings"] = []
+        else:
+            l = v["listings"][0]
+            l.update(intros=[], followups=[], listed=listed, active=True, chat=[])
+            v["listings"] = [l]
+        v["chat_seq"]["listings"] = {}
+        return v
+
+    LOOK = """const D = env.ctx.document;
+  const look = () => { const g = env.el("chat-prompts"), h = env.el("h-prompts");
+    return { ids: g ? [...g.querySelectorAll("button")].map(b => b.id) : null, panel: !!env.el("chat-side"),
+      role: g && g.getAttribute("role"), labelled: g && g.getAttribute("aria-labelledby"), caption: h && h.textContent.trim(),
+      live: g ? !!g.closest("[aria-live]") || g.hasAttribute("aria-live") : null }; };"""
+
+    def test_the_suggestions_sit_beside_the_chat_and_follow_what_the_person_has(self):
+        for listed, ids in ((None, ["pr-new", "pr-profile", "pr-settings"]),
+                            (True, ["pr-new", "pr-matches", "pr-listings", "pr-profile", "pr-settings"]),
+                            (False, ["pr-new", "pr-listings", "pr-profile", "pr-settings"])):
+            with self.subTest(listed=listed):
+                out = self.run_page(f"""{self.LOOK} out.a = look();
+  out.words = [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent.trim());""", self.view(listed))
+                a = out["a"]
+                self.assertEqual(a["ids"], ids)
+                self.assertFalse(a["panel"])
+                self.assertEqual((a["role"], a["labelled"], a["caption"], a["live"]), ("group", "h-prompts", "Suggestions", False))
+        self.assertEqual(out["words"], ["Make a new listing", "Show my listings", "Update my profile", "Show my settings"])
+
+    def test_the_panel_takes_their_place_and_they_come_back_once_it_closes(self):
+        out = self.run_page(f"""{self.LOOK} out.a = look();
+  const v = JSON.parse(JSON.stringify(env.view().phone));
+  v.main_chat.push({{ from: "agent", text: "Here are your settings.", cards: [{{ kind: "settings", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.b = look(); env.click("side-close"); await env.advance(10); out.c = look();""", self.view())
+        self.assertEqual((out["a"]["panel"], bool(out["a"]["ids"])), (False, True))
+        self.assertEqual((out["b"]["panel"], out["b"]["ids"]), (True, None))  # one or the other, never both
+        self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-profile", "pr-settings"]))
+
+    def test_a_suggestion_fills_the_composer_sends_nothing_and_never_loses_what_was_typed(self):
+        out = self.run_page(f"""{self.LOOK}
+  const proto = Object.getPrototypeOf(env.el("app")); proto.setSelectionRange = function (a, b) {{ this._sel = [a, b]; }};
+  const before = env.writes().length, box = () => env.el("comp-main");
+  env.click("pr-new"); await env.advance(10);
+  out.a = {{ value: box().value, focus: D.activeElement && D.activeElement.id, caret: box()._sel || null,
+    send: env.el("send-main").hasAttribute("disabled") }};
+  env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(env.view().phone))); await env.advance(10); out.polled = box().value;
+  env.click("pr-profile"); await env.advance(10); out.swapped = box().value;   // a prompt in place of a prompt
+  // The box focused when a suggestion is clicked (as Safari leaves it), caret at its start: the caret still goes to the end.
+  env.type("comp-main", ""); box().focus(); box().selectionStart = box().selectionEnd = 0; box()._sel = null;
+  env.click("pr-matches"); await env.advance(10); out.caret = box()._sel;
+  out.sent = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);
+  // What they typed is held aside, never sent with it, and comes back once it is sent.
+  env.type("comp-main", "half a thought"); env.click("pr-settings"); await env.advance(10); out.kept = box().value;
+  env.click("send-main"); await env.advance(50);
+  out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text); out.back = box().value;""", self.view(True))
+        self.assertEqual(out["a"]["value"], "Make a new listing")
+        self.assertEqual(out["a"]["focus"], "comp-main")
+        self.assertEqual(out["a"]["caret"], [18, 18])  # the caret at its end
+        self.assertFalse(out["a"]["send"])  # Send ready, as if typed
+        self.assertEqual(out["polled"], "Make a new listing")  # a poll keeps it
+        self.assertEqual(out["swapped"], "Update my profile")
+        self.assertEqual(out["caret"], [16, 16])  # "Any new matches?": the end, not where the caret was
+        self.assertEqual(out["sent"], [])  # filling sends nothing
+        self.assertEqual(out["kept"], "Show my settings")
+        self.assertEqual(out["msgs"], ["Show my settings"])  # one message, never merged with what was typed
+        self.assertEqual(out["back"], "half a thought")  # what they typed stays
+
+    def test_focus_on_a_suggestion_the_panel_replaces_goes_to_the_composer(self):
+        out = self.run_page("""env.el("pr-settings").focus();
+  const v = JSON.parse(JSON.stringify(env.view().phone));
+  v.main_chat.push({ from: "agent", text: "Here are your settings.", cards: [{ kind: "settings", id: null }] });
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.panel = !!env.el("chat-side"); out.prompts = !!env.el("chat-prompts");
+  out.focus = env.ctx.document.activeElement && env.ctx.document.activeElement.id;""", self.view())
+        self.assertEqual((out["panel"], out["prompts"]), (True, False))
+        self.assertEqual(out["focus"], "comp-main")
+
+    def test_only_beside_the_chat_on_wide_windows_never_on_a_page_or_the_dashboard(self):
+        for width in (1100, 375):
+            with self.subTest(width=width):
+                out = self.run_page("""out.on = !!env.el("chat-prompts"); out.chat = !!env.el("comp-main");""", self.view(), width=width)
+                self.assertEqual((out["on"], out["chat"]), (False, True))
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.page = !!env.el("h-page"); out.settings = !env.el("chat-prompts");
+  env.click("page-back"); await env.advance(10); out.back = !!env.el("chat-prompts");
+  env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  out.dash = !!env.el("h-listings") && !env.el("chat-prompts");""", self.view())
+        self.assertTrue(out["page"] and out["settings"])
+        self.assertTrue(out["back"])
+        self.assertTrue(out["dash"])
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        self.assertNotIn("accent-default", css[css.index(".chat-prompts {"):css.index(".chat-app .ref-btn {")])  # never coral
+
+
 class TheTour(_Page, unittest.TestCase):
     # The tour is no longer offered by itself: a first visit (seen=False) starts it as Settings' Tour row does.
     OPENING = 'if (!env.ctx.window.BelongTour.active && env.ctx.window.innerWidth >= 1024 && !JSON.parse(env.storage.getItem("belong.tour") || "{}").seen) { await env.ctx.window.BelongTour.start(); await env.advance(50); }'

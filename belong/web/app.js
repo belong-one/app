@@ -1344,13 +1344,15 @@ const PROOF_WORDS = {identity_document: "an identity document", email_code: "a c
   public_register: "a public register", issuer_confirms: "the issuer confirming it"};
 const CLOSED_WORDS = {trust: "it would look like Belong speaks for it", official: "it would look official",
   wording: "that wording isn't allowed", contact: "it looks like contact details", shape: "a name is 1 to 5 plain words",
-  look_alike: "a word in it mixes letters with digits or with another alphabet",
+  look_alike: "a word in it uses digits or another alphabet's letters to look like other letters",
   sensitive: "it says something sensitive about people", impersonation: "it would speak for a person or an organization",
   singles_out: "it would single out one person",
   small_group: "a badge for one group or organization is a private badge, set up on the badge dashboard",
-  unchecked: "Belong couldn't check it", proof: "Belong can't check it with that proof",
+  unchecked: "Belong couldn't check it", illegal: "it would stand for something against the law",
+  harmful: "it would stand for something harmful", proof: "Belong can't check it with that proof",
   not_shown: "the proof didn't show it", not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
   unreadable: "the proof couldn't be read", wrong_kind: "that isn't the proof this badge needs",
+  not_allowed_where_you_are: "it isn't allowed in your country",
   unchecked_proof: "Belong couldn't check the proof", removed: "Belong removed the badge", lapsed: "it ran out",
   not_opened: "not enough people asked for it in time"};
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";

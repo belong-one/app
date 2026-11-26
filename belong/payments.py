@@ -18,8 +18,10 @@ sandbox mode, and paid or verified: of a Checkout, its status, payment status, m
 and customer; of an ID check, only the date of birth (kept as the account's birthday, which only ever gives its age band; 18 or
 over), the sex on the document (female or
 male; anything else and the person chooses their gender, kept as stated) and the document's number, country and type,
-which become a keyed hash (one verified account per document) and are never kept (facts_from_report). Then Stripe
-redacts the session, and the sweep checks that it did.
+which become a keyed hash (one verified account per document) and are never kept (facts_from_report), except the
+document's issuing country, kept on its own as an ISO 3166-1 alpha-2 code (document_country; accounts.py id_country) only
+while the account is verified by the ID check, for the country step of Belong's proof check of public badge applications
+(proof_check.py), and for nothing else. Then Stripe redacts the session, and the sweep checks that it did.
 
 Only Stripe's own word verifies or upgrades an account, once: a webhook only when its signature proves Stripe sent it
 (stripe_api.verify_event), and even then Belong decides nothing from its body but the object's id, which it fetches
@@ -135,6 +137,14 @@ def facts_from_report(report: dict, today: date) -> tuple:
         raise PayError(CHECK_FAILED)
     text = f"stripe|{country}|{kind}|{number}"
     return band, gender, text[:64], born
+
+
+def document_country(report):
+    """The issuing country of a verified report's document as an ISO 3166-1 alpha-2 code (two capital letters), or
+    None. All Belong keeps of where anyone is from: nothing else of the document is read for it."""
+    doc = report.get("document") if isinstance(report, dict) else None
+    country = doc.get("issuing_country") if isinstance(doc, dict) else None
+    return country if isinstance(country, str) and _COUNTRY.fullmatch(country) else None
 
 
 # -- a new account's typed facts, in memory only -------------------------------------------------------------------------
@@ -422,6 +432,7 @@ class Payments:
             return {"error": CHECK_FAILED}
         try:
             band, gender, text, born = facts_from_report(report, self._today())
+            country = document_country(report)
         except PayError as e:
             self._fail(row, str(e))
             return {"error": str(e)}
@@ -435,12 +446,12 @@ class Payments:
         # The derived facts only, on a row that can't be applied yet (a new account's, or no sex on the document).
         if row["account_id"] is None or gender is None:
             self.store.advance(row["ref"], "open", "verified", self._now(), age_band=band, birth_date=born,
-                               gender=gender, id_key=id_key)
+                               gender=gender, id_key=id_key, id_country=country)
             row = self.store.payment(row["ref"])
             return {"signup": True} if row["account_id"] is None else {"needs": "gender"}
         return self._apply_identity(row, "open", {"age_band": band, "birth_date": born, "gender": gender,
                                                   "gender_stated": False,
-                                                  "id_key": id_key}, event_id)
+                                                  "id_key": id_key, "id_country": country}, event_id)
 
     @classmethod
     def _session_ok(cls, vs: dict, row: dict) -> bool:
@@ -472,7 +483,8 @@ class Payments:
             return {"signup": True}
         return self._apply_identity(row, "verified", {"age_band": row["age_band"], "birth_date": row.get("birth_date"),
                                                       "gender": row["gender"],
-                                                      "gender_stated": False, "id_key": row["id_key"]}, event_id)
+                                                      "gender_stated": False, "id_key": row["id_key"],
+                                                      "id_country": row.get("id_country")}, event_id)
 
     def _fail(self, row: dict, why) -> None:
         """An identity row that can't verify anyone (final): failed, due for redaction, and its fee spent."""
@@ -502,7 +514,8 @@ class Payments:
             raise PayError(NOTHING)
         return self._apply_identity(row, "verified", {"age_band": row["age_band"], "birth_date": row.get("birth_date"),
                                                       "gender": gender,
-                                                      "gender_stated": True, "id_key": row["id_key"]})
+                                                      "gender_stated": True, "id_key": row["id_key"],
+                                                      "id_country": row.get("id_country")})
 
     # -- the return page ---------------------------------------------------------------------------------------------
 

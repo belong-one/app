@@ -113,7 +113,9 @@ their region, and plain Python.
   asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
   Public badges card) approves it; then everyone who asked has an application. Send your proof (a photo, or a register number) on
   the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
-  with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. TRUST.md #141 to #146.
+  with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
+  everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application
+  against it too, which can only refuse more. TRUST.md #141 to #147.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live

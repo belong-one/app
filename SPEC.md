@@ -100,7 +100,9 @@ on Stripe's own page) when the server runs with Stripe keys, in Stripe's sandbox
 at most 5 sessions an account a day). The check gives Belong only three facts: verified, birthday and gender. Belong
 reads only the date of birth (kept as the account's birthday, which only ever gives its age band; 18 or over), the sex
 on the document and its number, country and type (`payments.facts_from_report`), keeps the birthday, the age band, the
-gender and a keyed hash of the document, and has Stripe redact
+gender and a keyed hash of the document, and, only while the account stays verified by the ID check, the document's
+issuing country as an ISO 3166-1 alpha-2 code, used only for a public badge application's country step (§ "What a badge
+may stand for"), and has Stripe redact
 the session. When the document gives no sex, the person chooses their gender at that moment, and it is kept as stated
 (`gender_stated`), never filled in by a webhook. A new account can sign up straight through the ID check: what it typed
 waits in memory, bound to its browser's own cookie, and only that browser opens the account once the check passes. Its age band and
@@ -820,7 +822,7 @@ document, email code, public register, the issuer confirms; an identity document
 whether it lapses, and calls `apply_for_badge` (`DemoSession._main_apply_for_badge`; exactly those three fields:
 `main_agent.badge_args_ok`). Every ask meets fixed rules first
 (`public_name_problem`: Belong's trust words, official wording, contact details, a slur, 1 to 5 plain words, no word
-mixing letters with digits or another script, nothing sensitive; `public_proof_problem`); asks with one key
+passing digits, another script's letters or compatibility forms for its letters (codes such as a level, size, class or ordinal beside a number, numbers inside scripts written without spaces, and the scripts Unicode's highly restrictive profile writes together, where Latin meets the others only beside a short initialism, pass), nothing sensitive; `public_proof_problem`); asks with one key
 (`public_key`: case, widths, accents, look-alike letters and a plural last word read as one) are one proposal; a name someone else asked for and Belong refused starts a new proposal (the refused one keeps its answer for its own askers), so asking never tells that someone asked; an account's deletion takes its asks and any proposal left with none, and sends one in review below the number back to waiting. Tables
 `public_badges` (ref, name, key, state waiting / reviewing / made / refused / removed, days, who reviewed, a refusal's
 code, the proof proposed and the proof made, its number), `public_badge_asks` (only a keyed hash of the ref and the
@@ -834,7 +836,30 @@ the admin panel's Public badges card (approve with proof kinds and lapses, refus
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
 is made with its proof written down as fixed kinds.
 
-*Applying* (`badges.py` "Applying"; TRUST.md #141, #145, #146). What the person asks for is a badge to hold, so the ask
+*What a badge may stand for* (TRUST.md #147). General morals and common sense are always the baseline: Belong's review
+(`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere (`illegal`)
+or wrong by common sense: harming or endangering people or animals, hate, sexual content, demeaning or degrading people,
+glorifying crime or violence, deceiving or defrauding people (`harmful`), each with fixed words in `badges.REFUSALS`.
+The review is never given a country (the badge is public and owned by no one; `badge_review.REQUEST_KEYS`, audited by
+A29), even when every asker has one, and nothing country-specific is written into a badge; something lawful and ordinary
+in many countries though restricted in some is left to each applicant's own check. A country only informs, and only
+toward refusing: when Belong's ID check (on: `switches.verify_on`) verified the applicant, the issuing country of their
+document, kept as an ISO 3166-1 alpha-2 code alone (`payments.document_country`; `accounts.AccountStore.id_country`,
+only while verified by the ID check; never in `get()`, never written from a phone's save), is read from the ID check at
+the moment the check runs and never held with their proof (`DemoSession._applicant_country`; a kept country step of
+theirs goes from memory once the ID check no longer gives that code: `_drop_country_requests`), and the proof check first
+runs a country step (`DemoSession._country_step`;
+`proof_check.country_request`: the badge's name, its kinds and the code, nothing else; let out only through
+`Warden.exit_country_request`, which checks that shape and the very code; answer read strictly by
+`proof_check.read_country`: allowed, not allowed, or no verdict). A strict not allowed closes that person's application
+alone (`badges.COUNTRY_REFUSAL`, "it isn't allowed in your country") before their proof is sent anywhere; allowed
+grants nothing; no verdict is tried again, then closes. The answer is kept in memory per badge and country. Without a
+country (the ID check off, not done, or verified by hand) the baseline alone decides: no region field, no listing-place
+fallback, never asked. Audited by A22 (the stored code) and A30 (each country request's code is its own applicant's,
+read from the store with the audit's own SQL and from each seated person's slot by the audit's own rule, and no country
+request at all while the ID check is off).
+
+*Applying* (`badges.py` "Applying"; TRUST.md #141, #145, #146, #147). What the person asks for is a badge to hold, so the ask
 is their application. A badge Belong has made: the application starts at once. One not made: it waits ("Your application
 waits until the badge opens", the same words whatever the count), and when the badge is made every asker gets an
 application started under the same keyed hash as their ask (`public_decide`; table `public_badge_apps`), waiting for its
@@ -849,7 +874,8 @@ most 120 characters, never an email address; 5 a day), held in memory only (`Bad
 never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed as unchecked), at most 200 at once
 (`PROOFS_HELD_MAX`); a new book on a store sends applications left being checked back to waiting for proof
 (`_proofs_lost`). A code sent to an email address isn't a proof kind yet (`badge_review.NOT_YET`). Belong's proof-check
-AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): a research request once per badge (name and proof kinds
+AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): with the applicant's ID check country, the country step
+first (above); then a research request once per badge (name and proof kinds
 only, with web search), then an examination (badge, proof kinds, research notes and the proof) with web search only by
 `search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
 strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, or no verdict); no verdict is tried

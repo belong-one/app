@@ -202,6 +202,11 @@ def match_status(mine, theirs, connected: bool) -> str:
         return "waiting"
     return "connected"
 
+class _NotAllowedThere(Exception):
+    """The country step of a proof check said the badge isn't allowed in the applicant's country: the application closes
+    (badges.COUNTRY_REFUSAL) without the proof being sent anywhere."""
+
+
 class DemoError(ValueError):
     """A request the demo can't carry out (shown to the user as a message)."""
 
@@ -502,6 +507,11 @@ class _Slot:
         # How the account was verified ("id_check" or "staff", None while not verified): on the account and its own
         # phone alone, never on the person on the board, so matches see the same "Verified" either way.
         self.verified_by = None
+        # The country of their identity document (an ISO 3166-1 alpha-2 code) as the ID check read it, for a session
+        # without an account store only (with one, AccountStore.id_country is the only source: _kyc_country). Used for
+        # nothing but the country step of Belong's proof check of public badge applications; never on the board, never
+        # on any phone, never sent to an agent or the Matchmaker.
+        self.id_country = None
         # Whether their gender is one they chose themselves because their ID document gave none (payments.py): shown
         # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
         self.gender_stated = False
@@ -747,6 +757,7 @@ class DemoSession:
         self.proof_requests = []
         self._checking = set()
         self._proof_research = {}
+        self._proof_country = {}  # (badge, kinds, country code) -> "allowed" or "not_allowed": about a badge, never anyone
         self.public_admin_replies = []
         self._check_thread = None
         # For the audit A30 only, never the proof: a key of this session's own, the keyed digest of each proof accepted
@@ -1645,6 +1656,7 @@ class DemoSession:
         the same "Verified" either way). birth_date: the check's birthday (kept on the account alone), or None to keep
         theirs."""
         before = st.person
+        self._drop_country_requests(self._badge_account(slot, st))  # a country it gave is theirs no longer as it was
         band = self._band_now(birth_date, band)  # a check applied on a later day: its birthday's band as of today
         st.person = replace(before, verified=True, age_band=band, gender=gender)
         st.verified_by = by
@@ -1871,6 +1883,7 @@ class DemoSession:
                            facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"),
                            birth_date=row.get("birth_date"))
         account_id = self.account_of[slot]
+        self.store.set_id_country(account_id, row.get("id_country"))  # the document's country, from its own row only
         if stated:
             self.store.mark_gender_stated(account_id)
             st.gender_stated = True
@@ -1968,6 +1981,7 @@ class DemoSession:
         else:
             self.warden.record_verified(self._staff_ref(account_id), "staff")
             receipts = [self.warden.receipts[-1].to_dict()]
+            self._drop_country_requests(account_id)  # its document's country goes with the ID check's verification
             self.store.set_verification(account_id, True, "staff")
         self._staff_told(account_id, receipts, "Belong staff verified your account")
         return said
@@ -2005,6 +2019,7 @@ class DemoSession:
         if problem:
             raise DemoError(problem)
         start = len(self.warden.receipts)
+        self._drop_country_requests(account_id)  # its document's country goes with its verification
         if st is not None:
             slot = self.seats[account_id]
             st.person = replace(person, verified=False)
@@ -3314,6 +3329,7 @@ class DemoSession:
         a batch then puts every holder's record right on the board."""
         if account is None:
             return
+        self._drop_country_requests(account)  # no kept country step stays tied to an account that is gone
         held = self.badges.forget_holder(account)
         # their asks for public badges, at once; a proposal left with too few asks waits again, one with none goes
         self.badges.forget_asker(account, self.plan_numbers["public_badge_interest"])
@@ -5446,6 +5462,77 @@ class DemoSession:
         self._checks_soon()
         return state
 
+    def __setattr__(self, name, value):
+        """The ID check switched off (verify_on, a plain attribute): no identity document's country is used any more
+        (_country_by_account), and first the kept country steps that carried a country it gave go from memory
+        (_drop_country_requests), so the audit finds any country step kept while it is off (A30)."""
+        if name == "verify_on" and self.__dict__.get("verify_on") is True and value is not True:
+            self._drop_country_requests(None)
+        object.__setattr__(self, name, value)
+
+    def _kyc_country(self, st: _Slot, account):
+        """The country of the identity document that verified this person (an ISO code), or None: only while the ID
+        check is on (switches.verify_on) and they are verified by it, from the account store when there is one
+        (AccountStore.id_country), else their slot's own. Never a listing's place, never anything they typed, never
+        asked for: without it, Belong's baseline alone decides."""
+        if not self.verify_on or st is None or st.person is None or not st.person.verified:
+            return None
+        if self.store is not None and isinstance(account, str) and not account.startswith("s|"):
+            return self.store.id_country(account)
+        c = st.id_country if st.verified_by in (None, "id_check") else None
+        return c if isinstance(c, str) and badges_module.COUNTRY_CODE.fullmatch(c) else None
+
+    def _country_candidates(self) -> list:
+        """Call with the lock held: the accounts that may have an identity document's country now (each seated
+        person's, and each account the store keeps with one: AccountStore.id_country_accounts), never the country."""
+        out = [a for slot, st in self.slots.items() if st.person is not None
+               for a in (self._badge_account(slot, st),) if isinstance(a, str)]
+        if self.store is not None:
+            out += [a for a in self.store.id_country_accounts() if a not in out]
+        return out
+
+    def _country_by_account(self, account):
+        """Call with the lock held: this account's identity document's country as the ID check gives it now
+        (_kyc_country for a seated person, else AccountStore.id_country), or None; always None while the ID check is
+        off."""
+        if not self.verify_on or not isinstance(account, str):
+            return None
+        for slot, st in self.slots.items():
+            if st.person is not None and self._badge_account(slot, st) == account:
+                return self._kyc_country(st, account)
+        if self.store is not None and not account.startswith("s|"):
+            return self.store.id_country(account)
+        return None
+
+    def _applicant_country(self, ref, key):
+        """Call with the lock held: the country the ID check gives, at this moment, to whoever applied as (ref, key)
+        (badges.BadgeBook.asker_key), or None: no copy is held with the proof, so a country is never used once the ID
+        check is off or the account is no longer verified by it (TRUST.md #147)."""
+        for account in self._country_candidates():
+            if hmac.compare_digest(self.badges.asker_key(ref, account), str(key)):
+                return self._country_by_account(account)
+        return None
+
+    def _drop_country_requests(self, account=None) -> None:
+        """Call with the lock held, just before an identity document's country stops being an applicant's (their
+        verification changed or removed, their account deleted: account; the ID check switched off: None, everyone).
+        Each kept country step (A30) of their applications that carried that very code goes from memory: it was right
+        when it was sent, and nothing keeps an application tied to a country once the ID check no longer gives it. A
+        kept step that carried any other code stays, for the audit to find."""
+        if not self.verify_on or getattr(self, "proof_requests", None) is None or self.badges._store is None:
+            return
+        refs = self.badges.public_refs()
+        gone = set()
+        for a in ([account] if account is not None else self._country_candidates()):
+            c = self._country_by_account(a)
+            if c is not None:
+                gone |= {(proof_check.digest(self._proof_audit_key, "app", ref, self.badges.asker_key(ref, a)), c)
+                         for ref in refs}
+        if gone:
+            self.proof_requests[:] = [x for x in self.proof_requests if not (
+                isinstance(x, dict) and set(x) == proof_check.COUNTRY_KEYS | {"app"}
+                and (x.get("app"), x.get("country")) in gone)]
+
     def badge_public_leave(self, slot: str, ref) -> None:
         """Call with the lock held: they leave a public badge they hold, or withdraw an application at any time, one
         still waiting for its badge to open included (badges.BadgeBook.public_leave: their ask no longer counts), with a
@@ -5472,7 +5559,9 @@ class DemoSession:
     def proof_checks(self, only=None, limit: int = 3) -> int:
         """Belong's proof check of applications whose proof is held (badges.BadgeBook.public_checks_pending). Called
         WITHOUT the lock: each job is taken under it (one check out per application at once, under CHECKS_PER_DAY); the
-        checker is called off it, under a meter of its own (charged to no person): first the research for that badge
+        checker is called off it, under a meter of its own (charged to no person): first, when the ID check gave the
+        applicant's identity document a country, the country step (_country_step), whose strict "not_allowed" closes
+        that application alone (badges.COUNTRY_REFUSAL) before the proof is sent anywhere; then the research for that badge
         (proof_check.research_request: its name and proof kinds only; the notes kept in memory for that badge), then the
         examination (proof_check.examine_request: the badge, the notes and the person's proof, nothing else), each
         request kept for the audit without the proof (A30). Its answer is read strictly (proof_check.read_verdict); only
@@ -5500,9 +5589,12 @@ class DemoSession:
             while jobs:
                 p = jobs.pop(0)
                 k = (p["ref"], p["key"])
-                answer, failed = None, False
+                answer, failed, allowed = None, False, None
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
+                        allowed = self._country_step(checker, p, k)
+                        if allowed == "not_allowed":
+                            raise _NotAllowedThere()  # closed below: the proof goes no further than Belong's memory
                         rkey = (p["name"], tuple(p["kinds"]))
                         notes = self._proof_research.get(rkey)
                         if notes is None:
@@ -5521,6 +5613,8 @@ class DemoSession:
                         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
                         answer = checker("examine", ereq)
                         del ereq
+                except _NotAllowedThere:
+                    pass
                 except Exception:
                     failed = True
                 proof_id, p = p["proof_id"], None  # the job's own copy of the proof goes now
@@ -5530,7 +5624,10 @@ class DemoSession:
                     if generation != self.generation:
                         return decided
                     real_now = self._real_now()
-                    verdict = None if failed else proof_check.read_verdict(answer, real_now[:10])
+                    if allowed == "not_allowed":
+                        verdict = ("refuse", badges_module.COUNTRY_REFUSAL)
+                    else:
+                        verdict = None if failed else proof_check.read_verdict(answer, real_now[:10])
                     if verdict is None:
                         state = self.badges.public_check_failed(k[0], k[1], proof_id, real_now)
                         if state == "closed":
@@ -5547,6 +5644,38 @@ class DemoSession:
             with self.lock:
                 self._checking.difference_update(left)
         return decided
+
+    def _country_step(self, checker, p: dict, k: tuple):
+        """Call WITHOUT the lock, inside proof_checks' meter: the country step of one application's check
+        (proof_check.py step 0), only when the ID check gives the applicant's identity document a country at this very
+        moment (_applicant_country, read under the lock: never a copy held with their proof, so never once the ID check
+        is off or their account no longer verified by it). Its request is the badge's name, its proof kinds and that code
+        alone (proof_check.country_request), let out only through the Warden's check (exit_country_request: exactly that
+        shape, and the very code just read from the ID check), kept for the audit (A30) in the same step and read strictly
+        (proof_check.read_country). The answer is about a badge and a country, never anyone, so it is kept in memory for
+        that badge and country and asked once. None when there is no country (no step: the baseline alone);
+        "allowed" (the check goes on, granting nothing) or "not_allowed" (that person's application closes alone);
+        anything else raises, a check with no verdict."""
+        with self.lock:
+            country = self._applicant_country(k[0], k[1])
+            if country is None:
+                return None
+            ckey = (p["name"], tuple(p["kinds"]), country)
+            known = self._proof_country.get(ckey)
+            if known is not None:
+                return known
+            creq = self.warden.exit_country_request(proof_check.country_request(p["name"], p["kinds"], country), country)
+            if creq is None:
+                raise proof_check.ProofCheckUnavailable("not let out")
+            self.proof_requests.append(proof_check.kept(creq, self._proof_audit_key,
+                                                        proof_check.digest(self._proof_audit_key, "app", k[0], k[1])))
+            del self.proof_requests[:-500]
+        got = proof_check.read_country(checker("country", creq))
+        if got is None:
+            raise proof_check.ProofCheckUnavailable("no country verdict")
+        with self.lock:
+            self._proof_country[ckey] = got
+        return got
 
     def _checks_soon(self) -> None:
         """Call with the lock held (each tick, and after a proof is sent): proofs held too long dropped first, then
@@ -7070,9 +7199,24 @@ class DemoSession:
                 "held_proofs": self.badges.held_proofs(self._real_now()),
                 "proof_accepted": {k: list(v) for k, v in self.proof_accepted.items()},
                 "research_digests": list(self.research_digests),
+                "audit_key": self._proof_audit_key,
+                "countries": self._kyc_audit(people),
+                "verify": self.verify_on,
                 "decided_receipts": list(self.public_decided_receipts),
                 "admin": list(self.public_admin_replies),
                 "accounts": sorted({a for a in people.values() if isinstance(a, str)} | set(self.seats))}
+
+    def _kyc_audit(self, people: dict) -> dict:
+        """For the audit A30: what each seated person's slot holds about an identity document's country, raw, for the
+        audit to apply its own rule to (not _kyc_country's answer): {account: {"country", "verified", "by"}} for each
+        one whose slot holds a country. With an account store the audit reads every account's country with its own SQL,
+        and whether the ID check is on comes beside it ("verify")."""
+        out = {}
+        for slot, st in self.slots.items():
+            account = people.get(st.person_id) if st.person is not None else None
+            if account is not None and st.id_country is not None:
+                out[account] = {"country": st.id_country, "verified": st.person.verified, "by": st.verified_by}
+        return out
 
     def stripe_audit(self, hosts=None):
         """What the audit's Stripe checks read (leaks A21, A22): the Stripe client's own record of what it sent, every

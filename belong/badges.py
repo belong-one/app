@@ -29,7 +29,7 @@ Public badges (SPEC §2, "Badges", "Public badges"): owned by no one, checked by
 main agent (DemoSession._main_apply_for_badge): the person says what they want a badge for, in their own words, and their
 agent chooses the badge's name and the proof it proposes (fixed PROOF_KINDS, and whether it lapses). Every ask first meets
 a fixed rule (public_name_problem: Belong's trust words, official wording, contact details, a slur, more than
-PUBLIC_NAME_WORDS words, letters mixed with digits or with another script inside a word, a sensitive category; and
+PUBLIC_NAME_WORDS words, a word with digits or another script's letters passing for its letters, a sensitive category; and
 public_proof_problem: proof only of the kinds Belong can check now), and asks with the same key
 (public_key: case, widths, accents, other scripts' look-alikes and a plural read as one) are one proposal. Interest is
 the number of different accounts that asked, each kept only as a keyed hash of the proposal's ref and the account
@@ -47,7 +47,10 @@ application waits for its own proof (APP_START), which the person sends through 
 an image of PROOF_TYPES, at most PROOF_MAX_BYTES) and/or a short line of text (a register or license number; never an
 email address). The proof is held in memory only (BadgeBook._proofs), never in the store, until Belong's proof-check AI
 (proof_check.py) decides, and never PROOF_HOLD_HOURS or more (public_expire_proofs), at most PROOFS_HELD_MAX at once; a
-new book on a store sends applications left being checked back to waiting for proof (_proofs_lost); nobody else decides an application, Belong staff included. A strict approve makes them hold the
+new book on a store sends applications left being checked back to waiting for proof (_proofs_lost); nobody else decides an application, Belong staff included. When the
+ID check gave the applicant's identity document a country (an ISO code, read from the ID check at the moment of the
+check, never held with the proof), the check first asks whether the badge is allowed there, and a strict "not allowed" closes that person's application alone
+(COUNTRY_REFUSAL) before their proof is sent anywhere; a country never makes a badge pass. A strict approve makes them hold the
 badge (until a year at most, or the proof's own day, when the badge lapses); a refusal closes it with a fixed reason
 (APP_CLOSED); anything else is tried again, CHECK_TRIES times, then closes. The proof is dropped at the decision. A person
 sees only their own applications, in five states (waiting for the badge, send proof, being checked, held, closed), never
@@ -963,6 +966,13 @@ class BadgeBook:
         return [r["name"] for r in self._rows("SELECT name FROM public_badges WHERE state='made' ORDER BY made_on, ref "
                                               "LIMIT ?", (int(limit or MADE_NAMES_MAX),))]
 
+    def public_refs(self) -> list:
+        """The ref of every public badge proposal in the store (for working out an account's own applications' keyed
+        names, DemoSession._drop_country_requests): never who asked."""
+        if self._store is None:
+            return []
+        return [r["ref"] for r in self._rows("SELECT ref FROM public_badges")]
+
     def public_row(self, ref):
         if not isinstance(ref, str) or not _REF.fullmatch(ref):
             return None
@@ -1170,7 +1180,8 @@ class BadgeBook:
 
     def public_checks_pending(self, now, limit: int = 3) -> list:
         """Applications being checked whose proof is held, not failed in the last CHECK_RETRY_MINUTES, at most limit and
-        what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, lapses, photo, mime, text}]. One being
+        what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, lapses, photo, mime, text}] (never
+        a country: the check reads it from the ID check when it runs, DemoSession._applicant_country). One being
         checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
         application no longer being checked is dropped."""
         left = max(0, min(limit, CHECKS_PER_DAY - self._checks_today(_day(now))))
@@ -1199,7 +1210,8 @@ class BadgeBook:
 
     def public_check_decide(self, ref, key, proof_id, verdict, now):
         """Belong's proof check decided one application (its verdict as proof_check.read_verdict read it): ("approve",
-        the day the proof runs out or None) or ("refuse", a CHECK_REFUSALS code). Taken only for an application still
+        the day the proof runs out or None) or ("refuse", a CHECK_REFUSALS code), or its country step closed it
+        ("refuse", COUNTRY_REFUSAL: proof_check.read_country). Taken only for an application still
         being checked with that very proof held (check_open): a verdict for another application, or for a proof since
         replaced, changes nothing. Approved, they hold the badge, until min(the proof's day, a year) when the badge
         lapses; a proof whose day has passed closes it as expired. The proof is dropped either way. Returns "held",
@@ -1209,7 +1221,7 @@ class BadgeBook:
         if verdict[0] == "approve":
             if not (verdict[1] is None or (isinstance(verdict[1], str) and _DAY.fullmatch(verdict[1]))):
                 return None
-        elif not (verdict[0] == "refuse" and verdict[1] in CHECK_REFUSALS):
+        elif not (verdict[0] == "refuse" and (verdict[1] in CHECK_REFUSALS or verdict[1] == COUNTRY_REFUSAL)):
             return None
         day = _day(now)
 
@@ -1371,12 +1383,14 @@ REFUSALS = {
     "wording": "that wording isn't allowed",
     "contact": "it looks like contact details",
     "shape": f"a name is 1 to {PUBLIC_NAME_WORDS} plain words",
-    "look_alike": "a word in it mixes letters with digits or with another alphabet",
+    "look_alike": "a word in it uses digits or another alphabet's letters to look like other letters",
     "sensitive": "it says something sensitive about people",
     "impersonation": "it would speak for a person or an organization",
     "singles_out": "it would single out one person",
     "small_group": "a badge for one group or organization is a private badge, set up on the badge dashboard",
     "unchecked": "Belong couldn't check it",
+    "illegal": "it would stand for something against the law",
+    "harmful": "it would stand for something harmful",
     "proof": "Belong can't check it with that proof",
     "not_opened": "not enough people asked for it in time",
 }
@@ -1392,11 +1406,19 @@ APP_CLOSED = {
     "expired": "the proof has expired",
     "unreadable": "the proof couldn't be read",
     "wrong_kind": "that isn't the proof this badge needs",
+    "not_allowed_where_you_are": "it isn't allowed in your country",
     "unchecked_proof": "Belong couldn't check the proof",
     "removed": "Belong removed the badge",
     "lapsed": "it ran out",
 }
 CHECK_REFUSALS = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind")  # what the proof check may refuse for
+# What the country step of the proof check may close one application for (proof_check.read_country): the badge stands
+# for something against the law, or plainly unacceptable, in the country of the applicant's identity document. It closes
+# that person's application alone; the badge stays as it is for everyone else.
+COUNTRY_REFUSAL = "not_allowed_where_you_are"
+# The only country an application's check is ever given: the ISO 3166-1 alpha-2 code of the applicant's identity
+# document, from the ID check (accounts.AccountStore.id_country), read when the check runs and never held with the proof.
+COUNTRY_CODE = re.compile(r"[A-Z]{2}")
 CHECKS_PER_DAY = 100  # Belong's proof checks a day across the whole store (a cost cap)
 CHECK_TRIES = 3  # checks that give no verdict before an application closes ("unchecked_proof")
 CHECK_RETRY_MINUTES = 30
@@ -1478,11 +1500,168 @@ def public_key(text) -> str:
     return " ".join(words)
 
 
-def _script(c: str) -> str:
+# The script combinations a word may hold: one script, or one of the sets Unicode's "highly restrictive" profile
+# (UTS #39, section 5.2) allows, the scripts a writing system normally puts in one word (Han with kana; Han with
+# Bopomofo; Han with Hangul; each with Latin). Latin, Greek and Cyrillic, whose letters pass for each other, never mix.
+_SCRIPTS_TOGETHER = (frozenset({"LATIN", "HAN", "HIRAGANA", "KATAKANA"}), frozenset({"LATIN", "HAN", "BOPOMOFO"}),
+                     frozenset({"LATIN", "HAN", "HANGUL"}))
+# The scripts those sets write together with Han: written without spaces between words, so one word may hold a number
+# among its letters, and no digit passes for one of their letters. Read from the sets above, never a list of its own.
+_RUN_ON = frozenset().union(*_SCRIPTS_TOGETHER) - {"LATIN"}
+# A letter block beside a number reads as a code (a level, grade, size, class, unit or ordinal), not as a disguised
+# word, while it has at most this many letters; a digit among more letters is a digit standing in for one.
+CODE_LETTERS = 3
+# After a number, a code's lowercase letters are an ordinal or a unit: at most this many.
+CODE_SUFFIX = 2
+
+
+def _script(c: str):
+    """The script a letter is written in, read from its Unicode name; None for a modifier letter, which takes the
+    script of the letter before it (a length or repeat mark). Width forms read as their script, and the CJK ideographs
+    as Han."""
+    if unicodedata.category(c) == "Lm":
+        return None
     try:
-        return unicodedata.name(c).split()[0]
+        words = unicodedata.name(c).split()
     except ValueError:
         return "?"
+    if words[0] in ("HALFWIDTH", "FULLWIDTH") and len(words) > 1:
+        words = words[1:]
+    return "HAN" if words[0] in ("CJK", "IDEOGRAPHIC") else words[0]
+
+
+def _named_for(c: str, script) -> bool:
+    """Whether a mark, digit or punctuation mark is its letters' script's own: its Unicode name starts with that
+    script ("DEVANAGARI VOWEL SIGN ...", "THAI DIGIT ...", "ARABIC-INDIC DIGIT ...")."""
+    try:
+        first = unicodedata.name(c).split()[0]
+    except ValueError:
+        return False
+    return bool(script) and script in first.split("-")
+
+
+def _reads_as_letter(digits: list) -> bool:
+    """A number of one digit that the trust words' reading (folded) takes for a letter (0 for o, 1 for l, ...)."""
+    return len(digits) == 1 and folded(digits[0]).isalpha()
+
+
+def _cased_or_digit(text: str) -> bool:
+    return len(text) == 1 and (text.isdigit() or text.lower() != text.upper())
+
+
+def _code_problem(runs: list) -> bool:
+    """One stretch of letters and digits with no run-on script's letter in it, as runs [("L"|"D", chars)]: all
+    letters, all digits, or a code. A code is one letter block and one number, side by side: before the number, one
+    letter, or up to CODE_LETTERS capitals (more when the number isn't one digit read as a letter); after it, up to
+    CODE_SUFFIX lowercase letters, one letter or up to CODE_LETTERS capitals. Or numbers with one letter between each
+    two (a times sign, a grid). A lone 0 never touches letters (it is the O it looks like); letters on both sides of a
+    number, a capital block in mixed case and anything longer are look-alikes. Uncased letters (no capitals in their
+    script) count as capitals."""
+    if len(runs) == 1:
+        return False
+    if any(k == "D" and cs == ["0"] for k, cs in runs):
+        return True
+    one_case = lambda cs: all(c.isupper() or c.lower() == c.upper() for c in cs)
+    if len(runs) == 2:
+        (k1, a), (_, b) = runs
+        if k1 == "L":
+            return not (len(a) == 1 or (one_case(a) and len(a) <= CODE_LETTERS)
+                        or (all(c.isupper() for c in a) and not _reads_as_letter(b)))
+        return not (len(b) == 1 or (one_case(b) and len(b) <= CODE_LETTERS)
+                    or (all(c.islower() for c in b) and len(b) <= CODE_SUFFIX))
+    return not (runs[0][0] == "D" and runs[-1][0] == "D" and all(len(cs) == 1 for k, cs in runs if k == "L"))
+
+
+def _look_alike(word: str) -> bool:
+    """A word that slips digits or another alphabet's letters in to pass for other letters, read in its compatibility
+    form (NFKC: widths and superscript or modifier letters as the letters they are). It passes when:
+    - its cased letters and digits are all compatibility forms (a word typed full width) or none of them (no
+      superscript, small or full-width letter or digit slipped in among ordinary ones);
+    - every character is a letter, a digit, a joiner (apostrophe, hyphen) or, between two letters of one script, that
+      script's own punctuation; every mark follows a letter and is that letter's script's own or a shared accent
+      (never an overlay or enclosing mark);
+    - its letters are in one script, or in one set of _SCRIPTS_TOGETHER; where Latin meets a run-on script it meets it
+      once, beside one letter or up to CODE_LETTERS capitals (an initialism), so no such letter sits inside a Latin
+      word or against a longer Latin block;
+    - in each part between joiners, every stretch of letters and digits (a run-on script's letters end a stretch: no
+      digit passes for one of them) is all letters, all digits, or a code (_code_problem), with digits that are ASCII
+      or its letters' script's own; and no part that is only a number sits between two parts of letters."""
+    forms = {unicodedata.normalize("NFKC", c) != c for c in word if _cased_or_digit(unicodedata.normalize("NFKC", c))}
+    if len(forms) > 1:
+        return True
+    word = unicodedata.normalize("NFKC", word)
+    if all(c.isdecimal() or c in _JOINERS for c in word):
+        return False
+    parts, chars = [[]], []  # chars: (character, kind, script) for every letter and digit, joiners left out
+    for i, c in enumerate(word):
+        cat = unicodedata.category(c)
+        prev = chars[-1] if chars and parts[-1] else None
+        if c in _JOINERS:
+            parts.append([])
+        elif cat.startswith("M"):
+            if prev is None or prev[1] != "L" or cat == "Me":
+                return True
+            if not (_named_for(c, prev[2]) or (unicodedata.name(c, "").startswith("COMBINING")
+                                                and unicodedata.combining(c) > 1)):
+                return True
+        elif c.isdecimal() or c.isalpha():
+            script = _script(c) if c.isalpha() else None
+            if c.isalpha() and script is None:
+                if prev is None or prev[1] != "L":
+                    return True
+                script = prev[2]
+            chars.append((c, "D" if c.isdecimal() else "L", script))
+            parts[-1].append(chars[-1])
+        elif (cat == "Po" and prev and prev[1] == "L" and i + 1 < len(word) and word[i + 1].isalpha()
+              and _script(word[i + 1]) == prev[2] and _named_for(c, prev[2])):
+            parts.append([])
+        else:
+            return True
+    letters = [x for x in chars if x[1] == "L"]
+    scripts = {s for _, _, s in letters}
+    if len(scripts) > 1 and not any(scripts <= together for together in _SCRIPTS_TOGETHER):
+        return True
+    meets = [i for i in range(len(chars) - 1) if chars[i][1] == chars[i + 1][1] == "L"
+             and "LATIN" in (chars[i][2], chars[i + 1][2]) and chars[i][2] != chars[i + 1][2]]
+    if len(meets) > 1:
+        return True
+    if meets:
+        i = meets[0] if chars[meets[0]][2] == "LATIN" else meets[0] + 1
+        step = -1 if i == meets[0] else 1
+        block = []
+        while 0 <= i < len(chars) and chars[i][1] == "L" and chars[i][2] == "LATIN":
+            block.append(chars[i][0])
+            i += step
+        if not (len(block) == 1 or (len(block) <= CODE_LETTERS and all(c.isupper() for c in block))):
+            return True
+    for part in parts:
+        stretches, runs = [], []
+        for c, kind, script in part:
+            if kind == "L" and script in _RUN_ON:
+                stretches.append(runs)
+                runs = []
+                continue
+            if runs and runs[-1][0] == kind:
+                runs[-1][1].append(c)
+            else:
+                runs.append((kind, [c]))
+        stretches.append(runs)
+        for runs in filter(None, stretches):
+            if len(runs) > 1:
+                own = {_script(c) for k, cs in runs if k == "L" for c in cs}
+                if any(not ("0" <= c <= "9" or any(_named_for(c, s) for s in own)) for k, cs in runs if k == "D"
+                       for c in cs):
+                    return True
+            if _code_problem(runs):
+                return True
+    filled = [p for p in parts if p]
+    for i, p in enumerate(filled):
+        if len(filled) > 1 and all(kind == "D" for _, kind, _ in p):
+            if [c for c, _, _ in p] == ["0"]:
+                return True
+            if 0 < i < len(filled) - 1 and filled[i - 1][-1][1] == "L" and filled[i + 1][0][1] == "L":
+                return True
+    return False
 
 
 def public_name_problem(name):
@@ -1512,12 +1691,7 @@ def public_name_problem(name):
         core = w.strip(_JOINERS)
         if not core:
             return "shape"
-        letters = [c for c in core if c not in _JOINERS]
-        if all(c.isdigit() for c in letters):
-            continue
-        if not all(c.isalpha() for c in letters):
-            return "look_alike"
-        if len({_script(c) for c in letters}) > 1:
+        if _look_alike(core):
             return "look_alike"
     if sensitive_categories(name, in_detail=True):
         return "sensitive"

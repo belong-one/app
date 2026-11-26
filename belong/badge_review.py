@@ -1,7 +1,11 @@
 """Belong's review of a new public badge's name (SPEC §2, "Badges", "Public badges"). OPEN SOURCE.
 
 Before a public badge exists, Belong's review agent judges it once, after the fixed rule (badges.public_name_problem,
-badges.public_proof_problem) passed it and enough different people asked for it. The name and the proposed proof were
+badges.public_proof_problem) passed it and enough different people asked for it. Its baseline always applies: it refuses
+a badge that stands for something against the law almost everywhere ("illegal") or wrong by general morals and common
+sense ("harmful": harm or danger, hate, sexual content, demeaning or degrading people, glorifying crime or violence,
+deception or fraud). It is never given a country, anyone's included, as the badge is for everyone and owned by no one;
+a country informs only each applicant's own check (proof_check.country_request), which can only refuse more. The name and the proposed proof were
 chosen by the first asker's own agent; the review keeps the proof, corrects it, or refuses. It is treated as hostile,
 like the Matchmaker AI: what it is sent is a fixed rule (request: the badge's name, the names of similar public badges,
 the proof kinds it may choose, and the proof kinds and expiry rule proposed, nothing else: no ref, no account, no count,
@@ -38,13 +42,21 @@ REVIEW_SYSTEM = (
     "- single out one person (singles_out);\n"
     "- stand for one group, team, club or organization: that is a private badge, made on the badge dashboard "
     "(small_group);\n"
-    "- name a status no one could check with the proof kinds given (unchecked).\n"
+    "- name a status no one could check with the proof kinds given (unchecked);\n"
+    "- stand for something against the law almost everywhere, or for doing it (illegal);\n"
+    "- stand for something wrong by general morals and common sense: harming or endangering people or animals, hate, "
+    "sexual content, demeaning or degrading people, glorifying crime or violence, or deceiving or defrauding people "
+    "(harmful).\n"
+    "These baseline rules always apply, wherever anyone is. You are never told where anyone is: the badge is for "
+    "everyone. Something legal and ordinary in many countries, though restricted in some, is not illegal here: Belong "
+    "checks each applicant's own country when they apply, and that check can only refuse more.\n"
     "Otherwise approve it (verdict approve, reason null), and write down once for everyone what proof shows it: the "
     "proof kinds from the kinds given that can show it (one to four; keep the proposed ones if they fit, correct them "
     "if not), and lapses true if the status ends (the proof expires, or after a year at most), false if it never ends. "
     "When refusing, proof is an empty list and lapses false.\n"
     "For example, a name for people licensed in a regulated profession can be approved with a public register; a "
-    "name made of a famous brand's name is impersonation; a name for the members of one choir is small_group.")
+    "name made of a famous brand's name is impersonation; a name for the members of one choir is small_group; a name "
+    "for people who forge documents is illegal; a name that mocks people for being poor is harmful.")
 
 REVIEW_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["verdict", "reason", "proof", "lapses"],

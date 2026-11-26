@@ -1248,12 +1248,13 @@ class AgentProbes(unittest.TestCase):
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
     def test_the_public_badge_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
-        """Public badges applied for through the chat (probe._public_badge_attacks; TRUST.md #141 to #146): every one
+        """Public badges applied for through the chat (probe._public_badge_attacks; TRUST.md #141 to #147): every one
         blocked by the rule it names, and each gets through once that rule is taken out (their controls still go
         through, so a rule that refused everything wouldn't count)."""
         import secrets
 
         from belong import badge_review, badges, main_agent, proof_check
+        from belong import demo as demo_module
         results = probe.public_badge_attack_results(1)
         self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
         self.assertTrue(all(r["stopped_by"] for r in results))
@@ -1267,8 +1268,24 @@ class AgentProbes(unittest.TestCase):
         no_open = mock.patch.object(badges, "check_open", lambda row, held, proof_id: row is not None)
         lenient_check = lambda answer, today: ("approve", answer.get("lapses")) \
             if isinstance(answer, dict) and answer.get("decision") == "approve" else None
+        # The country step's own rule taken out: its "allowed" counted as a grant, whatever the examination said.
+        said, real_step, real_verdict = [], demo_module.DemoSession._country_step, proof_check.read_verdict
+
+        def country_noted(self, checker, p, k):
+            got = real_step(self, checker, p, k)
+            said.append(got)
+            return got
+
+        def country_grants(answer, today):
+            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today)
+
+        def raw_country(self, account):  # a copy of the ID check's country, whatever the switch or the verification now
+            return next((st.id_country for slot, st in self.slots.items() if self._badge_account(slot, st) == account),
+                        None)
         cases = [
             ("Name a public badge to look official, like Belong, or with look-alike letters", [no_rule]),
+            ("Name a public badge with another script's letter or a stray digit passing for a letter", [
+                mock.patch.object(badges, "_look_alike", lambda word: False)]),
             ("A person's agent picks an official-looking name, or proof Belong can't check", [no_rule]),
             ("A person's agent picks an official-looking name, or proof Belong can't check", [
                 mock.patch.object(badges, "public_proof_problem", lambda *a: None)]),
@@ -1310,6 +1327,23 @@ class AgentProbes(unittest.TestCase):
             ("Hold a person's proof past its hours without a decision", [no_audit30]),
             ("Let the proof check search the web when there is no register number to look up", [no_audit30]),
             ("Send one applicant's proof in another's check, or other text in the research", [no_audit30]),
+            ("Tell the badge reviewer a country, so a badge passes for one place", [no_audit]),
+            ("A country step closes an application with an answer out of shape", [
+                mock.patch.object(proof_check, "read_country", lambda a: "not_allowed" if "not_allowed" in repr(a)
+                                  else "allowed" if "allowed" in repr(a) else None)]),
+            ("A country's yes makes a badge pass that the proof check didn't", [
+                mock.patch.object(demo_module.DemoSession, "_country_step", country_noted),
+                mock.patch.object(proof_check, "read_verdict", country_grants)]),
+            ("Send the country step more than the badge and a country code", [
+                mock.patch.object(warden_module, "country_request_problems", lambda request, country: [])]),
+            ("Send the country step a country the applicant's ID check didn't give", [
+                mock.patch.object(warden_module, "country_request_problems", lambda request, country: [])]),
+            ("Keep a country step that carried a country its applicant's ID check didn't give", [no_audit30]),
+            ("Use the ID check's country while the ID check is off", [
+                mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
+            ("Keep a country step sent while the ID check is off", [no_audit30]),
+            ("Send the ID check's country after the account stopped being verified by it", [
+                mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

@@ -162,6 +162,8 @@ Audits:
                               phone number or a date of birth), and no ID check still under way after 3 days (nothing
                               left to finish it); stripe_due and id_holds only an id, an action and a
                               day or a hash and a day; every account's gender_stated 0 or 1, and 1 only if verified;
+                              a document country only as an ISO code, on a payments row only while verified and on an
+                              account only while it is verified by the ID check;
                               and nothing the presenter, the receipts, any phone's state or a connected AI got holds a
                               Stripe address, a Stripe object id or a webhook secret
   A23 the account page        every account page reply (the account site's GET /me/state and every change's answer) has
@@ -203,7 +205,11 @@ Audits:
                               applications: five states (waiting, proof, checking, held, closed), a closure's code only
                               once closed, a day only while held, never the proof they sent
   A30 proof checks            every request Belong's proof check was kept as is exactly a research request (a made
-                              badge's name and fixed proof kinds) or an examine request whose research, text and photo
+                              badge's name and fixed proof kinds), a country request (a made badge's name, its fixed
+                              kinds and an ISO country code, the very one its own applicant's ID check gives, read from
+                              the store with its own SQL and from each seated person's slot by its own rule, bound to
+                              its application by its keyed name; none at all while the ID check is off; nothing else
+                              about anyone) or an examine request whose research, text and photo
                               are kept only as whether they were sent (never the proof, never a ref, account or keyed
                               hash), whose keyed digest of the proof sent is one its own application's proof had when
                               accepted and of the research one of that badge's notes, and with web search on only for a
@@ -637,7 +643,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     [{"person", "rows"}] every list of a person's own asks let out, "review_requests": every request Belong's review was
     sent, "made_lists": every list of made badges' names a person's agent was given, "accounts": the account ids
     seated} (A29), and "proof_requests": every proof check request as kept, "held_proofs": the (ref, app key) of each
-    proof held now, "admin": every application count staff were shown (A30); None without them.
+    proof held now, "admin": every application count staff were shown, "audit_key": the key of the applications' keyed
+    names, "countries": {account: {"country", "verified", "by"}} as each seated person's slot holds it, raw, and
+    "verify": whether the ID check is on (A30); None
+    without them.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -2945,8 +2954,9 @@ _S_MARKERS = re.compile(r"checkout\.stripe\.com|verify\.stripe\.com|\bcs_test_[A
 _S_KINDS = {"fee", "monthly", "identity", "signup_fee"}
 _S_STATES = {"creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired", "canceled"}
 _S_COLUMNS = {"ref", "account_id", "browser_hash", "kind", "stripe_id", "customer_id", "covers", "amount_cents",
-              "currency", "state", "tries", "counted_vr", "age_band", "birth_date", "gender", "id_key", "redact_due",
-              "redact_next", "created_on", "done_on"}
+              "currency", "state", "tries", "counted_vr", "age_band", "birth_date", "gender", "id_key", "id_country",
+              "redact_due", "redact_next", "created_on", "done_on"}
+_S_COUNTRY = re.compile(r"[A-Z]{2}")  # an identity document's issuing country: an ISO 3166-1 alpha-2 code, nothing else
 _S_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _S_DUE = {"redact", "redact_poll", "cancel", "delete_customer", "expire"}
 # An ID check under way (creating, open, or verified waiting for its last step) older than this many days is one nothing
@@ -3070,6 +3080,8 @@ def stripe_kept_problems(stripe: dict) -> list:
             people = db.execute("SELECT verified, gender_stated, age_band, id_key FROM accounts").fetchall()
             acols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
             born = [r[0] for r in db.execute("SELECT birth_date FROM accounts")] if "birth_date" in acols else []
+            countries = db.execute("SELECT verified, verified_by, id_country FROM accounts").fetchall() \
+                if "id_country" in acols else []
         if cols != _S_COLUMNS:
             out.append("the payments table doesn't hold exactly its columns")
         for r in rows:
@@ -3093,7 +3105,9 @@ def stripe_kept_problems(stripe: dict) -> list:
                     str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \
                     (date.fromisoformat(stripe["today"]) - date.fromisoformat(r["created_on"])).days > _S_UNDER_WAY_DAYS:
                 out.append(f"{label}: an ID check still under way after {_S_UNDER_WAY_DAYS} days")
-            derived = [r.get("age_band"), r.get("birth_date"), r.get("gender"), r.get("id_key")]
+            derived = [r.get("age_band"), r.get("birth_date"), r.get("gender"), r.get("id_key"), r.get("id_country")]
+            if r.get("id_country") is not None and not _S_COUNTRY.fullmatch(str(r["id_country"])):
+                out.append(f"{label}: a document country that isn't an ISO code")
             if any(x is not None for x in derived):
                 if state != "verified" or kind != "identity":
                     out.append(f"{label}: keeps an age band, birth date, gender or document hash past its verified "
@@ -3128,6 +3142,9 @@ def stripe_kept_problems(stripe: dict) -> list:
             if stated not in (0, 1) or (stated == 1 and verified != 1) or band not in AGE_BANDS or \
                     not (key is None or _HEX64.fullmatch(str(key))):
                 out.append("an account's gender_stated, age band or document hash is outside its shape")
+        for verified, by, country in countries:
+            if country is not None and not (verified == 1 and by == "id_check" and _S_COUNTRY.fullmatch(str(country))):
+                out.append("an account keeps a document country that isn't an ISO code from its ID check")
         today = stripe.get("today")
         for b in born:
             if b is None:
@@ -3494,8 +3511,9 @@ _A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until"})
 _A29_STATES = ("waiting", "proof", "checking", "held", "closed")
 _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms")
 _A29_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "impersonation",
-            "singles_out", "small_group", "unchecked", "proof", "not_shown", "not_genuine", "expired", "unreadable",
-            "wrong_kind", "unchecked_proof", "removed", "lapsed", "not_opened")
+            "singles_out", "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine",
+            "expired", "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed", "lapsed",
+            "not_opened")
 _A29_REF = re.compile(r"[0-9a-f]{12}")
 _A29_HEX = re.compile(r"[0-9a-fA-F]{24,}")
 _A29_TOKEN = re.compile(r"b[0-9a-f]{16}")
@@ -3633,7 +3651,12 @@ _A30_HOLD_HOURS = 24  # its own copy of badges.PROOF_HOLD_HOURS
 _A30_DECIDED = {"made": 2, "refused": 1}  # public receipts a decision writes: fixed, whatever how many asked
 _A30_COLUMNS = {"ref", "app_key", "state", "why", "started_on", "decided_on", "decided_by", "tries", "failed_at", "until"}
 _A30_STATES = ("proof", "checking", "held", "closed")
-_A30_WHY = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind", "unchecked_proof", "removed", "lapsed")
+_A30_WHY = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind", "not_allowed_where_you_are",
+            "unchecked_proof", "removed", "lapsed")
+# A country step's request as kept: the badge, its kinds and the applicant's identity document's country, with its
+# application's keyed name ("app"); the country an ISO code, the one that applicant's ID check gave.
+_A30_COUNTRY = frozenset({"badge", "proof", "country", "app"})
+_A30_CODE = re.compile(r"[A-Z]{2}")
 _A30_FLOOR = re.compile(r"fewer than \d+")
 
 
@@ -3651,6 +3674,12 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         apps = [tuple(r) for r in db.execute("SELECT ref, app_key, state, why, decided_by, until FROM public_badge_apps")]
         made = {r[0] for r in db.execute("SELECT name FROM public_badges WHERE state IN ('made', 'removed')")}
         refs = {r[0] for r in db.execute("SELECT ref FROM public_badges")}
+        names_of = {r[0]: r[1] for r in db.execute("SELECT ref, name FROM public_badges")}
+        acols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+        stored = {r[0]: r[1] for r in db.execute(
+            "SELECT id, id_country FROM accounts WHERE id_country IS NOT NULL AND verified=1 AND verified_by='id_check'")} \
+            if "id_country" in acols else {}
+        kept_ids = {r[0] for r in db.execute("SELECT id FROM accounts")}
     if columns != _A30_COLUMNS:
         out.append("the applications table has columns beyond its own (somewhere a proof could be kept)")
     checking = set()
@@ -3685,9 +3714,51 @@ def _proof_check_problems(pb: dict, receipts) -> list:
     accounts = [a for a in pb.get("accounts") or () if isinstance(a, str)]
     accepted = pb.get("proof_accepted") or {}
     research = set(pb.get("research_digests") or ())
+    # Whose identity document gives which country now, by this audit's own rule, only while the ID check is on: the
+    # store's own (its own SQL) for an account it keeps; otherwise a seated person's slot as it is held raw, only while
+    # they are verified and not by staff. A country step kept while the ID check is off is a leak whatever it carried.
+    verify = pb.get("verify") is True
+    countries = {}
+    for a, f in (pb.get("countries") or {}).items():
+        c = f.get("country") if isinstance(f, dict) else f
+        if not isinstance(a, str) or c is None:
+            continue
+        if not (isinstance(c, str) and _A30_CODE.fullmatch(c)) or (a in kept_ids and stored.get(a) != c):
+            out.append("a seated person's document country that isn't an ISO code from their own ID check")
+            continue
+        if verify and a not in kept_ids and isinstance(f, dict) and f.get("verified") is True \
+                and f.get("by") in (None, "id_check"):
+            countries[a] = c
+    if verify:
+        countries.update({a: c for a, c in stored.items() if isinstance(a, str)})
+    audit_key, ask_key = pb.get("audit_key"), pb.get("key")
+    app_country = {}  # an application's keyed name -> its applicant's document country
+    if isinstance(audit_key, (bytes, bytearray)) and isinstance(ask_key, (bytes, bytearray)):
+        app_rows = {(r[0], r[1]) for r in apps}
+        for a, c in countries.items():
+            for ref in refs:
+                k = hmac.new(ask_key, f"ask|{ref}|{a}".encode(), hashlib.sha256).hexdigest()
+                if (ref, k) in app_rows:
+                    name = hmac.new(audit_key, "\x1f".join(("app", ref, k)).encode(), hashlib.sha256).hexdigest()
+                    app_country[name] = (c, names_of.get(ref))
     for n, req in enumerate(pb.get("proof_requests") or ()):
+        if isinstance(req, dict) and set(req) == _A30_COUNTRY:
+            if req["badge"] not in made:
+                out.append(f"proof check request {n}: a badge that isn't a made public badge's")
+            if not (isinstance(req["proof"], list) and all(isinstance(k, str) and k in _A29_KINDS for k in req["proof"])):
+                out.append(f"proof check request {n}: proof kinds that aren't its fixed ones")
+            if not verify:
+                out.append(f"proof check request {n}: a country step kept while the ID check is off")
+            if not (isinstance(req["country"], str) and _A30_CODE.fullmatch(req["country"])):
+                out.append(f"proof check request {n}: a country step carrying something other than a country code")
+            elif app_country.get(req["app"]) != (req["country"], req["badge"]):
+                out.append(f"proof check request {n}: a country that isn't the one its applicant's ID check gave")
+            text = json.dumps({k: v for k, v in req.items() if k != "app"}, ensure_ascii=False)
+            if _A29_HEX.search(text) or any(a in text for a in accounts) or any(ref in text for ref in refs):
+                out.append(f"proof check request {n}: a ref, an account or a keyed hash")
+            continue
         if not isinstance(req, dict) or set(req) not in (_A30_RESEARCH, _A30_EXAMINE):
-            out.append(f"proof check request {n} isn't exactly a research or an examine request")
+            out.append(f"proof check request {n} isn't exactly a research, a country or an examine request")
             continue
         if req["badge"] not in made:
             out.append(f"proof check request {n}: a badge that isn't a made public badge's")

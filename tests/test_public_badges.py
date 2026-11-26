@@ -1,7 +1,7 @@
 """Public badges applied for through the chat (belong/badges.py "Public badges" and "Applying", belong/badge_review.py,
 belong/proof_check.py, DemoSession._main_apply_for_badge / public_reviews / public_badge_admin / badge_proof /
 proof_checks / badge_public_leave, Warden.exit_badge_applications / exit_public_badge_names / exit_admin_applications,
-leaks A29 and A30, the admin panel; SPEC §2 "Badges", "Public badges"; TRUST.md #141-#146).
+leaks A29 and A30, the admin panel; SPEC §2 "Badges", "Public badges"; TRUST.md #141-#147).
 
 The person says what they want a badge for; their own agent chooses its name and the proof it proposes and applies for
 it; Belong's fixed rules and then Belong's review (a stub here: tests never call the network) decide whether the badge
@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta
 from unittest import mock
 
@@ -96,6 +97,48 @@ class KeyAndFixedRule(unittest.TestCase):
                 self.assertEqual((out["outcome"], out["reason"], out["ref"]), ("refused", code, None))
                 self.assertEqual(b._rows("SELECT COUNT(*) AS n FROM public_badges")[0]["n"], 0)
                 self.assertEqual(b._rows("SELECT COUNT(*) AS n FROM public_badge_asks")[0]["n"], 0)
+
+    def test_codes_and_scripts_written_together_pass_the_look_alike_rule(self):
+        # A short letter block beside a number is a code (a level, class, size, unit or ordinal), in any field; and
+        # the scripts one language writes in one word pass, with marks on their letters, composed or not.
+        for name in ("U16 netball umpires", "10K finishers", "3rd dan judoka", "F3 racers", "HGV2 drivers",
+                     "MP3 tinkerers", "Under-21 rowers", "Over-40 swimmers", "Grade 8 cellists", "2024 marathoners",
+                     "ラーメン職人", "Tシャツ printers", "韓國어 teachers", "注音ㄅ readers", "संगीत teachers",
+                     "ดนตรี teachers", "Café owners", "Ｆｅｒｒｙ pilots"):
+            with self.subTest(name=name):
+                self.assertIsNone(public_name_problem(name))
+
+    def test_digits_and_other_alphabets_passing_for_letters_are_refused(self):
+        # A digit inside a word's letters (0 for O, 1 for l, 3 for e, 4 for a), a digit against a longer run of
+        # letters, letters, digits and letters across joiners, and Latin mixed with Greek or Cyrillic look-alikes.
+        for name in ("T0wer guides", "Ha1l keepers", "Pott3ry makers", "Gl4ss cutters", "Kn1tters circle",
+                     "Bird watcher0", "Weaver5 guild", "Gl-4-ss cutters", "H2O testers", "Glass cutterѕ",
+                     "Τower guides", "Bird wаtchers", "F3 racerѕ", "Ν2O testers"):
+            with self.subTest(name=name):
+                self.assertEqual(public_name_problem(name), "look_alike")
+
+    def test_codes_inside_compounds_run_on_scripts_and_a_scripts_own_punctuation_pass(self):
+        # Codes in hyphenated compounds (each part on its own), numbers with one letter between them, a long capital
+        # block before a number, numbers inside the scripts written without spaces (no digit passes for their
+        # letters), a short initialism beside them, a word typed full width, and punctuation a script writes inside
+        # its own words.
+        for name in ("C1-grade welders", "7th-floor tenants", "Over-50s cyclists", "Under-12s referees", "2x2 rowers",
+                     "5x5 lifters", "USB3 tinkerers", "ISO9001 auditors", "大学2年生 tutors", "第3期 alumni",
+                     "囲碁5段 players", "3級建築士", "5급 공무원", "DJブース staff", "CD屋 owners", "eスポーツ fans",
+                     "Ｇ３級 holders", "רו״ח members", "ג׳ודו players", "10k joggers", "4WD owners"):
+            with self.subTest(name=name):
+                self.assertIsNone(public_name_problem(name))
+
+    def test_other_scripts_compatibility_forms_marks_and_stray_digits_passing_for_letters_are_refused(self):
+        # A run-on script's letter inside a Latin word or against a long Latin block (stroke and box shapes passing
+        # for l, I and o), superscript, modifier and full-width letters slipped in, another script's digit in a code,
+        # a mixed-case code, a lone 0 beside letters, overlay and enclosing marks, and a number between letter parts.
+        for name in ("Lantern ho丨ders", "Pottery wㅣzards", "Ca口ers guild", "Hロney farmers", "Moderエtors",
+                     "Beekeeperㅅ", "エce rinks", "口ak growers", "Ploᵗ keepers", "Wᵃᵗᶜʰᵉʳ5 club", "Barｎ owls",
+                     "D๐ jumpers", "Ka٣ rowers", "Pr0 hikers", "Fo1 fencers", "0wl ringers", "Kiln-0 firers",
+                     "O̸ runners", "Kayakers⃝", "Mo-1-d makers", "B2B founders", "U16s coaches"):
+            with self.subTest(name=name):
+                self.assertEqual(public_name_problem(name), "look_alike")
 
     def test_a_sensitive_category_is_refused(self):
         self.assertEqual(public_name_problem("Diabetes patients"), "sensitive")
@@ -1062,6 +1105,339 @@ class Card(unittest.TestCase):
             self.assertIn(words, card)
         self.assertIn('data-act="send-proof"', card)
         self.assertNotIn("Made", card)
+
+
+# -- what a badge may stand for: Belong's baseline for everyone, and the applicant's own country (TRUST.md #147) ---------
+
+class CountryChecker(Checker):
+    """A stub of Belong's proof check with a country step: `country` for it (or raises it), then as Checker."""
+
+    def __init__(self, country=None, answer=..., notes="Registers exist; a genuine card shows a number and a date."):
+        super().__init__(answer, notes)
+        self.country = {"decision": "allowed"} if country is None else country
+
+    def __call__(self, stage, request):
+        if stage == "country":
+            self.calls.append((stage, request))
+            if isinstance(self.country, Exception):
+                raise self.country
+            return self.country(request) if callable(self.country) else self.country
+        return super().__call__(stage, request)
+
+
+def from_country(s, slot, code):
+    """The country the ID check read from this person's identity document (a session without an account store keeps it
+    on their slot; with one, AccountStore.id_country is the only source: TheIdCheckCountry below)."""
+    s.verify_on = True
+    s.slots[slot].id_country = code
+
+
+def a29_a30(s):
+    return [f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")]
+
+
+class Baseline(unittest.TestCase):
+    def test_the_review_refuses_what_is_against_the_law_or_wrong_by_common_sense(self):
+        for code in ("illegal", "harmful"):
+            self.assertIn(code, badge_review.REVIEW_CODES)
+            self.assertIn(code, badge_review.REVIEW_SCHEMA["properties"]["reason"]["enum"])
+            self.assertIn(f"({code})", badge_review.REVIEW_SYSTEM)
+        for words in ("against the law almost everywhere", "general morals and common sense", "always apply",
+                      "never told where anyone is", "can only refuse more"):
+            self.assertIn(words, badge_review.REVIEW_SYSTEM)
+        for code in ("illegal", "harmful"):
+            self.assertEqual(badge_review.read_review({"verdict": "refuse", "reason": code, "proof": [],
+                                                       "lapses": False}, REG), ("refuse", code))
+
+    def test_a_baseline_refusal_says_its_fixed_words_and_opens_nothing(self):
+        for code in ("illegal", "harmful"):
+            with self.subTest(code=code):
+                s = session(Reviewer({"verdict": "refuse", "reason": code, "proof": [], "lapses": False}))
+                said, rows = ask(s, "A", "Quarry divers")
+                self.assertEqual(said, main_agent.BADGE_REFUSED.format(reason=REFUSALS[code]))
+                self.assertEqual((rows[0]["state"], rows[0]["why"]), ("closed", code))
+                self.assertEqual(badge_applications_problems(rows), [])
+                self.assertEqual(a29_a30(s), [])
+
+    def test_the_review_is_never_given_a_country_even_when_every_asker_has_one(self):
+        rv = Reviewer({**APPROVE, "proof": REG})
+        s = session(rv, interest=2)
+        from_country(s, "A", "NZ")
+        from_country(s, "B", "NZ")
+        ask(s, "A", "Quarry divers")
+        ask(s, "B", "Quarry divers")
+        self.assertEqual(len(rv.requests), 1)
+        self.assertEqual(set(rv.requests[0]), badge_review.REQUEST_KEYS)
+        self.assertNotIn("NZ", json.dumps(rv.requests))
+        row = s.badges._rows("SELECT * FROM public_badges")[0]
+        self.assertNotIn("NZ", json.dumps(dict(row)))  # nothing country-specific is written into the badge
+        self.assertEqual(a29_a30(s), [])
+
+
+class CountryStep(unittest.TestCase):
+    def test_without_a_country_from_the_id_check_there_is_no_country_step(self):
+        ck = CountryChecker()
+        s = opened(ck)
+        send(s)
+        s.proof_checks()
+        self.assertEqual([c[0] for c in ck.calls], ["research", "examine"])
+        self.assertEqual(app(s)["state"], "held")
+
+    def test_with_one_it_asks_first_with_the_badge_and_the_code_alone(self):
+        ck = CountryChecker()
+        s = opened(ck)
+        from_country(s, "A", "NZ")
+        send(s, text="RW-4471")
+        s.proof_checks()
+        self.assertEqual([c[0] for c in ck.calls], ["country", "research", "examine"])
+        self.assertEqual(ck.calls[0][1], {"badge": "Ridge walkers", "proof": REG, "country": "NZ"})
+        self.assertEqual(app(s)["state"], "held")  # "allowed" let the check go on; the examination granted it
+        kept = next(r for r in s.proof_requests if "country" in r)
+        self.assertEqual({k: v for k, v in kept.items() if k != "app"},
+                         {"badge": "Ridge walkers", "proof": REG, "country": "NZ"})
+        self.assertRegex(kept["app"], r"^[0-9a-f]{64}$")
+        dump = json.dumps(ck.calls[0][1])
+        for secret in (app(s)["ref"], s._badge_account("A"), "Odile", "RW-4471"):
+            self.assertNotIn(secret, dump)
+        self.assertEqual(a29_a30(s), [])
+
+    def test_not_allowed_closes_that_persons_application_alone_and_their_proof_goes_nowhere(self):
+        ck = CountryChecker(lambda r: {"decision": "not_allowed" if r["country"] == "NZ" else "allowed"})
+        s = opened(ck)
+        ask(s, "B", "Ridge walkers")
+        from_country(s, "A", "NZ")
+        from_country(s, "B", "CA")
+        send(s, "A", text="RW-1111")
+        send(s, "B", text="RW-2222")
+        start = len(s.warden.receipts)
+        s.proof_checks()
+        a, b = app(s, "A"), app(s, "B")
+        self.assertEqual((a["state"], a["why"], a["proof"]), ("closed", badges_module.COUNTRY_REFUSAL, None))
+        self.assertEqual(b["state"], "held")  # the badge stays as it is for everyone else
+        self.assertEqual(s.badges.public_row(a["ref"])["state"], "made")
+        examined = [r for st, r in ck.calls if st == "examine"]
+        self.assertEqual([r["text"] for r in examined], ["RW-2222"])  # A's proof never sent
+        self.assertEqual(s.badges.held_proofs(), [])  # and dropped at the decision
+        outcomes = [r.check for r in s.warden.receipts[start:]]
+        self.assertEqual(outcomes, ["public_badge_checked", "public_badge_checked"])
+        self.assertIn("closed: " + badges_module.APP_CLOSED[badges_module.COUNTRY_REFUSAL],
+                      main_agent.context(s.phone_state("A")))
+        self.assertEqual(badges_module.APP_CLOSED[badges_module.COUNTRY_REFUSAL], "it isn't allowed in your country")
+        self.assertEqual(a29_a30(s), [])
+
+    def test_the_answer_is_read_strictly_and_allowed_never_grants(self):
+        read = proof_check.read_country
+        self.assertEqual(read({"decision": "allowed"}), "allowed")
+        self.assertEqual(read({"decision": "not_allowed"}), "not_allowed")
+        for bad in ({"decision": "unsure"}, {"decision": "allowed", "approve": True}, {"decision": "Allowed"},
+                    {"decision": True}, {"decision": "approve", "reason": "shown", "lapses": None}, {}, [], "allowed",
+                    None):
+            self.assertIsNone(read(bad), bad)
+        # Allowed for the country, refused by the examination: not held.
+        s = opened(CountryChecker({"decision": "allowed"}, {"decision": "refuse", "reason": "not_shown",
+                                                            "lapses": None}))
+        from_country(s, "A", "NZ")
+        send(s)
+        s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["why"]), ("closed", "not_shown"))
+        # No country verdict: tried again, then closed, never a pass, and the proof never examined.
+        for answer in ({"decision": "unsure"}, {"decision": "approve", "reason": "shown", "lapses": None},
+                       proof_check.ProofCheckUnavailable("down")):
+            with self.subTest(answer=answer):
+                ck = CountryChecker(answer)
+                s = opened(ck)
+                from_country(s, "A", "NZ")
+                send(s)
+                now = datetime.fromisoformat(s._real_now().rstrip("Z"))
+                for n in range(badges_module.CHECK_TRIES):
+                    later = (now + timedelta(minutes=n * (badges_module.CHECK_RETRY_MINUTES + 1))).isoformat()
+                    with mock.patch.object(s, "_real_now", lambda: later):
+                        s.proof_checks()
+                self.assertEqual((app(s)["state"], app(s)["why"]), ("closed", "unchecked_proof"))
+                self.assertNotIn("examine", [c[0] for c in ck.calls])
+
+    def test_it_is_asked_once_for_a_badge_and_a_country(self):
+        ck = CountryChecker()
+        s = opened(ck)
+        ask(s, "B", "Ridge walkers")
+        from_country(s, "A", "NZ")
+        from_country(s, "B", "NZ")
+        send(s, "A")
+        send(s, "B")
+        s.proof_checks()
+        self.assertEqual([c[0] for c in ck.calls].count("country"), 1)
+        self.assertEqual(a29_a30(s), [])
+
+    def test_the_country_comes_only_from_the_id_check_while_it_is_on(self):
+        ck = CountryChecker()
+        s = opened(ck)
+        s.slots["A"].id_country = "NZ"
+        s.verify_on = False  # the ID check off: nothing it read is used
+        self.assertIsNone(s._kyc_country(s.slots["A"], s._badge_account("A")))
+        s.verify_on = True
+        s.slots["A"].verified_by = "staff"  # verified by hand: no document, no country
+        self.assertIsNone(s._kyc_country(s.slots["A"], s._badge_account("A")))
+        s.slots["A"].verified_by = "id_check"
+        for bad in ("nz", "NZL", "New Zealand", "N1", ""):
+            s.slots["A"].id_country = bad
+            self.assertIsNone(s._kyc_country(s.slots["A"], s._badge_account("A")), bad)
+        s.slots["A"].id_country = "NZ"
+        self.assertEqual(s._kyc_country(s.slots["A"], s._badge_account("A")), "NZ")
+        # A listing's place is never a fallback, and the person is never asked for a country.
+        s.slots["A"].id_country = None
+        send(s)
+        s.proof_checks()
+        self.assertNotIn("country", [c[0] for c in ck.calls])
+
+    def test_the_country_is_read_when_the_check_runs_never_held_with_the_proof(self):
+        def gone_by_off(s):
+            s.verify_on = False
+
+        def gone_by_staff(s):
+            s.slots["A"].verified_by = "staff"
+
+        def gone_by_unverified(s):
+            s.slots["A"].person = replace(s.slots["A"].person, verified=False)
+        for change in (gone_by_off, gone_by_staff, gone_by_unverified):
+            with self.subTest(change=change.__name__):
+                ck = CountryChecker()
+                s = opened(ck)
+                from_country(s, "A", "PE")
+                send(s)
+                self.assertNotIn("country", next(iter(s.badges._proofs.values())))  # no copy held with the proof
+                change(s)  # between the proof and its check
+                s.proof_checks()
+                self.assertEqual([c[0] for c in ck.calls], ["research", "examine"])
+                self.assertFalse(any("country" in r for r in s.proof_requests))
+                self.assertEqual(a29_a30(s), [])
+
+    def test_a_country_step_right_when_sent_is_no_alarm_once_the_id_check_no_longer_gives_it(self):
+        ck = CountryChecker()
+        s = opened(ck)
+        from_country(s, "A", "PE")
+        send(s)
+        s.proof_checks()
+        self.assertTrue(any("country" in r for r in s.proof_requests))
+        self.assertEqual(a29_a30(s), [])
+        s.verify_on = False  # the kept step goes from memory with the switch; nothing ties the application to it
+        self.assertFalse(any("country" in r for r in s.proof_requests))
+        self.assertEqual(a29_a30(s), [])
+        # The same when Belong staff verify the person by hand instead (no document, so no country).
+        ck = CountryChecker()
+        s = opened(ck)
+        from_country(s, "A", "PE")
+        send(s)
+        s.proof_checks()
+        st = s.slots["A"]
+        with s.lock:
+            s._become_verified("A", st, st.person.age_band, st.person.gender, "staff", "Verified", "By hand.")
+        self.assertFalse(any("country" in r for r in s.proof_requests))
+        self.assertEqual(a29_a30(s), [])
+
+    def test_the_audit_finds_a_country_step_kept_while_the_id_check_is_off_or_not_theirs(self):
+        s = opened(CountryChecker())
+        from_country(s, "A", "PE")
+        send(s)
+        key = s.badges.asker_key(app(s)["ref"], s._badge_account("A"))
+        name = proof_check.digest(s._proof_audit_key, "app", app(s)["ref"], key)
+        kept = proof_check.kept(proof_check.country_request("Ridge walkers", REG, "PE"), s._proof_audit_key, name)
+        s.proof_requests.append(kept)
+        self.assertEqual(a29_a30(s), [])  # the very code the ID check gives now
+        s.slots["A"].verified_by = "staff"
+        self.assertTrue(a29_a30(s))  # verified by hand: no document's country is theirs
+        s.slots["A"].verified_by = "id_check"
+        s.__dict__["verify_on"] = False  # off, without the switch's own clearing: whatever product code says
+        with mock.patch.object(DemoSession, "_kyc_country", lambda self, st, account: st.id_country):
+            self.assertIn("while the ID check is off", json.dumps(a29_a30(s)))
+
+    def test_the_warden_lets_out_only_the_badge_its_kinds_and_the_applicants_own_code(self):
+        from belong.warden import country_request_problems
+        good = {"badge": "Ridge walkers", "proof": REG, "country": "NZ"}
+        self.assertEqual(country_request_problems(good, "NZ"), [])
+        for bad, held in (({**good, "account": "x"}, "NZ"), ({**good, "country": "CA"}, "NZ"),
+                          ({**good, "country": "nz"}, "nz"), ({**good, "country": "Auckland"}, "Auckland"),
+                          (good, None), ({**good, "proof": ["a letter"]}, "NZ"), ({**good, "badge": "Go. Now"}, "NZ"),
+                          ({k: v for k, v in good.items() if k != "proof"}, "NZ")):
+            self.assertTrue(country_request_problems(bad, held), bad)
+
+    def test_the_openai_checker_asks_with_search_strict_json_and_nothing_stored(self):
+        sent = []
+
+        def post(url, payload, headers, timeout):
+            sent.append((url, payload))
+            return {"output": [{"type": "message", "content": [{"type": "output_text",
+                                                                 "text": json.dumps({"decision": "allowed"})}]}]}
+        ck = proof_check.OpenAIProofChecker(api_key="sk-test", model="m", post=post)
+        req = proof_check.country_request("Ridge walkers", REG, "NZ")
+        self.assertEqual(ck("country", req), {"decision": "allowed"})
+        url, payload = sent[0]
+        self.assertEqual(url, "https://api.openai.com/v1/responses")
+        self.assertIs(payload["store"], False)
+        self.assertEqual(payload["tools"], [{"type": "web_search"}])
+        self.assertEqual(payload["instructions"], proof_check.COUNTRY_SYSTEM)
+        self.assertEqual(payload["text"]["format"]["schema"], proof_check.COUNTRY_SCHEMA)
+        self.assertNotIn("input_image", json.dumps(payload))
+        for bad in ({**req, "account": "x"}, {**req, "country": "New Zealand"}):
+            with self.assertRaises(proof_check.ProofCheckUnavailable):
+                ck("country", bad)
+        self.assertIsNone(proof_check.country_request("Ridge walkers", REG, "nz"))
+        for words in ("baseline always stands", "nothing about a country makes a badge acceptable"):
+            self.assertIn(words, proof_check.COUNTRY_SYSTEM)
+
+
+class TheIdCheckCountry(unittest.TestCase):
+    def test_the_document_country_is_kept_as_a_code_only_while_verified_by_the_id_check(self):
+        import secrets
+
+        from belong import payments, stripe_api, stripe_fake
+        from belong.demo import _Slot
+        from belong.warden import Clock
+        day = "2026-11-18T09:00:00Z"
+        store = AccountStore(":memory:")
+        fake = stripe_fake.FakeStripe()
+        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32), wall=Clock(day), verify=True)
+        s.run_inline = True
+        s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
+                                                         clock=lambda: 1_800_000_000), store, s)
+        try:
+            slot = s.new_slot_id()
+            s.slots[slot] = _Slot(slot)
+            code = s.sms_start(slot, "+12025550123", asker="pre:x")["code"]
+            s.sign_up(slot, "sms", "Odile", "1992-01-10", "woman", {"number": "+12025550123", "code": code},
+                      asker="pre:x")
+            acc = s.account_of[slot]
+            self.assertIsNone(store.id_country(acc))
+            s.payments.start_verification(acc, "http://localhost:8000", "/")
+            cs = list(fake.checkouts)[-1]
+            fake.pay(cs)
+            s.payments.confirm(store.payment_for_stripe(cs)["ref"], {acc}, "http://localhost:8000", "/")
+            vs = list(fake.sessions)[-1]
+            fake.verify_identity(vs, sex="female", dob=(1980, 2, 3), country="NZ")
+            ref = store.payment_for_stripe(vs)["ref"]
+            self.assertEqual(s.payments.confirm(ref, {acc}, "http://localhost:8000", "/"), {"done": "verified"})
+            self.assertEqual(store.id_country(acc), "NZ")
+            self.assertEqual(s._kyc_country(s.slots[slot], acc), "NZ")
+            self.assertNotIn("id_country", store.get(acc))  # never in what get() returns
+            self.assertIsNone(store.payment(ref)["id_country"])  # gone from the payment once applied
+            self.assertNotIn("NZ", json.dumps(s.phone_state(slot)))  # never on the person's phone
+            self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A22", "A30")], [])
+            # A save from the phone keeps it; losing the ID check's verification takes it.
+            self.assertTrue(store.save(acc, s.account_facts(s.slots[slot]), day))
+            self.assertEqual(store.id_country(acc), "NZ")
+            store.set_verification(acc, False)
+            self.assertIsNone(store.id_country(acc))
+            self.assertIsNone(store._db.execute("SELECT id_country FROM accounts WHERE id=?", (acc,)).fetchone()[0])
+        finally:
+            store.close()
+
+    def test_only_an_iso_code_is_read_from_the_report(self):
+        from belong import payments
+        doc = {"dob": {"year": 1985, "month": 7, "day": 9}, "number": "X1234567", "type": "passport"}
+        self.assertEqual(payments.document_country({"document": {**doc, "issuing_country": "NZ"}}), "NZ")
+        for bad in ("nz", "NZL", "New Zealand", None, 64):
+            self.assertIsNone(payments.document_country({"document": {**doc, "issuing_country": bad}}), bad)
+        self.assertIsNone(payments.document_country(None))
 
 
 if __name__ == "__main__":

@@ -1631,8 +1631,9 @@ BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until"})
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms")
 BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "impersonation",
-                 "singles_out", "small_group", "unchecked", "proof", "not_shown", "not_genuine", "expired", "unreadable",
-                 "wrong_kind", "unchecked_proof", "removed", "lapsed", "not_opened")
+                 "singles_out", "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine",
+                 "expired", "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed",
+                 "lapsed", "not_opened")
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")
 _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1705,6 +1706,34 @@ def public_badge_names_problems(names) -> list:
             return ["a made badge's name isn't a short plain name"]
     if len(set(names)) != len(names):
         return ["a made badge's name twice"]
+    return []
+
+
+# The country step of Belong's proof check of public badge applications (proof_check.country_request; TRUST.md #147): the
+# Warden's own copy of its shape. The only thing about a person it carries is their identity document's country.
+COUNTRY_REQUEST_KEYS = frozenset({"badge", "proof", "country"})
+_COUNTRY_CODE = re.compile(r"[A-Z]{2}")
+
+
+def country_request_problems(request, country) -> list:
+    """A country step's request, before it goes to Belong's proof check: exactly its three keys; the badge a short plain
+    name (1 to PUBLIC_NAME_MOST_WORDS words, no sentence punctuation, no board token, account id or keyed hash); its
+    proof one to four different fixed kinds; and the country an ISO 3166-1 alpha-2 code, the very one the ID check gave
+    this applicant (country, read from the ID check as the check runs: DemoSession._applicant_country). Nothing else
+    about anyone: no name, ref, account, proof or place."""
+    if not isinstance(request, dict) or set(request) != COUNTRY_REQUEST_KEYS:
+        return ["a country request has exactly its keys"]
+    name = request["badge"]
+    if not _badge_text_ok(name, "name") or not 1 <= len(name.split()) <= PUBLIC_NAME_MOST_WORDS \
+            or any(c in name for c in ".!?:;\"{}[]<>\n"):
+        return ["a country request's badge isn't a short plain name"]
+    proof = request["proof"]
+    if not (isinstance(proof, list) and 1 <= len(proof) <= len(BADGE_ASK_PROOF) and len(set(map(str, proof))) == len(proof)
+            and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in proof)):
+        return ["a country request's proof isn't its fixed kinds"]
+    c = request["country"]
+    if not (isinstance(c, str) and _COUNTRY_CODE.fullmatch(c) and isinstance(country, str) and c == country):
+        return ["a country request's country isn't the applicant's own identity document's"]
     return []
 
 
@@ -2828,6 +2857,14 @@ class Warden:
         if badge_applications_problems(rows):
             return None
         return json.loads(json.dumps(rows))
+
+    def exit_country_request(self, request, country):
+        """A country step's request for Belong's proof check (proof_check.country_request): a copy if it has exactly its
+        shape and carries the very country the ID check gave this applicant (country_request_problems), else None and
+        nothing is sent. No receipt: it names no one."""
+        if country_request_problems(request, country):
+            return None
+        return {"badge": request["badge"], "proof": list(request["proof"]), "country": request["country"]}
 
     def exit_admin_applications(self, counts):
         """Application counts for Belong's admin panel (TRUST.md #145): a copy if they are exactly one floored count per

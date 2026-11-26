@@ -218,6 +218,7 @@ const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email
 const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
                        sensitive: "Sensitive", impersonation: "Impersonation", singles_out: "Singles out one person",
                        small_group: "One group: a private badge", unchecked: "Can't be checked",
+                       illegal: "Against the law", harmful: "Harmful",
                        trust: "Looks like Belong speaks for it", contact: "Contact details",
                        shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check",
                        not_opened: "Too few asked in time"};

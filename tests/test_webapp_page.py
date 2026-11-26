@@ -929,6 +929,7 @@ class TheSidePanel(_Page, unittest.TestCase):
   const look = () => { const ids = [...D.querySelectorAll("[id]")].map(e => e.id), all = keysIn("#app");
     return { side: keysIn("#chat-side"), log: keysIn(".chat-pane"), all, once: new Set(all).size === all.length, ids: new Set(ids).size === ids.length,
       title: env.el("h-side") ? env.el("h-side").textContent.trim() : null, panel: !!env.el("chat-side"),
+      dangling: [...D.querySelectorAll("[aria-controls]")].filter(b => !env.el(b.getAttribute("aria-controls"))).map(b => b.id),
       refs: [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => [b.id, b.textContent.trim(), b.classList.contains("on")]),
       focus: D.activeElement && D.activeElement.id }; };"""
 
@@ -985,26 +986,46 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertEqual(out["draft"], "half a thought")
         self.assertTrue(out["a"]["once"] and out["a"]["ids"])
 
-    def test_close_empties_the_panel_and_gives_focus_back(self):
+    def test_close_with_nothing_waiting_takes_the_panel_away_and_gives_focus_back(self):
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
                                ("Here are your settings.", [{"kind": "settings", "id": None}]))
         out = self.run_page(f"""{self.WHERE}
   const older = look().refs.find(r => r[1] === "Open profile")[0]; out.older = older;
   env.click(older); await env.advance(10); env.click("side-close"); await env.advance(10); out.a = look();
-  out.emptyRole = env.el("chat-side").getAttribute("role"); out.emptyHidden = env.el("chat-side").getAttribute("aria-hidden");
+  out.controls = [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => b.getAttribute("aria-controls"));
   env.click(older); await env.advance(10); out.b = look();
   env.el("comp-main").focus(); env.ctx.document.activeElement = env.el("comp-main");
   const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
   v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
   env.click("side-close"); await env.advance(10); out.c = look();""", view)
         a = out["a"]
-        self.assertEqual((a["side"], a["title"], a["panel"]), ([], None, True))
+        self.assertEqual((a["side"], a["title"], a["panel"]), ([], None, False))  # no empty frame: the chat has the layout
         self.assertEqual(a["focus"], out["older"])  # back to the control that opened it
-        self.assertEqual((out["emptyRole"], out["emptyHidden"]), (None, "true"))  # an empty frame is no landmark
+        self.assertTrue(out["controls"] and all(c is None for c in out["controls"]))  # nothing points at a panel not there
         self.assertEqual(a["log"], [])
         self.assertEqual(out["b"]["side"], ["profile"])  # and it opens again from there
-        self.assertEqual(out["c"]["side"], [])
+        self.assertTrue(out["b"]["panel"])
+        self.assertEqual((out["c"]["side"], out["c"]["panel"]), ([], False))
         self.assertEqual(out["c"]["focus"], "comp-main")  # opened by itself: back to the composer
+        for k in ("b", "c"):
+            self.assertEqual(out[k]["dangling"], [])
+        self.assertEqual(a["dangling"], [])
+
+    def test_the_panel_is_there_only_when_something_is_open_in_it(self):
+        view = json.loads(json.dumps(self.ada))
+        view["listings"] = []  # nothing waits on them and nothing has been brought up
+        out = self.run_page(f"""{self.WHERE} out.a = look(); out.main = !!env.ctx.document.querySelector("#chat-main .chat-col");
+  const v = JSON.parse(JSON.stringify(env.view().phone));
+  v.main_chat.push({{ from: "agent", text: "Here are your settings.", cards: [{{ kind: "settings", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.b = look(); out.controls = [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => b.getAttribute("aria-controls"));""", view)
+        self.assertEqual((out["a"]["panel"], out["a"]["side"], out["a"]["refs"]), (False, [], []))  # no empty frame
+        self.assertTrue(out["main"])  # the chat alone
+        self.assertTrue(out["b"]["panel"])  # a reply that brings a card opens it
+        self.assertEqual((out["b"]["side"], out["b"]["log"]), (["settings"], []))
+        self.assertEqual(out["controls"], ["chat-side"])
+        self.assertEqual(out["b"]["dangling"], [])
+        self.assertTrue(out["b"]["once"] and out["b"]["ids"])
 
     # A newer view without the latest entry's cards (a poll that drops them: a match withdrawn, a card gone).
     DROP_LAST = """let shown = JSON.parse(JSON.stringify(env.view().phone));
@@ -1105,6 +1126,118 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertFalse(out["panel"])
         self.assertEqual(out["switches"], 1)
         self.assertTrue(out["back"])
+
+
+class TheChatStyles(_Page, unittest.TestCase):
+    """The chat's looks (the owner's choice): a radio group at the bottom right of the chat's desktop layout flips between
+    three, kept in this browser alone and never sent; cards draw once in each, inline and in the panel beside the chat."""
+    WIDTH = 1440
+    with_reply = TheChat.with_reply
+    STYLES = ["mono", "hybrid", "messenger"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    LOOK = """const D = env.ctx.document;
+  const pick = () => { const g = D.querySelector('.cs-pick[role="radiogroup"]'); if (!g) return null;
+    const rs = [...g.querySelectorAll('[role="radio"]')];
+    return { label: g.getAttribute("aria-label"), names: rs.map(r => r.getAttribute("aria-label")), keys: rs.map(r => r.dataset.style),
+      checked: rs.filter(r => r.getAttribute("aria-checked") === "true").map(r => r.dataset.style),
+      tabbable: rs.filter(r => r.getAttribute("tabindex") === "0").map(r => r.dataset.style), inChat: !!g.closest(".chat-app") }; };
+  const root = () => { const r = D.querySelector(".chat-app"); return r ? r.className : null; };
+  const kept = () => { try { return env.storage.getItem("belong.chatStyle"); } catch (e) { return "throws"; } };"""
+
+    def test_the_picker_is_a_radio_group_of_three_with_mono_the_default(self):
+        out = self.run_page(f"""{self.LOOK} out.pick = pick(); out.root = root(); out.kept = kept();""", self.ada)
+        p = out["pick"]
+        self.assertEqual(p["label"], "Chat style")
+        self.assertEqual(p["keys"], self.STYLES)
+        self.assertEqual(p["names"], ["Mono", "Hybrid", "Messenger"])
+        self.assertEqual((p["checked"], p["tabbable"]), (["mono"], ["mono"]))
+        self.assertTrue(p["inChat"])
+        self.assertIn("cs-mono", out["root"].split())
+        self.assertIsNone(out["kept"])  # nothing stored until they choose
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.cs-pick \{([^}]*)\}", css).group(1)
+        for want in ("position: fixed", "right: max(var(--space-4), env(safe-area-inset-right", "bottom: max("):
+            self.assertIn(want, rule)  # at the bottom right, clear of the screen's edges
+
+    def test_clicks_and_arrows_change_the_look_and_keep_it_and_send_nothing(self):
+        out = self.run_page(f"""{self.LOOK} const before = env.writes().length;
+  env.click("cs-hybrid"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,
+    page: env.ctx.document.documentElement.dataset.theme }};
+  env.key("cs-hybrid", "ArrowDown"); await env.advance(10); out.b = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
+  env.key("cs-messenger", "ArrowRight"); await env.advance(10); out.fwd = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
+  env.key("cs-mono", "ArrowUp"); await env.advance(10);
+  out.c = {{ root: root(), kept: kept(), pick: pick() }};
+  out.writes = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);""", self.ada)
+        self.assertIn("cs-hybrid", out["a"]["root"].split())
+        self.assertEqual(out["a"]["pick"]["checked"], ["hybrid"])
+        self.assertEqual(out["a"]["kept"], "hybrid")
+        self.assertEqual(out["a"]["focus"], "cs-hybrid")
+        self.assertEqual(out["a"]["page"], "light")  # the page stays light
+        self.assertEqual((out["b"]["kept"], out["b"]["focus"]), ("messenger", "cs-messenger"))
+        self.assertIn("cs-messenger", out["b"]["root"].split())
+        self.assertEqual((out["fwd"]["kept"], out["fwd"]["focus"]), ("mono", "cs-mono"))  # wrapping round forward
+        self.assertIn("cs-mono", out["fwd"]["root"].split())
+        self.assertEqual(out["c"]["kept"], "messenger")  # and back
+        self.assertEqual((out["c"]["pick"]["checked"], out["c"]["pick"]["tabbable"]), (["messenger"], ["messenger"]))
+        self.assertEqual(out["writes"], [])  # nothing sent to Belong
+
+    def test_a_stored_look_is_used_and_an_unknown_one_reads_as_mono(self):
+        for stored, want in (("hybrid", "hybrid"), ("dark", "mono"), ("window", "mono"), ("neon", "mono"), ("", "mono")):
+            with self.subTest(stored=stored):
+                out = self.run_page(f"""{self.LOOK} out.root = root(); out.pick = pick();""", self.ada,
+                                    extra=f'env.storage.setItem("belong.chatStyle", {json.dumps(stored)});')
+                self.assertIn("cs-" + want, out["root"].split())
+                self.assertEqual(out["pick"]["checked"], [want])
+
+    def test_storage_that_throws_still_draws_and_still_changes(self):
+        out = self.run_page(f"""{self.LOOK} out.a = root(); env.click("cs-messenger"); await env.advance(10); out.b = root(); out.pick = pick();""",
+                            self.ada, storage="throws")
+        self.assertIn("cs-mono", out["a"].split())
+        self.assertIn("cs-messenger", out["b"].split())
+        self.assertEqual(out["pick"]["checked"], ["messenger"])
+
+    def test_only_on_the_chats_desktop_layout(self):
+        out = self.run_page(f"""{self.LOOK} out.phone = pick(); out.root = root();""", self.ada, width=375,
+                            extra='env.storage.setItem("belong.chatStyle", "hybrid");')
+        self.assertIsNone(out["phone"])  # the phone's composer fills the bottom: no switch there
+        self.assertIn("cs-hybrid", out["root"].split())  # but the look chosen holds
+        dash = self.run_page("""out.before = !!env.ctx.document.querySelector(".cs-pick");
+  env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  out.dash = !env.el("chat-main"); out.pick = !!env.ctx.document.querySelector(".cs-pick");""", self.ada)
+        self.assertEqual((dash["before"], dash["dash"], dash["pick"]), (True, True, False))  # not on the dashboard
+
+    def test_cards_draw_once_in_every_look_inline_and_beside_the_chat(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here's your listing.", [{"kind": "listing", "id": self.lids["Ada"]}]))
+        for width in (1440, 1100):
+            for style in self.STYLES:
+                with self.subTest(width=width, style=style):
+                    out = self.run_page(f"""{self.LOOK}
+  const keys = sel => [...D.querySelectorAll(sel + " [data-chat-item]")].map(e => e.getAttribute("data-chat-item"));
+  const ids = [...D.querySelectorAll("[id]")].map(e => e.id);
+  out.root = root(); out.side = keys("#chat-side"); out.log = keys(".chat-pane"); out.all = keys("#app");
+  out.cards = D.querySelectorAll("#app .chat-card").length; out.logCards = D.querySelectorAll(".chat-pane .chat-card").length;
+  out.sideCards = D.querySelectorAll("#chat-side .chat-card").length; out.ids = new Set(ids).size === ids.length;""", view, width=width,
+                                        extra=f'env.storage.setItem("belong.chatStyle", {json.dumps(style)});')
+                    self.assertIn("cs-" + style, out["root"].split())
+                    self.assertEqual(len(out["all"]), len(set(out["all"])))  # each once
+                    self.assertTrue(out["ids"])
+                    if width == 1440:
+                        self.assertEqual((out["log"], out["logCards"]), ([], 0))  # beside the chat, not in it
+                        self.assertEqual(out["sideCards"], 1)  # the latest reply's listing, once
+                    else:
+                        self.assertEqual(out["side"], [])
+                        self.assertIn("profile", out["log"])
+                        self.assertEqual(out["cards"], 1)  # the listing's card, once
 
 
 class TheTour(_Page, unittest.TestCase):

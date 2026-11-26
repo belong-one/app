@@ -521,6 +521,23 @@ function sendAvatar() {
   if (P.avatar === k) { ui.avatar = null; render(); return; }
   act("set_avatar", { style: k }).then(() => { if (ui.avatar === k && !avatarTimer) { ui.avatar = null; render(); } });
 }
+// The chat's looks (the owner's choice), the first the default: each a class on the chat's root (app.css), plus the
+// shared part it takes (cs-lined: a transcript with a prompt or label before each line). The viewer's own convenience,
+// kept in this browser alone (never sent anywhere); what isn't one of these reads as the first.
+const CHAT_STYLES = [["mono", "Mono", "cs-lined"], ["hybrid", "Hybrid", "cs-lined"], ["messenger", "Messenger", ""]];
+const CHAT_STYLE_KEY = "belong.chatStyle";
+const chatStyleOf = k => CHAT_STYLES.some(([a]) => a === k) ? k : CHAT_STYLES[0][0];
+let chatStyle = chatStyleOf(store.get(CHAT_STYLE_KEY));
+function chooseChatStyle(k) {
+  if (!CHAT_STYLES.some(([a]) => a === k)) return;
+  chatStyle = k; store.set(CHAT_STYLE_KEY, k); ui.focusNext = "cs-" + k; render();
+}
+// Its switch, a radio group at the bottom right of the chat on the desktop layout (the phone's has no room beside its
+// composer; the choice made there holds on any layout). Each swatch is a small picture of its look.
+function chatStylePicker() {
+  const swatch = ([k, label]) => `<button type="button" class="cs-swatch" role="radio" id="cs-${k}" aria-checked="${k === chatStyle}" aria-label="${label}" title="${label}" tabindex="${k === chatStyle ? 0 : -1}" data-act="set-chat-style" data-style="${k}" data-on-key="cs-key"><span class="cs-prev cs-prev-${k}" aria-hidden="true"><span></span><span></span></span></button>`;
+  return `<div class="cs-pick" role="radiogroup" aria-label="Chat style">${CHAT_STYLES.map(swatch).join("")}</div>`;
+}
 const myMonogram = () => `<span class="monogram av-${myAvatar()}" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>`;
 
 function introCard(l, i, ctx) {
@@ -778,8 +795,9 @@ let overviewNow = new Set();  // the listings drawn inside the listings card at 
 // the quiet control at the end of its line that opens it in the panel.
 const entryKey = m => `${m.lid || "main"}-${m.ord}`.replace(/[^\w-]/g, "-");
 const namesOf = labels => labels.length > 1 ? `${labels[0]} and ${labels.length - 1} more` : labels[0] || "";
-const refButton = (g, on) => `<button class="ref-btn${on ? " on" : ""}" id="ref-${esc(g.key)}" aria-controls="chat-side" aria-expanded="${on ? "true" : "false"}" data-act="side-open" data-key="${esc(g.key)}">Open ${esc(namesOf(g.labels))}</button>`;
-// What the panel shows: the entry the person opened, else the latest entry with something to open, and under it what
+const refButton = (g, on, panel) => `<button class="ref-btn${on ? " on" : ""}" id="ref-${esc(g.key)}"${panel ? ` aria-controls="chat-side"` : ""} aria-expanded="${on ? "true" : "false"}" data-act="side-open" data-key="${esc(g.key)}">Open ${esc(namesOf(g.labels))}</button>`;
+// The panel is there only while it shows something (the owner's choice): with nothing open and nothing waiting there
+// is no frame, and the chat has the layout to itself. What the panel shows: the entry the person opened, else the latest entry with something to open, and under it what
 // waits on them that no entry refers to. Only a newer entry with something to open (last in the log, never seen with
 // any before) opens by itself and ends their choice, or that they closed it; when the latest one goes away, the older
 // one it falls back to changes nothing. While they work in the panel (focus there, or an editor open) a newer one waits
@@ -810,8 +828,8 @@ function sideHtml() {
   const title = group ? cap(namesOf(group.labels)) : atEnd.length ? "Waiting on you" : "";
   const head = title ? `<div class="side-head"><h2 class="heading-s grow" id="h-side" tabindex="-1">${esc(title)}</h2>
       ${group ? `<button class="btn ghost sm" id="side-close" aria-label="Close" data-act="side-close">Close</button>` : ""}</div>` : "";
-  // With nothing to show the frame stays, no landmark announced.
-  return `<aside class="chat-side" id="chat-side"${title ? ` role="complementary" aria-label="Cards"` : ` aria-hidden="true"`}>${head}<div class="side-body" data-scroll="chat-side">${group ? group.html() : ""}${waiting}</div></aside>`;
+  if (!title) return "";
+  return `<aside class="chat-side" id="chat-side" role="complementary" aria-label="Cards">${head}<div class="side-body" data-scroll="chat-side">${group ? group.html() : ""}${waiting}</div></aside>`;
 }
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
@@ -855,8 +873,8 @@ function conciergeBubbles() {
   });
   const side = sideOn();
   if (side) sideNow = sideFor(Object.values(groups), atEnd);
-  const shownKey = side && sideNow.group ? sideNow.group.key : null;
-  const under = n => !groups[n] ? "" : side ? " " + refButton(groups[n], groups[n].key === shownKey) : "";
+  const shownKey = side && sideNow.group ? sideNow.group.key : null, panel = side && (!!sideNow.group || sideNow.atEnd.length > 0);
+  const under = n => !groups[n] ? "" : side ? " " + refButton(groups[n], groups[n].key === shownKey, panel) : "";
   const below = n => !groups[n] || side ? "" : groups[n].html();
   let lastLid = null;
   const out = log.map((m, n) => {
@@ -1211,7 +1229,7 @@ function opportunityCard(o) {
 // The page opens on this (the owner's choice): one chat with the person's agent, full screen on every layout, the menu
 // (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
 function chatHtml() {
-  const desk = isDesk();
+  const desk = isDesk(), look = CHAT_STYLES.find(([k]) => k === chatStyle);
   const top = desk ? "" : `<header class="chat-top">${WORDMARK}<span class="grow"></span>
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></header>`;
   const body = ui.page
@@ -1219,7 +1237,7 @@ function chatHtml() {
         <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
     : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
         ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>${sideOn() ? sideHtml() : ""}`;
-  const chat = `<div class="chat-app">${top}<main class="chat-main" id="chat-main">${body}</main></div>`;
+  const chat = `<div class="chat-app cs-${look[0]}${look[2] ? " " + look[2] : ""}">${top}<main class="chat-main" id="chat-main">${body}</main>${desk ? chatStylePicker() : ""}</div>`;
   return (desk ? `<div class="desk-shell">${appRail()}${chat}</div>` : chat) + dialogHtml();
 }
 function phoneHtml() {
@@ -1595,6 +1613,8 @@ const ACTS = {
   "menu-item": el => openPage(el.dataset.page),
   // The profile icon's style (set_avatar takes only one of AVATARS).
   "set-avatar": el => chooseAvatar(el.dataset.style, 0),
+  // The chat's look (CHAT_STYLES): kept in this browser alone.
+  "set-chat-style": el => chooseChatStyle(el.dataset.style),
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
   "dlg-cancel": () => { ui.dialog = null; render(); },
@@ -1701,6 +1721,10 @@ const KEYS = {
   "av-key": (el, e) => { const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!step) return;
     e.preventDefault(); const i = AVATARS.findIndex(([k]) => k === el.dataset.style);
     chooseAvatar(AVATARS[(i + step + AVATARS.length) % AVATARS.length][0], 600); },
+  // The chat's looks, a radio group the same way: arrows move the choice, wrapping round.
+  "cs-key": (el, e) => { const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!step) return;
+    e.preventDefault(); const i = CHAT_STYLES.findIndex(([k]) => k === el.dataset.style);
+    chooseChatStyle(CHAT_STYLES[(i + step + CHAT_STYLES.length) % CHAT_STYLES.length][0]); },
   "part-key": (el, e) => { if (!composing(e) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } },
   "sep-key": (el, e) => { const k = el.dataset.k;
     if (e.key === "Enter") { e.preventDefault(); toggleCollapse(k); return; }

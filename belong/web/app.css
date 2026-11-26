@@ -82,7 +82,7 @@ input.switch:disabled { opacity: .5; cursor: default; }
    In the dark theme cream stays true cream (paper, under ink text) and ink a lighter navy with a hairline, so neither
    sinks into the dark ground; the rings' coral center is wide enough that the initial sits wholly on it. */
 .monogram[class*=" av-"] { border-radius: var(--radius-md); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
-:root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
+[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
 .monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
 .monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
 .monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
@@ -385,11 +385,11 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .segmented.steps { flex-wrap: wrap; }
 
 /* Composers: one line, as tall as the person's chip row; a click opens them up. */
-.concierge .composer-bar, .thread .composer-bar { align-items: center; padding: var(--space-3); min-height: 64px; gap: var(--space-2); }
-.concierge .composer-bar .textarea, .thread .composer-bar .textarea { min-height: 40px; height: 40px; max-height: 140px; padding: 9px 16px; border-radius: 20px; resize: none; line-height: 1.4;
+.concierge .composer-bar, .thread .composer-bar, .cs-messenger .composer-bar { align-items: center; padding: var(--space-3); min-height: 64px; gap: var(--space-2); }
+.concierge .composer-bar .textarea, .thread .composer-bar .textarea, .cs-messenger .composer-bar .textarea { min-height: 40px; height: 40px; max-height: 140px; padding: 9px 16px; border-radius: 20px; resize: none; line-height: 1.4;
   transition: height var(--duration-base) var(--ease-standard); }
-.concierge .composer-bar .textarea:focus, .thread .composer-bar .textarea:focus { height: 96px; border-radius: var(--radius-lg); }
-.concierge .composer-bar .btn, .thread .composer-bar .btn { height: 40px; border-radius: 20px; padding: 0 var(--space-4); align-self: flex-end; }
+.concierge .composer-bar .textarea:focus, .thread .composer-bar .textarea:focus, .cs-messenger .composer-bar .textarea:focus { height: 96px; border-radius: var(--radius-lg); }
+.concierge .composer-bar .btn, .thread .composer-bar .btn, .cs-messenger .composer-bar .btn { height: 40px; border-radius: 20px; padding: 0 var(--space-4); align-self: flex-end; }
 .concierge .composer-bar { border-top: 0; }
 
 /* The concierge: a row along the bottom (pinned, resized by its top edge), or a window that floats (dragged by its
@@ -449,69 +449,92 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-col .composer-bar { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); }
 .chat-page { overflow-y: auto; padding: var(--space-4) max(16px, env(safe-area-inset-left, 0px)) var(--space-8); }
 .chat-card { margin: var(--space-3) 0; }
-/* The chat's terminal look (the owner's choice, option A): white ground, every line in the design system's mono, no
+/* The chat's looks (the owner's choice; the viewer picks one with the switch at the bottom right, app.js CHAT_STYLES),
+   each a class on the chat's root. Mono, the default: white ground, every line in the design system's mono, no
    bubbles, a prompt before each line (the agent's in its color, the person's in the deeper coral) and a bare prompt with
-   a coral caret to type at. Only on the chat; the dashboard and the phone keep their bubbles. */
-.chat-app { background: var(--surface-app); }
-.chat-app .chat-pane, .chat-app .composer-bar .textarea, .chat-app .composer-bar .btn, .chat-app .msg-time, .chat-app .change-line,
-.chat-app .assembling, .chat-app .chat-pane .caption { font-family: var(--font-mono); }
-.chat-app .chat-pane .bubble { max-width: none; margin: 0 0 var(--space-2); padding: 0 0 0 8ch; text-indent: -8ch; background: none; border: 0; border-radius: 0;
+   a coral caret to type at. Prompts are text, so they take the text tokens (text-ai, text-accent) that meet AA on white. Hybrid
+   shares that transcript (cs-lined) in the body font; Messenger keeps the dashboard's own bubbles. --lead is the hanging indent every line, time and card keeps
+   (eight mono characters). Only on the chat; the dashboard and the phone keep their bubbles. */
+.chat-app { background: var(--surface-app); --lead: calc(8 * 0.6 * 13.5px); }
+.cs-mono .chat-pane, .cs-mono .composer-bar .textarea, .cs-mono .composer-bar .btn, .cs-mono .msg-time, .cs-mono .change-line,
+.cs-mono .assembling, .cs-mono .chat-pane .caption { font-family: var(--font-mono); }
+.cs-lined .chat-pane .bubble { max-width: none; margin: 0 0 var(--space-2); padding: 0 0 0 var(--lead); text-indent: calc(-1 * var(--lead)); background: none; border: 0; border-radius: 0;
   font: var(--text-mono-s); font-size: 13.5px; line-height: 1.6; color: var(--text-primary); }
-.chat-app .chat-pane .bubble::before { display: inline-block; width: 8ch; text-indent: 0; }
-.chat-app .chat-pane .bubble.agent::before { content: "belong>"; color: var(--accent-ai); }
-.chat-app .chat-pane .bubble.me::before { content: "you>"; color: var(--border-accent); }
-.chat-app .chat-pane .bubble.typing { display: block; padding: 0 0 0 8ch; }
-.chat-app .chat-pane .bubble.typing span { display: inline-block; width: 7px; height: 14px; border-radius: 0; margin-left: 0; vertical-align: -2px; background: var(--accent-ai); animation: term-blink 1s steps(1) infinite; }
-.chat-app .chat-pane .bubble.typing span + span { display: none; }
-.chat-app .chat-pane .bubble.working .typing { display: none; }
-.chat-app .chat-pane .msg-time, .chat-app .chat-pane .msg-time.me { margin: -4px 0 var(--space-3); padding-left: calc(8 * 0.6 * 13.5px); font: var(--text-mono-s); font-size: 11px; color: var(--text-tertiary); text-align: left; }
-.chat-app .topic-break { border-top-style: dashed; }
-.chat-app .change-line { text-align: left; padding-left: 8ch; }
-.chat-app .chat-card { border: 1px dashed var(--border-default); border-radius: var(--radius-sm); box-shadow: none; margin-left: 8ch; }
+.cs-lined .chat-pane .bubble::before { display: inline-block; width: var(--lead); text-indent: 0; }
+.cs-lined .chat-pane .bubble.agent::before { content: "belong>"; color: var(--text-ai); }
+.cs-lined .chat-pane .bubble.me::before { content: "you>"; color: var(--text-accent); }
+.cs-lined .chat-pane .bubble.typing { display: block; padding: 0 0 0 var(--lead); }
+.cs-lined .chat-pane .bubble.typing span { display: inline-block; width: 7px; height: 14px; border-radius: 0; margin-left: 0; vertical-align: -2px; background: var(--accent-ai); animation: term-blink 1s steps(1) infinite; }
+.cs-lined .chat-pane .bubble.typing span + span { display: none; }
+.cs-lined .chat-pane .bubble.working .typing { display: none; }
+.cs-lined .chat-pane .msg-time, .cs-lined .chat-pane .msg-time.me { margin: -4px 0 var(--space-3); padding-left: var(--lead); font: var(--text-mono-s); font-size: 11px; color: var(--text-tertiary); text-align: left; }
+.cs-lined .topic-break { border-top-style: dashed; }
+.cs-lined .change-line { text-align: left; padding-left: var(--lead); }
+.chat-app .chat-card { margin-left: var(--lead); }
+.cs-lined .chat-card { border: 1px dashed var(--border-default); border-radius: var(--radius-sm); box-shadow: none; }
 /* What waits on the person in the chat (chatItems): each under the line it belongs to, in the same dashed card; a match
    said yes to keeps its green outline. A listing's card unfolds in place to its matches and settings. */
-.chat-app .chat-item { margin: var(--space-3) 0 var(--space-3) 8ch; }
-.chat-app .chat-item .card.intro, .chat-app .chat-item .broaden, .chat-app .chat-item .offers,
-.chat-app .chat-more .card.intro, .chat-app .chat-more .broaden, .chat-app .chat-more .offers { background: var(--surface-app);
+.chat-app .chat-item { margin: var(--space-3) 0 var(--space-3) var(--lead); }
+.cs-lined .chat-item .card.intro, .cs-lined .chat-item .broaden, .cs-lined .chat-item .offers,
+.cs-lined .chat-more .card.intro, .cs-lined .chat-more .broaden, .cs-lined .chat-more .offers { background: var(--surface-app);
   border: 1px dashed var(--border-default); border-radius: var(--radius-sm); box-shadow: none; }
 .chat-app .chat-item .offers-band, .chat-app .chat-more .offers-band { margin: 0; }
 .chat-app .chat-item .card.intro.said-yes, .chat-app .chat-item .card.intro.yes-now,
 .chat-app .chat-more .card.intro.said-yes, .chat-app .chat-more .card.intro.yes-now { border-style: solid; border-color: var(--text-success); box-shadow: inset 0 0 0 1px var(--text-success); }
 .chat-app .chat-item .card.intro.both-yes, .chat-app .chat-more .card.intro.both-yes { background-image: linear-gradient(var(--accent-success-muted), var(--accent-success-muted)); }
-.chat-app .chat-more { border-top: 1px dashed var(--border-default); margin-top: var(--space-4); padding-top: var(--space-4); }
+.chat-app .chat-more { border-top: 1px solid var(--border-subtle); margin-top: var(--space-4); padding-top: var(--space-4); }
+.cs-lined .chat-more { border-top: 1px dashed var(--border-default); }
 .chat-app .chat-gear { margin-top: var(--space-4); }
 .chat-app .chat-gear .pop-row { padding: var(--space-2) var(--space-3); margin: 0 calc(-1 * var(--space-3)); width: calc(100% + 2 * var(--space-3)); }
 /* What the agent puts here when asked (chatItems): the profile, the listings (each opening in place), receipts and
    settings, in the same dashed card. */
-.chat-app .chat-item > .card.md, .chat-app .chat-item > [role="group"] > .card.md, .chat-app .chat-item .page-wrap > .card { background: var(--surface-app); border: 1px dashed var(--border-default);
+.cs-lined .chat-item > .card.md, .cs-lined .chat-item > [role="group"] > .card.md, .cs-lined .chat-item .page-wrap > .card { background: var(--surface-app); border: 1px dashed var(--border-default);
   border-radius: var(--radius-sm); box-shadow: none; }
 .chat-app .chat-item .page-wrap { max-width: none; }
-.chat-app .listings-row { gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px dashed var(--border-subtle); }
+.chat-app .listings-row { gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border-subtle); }
+.cs-lined .listings-row { border-bottom-style: dashed; }
 .chat-app .listings-row:last-child { border-bottom: 0; }
-.chat-app .listings-card .chat-card { margin-left: 0; border: 0; padding-inline: 0; }
-.chat-card-title { font-family: var(--font-mono); margin: var(--space-3) 0 var(--space-1); }
+.chat-app .listings-card .chat-card { margin-left: 0; border: 0; padding-inline: 0; box-shadow: none; }
+.chat-card-title { margin: var(--space-3) 0 var(--space-1); }
+.cs-mono .chat-card-title { font-family: var(--font-mono); }
 .chat-app .chat-pane .bubble strong { font-weight: 600; }
-.chat-app .chat-item .tag, .chat-app .chat-card .tag, .chat-app .chat-item .reason, .chat-app .chat-more .reason { font-family: var(--font-mono); }
-.chat-app .composer-bar { position: relative; align-items: center; border-top: 1px solid var(--border-subtle); background: var(--surface-app); }
-.chat-app .composer-bar::before { content: ">"; font: var(--text-mono-s); font-size: 13.5px; color: var(--border-accent); flex-shrink: 0; }
-.chat-app .composer-bar .textarea { border: 0; background: none; box-shadow: none; padding: 6px 0; min-height: 0; resize: none;
+.cs-mono .chat-item .tag, .cs-mono .chat-card .tag, .cs-mono .chat-item .reason, .cs-mono .chat-more .reason { font-family: var(--font-mono); }
+.cs-lined .composer-bar { position: relative; align-items: center; border-top: 1px solid var(--border-subtle); background: var(--surface-app); }
+.cs-lined .composer-bar::before { content: ">"; font: var(--text-mono-s); font-size: 13.5px; color: var(--text-accent); flex-shrink: 0; }
+.cs-lined .composer-bar .textarea { border: 0; background: none; box-shadow: none; padding: 6px 0; min-height: 0; resize: none;
   font: var(--text-mono-s); font-size: 13.5px; line-height: 1.6; caret-color: var(--accent-default); caret-shape: block; }
-.chat-app .composer-bar .textarea:focus { outline: none; box-shadow: none; }
-.chat-app .composer-bar:focus-within { border-top-color: var(--border-accent); }
+.cs-lined .composer-bar .textarea:focus { outline: none; box-shadow: none; }
+.cs-lined .composer-bar:focus-within { border-top-color: var(--border-accent); }
 .chat-app .composer-side { flex-direction: row; align-items: center; }
-.chat-app .composer-bar .btn { height: 32px; padding: 0 var(--space-3); font-size: 12.5px; background: none; border-color: transparent; color: var(--text-secondary); }
-.chat-app .composer-bar .btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sidebar); }
+.cs-lined .composer-bar .btn { height: 32px; padding: 0 var(--space-3); font-size: 12.5px; background: none; border-color: transparent; color: var(--text-secondary); }
+.cs-lined .composer-bar .btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sidebar); }
+/* Hybrid: who speaks in a narrow mono column at the left, what they say in the body font. */
+.cs-hybrid { --lead: 72px; }
+.cs-hybrid .chat-pane .bubble { font: var(--text-body-m); line-height: 1.55; }
+.cs-hybrid .chat-pane .bubble::before { font: var(--text-mono-s); font-size: 11.5px; }
+.cs-hybrid .chat-pane .bubble.agent::before { content: "belong"; }
+.cs-hybrid .chat-pane .bubble.me::before { content: "you"; color: var(--text-secondary); }
+.cs-hybrid .chat-pane .msg-time, .cs-hybrid .chat-pane .msg-time.me { font: var(--text-caption); }
+.cs-hybrid .composer-bar .textarea { font: var(--text-body-m); line-height: 1.5; }
+/* Messenger: the dashboard's own bubbles (.bubble.agent and .bubble.me above), as round as chat bubbles are (18px),
+   the person's on the right, each run's time under it; its composer is the dashboard's (the rules above list it). */
+.cs-messenger { --lead: 0px; }
+.cs-messenger .chat-pane .bubble { border-radius: var(--bubble); }
+.cs-messenger .chat-pane .bubble.agent { border-bottom-left-radius: var(--bubble-tail); }
+.cs-messenger .chat-pane .bubble.me { border-bottom-right-radius: var(--bubble-tail); }
+.cs-messenger .chat-pane .assembling { border-radius: var(--bubble); border-bottom-left-radius: var(--bubble-tail); }
 /* The column has a hairline either side once there's room beside it (the owner's choice). */
 @media (min-width: 840px) { .chat-app .chat-col { border-inline: 1px solid var(--border-default); } }
-/* On the desktop layout the chat is a framed window set left beside the rail, with room above and below it. */
+/* On the desktop layout the chat is a framed window set left beside the rail, with room above and below it, and a
+   gutter at the right for the switch of looks (.cs-pick) so it never covers the chat or the panel. */
 @media (min-width: 1024px) {
-  .desk-shell .chat-main { justify-content: flex-start; padding: var(--space-6); }
+  .desk-shell .chat-main { justify-content: flex-start; padding: var(--space-6); padding-right: calc(2 * var(--space-4) + 36px); }
   .desk-shell .chat-app .chat-col { border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
   .desk-shell .chat-col .composer-bar { padding-bottom: var(--space-3); }
 }
 /* Cards open beside the chat once there's room for both (app.js isWide says the same width): the panel is a framed
-   window like the chat's, scrolling on its own, its cards in the chat's dashed look. Each line that opened something
-   ends in a quiet control that opens it there. */
+   window like the chat's, scrolling on its own, its cards in the chat's look. It is drawn only while it shows something;
+   without it the chat has the layout alone. Each line that opened something ends in a quiet control that opens it there. */
 .chat-side { display: none; }
 @media (min-width: 1200px) {
   .desk-shell .chat-main { gap: var(--space-6); }
@@ -521,19 +544,44 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 }
 .chat-side .side-head { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-subtle); }
-.chat-side .side-head .heading-s { margin: 0; font-family: var(--font-mono); }
+.chat-side .side-head .heading-s { margin: 0; }
+.cs-mono .chat-side .side-head .heading-s { font-family: var(--font-mono); }
 .chat-side .side-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-4) var(--space-4); }
 .chat-app .chat-side .chat-item, .chat-app .chat-side .chat-card { margin-left: 0; }
 .chat-app .chat-side .chat-item > .chat-card { margin-top: 0; margin-bottom: 0; }
-.chat-side .chat-open { border-top: 1px dashed var(--border-default); margin-top: var(--space-4); padding-top: var(--space-1); }
+.chat-side .chat-open { border-top: 1px solid var(--border-subtle); margin-top: var(--space-4); padding-top: var(--space-1); }
+.cs-lined .chat-side .chat-open { border-top: 1px dashed var(--border-default); }
 .chat-side .side-body > .chat-open:first-child { border-top: 0; margin-top: 0; }
 .chat-app .ref-btn { font: inherit; text-indent: 0; padding: 0; margin: 0; border: 0; background: none; color: var(--text-tertiary);
   text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .chat-app .ref-btn:hover, .chat-app .ref-btn.on { color: var(--text-secondary); }
 .chat-app .ref-btn.on { text-decoration: underline solid var(--accent-ai); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.cs-messenger .chat-pane .bubble.me .ref-btn { color: var(--text-secondary); }
+/* The switch of looks: a column of small swatches fixed at the bottom right of the desktop layout, in the gutter the
+   chat keeps for it (each a picture of its look; the profile icon's swatches are the model). Not on the phone layout,
+   whose composer fills the bottom: the choice made on a wide screen holds there too. */
+.cs-pick { position: fixed; right: max(var(--space-4), env(safe-area-inset-right, 0px)); bottom: max(var(--space-6), env(safe-area-inset-bottom, 0px)); z-index: 11;
+  display: flex; flex-direction: column; gap: var(--space-1); }
+.cs-swatch { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-md); cursor: pointer;
+  border: 2px solid transparent; }
+.cs-swatch[aria-checked="true"] { border-color: var(--border-accent); }
+.cs-swatch:hover:not([aria-checked="true"]) { border-color: var(--border-default); }
+.cs-swatch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.cs-prev { box-sizing: border-box; width: 26px; height: 26px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 5px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border-default); background: var(--surface-app); overflow: hidden; }
+.cs-prev span { display: block; height: 3px; border-radius: var(--radius-pill); background: var(--text-tertiary); }
+.cs-prev span:first-child { width: 70%; background: var(--accent-ai); }
+.cs-prev span + span { width: 50%; background: var(--border-accent); }
+.cs-prev-hybrid span { border-left: 4px solid var(--accent-ai); background: var(--text-tertiary); border-radius: 0; }
+.cs-prev-hybrid span:first-child { background: var(--text-tertiary); }
+.cs-prev-hybrid span + span { border-left-color: var(--text-tertiary); width: 80%; }
+.cs-prev-messenger { gap: 3px; padding: 0 4px; }
+.cs-prev-messenger span { height: 6px; border-radius: var(--radius-pill); }
+.cs-prev-messenger span:first-child { width: 60%; background: var(--surface-bubble-agent); border: 1px solid var(--border-default); }
+.cs-prev-messenger span + span { width: 55%; align-self: flex-end; background: var(--surface-bubble-me); border: 1px solid var(--border-default); }
 @keyframes term-blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .chat-app .chat-pane .bubble.typing span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cs-lined .chat-pane .bubble.typing span { animation: none; } }
 .phone-app { height: 100%; display: flex; flex-direction: column; background: var(--phone-bg); }
 .ptop { position: relative; z-index: 12; display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; background: var(--phone-bg);
         padding: calc(var(--space-3) + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--space-3) max(16px, env(safe-area-inset-left));

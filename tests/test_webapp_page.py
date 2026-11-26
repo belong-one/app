@@ -946,6 +946,88 @@ class TheSidePanel(_Page, unittest.TestCase):
       refs: [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => [b.id, b.textContent.trim(), b.classList.contains("on")]),
       focus: D.activeElement && D.activeElement.id }; };"""
 
+    def test_a_card_that_only_repeats_its_reply_gets_no_control(self):
+        # A card is opened from a reply only when it shows more than the reply says or offers something to do: an
+        # application that is over, under the reply that says its reason, gets no control and draws nowhere; under a
+        # reply that lists the person's badges, or while it isn't over, it does.
+        from belong import badges as badges_module, main_agent
+        closed = {"ref": "0123456789ab", "name": "Kiln builders", "state": "closed", "proof": None, "why": "harmful",
+                  "until": None}
+        live = {"ref": "ba9876543210", "name": "Loom weavers", "state": "proof",
+                "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None}
+        refusal = main_agent.BADGE_REFUSED.format(reason=badges_module.REFUSALS["harmful"])
+        view = self.with_reply((refusal, [{"kind": "badge_application", "id": closed["ref"]}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [closed, live], "can_apply": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const bubble = t => [...D.querySelectorAll(".bubble.agent")]
+  .filter(b => b.textContent.includes(t)).map(b => [...b.querySelectorAll(".ref-btn")].map(x => x.textContent.trim()));
+  out.refusal = bubble({json.dumps(refusal)});""", view)
+        self.assertEqual(out["refusal"], [[]])
+        self.assertNotIn("bapp:" + closed["ref"], out["a"]["all"])
+        # A chat kept from before a refusal's words changed: the reply that put that very card there as Belong's
+        # refusal of it (its fixed opening) still says all the card does, whatever reason it gave then.
+        older = "Belong can't offer that badge: Belong couldn't check it."
+        view = self.with_reply((older, [{"kind": "badge_application", "id": closed["ref"]}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [closed, live], "can_apply": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const bubble = t => [...D.querySelectorAll(".bubble.agent")]
+  .filter(b => b.textContent.includes(t)).map(b => [...b.querySelectorAll(".ref-btn")].map(x => x.textContent.trim()));
+  out.refusal = bubble({json.dumps(older)});""", view)
+        self.assertEqual(out["refusal"], [[]])
+        self.assertNotIn("bapp:" + closed["ref"], out["a"]["all"])
+        # One that closed later, under the reply that applied for it, still opens: its reason is new there.
+        view = self.with_reply(("I've applied for Kiln builders for you. Send your proof on its card.",
+                                [{"kind": "badge_application", "id": closed["ref"]}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [closed, live], "can_apply": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look();""", view)
+        self.assertIn("bapp:" + closed["ref"], out["a"]["all"])
+        view = self.with_reply(("I've applied for Loom weavers for you. Send your proof on its card.",
+                                [{"kind": "badge_application", "id": live["ref"]}]),
+                               ("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [closed, live], "can_apply": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const bubble = t => [...D.querySelectorAll(".bubble.agent")]
+  .filter(b => b.textContent.includes(t)).map(b => [...b.querySelectorAll(".ref-btn")].map(x => x.textContent.trim()));
+  out.list = bubble("Here are your badge applications.");""", view)
+        self.assertEqual(out["list"], [["Open badges"]])  # several cards: the plural
+        self.assertEqual(sorted(out["a"]["side"]), sorted(["bapp:" + closed["ref"], "bapp:" + live["ref"]]))
+
+    def test_a_badge_card_says_what_to_send_and_offers_only_that(self):
+        # Waiting for proof, a card says what to send before anything is sent (the badge's own line), and offers only
+        # what that badge takes: its questions for a light badge, a number field (no upload) where a register shows it;
+        # a proof sent back says why first. A held badge proven by answers says so, so it never passes for a document.
+        qs = ["Which piece did you make first?", "What do you like most about the work?", "Which tool would you keep?"]
+        light = {"ref": "0123456789ab", "name": "Kiln hobbyists", "state": "proof",
+                 "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
+                 "guide": "Answer a few short questions about it.", "questions": qs, "again": None}
+        listed = {"ref": "ba9876543210", "name": "Harbor pilots", "state": "proof",
+                  "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None,
+                  "guide": "Send your number in the national pilots register.", "questions": None, "again": "wrong_kind"}
+        held = {"ref": "aaaaaaaaaaaa", "name": "Loom tinkerers", "state": "held",
+                "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None, "guide": None,
+                "questions": None, "again": None}
+        view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [light, listed, held], "can_apply": True,
+                          "can_check": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.light = card("{light['ref']}"); out.listed = card("{listed['ref']}"); out.held = card("{held['ref']}");
+  env.type("proof-answer-{light['ref']}-0", "A lopsided bowl"); env.click("bproof-{light['ref']}"); await env.advance(20);
+  out.early = env.calls.filter(c => c.url === "/me/proof").length;
+  env.type("proof-answer-{light['ref']}-1", "Shapes from nothing"); env.type("proof-answer-{light['ref']}-2", "My loop tool");
+  env.click("bproof-{light['ref']}"); await env.advance(20);
+  out.sent = env.calls.filter(c => c.url === "/me/proof").map(c => c.body);""", view)
+        self.assertTrue(out["a"]["ids"])
+        for q in qs:
+            self.assertIn(q, out["light"])
+        self.assertIn("Answer a few short questions about it.", out["light"])
+        self.assertIn("Send answers", out["light"])
+        self.assertNotIn('type="file"', out["light"])
+        self.assertIn("That wasn&#39;t the proof this badge needs: Send your number in the national pilots register.",
+                      out["listed"].replace("'", "&#39;"))
+        self.assertIn("Register or license number", out["listed"])
+        self.assertNotIn('type="file"', out["listed"])  # a register needs a number, not a photo
+        self.assertIn("Proven by answering a few questions, not a document.", out["held"])
+        self.assertEqual(out["early"], 0)  # every question answered first
+        self.assertEqual(out["sent"], [{"ref": light["ref"], "answers": ["A lopsided bowl", "Shapes from nothing",
+                                                                         "My loop tool"]}])
+
     def test_a_reply_with_a_profile_card_opens_it_in_the_panel_and_not_in_the_chat(self):
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
         view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]

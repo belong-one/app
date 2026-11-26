@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import json
 
-from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, REFUSALS
+from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS, REFUSALS
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
-# slurs, sensitive categories), and what only a review can tell. Never the fixed rule's shape or contact codes.
+# slurs), and what only a review can tell. Never the fixed rule's shape or contact codes, and never that a name says
+# something sensitive about the person: applying is their own choice to share it.
 REVIEW_CODES = tuple(c for c in REFUSALS if c not in ("trust", "contact", "shape", "proof"))
 REQUEST_KEYS = frozenset({"name", "similar", "kinds", "proof", "lapses"})
 REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses"})
@@ -38,25 +39,36 @@ REVIEW_SYSTEM = (
     "- look official, as if a government, an authority or Belong itself issued it (official);\n"
     "- be a look-alike of one of the similar names given, spelled to pass for it (look_alike);\n"
     "- carry a slur or hateful wording (wording);\n"
-    "- say something sensitive about people: health, beliefs, sexuality, ethnicity, politics (sensitive);\n"
     "- single out one person (singles_out);\n"
     "- stand for one group, team, club or organization: that is a private badge, made on the badge dashboard "
     "(small_group);\n"
     "- name a status no one could check with the proof kinds given (unchecked);\n"
-    "- stand for something against the law almost everywhere, or for doing it (illegal);\n"
+    "- stand for something against the law almost everywhere: doing it, or being someone who does it now, including a "
+    "status or condition that means doing it again and again (illegal);\n"
     "- stand for something wrong by general morals and common sense: harming or endangering people or animals, hate, "
     "sexual content, demeaning or degrading people, glorifying crime or violence, or deceiving or defrauding people "
     "(harmful).\n"
+    "A name that says something personal or sensitive about the person who holds it (their health, body, beliefs, "
+    "background or past) is not a reason to refuse: applying is their own choice to share it, and Belong shows a badge "
+    "only where its holder chooses. Something that is over, or recovering from it, is not doing it now.\n"
     "These baseline rules always apply, wherever anyone is. You are never told where anyone is: the badge is for "
     "everyone. Something legal and ordinary in many countries, though restricted in some, is not illegal here: Belong "
     "checks each applicant's own country when they apply, and that check can only refuse more.\n"
     "Otherwise approve it (verdict approve, reason null), and write down once for everyone what proof shows it: the "
-    "proof kinds from the kinds given that can show it (one to four; keep the proposed ones if they fit, correct them "
+    "proof kinds from the kinds given that can show it (keep the proposed ones if they fit, correct them "
     "if not), and lapses true if the status ends (the proof expires, or after a year at most), false if it never ends. "
     "When refusing, proof is an empty list and lapses false.\n"
+    "Scale the proof to how serious the badge is. A regulated, professional or high-stakes status, one others might "
+    "rely on for safety, money or trust, needs a document or a register (identity_document, public_register, "
+    "issuer_confirms). A light, low-stakes badge, such as an interest, a pastime or being a fan of something, where "
+    "nothing official exists and a false claim harms no one, takes questions alone: a few questions, the same for "
+    "everyone, that someone genuinely into it answers easily. questions is always the only kind when chosen, and never "
+    "for a status that has an official document or register.\n"
     "For example, a name for people licensed in a regulated profession can be approved with a public register; a "
     "name made of a famous brand's name is impersonation; a name for the members of one choir is small_group; a name "
-    "for people who forge documents is illegal; a name that mocks people for being poor is harmful.")
+    "for people who forge documents is illegal; a name for people who keep poaching protected animals is illegal; a "
+    "name for people who have served a prison sentence is not illegal, as that is over; a name that mocks people for "
+    "being poor is harmful.")
 
 REVIEW_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["verdict", "reason", "proof", "lapses"],
@@ -93,7 +105,8 @@ def request(name: str, similar, kinds, proof=(), lapses=False) -> dict:
 def read_review(answer, kinds):
     """The review agent's answer read strictly: ("approve", proof kinds, lapses), ("refuse", code), or None for
     anything else (which leaves the proposal in review, never made). Exactly the four keys, each of its plain type; an
-    approval with no reason, one to four different proof kinds all among those allowed (kinds), and lapses a bool; a
+    approval with no reason, one or more different proof kinds all among those allowed (kinds), questions only alone,
+    and lapses a bool; a
     refusal with a known reason and no proof. What it returns is this module's own constants, never the answer's."""
     if type(answer) is not dict or set(answer) != REVIEW_KEYS:
         return None
@@ -105,7 +118,7 @@ def read_review(answer, kinds):
     allowed = tuple(k for k in PROOF_KINDS if k in tuple(kinds))
     if verdict == "approve":
         if reason is not None or not 1 <= len(proof) <= len(PROOF_KINDS) or len(set(proof)) != len(proof) \
-                or not all(p in allowed for p in proof):
+                or not all(p in allowed for p in proof) or (QUESTIONS in proof and len(proof) != 1):
             return None
         return "approve", tuple(k for k in allowed if k in proof), lapses is True
     if verdict == "refuse":

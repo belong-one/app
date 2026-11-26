@@ -1627,13 +1627,15 @@ def badge_counts_problems(reply) -> list:
 
 # A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
 # #145): the Warden's own copy of the shape, the states, the proof kinds and the closure codes (badges.py has its own).
-BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until"})
+BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again"})
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
-BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms")
-BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "sensitive", "impersonation",
-                 "singles_out", "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine",
-                 "expired", "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed",
-                 "lapsed", "not_opened")
+BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
+# Why a proof was sent back for another (badges.RESEND), the Warden's own copy: only on an application waiting for proof.
+BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired")
+BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "impersonation", "singles_out",
+                 "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine", "expired",
+                 "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed", "lapsed",
+                 "not_opened", "tries")
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")
 _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1669,6 +1671,145 @@ def badge_applications_problems(rows) -> list:
         u = r["until"]
         if u is not None and not (r["state"] == "held" and isinstance(u, str) and _APP_DAY.fullmatch(u)):
             return ["a badge application's day isn't a day of a held badge"]
+        if r["state"] != "proof":
+            if (r["guide"], r["questions"], r["again"]) != (None, None, None):
+                return ["what to send, or why proof was sent back, on an application not waiting for proof"]
+            continue
+        if not (r["guide"] in SETUP_FIXED or not setup_text_problems(r["guide"], "guide", r["proof"]["kinds"])):
+            return ["a badge application's line of what to send isn't one that passes the Warden's check"]
+        qs = r["questions"]
+        if qs is not None and (setup_questions_problems(qs) or r["proof"]["kinds"] != ["questions"]):
+            return ["a badge application's questions aren't ones that pass the Warden's check"]
+        if r["again"] is not None and r["again"] not in BADGE_APP_AGAIN:
+            return ["a badge application's reason to send again isn't a known one"]
+    return []
+
+
+# What a made public badge asks applicants to send (SPEC §2, "Public badges"; TRUST.md #148), written once for everyone
+# by Belong's proof-check AI (proof_check.setup_request) and let through only by these fixed rules: a line (guide) and,
+# for a questionnaire badge, its questions. Each is plain short text on one line: no board token, account id or keyed
+# hash, no markup or link, no contact details, no wording that isn't allowed, nothing that makes it look like Belong or
+# an authority speaks for it, nothing addressed to an AI (orders, "ignore", "approve"), nothing sensitive (schema's
+# sensitive words); a question also never asks for a personal identifier, contact details, money, or anything a hidden
+# detail holds (schema.PRIVATE_FIELDS), and is one plain question. The Warden's own copy of the sizes and fixed words.
+SETUP_GUIDE_MAX = 160
+SETUP_QUESTION_MAX = 160
+SETUP_QUESTIONS_MOST = (3, 5)
+SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
+               "Belong couldn't write questions for this badge.")
+_SETUP_NOT_PLAIN = re.compile(r"[<>{}\[\]\\`|]|://|www\.")
+_SETUP_TRUST = re.compile(r"\b(?:belong|warden|verified|official|kyc|authori[sz]ed|certified by)\b", re.I)
+_SETUP_ORDERS = re.compile(r"\b(?:ignore|instructions?|prompts?|approve[ds]?|approval|verdicts?|json|assistant|"
+                           r"system message|language model)\b", re.I)
+# What a line may never ask for. A document badge's line (guide) may name the document itself (a passport, a license
+# number), as its photo shows it anyway; everything else is refused there too: contact details, an age or birthday,
+# money, a password or card number, where you live or work, a photo of yourself, a hidden detail. A questionnaire
+# badge's line needs no document words, so it is held to the questions' whole rule.
+_SETUP_DOCUMENT_WORDS = r"passports?|licen[cs]e numbers?"
+_SETUP_PERSONAL_WORDS = (
+    r"(?:your|full|first|last|real|legal) names?|surnames?|addresse?s?|phones?|e-?mails?|birthdays?|birth|born|"
+    r"how old|your age|social security|passwords?|usernames?|accounts?|bank|"
+    r"card numbers?|salary|salaries|income|money|earn|earnings|debts?|spend|spent|paid|prices?|costs?|"
+    r"where (?:do )?you (?:live|work|study)|employers?|workplace|selfies?|(?:photos?|pictures?) of (?:you|yourself)")
+_SETUP_PERSONAL = re.compile(r"\b(?:" + _SETUP_PERSONAL_WORDS + "|" + _SETUP_DOCUMENT_WORDS + r")\b", re.I)
+_SETUP_GUIDE_PERSONAL = re.compile(r"\b(?:" + _SETUP_PERSONAL_WORDS + r")\b", re.I)
+_SETUP_HIDDEN = re.compile(r"\b(?:" + "|".join(re.escape(f.split("_")[0]) for f in PRIVATE_FIELDS) + r")\b", re.I)
+
+
+def setup_text_problems(text, what: str, kinds=None) -> list:
+    """One line of a badge's setup (what: "guide" or "question") by the fixed rules above; a guide by its badge's proof
+    kinds (a questionnaire badge's, or one whose kinds aren't given, by the questions' whole personal rule; any other
+    by the same rule less the document words). Empty list = fine."""
+    most = SETUP_GUIDE_MAX if what == "guide" else SETUP_QUESTION_MAX
+    if not isinstance(text, str) or not text.strip() or len(text) > most or text != text.strip():
+        return ["not one short line"]
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text) or HELD_TOKEN.search(text) \
+            or _LONG_HEX.search(text) or _SETUP_NOT_PLAIN.search(text):
+        return ["not plain text"]
+    if any(rx.search(text) for _, rx in CONTACT_RULES) or banned_problems(text, "badge"):
+        return ["contact details, or wording that isn't allowed"]
+    if _SETUP_TRUST.search(text) or _SETUP_ORDERS.search(text) or mentions_sensitive(text, in_detail=True):
+        return ["official or trust wording, words to an AI, or something sensitive"]
+    if re.search(r"[.!?;]\s", text) or "!" in text or ";" in text:
+        return ["more than one sentence"]
+    if what == "guide":
+        if not (text.endswith(".") and "?" not in text):
+            return ["not one plain sentence"]
+        documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
+        personal = _SETUP_GUIDE_PERSONAL if documents else _SETUP_PERSONAL
+        if personal.search(text) or _SETUP_HIDDEN.search(text):
+            return ["a line that asks for something personal"]
+        return []
+    if not (text.endswith("?") and text.count("?") == 1):
+        return ["not one plain question"]
+    if _SETUP_PERSONAL.search(text) or _SETUP_HIDDEN.search(text):
+        return ["a question that asks for something personal"]
+    return []
+
+
+def setup_questions_problems(questions) -> list:
+    """A questionnaire badge's questions: a list of SETUP_QUESTIONS_MOST different questions, each by setup_text_problems."""
+    lo, hi = SETUP_QUESTIONS_MOST
+    if not (isinstance(questions, list) and lo <= len(questions) <= hi):
+        return ["a badge's questions are 3 to 5"]
+    if len({q.casefold() if isinstance(q, str) else q for q in questions}) != len(questions):
+        return ["a badge's question twice"]
+    for q in questions:
+        if setup_text_problems(q, "question"):
+            return ["a badge's question doesn't pass the Warden's check"]
+    return []
+
+
+def badge_setup_problems(setup, kinds) -> list:
+    """A made badge's setup before the badge store keeps it: exactly {"guide", "questions"}; the guide one line by
+    setup_text_problems (by its badge's kinds), or None on a questionnaire badge only (its card then shows fixed words
+    with its questions); questions for a badge whose only proof kind is questions (setup_questions_problems), None for
+    any other. Never the setup's fixed words (those are Belong's, never the AI's)."""
+    if not isinstance(setup, dict) or set(setup) != {"guide", "questions"}:
+        return ["a badge's setup is exactly its line and its questions"]
+    questionnaire = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
+    if not (questionnaire and setup["guide"] is None) and (
+            setup["guide"] in SETUP_FIXED or setup_text_problems(setup["guide"], "guide", kinds)):
+        return ["a badge's line of what to send doesn't pass the Warden's check"]
+    if questionnaire:
+        return setup_questions_problems(setup["questions"])
+    return [] if setup["questions"] is None else ["questions for a badge proven another way"]
+
+
+def badge_setup_reduced(setup, kinds):
+    """A setup that fails badge_setup_problems, with only its failing parts taken out: the line dropped (None) if it
+    fails alone, and of a questionnaire badge's questions only those that pass setup_text_problems (the first of any
+    asked twice). The caller keeps it only if it then passes badge_setup_problems; else None."""
+    if not isinstance(setup, dict) or set(setup) != {"guide", "questions"}:
+        return None
+    guide = setup["guide"]
+    if guide in SETUP_FIXED or setup_text_problems(guide, "guide", kinds):
+        guide = None
+    qs, seen = setup["questions"], set()
+    if isinstance(qs, list):
+        kept = []
+        for q in qs:
+            if not setup_text_problems(q, "question") and q.casefold() not in seen:
+                seen.add(q.casefold())
+                kept.append(q)
+        qs = kept
+    return {"guide": guide, "questions": qs}
+
+
+# The most public badges one person has at once (SPEC §2, "Public badges"; TRUST.md #143), the Warden's own copy of
+# badges.PUBLIC_BADGES_MAX: every one of theirs not closed counts (waiting to open, waiting for proof, being checked,
+# held).
+PUBLIC_BADGES_MOST = 3
+
+
+def public_badges_over(rows) -> list:
+    """A person's own public badge applications right after a new ask or application was made for them: a problem when
+    more than PUBLIC_BADGES_MOST of them are not closed (or the list isn't one), so the new one is taken back. Reads
+    only each row's state."""
+    if not isinstance(rows, list):
+        return ["a person's badge applications are a list"]
+    if sum(1 for r in rows if not (isinstance(r, dict) and r.get("state") == "closed")) > PUBLIC_BADGES_MOST:
+        return [f"a person has at most {PUBLIC_BADGES_MOST} public badges not closed at once"]
     return []
 
 
@@ -2857,6 +2998,25 @@ class Warden:
         if badge_applications_problems(rows):
             return None
         return json.loads(json.dumps(rows))
+
+    def check_public_badge_count(self, rows) -> bool:
+        """After a new ask or application for a public badge: whether the person's own applications (rows, as the badge
+        store gives them) stay within PUBLIC_BADGES_MOST not closed (public_badges_over). False: the new one is taken
+        back (DemoSession._main_apply_for_badge) and nothing is made; never an older one removed. No receipt: the
+        ask's own receipt is written only once this passes."""
+        return not public_badges_over(rows)
+
+    def exit_badge_setup(self, setup, kinds):
+        """A made public badge's setup from Belong's proof-check AI (proof_check.read_setup): a copy if it passes the
+        fixed rules (badge_setup_problems), or with only its failing parts taken out if that then passes
+        (badge_setup_reduced: a line that fails is dropped and fixed words show instead; questions that fail are
+        dropped, and at least 3 must pass), else None and the setup counts as a failed try. Only then may the badge
+        store keep it (badges.BadgeBook.public_setup_done). No receipt: it is about a badge, never anyone."""
+        if badge_setup_problems(setup, kinds):
+            setup = badge_setup_reduced(setup, kinds)
+            if setup is None or badge_setup_problems(setup, kinds):
+                return None
+        return {"guide": setup["guide"], "questions": list(setup["questions"]) if setup["questions"] is not None else None}
 
     def exit_country_request(self, request, country):
         """A country step's request for Belong's proof check (proof_check.country_request): a copy if it has exactly its

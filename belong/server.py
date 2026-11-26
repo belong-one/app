@@ -2937,7 +2937,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _proof_upload(self):
         """POST /me/proof, from the web app's own page only: {"ref", "photo": a data URL of an image or null, "text": a
-        line or null}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
+        line or null, "answers": a questionnaire badge's answers, one line each, or null}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
         most PROOF_BODY_MAX (the only route that takes more than MAX_BODY). Decoded here and handed on in memory: never
         written to disk or logged, never in an answer. The reply is the new view."""
         length = self._body_length()
@@ -2963,11 +2963,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not APP_LIMITS.allow([("any", phone.account), ("write", phone.account)]):
                 return self._json(429, {"error": connected.TOO_MANY})
             try:
-                session.badge_proof(phone.slot, body.get("ref"), photo, mime, body.get("text"))
+                answers = body.get("answers")
+                session.badge_proof(phone.slot, body.get("ref"), photo, mime, body.get("text"),
+                                    answers if isinstance(answers, list) else None)
             except DemoError as e:
                 return self._json(400, {"error": str(e)})
             finally:
-                body = photo = None  # the request's own copy of the proof goes now
+                body = photo = answers = None  # the request's own copy of the proof goes now
             session.changes += 1
             found = self._app_view(session, who, phone)
         if found is None:

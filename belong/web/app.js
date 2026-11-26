@@ -245,8 +245,9 @@ const ui = {
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
-  // A public badge application's proof before it is sent (a photo made smaller, and a line of text), in memory only.
-  proofPhoto: {}, proofText: {}, leaveAsk: null,
+  // A public badge application's proof before it is sent (a photo made smaller, a line of text, or a light badge's
+  // answers), in memory only.
+  proofPhoto: {}, proofText: {}, proofAnswers: {}, leaveAsk: null,
   // On wide screens what the agent shows opens beside the chat (sideOn): the entry the person opened there (pick), whether
   // they closed it, every entry that has had something to open (known: only one new to it, last in the log, ends their
   // choice), whether a newer one waits while they work in the panel (held), and the control that opened it.
@@ -978,12 +979,16 @@ function conciergeBubbles() {
   }
   const itemsFor = list => (list || []).map(chatItemHtml).join("");
   // What each entry opens: its listing cards and its items. Inline, they draw under it; beside the chat (sideOn), the
-  // entry gets a control that opens them in the panel, which shows one entry's at a time (sideFor).
+  // entry gets a control that opens them in the panel, which shows one entry's at a time (sideFor). An item is there
+  // only when it shows more than the entry already says or offers something to do: one whose said(m) holds (all it
+  // shows is in the entry's words, and it has no action) draws nowhere and gets no control.
   const groups = {};
   log.forEach((m, n) => {
-    const ids = Object.keys(cardAt).filter(id => cardAt[id] === n), its = itemAt[n] || [];
+    const ids = Object.keys(cardAt).filter(id => cardAt[id] === n), its = (itemAt[n] || []).filter(it => !(it.said && it.said(m)));
     if (ids.length || its.length) groups[n] = { key: entryKey(m), html: () => ids.map(id => chatListingCard(L(id))).join("") + itemsFor(its),
-      labels: [...new Set([...ids.map(id => low(titleOf(L(id)))), ...its.map(it => it.label)])] };
+      // An item's label names one; several items sharing it take its plural (its "labels", else the same word).
+      labels: [...new Set([...ids.map(id => low(titleOf(L(id)))),
+        ...its.map(it => its.filter(o => o.label === it.label).length > 1 ? it.labels || it.label : it.label)])] };
   });
   const side = sideOn();
   if (side) sideNow = sideFor(Object.values(groups), atEnd);
@@ -1299,8 +1304,12 @@ function chatItems(carded, asked, inOverview) {
   }
   // Their own public badge applications, each once the agent put its card here (a fixed kind and a ref of their own), or
   // all of them when it showed their badges.
+  // One that is over (closed) offers nothing to do, so it adds nothing (said) under a reply that already says its reason,
+  // or under a reply that put that very card there as Belong's refusal of it (its fixed opening, in any wording since).
   for (const b of ((P && P.badges) || {}).applications || []) if (asked("badge_application", b.ref) || asked("badges"))
-    out.push({ key: "bapp:" + b.ref, label: "badge", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b) });
+    out.push({ key: "bapp:" + b.ref, label: "badge", labels: "badges", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b),
+      said: m => b.state === "closed" && typeof m.text === "string" && (m.text.includes(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)
+        || (refsOf(m).some(c => c.kind === "badge_application" && c.id === b.ref) && m.text.startsWith(REFUSED_OPENING))) });
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", label: "suggestion", of: () => false, html: suggestionCard });
   // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
   const titled = (kind, html) => () => `<div role="group" aria-label="${esc(PAGE_TITLES[kind])}"><p class="caption tertiary chat-card-title">${esc(PAGE_TITLES[kind])}</p>${html()}</div>`;
@@ -1336,32 +1345,45 @@ function oppAsks(o) {
   });
 }
 // A public badge application of theirs (badges.py, "Applying"): the badge's name, its proof in fixed words, and its state:
-// waiting for the badge to open, send your proof (a photo, and a register or license number where a register shows it,
-// held only until Belong's proof check decides), being checked, held (with Leave), or closed with Belong's fixed reason.
+// waiting for the badge to open, send your proof (what to send said first, the same for everyone: a photo only where a
+// document shows it, a register or license number only where a register does, a light badge's questions where it takes
+// answers; held only until Belong's proof check decides, and when it was sent back, why, before sending again), being
+// checked, held (with Leave, and how it was proven, so answers never pass for a document), or closed with Belong's fixed
+// reason.
 // Withdraw (any time before it closes) and Leave ask first, then a destructive button does it. Never a count, never who
 // else asked.
 const PROOF_WORDS = {identity_document: "an identity document", email_code: "a code sent to an email address",
-  public_register: "a public register", issuer_confirms: "the issuer confirming it"};
-const CLOSED_WORDS = {trust: "it would look like Belong speaks for it", official: "it would look official",
-  wording: "that wording isn't allowed", contact: "it looks like contact details", shape: "a name is 1 to 5 plain words",
-  look_alike: "a word in it uses digits or another alphabet's letters to look like other letters",
-  sensitive: "it says something sensitive about people", impersonation: "it would speak for a person or an organization",
-  singles_out: "it would single out one person",
+  public_register: "a public register", issuer_confirms: "the issuer confirming it",
+  questions: "answering a few questions, not a document"};
+// Why a proof was sent back for another (badges.AGAIN), each followed by what to send.
+const AGAIN_WORDS = {not_shown: "That proof didn't show it. Please send one that clearly does.",
+  unreadable: "That proof couldn't be read. Please send a clearer one.",
+  wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
+  expired: "That proof has expired. Please send one that's still current."};
+const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
+const CLOSED_WORDS = {trust: "its name would look like Belong speaks for it",
+  official: "its name would look official", wording: "its wording isn't allowed",
+  contact: "its name looks like contact details", shape: "a badge's name is 1 to 5 plain words",
+  look_alike: "a word in its name uses digits or another alphabet's letters to look like other letters",
+  impersonation: "it would speak for a person or an organization", singles_out: "it would single out one person",
   small_group: "a badge for one group or organization is a private badge, set up on the badge dashboard",
-  unchecked: "Belong couldn't check it", illegal: "it would stand for something against the law",
-  harmful: "it would stand for something harmful", proof: "Belong can't check it with that proof",
-  not_shown: "the proof didn't show it", not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
+  unchecked: "there's no way to check it", illegal: "it's about something illegal",
+  harmful: "it's about something harmful", proof: "Belong can't check it with that proof",
+  not_opened: "not enough people asked for it in time", not_shown: "the proof didn't show it",
+  not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
   unreadable: "the proof couldn't be read", wrong_kind: "that isn't the proof this badge needs",
-  not_allowed_where_you_are: "it isn't allowed in your country",
-  unchecked_proof: "Belong couldn't check the proof", removed: "Belong removed the badge", lapsed: "it ran out",
-  not_opened: "not enough people asked for it in time"};
+  not_allowed_where_you_are: "it isn't allowed in your country", unchecked_proof: "Belong couldn't check the proof",
+  removed: "Belong removed the badge", lapsed: "it ran out", tries: "the proof was sent back too many times"};
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
+// The fixed opening of Belong's refusal of a badge (main_agent.BADGE_REFUSED), the same in every wording it has had.
+const REFUSED_OPENING = "Belong can't offer that badge";
 const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "You hold it"], closed: ["error", "Closed"]};
 function badgeAppCard(b) {
   const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
   // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
   const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.closed;
-  const proof = b.proof ? `<p class="caption secondary">Proof: ${esc(b.proof.kinds.map(k => PROOF_WORDS[k] || k).join(", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
+  const kinds = b.proof ? b.proof.kinds : [];
+  const proof = b.proof ? `<p class="caption secondary">${b.state === "held" ? "Proven by" : "Proof:"} ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(b.state === "held" ? " or " : ", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
   // Withdraw or Leave: the first tap asks, then Cancel or a destructive button that does it.
   const leave = word => ui.leaveAsk === b.ref
     ? `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bcancel-${id}" data-act="leave-public-cancel">Cancel</button>
@@ -1374,14 +1396,21 @@ function badgeAppCard(b) {
   else if (b.state === "closed") body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
-    const added = !!(ui.proofPhoto || {})[b.ref], register = !!b.proof && b.proof.kinds.includes("public_register");
-    body = `<label class="field-label" for="proof-file-${id}">Photo of your proof</label>
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc(AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind)}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>`;
+    const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
+    const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
+    const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
+    const fields = asking
+      ? qs.map((q, n) => `<label class="field-label" for="proof-answer-${id}-${n}"${n ? ` style="margin-top: var(--space-3)"` : ""}>${esc(q)}</label>
+      <input class="input" id="proof-answer-${id}-${n}" maxlength="200" value="${esc(typed[n] || "")}" data-on-input="proof-answer" data-ref="${id}" data-n="${n}">`).join("")
+      : `${photo ? `<label class="field-label" for="proof-file-${id}">Photo of your proof</label>
       <input class="input" type="file" id="proof-file-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-photo" data-ref="${id}">
-      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}
-      ${register ? `<label class="field-label" for="proof-text-${id}" style="margin-top: var(--space-3)">Register or license number</label>
-      <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}
-      <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">Send proof</button></div>
-      ${leave("Withdraw")}`;
+      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}` : ""}
+      ${register ? `<label class="field-label" for="proof-text-${id}"${photo ? ` style="margin-top: var(--space-3)"` : ""}>Register or license number</label>
+      <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}`;
+    // A light badge with no questions yet (or none it could keep) has nothing to send: its line says so.
+    const send = asking && !qs.length ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">${asking ? "Send answers" : "Send proof"}</button></div>`;
+    body = `${said}${fields}${send}${leave("Withdraw")}`;
   }
   return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}</div>`;
 }
@@ -1390,28 +1419,35 @@ function badgeAppCard(b) {
 function shrinkPhoto(file) {
   return new Promise(resolve => {
     if (!file || !/^image\//.test(file.type)) return resolve(null);
-    const url = URL.createObjectURL(file), img = new Image();
+    // Read as a data: URL, which the page's image policy (img-src 'self' data:) allows; a blob: URL would be refused.
+    const reader = new FileReader(), img = new Image();
     img.onload = () => {
       const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); resolve(c.toDataURL("image/jpeg", 0.85));
+      resolve(c.toDataURL("image/jpeg", 0.85));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
-    img.src = url;
+    img.onerror = () => resolve(null);
+    reader.onload = () => { img.src = String(reader.result || ""); };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
   });
 }
 async function sendProof(ref) {
-  const photo = (ui.proofPhoto || {})[ref] || null, text = ((ui.proofText || {})[ref] || "").trim() || null;
-  if (!photo && !text) { toast("Add your proof first."); return; }
+  const b = (((P && P.badges) || {}).applications || []).find(a => a.ref === ref);
+  const qs = b && Array.isArray(b.questions) ? b.questions : null;
+  const answers = qs ? qs.map((q, n) => (((ui.proofAnswers || {})[ref] || [])[n] || "").trim()) : null;
+  const photo = qs ? null : (ui.proofPhoto || {})[ref] || null, text = qs ? null : ((ui.proofText || {})[ref] || "").trim() || null;
+  if (qs && answers.some(a => !a)) { toast("Answer every question first."); return; }
+  if (!qs && !photo && !text) { toast("Add your proof first."); return; }
   if (!transport.proof) { toast("Proof is sent from your own account."); return; }
   const mine = epoch;
   pending++; lastInput = now();
   try {
-    const out = await transport.proof({ ref, photo, text });
+    const out = await transport.proof(qs ? { ref, answers } : { ref, photo, text });
     if (mine !== epoch) return;
     if (out && out.error) { toast(out.error); return; }
-    delete ui.proofPhoto[ref]; delete ui.proofText[ref];
+    delete ui.proofPhoto[ref]; delete ui.proofText[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
     take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
   finally { if (mine === epoch) { pending--; afterChange(); } }
@@ -1919,6 +1955,7 @@ const ACTS = {
 // What a field does as it's typed into or changed.
 const INPUTS = {
   "proof-text": el => { (ui.proofText = ui.proofText || {})[el.dataset.ref] = el.value; },
+  "proof-answer": el => { const a = (ui.proofAnswers = ui.proofAnswers || {}); (a[el.dataset.ref] = a[el.dataset.ref] || [])[+el.dataset.n] = el.value; },
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },

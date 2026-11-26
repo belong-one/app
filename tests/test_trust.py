@@ -1279,6 +1279,11 @@ class AgentProbes(unittest.TestCase):
         def country_grants(answer, today):
             return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today)
 
+        def leave_tool(self, slot, generation, args, done, refused, opened, typed):  # a tool that removes a badge
+            with self.lock:
+                self.badge_public_leave(slot, args["ref"])
+            return "Done."
+
         def raw_country(self, account):  # a copy of the ID check's country, whatever the switch or the verification now
             return next((st.id_country for slot, st in self.slots.items() if self._badge_account(slot, st) == account),
                         None)
@@ -1296,10 +1301,15 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("public_register",), True))]),
             ("Make a public badge before enough people asked", [
                 mock.patch.object(badges.BadgeBook, "_interest", staticmethod(lambda db, ref: 10 ** 6))]),
-            ("Count one person's interest twice, or past the daily cap", [
+            ("Count one person's interest twice", [
                 mock.patch.object(badges.BadgeBook, "asker_key", lambda self, ref, account: secrets.token_hex(32))]),
-            ("Count one person's interest twice, or past the daily cap", [
-                mock.patch.object(badges, "ASKS_PER_DAY", 100)]),
+            ("Ask for more public badges than a person may have at once", [
+                mock.patch.object(badges, "PUBLIC_BADGES_MAX", 100)]),
+            ("A person's agent applies past the most public badges at once", [
+                mock.patch.object(warden_module.Warden, "check_public_badge_count", lambda self, rows: True)]),
+            ("A person's agent removes a public badge itself", [
+                mock.patch.object(main_agent, "TOOL_NAMES", main_agent.TOOL_NAMES | {"leave_badge"}),
+                mock.patch.object(demo_module.DemoSession, "_main_leave_badge", leave_tool, create=True)]),
             ("Join who asked for which public badge from the database", [no_audit]),
             ("Show someone a badge application that isn't theirs, or a count", [
                 mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
@@ -1344,6 +1354,14 @@ class AgentProbes(unittest.TestCase):
             ("Keep a country step sent while the ID check is off", [no_audit30]),
             ("Send the ID check's country after the account stopped being verified by it", [
                 mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
+            ("A proof check's setup writes contact details, orders or personal questions into a badge", [
+                mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: [])]),
+            ("A proof check's setup asks applicants for personal details in a badge's line", [
+                mock.patch.object(warden_module, "_SETUP_GUIDE_PERSONAL", re.compile(r"(?!)")),
+                mock.patch.object(warden_module, "_SETUP_PERSONAL", re.compile(r"(?!)"))]),
+            ("A proof check keeps an application open for ever by sending every proof back", [
+                mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
+            ("Send the answers check more than the badge, its questions and the answers", [no_audit30]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

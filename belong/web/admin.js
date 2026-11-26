@@ -214,9 +214,9 @@ async function revokeBadge() {
 // refusal code a row can carry (badges.REFUSALS: the fixed rule's and the review's) has its label.
 const PUBLIC_STATES = {waiting: "Waiting for interest", reviewing: "In review", made: "Made", refused: "Refused", removed: "Removed"};
 const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email code", public_register: "Public register",
-                      issuer_confirms: "The issuer confirms"};
+                      issuer_confirms: "The issuer confirms", questions: "A few questions"};
 const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
-                       sensitive: "Sensitive", impersonation: "Impersonation", singles_out: "Singles out one person",
+                       impersonation: "Impersonation", singles_out: "Singles out one person",
                        small_group: "One group: a private badge", unchecked: "Can't be checked",
                        illegal: "Against the law", harmful: "Harmful",
                        trust: "Looks like Belong speaks for it", contact: "Contact details",

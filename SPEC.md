@@ -822,12 +822,13 @@ document, email code, public register, the issuer confirms; an identity document
 whether it lapses, and calls `apply_for_badge` (`DemoSession._main_apply_for_badge`; exactly those three fields:
 `main_agent.badge_args_ok`). Every ask meets fixed rules first
 (`public_name_problem`: Belong's trust words, official wording, contact details, a slur, 1 to 5 plain words, no word
-passing digits, another script's letters or compatibility forms for its letters (codes such as a level, size, class or ordinal beside a number, numbers inside scripts written without spaces, and the scripts Unicode's highly restrictive profile writes together, where Latin meets the others only beside a short initialism, pass), nothing sensitive; `public_proof_problem`); asks with one key
+passing digits, another script's letters or compatibility forms for its letters (codes such as a level, size, class or ordinal beside a number, numbers inside scripts written without spaces, and the scripts Unicode's highly restrictive profile writes together, where Latin meets the others only beside a short initialism, pass); `public_proof_problem`). Something sensitive about the person is never a reason to refuse a name, neither in the fixed rules nor in the review: applying is their own choice to share it, and a public badge they hold shows only where they choose (today only on their own application card). A person has at most `PUBLIC_BADGES_MAX` (3) public badges at once, counting every one of theirs not over (waiting to open, waiting for proof, being checked, held; closed and refused ones don't count); at the most a new ask or application isn't made (`public_ask` outcome "full"; then `Warden.check_public_badge_count` on their own applications takes back any that got through), the reply says so in fixed words (`main_agent.BADGE_FULL`) with the card of each one that counts under it (never one that is over), and they withdraw or leave one on its card themselves before asking again; never one removed for them, and no daily cap on asking (interest counts different people, so asking again never inflates it). Asks with one key
 (`public_key`: case, widths, accents, look-alike letters and a plural last word read as one) are one proposal; a name someone else asked for and Belong refused starts a new proposal (the refused one keeps its answer for its own askers), so asking never tells that someone asked; an account's deletion takes its asks and any proposal left with none, and sends one in review below the number back to waiting. Tables
 `public_badges` (ref, name, key, state waiting / reviewing / made / refused / removed, days, who reviewed, a refusal's
 code, the proof proposed and the proof made, its number), `public_badge_asks` (only a keyed hash of the ref and the
-account, the name and proof that person's agent asked with) and `public_badge_quota` (5 asks a day, under a keyed hash of
-the account and the day). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
+account, the name and proof that person's agent asked with) and `public_badge_quota` (the day's proof count, under a
+keyed hash of the account and the day). A refusal stored for a reason no longer one is dropped with its asks when the store
+opens (`BadgeBook._refusals_retired`). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
 proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer` on the session's model agent's strict
 JSON call; `DemoSession(badge_reviewer=...)`, "auto" on the server, `BELONG_BADGE_REVIEW=ai|rules`), sent only
 `badge_review.request` (name, similar names, allowed kinds, proposed proof), answer read strictly (`read_review`),
@@ -837,9 +838,13 @@ the admin panel's Public badges card (approve with proof kinds and lapses, refus
 is made with its proof written down as fixed kinds.
 
 *What a badge may stand for* (TRUST.md #147). General morals and common sense are always the baseline: Belong's review
-(`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere (`illegal`)
-or wrong by common sense: harming or endangering people or animals, hate, sexual content, demeaning or degrading people,
-glorifying crime or violence, deceiving or defrauding people (`harmful`), each with fixed words in `badges.REFUSALS`.
+(`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere, doing it or
+being someone who does it now, a status or condition that means doing it again and again included (`illegal`; something
+over, or recovering from it, is not doing it now), or wrong by common sense: harming or endangering people or animals, hate, sexual content, demeaning or degrading people,
+glorifying crime or violence, deceiving or defrauding people (`harmful`), each with fixed plain words in `badges.REFUSALS` ("Belong can't offer that
+badge because it's about something illegal."). A card goes under the reply only when it shows more than the reply says or
+offers something to do: none for an application already refused or closed (the reply says why), and the web app gives a
+card no Open control under a reply that already says all it shows.
 The review is never given a country (the badge is public and owned by no one; `badge_review.REQUEST_KEYS`, audited by
 A29), even when every asker has one, and nothing country-specific is written into a badge; something lawful and ordinary
 in many countries though restricted in some is left to each applicant's own check. A country only informs, and only
@@ -893,6 +898,33 @@ only there (not on the demo's phone or its Badges page). The agent's reply is fi
 model the rule-based agent says it needs Belong's AI agent (`BADGE_NO_AGENT`) and applies for nothing. Audited by A29
 and A30 (A30 also: keyed digests tie each examination to its own application's proof and the badge's notes; no proof
 held 24 hours; each decision's fixed receipt count). Public badges held don't yet count for holders-only listings.
+
+*What to send, and sending again* (TRUST.md #148, #149). The review scales proof to how serious a badge is
+(`badge_review.REVIEW_SYSTEM`): a regulated or high-stakes status takes a document or a register; a light, low-stakes
+badge takes `questions` alone (`badges.QUESTIONS`, never mixed: `public_proof_problem`, `read_review`, `public_decide`).
+Each made badge is set up once by the proof-check AI (`DemoSession.badge_setups`, `proof_check.setup_request`: name and
+kinds only; `read_setup`), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no
+contact details, trust wording, words to an AI or anything sensitive; 3 to 5 plain questions that never ask for an
+identifier, contact details, money or a hidden detail, nor does the line, which on a document badge may name its
+document) and kept on the badge (`public_setup_done`; columns `guide`,
+`questions`, `setup`, schema version 9). It runs in the proof check rather than the review so every made badge gets it,
+whoever reviewed it, and so the step that judges answers writes the questions. Only failing parts are taken out
+(`badge_setup_reduced`): a failing line leaves fixed words from the kinds (`proof_line`), failing questions are dropped
+with at least 3 left; too little left is a failed try, asked afresh up to `SETUP_TRIES`, then none for good
+(`QUESTIONS_NONE`). The card in "proof" says what to send first
+(`send_words`: the line, and a questionnaire's questions), then offers only what the badge takes: one box per question, an
+upload only for kinds a photo shows (`PHOTO_KINDS`), a number field only for a register. Answers (`answers_problem`: one
+plain line per question, 200 characters at most) go through POST /me/proof like any proof, held in memory until the
+decision, then to the answers step alone (`proof_check.answers_request`: the badge, its questions, the answers; no
+research or search), read by `read_verdict`. A held badge proven by answers says so in fixed words on its card and in the
+agent's context (`main_agent.BADGE_HELD_BY_QUESTIONS`). A refusal for a `badges.RESEND` code (not shown, unreadable,
+wrong kind, expired) sends the application back to "proof" with that code (`again`, fixed words `AGAIN` on the card),
+until the `RESEND_MOST`-th, which closes it as `RESEND_SPENT` ("tries"); every other refusal closes it
+(`public_check_decide`). A closure in `APP_FINAL` (not genuine, tries run out) stands until its retention deletes it:
+asking again starts nothing and it can't be dismissed (`public_ask`, `public_leave`); after any other closure asking
+again starts afresh, carrying over `wrong`. Audited by A29 (the
+line and questions shown and kept, by the audit's own rules, and the same for everyone) and A30 (answers requests kept as
+badge, questions and a digest; `again` and `wrong` against the audit's own rule).
 
 ### 6.2 Your main agent (the chat icon in the top bar)
 

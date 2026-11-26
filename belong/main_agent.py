@@ -142,8 +142,9 @@ MAIN_SYSTEM = (
     "When they want a public badge (one Belong checks, saying what someone is, owned by no one), they only say what "
     "it is for; you choose the rest and call apply_for_badge to apply for it for them: a short neutral name for the "
     "role or status itself, as such a badge is usually called (a few plain words, not their phrasing, never naming a "
-    "person, a company or Belong), the proof kinds that could show it from those Belong can check now, and whether it "
-    "lapses. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
+    "person, a company or Belong), the proof kinds that could show it from those Belong can check now (questions "
+    "alone for a light interest or pastime, a document or register for a regulated or high-stakes status), and "
+    "whether it lapses. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
     "pick the proof. Belong checks their proof, never you: never say they hold a badge, or that their proof passed, "
     "unless the data below says so. They send proof on the application's card, never in this chat. A badge for "
     "their own group or organization is a private badge, made on the badge dashboard, not here.\n"
@@ -333,10 +334,15 @@ BADGE_APPLIED = "I've applied for {name} for you. Send your proof on its card."
 # proof (no proof checker: proof_check.NEEDS_AI's words).
 BADGE_APPLIED_IN_APP = "I've applied for {name} for you. Send your proof on its card in Belong's app."
 BADGE_APPLIED_NO_CHECK = "I've applied for {name} for you. Checking proof needs Belong's AI, which isn't on here."
-BADGE_REFUSED = "Belong can't offer that badge: {reason}."
+BADGE_REFUSED = "Belong can't offer that badge because {reason}."
 BADGE_ALREADY = "You've already applied for {name}."
 BADGE_HELD = "You already hold {name}."
-BADGE_LIMIT = "You can apply for at most {n} badges a day."
+# At the most public badges a person has at once (badges.PUBLIC_BADGES_MAX): nothing new is made, and their badges'
+# cards go under the reply where the chat draws cards, each with its own Withdraw or Leave; never one removed for them.
+BADGE_FULL = ("You already have {n} badges or applications, the most at once. Withdraw or leave one on its card first, "
+              "then ask again.")
+BADGE_FULL_IN_APP = ("You already have {n} badges or applications, the most at once. Withdraw or leave one on its card in "
+                     "Belong's app first, then ask again.")
 # Without a model agent (the rule-based agent): a public badge's name and proof are its agent's choice, so nothing is
 # applied for and the reply says so, never a name made up from their words.
 BADGE_NO_AGENT = "Applying for a public badge needs Belong's AI agent, which isn't on here."
@@ -349,6 +355,21 @@ BADGE_STATES = {"waiting": "applied; waiting for the badge to open",
                 "proof": "applied; waiting for their proof, which they send on its card",
                 "checking": "proof sent; Belong is checking it",
                 "held": "they hold it"}
+# Said instead, in fixed words: a held badge proven by questions (never to be taken for a checked document), and an
+# application whose last proof was sent back for another (badges.RESEND).
+BADGE_HELD_BY_QUESTIONS = "they hold it, proven by answering a few questions, not by a document"
+BADGE_SEND_AGAIN = "applied; their last proof was sent back, and they can send another on its card"
+
+
+def _badge_state(a: dict) -> str:
+    """One application's state in fixed words for the person's own context (BADGE_STATES and the two above)."""
+    kinds = (a.get("proof") or {}).get("kinds") if isinstance(a.get("proof"), dict) else None
+    if a.get("state") == "held" and kinds == ["questions"]:
+        return BADGE_HELD_BY_QUESTIONS
+    if a.get("state") == "proof" and a.get("again"):
+        return BADGE_SEND_AGAIN
+    return BADGE_STATES.get(a.get("state")) or "closed: " + {**REFUSALS, **APP_CLOSED}.get(
+        a.get("why"), APP_CLOSED["unchecked_proof"])
 
 
 BADGE_ARGS = frozenset({"name", "proof", "lapses"})
@@ -553,9 +574,7 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
         apps = badges.get("applications") or []
         lines.append("Their public badge applications:" if apps else "Their public badge applications: none yet.")
         lines += [f"- badge application {_line(a.get('ref'), 12)}: {_line(a.get('name'), 40)}: "
-                  + (BADGE_STATES.get(a.get("state")) or "closed: " + {**REFUSALS, **APP_CLOSED}.get(
-                      a.get("why"), APP_CLOSED["unchecked_proof"]))
-                  for a in apps if isinstance(a, dict)]
+                  + _badge_state(a) for a in apps if isinstance(a, dict)]
         lines.append(PROOF_NOW.format(kinds=", ".join(k for k in PROOF_KINDS if k in tuple(kinds or PROOF_KINDS) and k not in PROOF_NOT_YET)))
         lines += [MADE_BADGES_PREFIX, _line(json.dumps([_line(n, 40) for n in made or []], ensure_ascii=False), 12000)]
     lines.append(f"Receipts: {len(phone.get('receipts') or [])} (the Warden's checks of what was theirs).")

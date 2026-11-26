@@ -91,7 +91,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -241,7 +241,12 @@ CREATE TABLE IF NOT EXISTS public_badges (
   asked_proof  TEXT,
   asked_lapses INTEGER,
   number       INTEGER UNIQUE,
-  review_failed_at TEXT
+  review_failed_at TEXT,
+  setup        TEXT,
+  setup_tries  INTEGER NOT NULL DEFAULT 0,
+  setup_failed_at TEXT,
+  guide        TEXT,
+  questions    TEXT
 );
 CREATE TABLE IF NOT EXISTS public_badge_asks (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -268,6 +273,8 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   tries        INTEGER NOT NULL DEFAULT 0,
   failed_at    TEXT,
   until        TEXT,
+  again        TEXT,
+  wrong        INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS account_notices (
@@ -403,6 +410,12 @@ _STEPS = (
 # Version 7 also gave a payments row its own birth_date (an ID check waiting for its last step keeps the document's
 # date of birth, as it keeps its age band): added in place, like the accounts' columns.
 PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
+# Version 9: what a made public badge asks applicants to send, written once for everyone (setup, setup_tries,
+# setup_failed_at, guide, questions: badges.BadgeBook.public_setup_done), and on an application why its last proof was
+# sent back and how many were (again, wrong: badges.RESEND), each added in place like the accounts' columns.
+PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"))),
+                ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"))))
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other
 # derived facts are (payments.document_country). Never one of FACTS and never in what get() returns: read only through
@@ -532,6 +545,11 @@ class AccountStore:
             for name, kind in PAY_STEPS:
                 if name not in paid:
                     self._db.execute(f"ALTER TABLE payments ADD COLUMN {name} {kind}")
+            for table, columns in PUBLIC_STEPS:
+                there = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+                for name, kind in columns:
+                    if name not in there:
+                        self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")

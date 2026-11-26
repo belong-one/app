@@ -57,11 +57,13 @@ def world():
 
 class _Page:
     OPENING = ""   # what each page does first, before the test's own body
-    def run_page(self, body: str, phone: dict, width: int = 1440, seen: bool = True, storage: str = "ok",
+    WIDTH = 1440   # the window's width when a test names none
+    def run_page(self, body: str, phone: dict, width: int | None = None, seen: bool = True, storage: str = "ok",
                  tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/") -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
+        width = width or self.WIDTH
         cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash, "pathname": pathname,
                "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
         code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
@@ -508,7 +510,9 @@ class TheDashboard(_Page, unittest.TestCase):
 
 class TheChat(_Page, unittest.TestCase):
     """The page opens on one chat with the person's agent (the owner's choice); the dashboard is a menu item away and
-    shows the same account."""
+    shows the same account. Cards draw inline here: a desktop window too narrow for the panel beside the chat
+    (TheSidePanel has the wide one)."""
+    WIDTH = 1100
     @classmethod
     def setUpClass(cls):
         cls.s, cls.slots, cls.canary, cls.lids = world()
@@ -902,6 +906,204 @@ class TheChat(_Page, unittest.TestCase):
   out.page = !!env.el("set-close") && !!env.el("chat-main") && !env.el("comp-main");
   env.click("page-back"); await env.advance(10); out.back = !!env.el("comp-main");""", self.ada)
         self.assertTrue(out["page"])
+        self.assertTrue(out["back"])
+
+
+class TheSidePanel(_Page, unittest.TestCase):
+    """On wide screens what the agent shows opens in a panel beside the chat (the owner's choice), one entry's at a
+    time, and the chat keeps a quiet control on each line that opened something; narrower windows draw it inline."""
+    WIDTH = 1440
+    with_reply = TheChat.with_reply
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    # Where each item is, the panel's heading, the chat's controls, and whether every id on the page is its own.
+    WHERE = """const D = env.ctx.document, keysIn = sel => [...D.querySelectorAll(sel + " [data-chat-item]")].map(e => e.getAttribute("data-chat-item"));
+  const look = () => { const ids = [...D.querySelectorAll("[id]")].map(e => e.id), all = keysIn("#app");
+    return { side: keysIn("#chat-side"), log: keysIn(".chat-pane"), all, once: new Set(all).size === all.length, ids: new Set(ids).size === ids.length,
+      title: env.el("h-side") ? env.el("h-side").textContent.trim() : null, panel: !!env.el("chat-side"),
+      refs: [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => [b.id, b.textContent.trim(), b.classList.contains("on")]),
+      focus: D.activeElement && D.activeElement.id }; };"""
+
+    def test_a_reply_with_a_profile_card_opens_it_in_the_panel_and_not_in_the_chat(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]
+        out = self.run_page(f"""{self.WHERE} out.a = look();
+  const side = env.el("chat-side"); out.role = side.getAttribute("role"); out.label = side.getAttribute("aria-label");
+  out.inBubble = [...D.querySelectorAll(".bubble.agent")].some(b => b.textContent.includes("Here's your profile.") && !!b.querySelector(".ref-btn"));
+  out.closeName = env.el("side-close").getAttribute("aria-label");
+  out.expanded = [...D.querySelectorAll(".chat-pane .ref-btn")].map(b => b.getAttribute("aria-expanded"));
+  env.click("w-me-city"); await env.advance(10); out.editing = !!D.querySelector("#chat-side #edit-input");""", view)
+        a = out["a"]
+        self.assertEqual(a["side"], ["profile"])
+        self.assertEqual(a["log"], [])  # the chat stays plain text
+        self.assertTrue(a["once"] and a["ids"])
+        self.assertEqual(a["title"], "Profile")
+        self.assertIn(["ref-" + a["refs"][-1][0][4:], "Open profile", True], a["refs"])
+        self.assertTrue(out["inBubble"])  # the control ends the reply's own line
+        self.assertEqual((out["role"], out["label"], out["closeName"]), ("complementary", "Cards", "Close"))
+        self.assertTrue(out["editing"])  # the profile edits in the panel as in the chat
+        self.assertEqual(out["expanded"][-1], "true")  # what is open is said, not only colored
+        self.assertEqual(out["expanded"].count("true"), 1)
+
+    def test_a_lines_control_reopens_an_older_entrys_cards_and_focus_moves_to_the_panel(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here are your settings.", [{"kind": "settings", "id": None}]))
+        out = self.run_page(f"""{self.WHERE} out.a = look();
+  const older = out.a.refs.find(r => r[1] === "Open profile")[0]; out.older = older;
+  env.click(older); await env.advance(10); out.b = look();""", view)
+        self.assertEqual(out["a"]["side"], ["settings"])
+        self.assertEqual(out["a"]["title"], "Settings")
+        self.assertEqual(out["b"]["side"], ["profile"])
+        self.assertEqual(out["b"]["title"], "Profile")
+        self.assertEqual(out["b"]["focus"], "h-side")
+        self.assertEqual(out["b"]["log"], [])
+        self.assertTrue(out["b"]["once"] and out["b"]["ids"])
+        self.assertTrue(any(r[0] == out["older"] and r[2] for r in out["b"]["refs"]))  # its control marks what is open
+
+    def test_a_newer_reply_with_cards_replaces_the_panel_and_never_takes_focus_from_the_composer(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here are your settings.", [{"kind": "settings", "id": None}]))
+        out = self.run_page(f"""{self.WHERE}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  env.type("comp-main", "half a thought");
+  const v = JSON.parse(JSON.stringify(env.view().phone));
+  v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1);
+  env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.a = look(); out.draft = env.el("comp-main").value;""", view)
+        self.assertEqual(out["a"]["side"], ["receipts"])
+        self.assertEqual(out["a"]["title"], "Receipts")
+        self.assertEqual(out["a"]["focus"], "comp-main")
+        self.assertEqual(out["draft"], "half a thought")
+        self.assertTrue(out["a"]["once"] and out["a"]["ids"])
+
+    def test_close_empties_the_panel_and_gives_focus_back(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here are your settings.", [{"kind": "settings", "id": None}]))
+        out = self.run_page(f"""{self.WHERE}
+  const older = look().refs.find(r => r[1] === "Open profile")[0]; out.older = older;
+  env.click(older); await env.advance(10); env.click("side-close"); await env.advance(10); out.a = look();
+  out.emptyRole = env.el("chat-side").getAttribute("role"); out.emptyHidden = env.el("chat-side").getAttribute("aria-hidden");
+  env.click(older); await env.advance(10); out.b = look();
+  env.el("comp-main").focus(); env.ctx.document.activeElement = env.el("comp-main");
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  env.click("side-close"); await env.advance(10); out.c = look();""", view)
+        a = out["a"]
+        self.assertEqual((a["side"], a["title"], a["panel"]), ([], None, True))
+        self.assertEqual(a["focus"], out["older"])  # back to the control that opened it
+        self.assertEqual((out["emptyRole"], out["emptyHidden"]), (None, "true"))  # an empty frame is no landmark
+        self.assertEqual(a["log"], [])
+        self.assertEqual(out["b"]["side"], ["profile"])  # and it opens again from there
+        self.assertEqual(out["c"]["side"], [])
+        self.assertEqual(out["c"]["focus"], "comp-main")  # opened by itself: back to the composer
+
+    # A newer view without the latest entry's cards (a poll that drops them: a match withdrawn, a card gone).
+    DROP_LAST = """let shown = JSON.parse(JSON.stringify(env.view().phone));
+  const dropLast = async () => { shown = JSON.parse(JSON.stringify(shown)); shown.main_chat.pop(); shown.chat_seq.main.pop();
+    env.ctx.window.BelongApp.setView(shown); await env.advance(10); };"""
+
+    def test_when_the_latest_entrys_cards_go_away_a_closed_or_picked_panel_stays_as_it_was(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here are your settings.", [{"kind": "settings", "id": None}]),
+                               ("Here are your receipts.", [{"kind": "receipts", "id": None}]))
+        out = self.run_page(f"""{self.WHERE} {self.DROP_LAST}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  env.el("comp-main").focus(); await dropLast(); out.picked = look();
+  env.click("side-close"); await env.advance(10); await dropLast(); out.closed = look();""", view)
+        self.assertEqual((out["picked"]["side"], out["picked"]["title"]), (["profile"], "Profile"))  # their choice holds
+        self.assertEqual((out["closed"]["side"], out["closed"]["title"]), ([], None))  # an older entry never reopens it
+        for k in ("picked", "closed"):
+            self.assertTrue(out[k]["once"] and out[k]["ids"])
+
+    def test_a_newer_reply_waits_while_they_work_in_the_panel(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
+                               ("Here are your settings.", [{"kind": "settings", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]
+        out = self.run_page(f"""{self.WHERE}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  const inside = env.ctx.document.querySelector("#chat-side #w-me-city"); out.inside = inside.id; inside.focus();
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); env.ctx.window.BelongApp.setView(v); await env.advance(10);
+  out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
+  env.el("comp-main").focus(); env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
+  out.b = look();""", view)
+        self.assertEqual(out["a"]["side"], ["profile"])  # what they work on stays open
+        self.assertEqual(out["a"]["focus"], out["inside"])  # and keeps focus
+        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its control
+        self.assertEqual((out["b"]["side"], out["b"]["focus"]), (["receipts"], "comp-main"))  # and opens once they leave
+        for k in ("a", "b"):
+            self.assertTrue(out[k]["once"] and out[k]["ids"])
+
+    def test_what_waits_on_them_stays_in_the_panel_under_what_is_open_and_once_closed(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        l = view["listings"][0]
+        l["chat"] = l["chat"][:1]  # nothing in the log is about the match: it waits at the end
+        out = self.run_page(f"""{self.WHERE} out.a = look();
+  out.under = !!env.ctx.document.querySelector('#chat-side .chat-open [data-intro="i0000"]');
+  out.order = env.app().indexOf('data-chat-item="profile"') < env.app().indexOf('data-chat-item="intro:i0000"');
+  env.click("side-close"); await env.advance(10); out.b = look(); out.closeBtn = !!env.el("side-close");
+  out.alone = env.ctx.document.querySelector("#chat-side .chat-open").getAttribute("aria-label");
+  env.click("cyes-i0000"); await env.advance(1500);
+  out.posts = env.calls.filter(c => c.url === "/me/do/decide").map(c => c.body);""", view)
+        self.assertEqual(out["a"]["side"], ["profile", "intro:i0000"])
+        self.assertTrue(out["under"] and out["order"])
+        self.assertTrue(out["a"]["once"] and out["a"]["ids"])
+        self.assertEqual(out["b"]["side"], ["intro:i0000"])
+        self.assertEqual(out["b"]["title"], "Waiting on you")
+        self.assertFalse(out["closeBtn"])
+        self.assertIsNone(out["alone"])  # the heading names them; no second name
+        self.assertEqual(out["b"]["log"], [])
+        self.assertEqual(out["posts"], [{"intro_id": "i0000", "yes": True}])  # its buttons work in the panel
+
+    def test_a_listing_card_in_the_panel_opens_in_place_with_its_settings_and_delete(self):
+        lid = self.lids["Ada"]
+        view = self.with_reply(("Here's your listing.", [{"kind": "listing", "id": lid}]))
+        out = self.run_page(f"""{self.WHERE} out.a = look();
+  out.inSide = !!env.ctx.document.querySelector("#chat-side .chat-card"); out.inLog = !!env.ctx.document.querySelector(".chat-pane .chat-card");
+  env.click("cl-open-{lid}"); await env.advance(10);
+  out.more = !!env.ctx.document.querySelector("#chat-side #cl-more-{lid}"); out.b = look();
+  env.change("cl-close-{lid}", true); await env.advance(10);
+  env.click("cl-del-{lid}"); await env.advance(10); out.confirm = !!env.el("cl-del-go-{lid}");
+  env.click("cl-del-cancel-{lid}"); await env.advance(10); out.focus = env.ctx.document.activeElement.id;
+  out.posts = env.calls.filter(c => c.method === "POST" && !/main_message|app_opened/.test(c.url)).map(c => [c.url, c.body]);""", view)
+        self.assertTrue(out["inSide"])
+        self.assertFalse(out["inLog"])
+        self.assertTrue(out["more"])
+        self.assertTrue(out["b"]["once"] and out["b"]["ids"])
+        self.assertTrue(out["confirm"])
+        self.assertEqual(out["focus"], f"cl-del-{lid}")
+        self.assertEqual(out["posts"], [["/me/do/set_prefs", {"listing_id": lid, "close": True}]])
+
+    def test_crossing_the_width_moves_cards_between_the_panel_and_the_chat(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        out = self.run_page(f"""{self.WHERE} out.wide = look();
+  env.resize(1100, 900); await env.advance(50); out.narrow = look();
+  env.resize(1440, 900); await env.advance(50); out.back = look();
+  env.click(out.back.refs.find(r => r[1] !== "Open profile")[0]); await env.advance(10); out.back.opened = look().side;""", view)
+        self.assertEqual((out["wide"]["side"], out["wide"]["log"]), (["profile"], []))
+        self.assertEqual((out["narrow"]["panel"], sorted(out["narrow"]["log"]), out["narrow"]["refs"]), (False, ["intro:i0000", "profile"], []))
+        # wide, the match its notice refers to waits behind that line's control instead
+        self.assertIn("intro:i0000", out["back"]["opened"])
+        self.assertEqual((out["back"]["side"], out["back"]["log"]), (["profile"], []))
+        for k in ("wide", "narrow", "back"):
+            self.assertTrue(out[k]["once"] and out[k]["ids"])
+
+    def test_a_page_over_the_chat_has_no_panel_beside_it(self):
+        view = self.with_reply(("Here are your settings.", [{"kind": "settings", "id": None}]))
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
+  out.panel = !!env.el("chat-side"); out.switches = env.ctx.document.querySelectorAll("#set-close").length;
+  env.click("page-back"); await env.advance(10); out.back = !!env.ctx.document.querySelector("#chat-side #set-close");""", view)
+        self.assertFalse(out["panel"])
+        self.assertEqual(out["switches"], 1)
         self.assertTrue(out["back"])
 
 

@@ -503,6 +503,35 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-app .composer-bar .btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-sidebar); }
 /* The column has a hairline either side once there's room beside it (the owner's choice). */
 @media (min-width: 840px) { .chat-app .chat-col { border-inline: 1px solid var(--border-default); } }
+/* On the desktop layout the chat is a framed window set left beside the rail, with room above and below it. */
+@media (min-width: 1024px) {
+  .desk-shell .chat-main { justify-content: flex-start; padding: var(--space-6); }
+  .desk-shell .chat-app .chat-col { border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+  .desk-shell .chat-col .composer-bar { padding-bottom: var(--space-3); }
+}
+/* Cards open beside the chat once there's room for both (app.js isWide says the same width): the panel is a framed
+   window like the chat's, scrolling on its own, its cards in the chat's dashed look. Each line that opened something
+   ends in a quiet control that opens it there. */
+.chat-side { display: none; }
+@media (min-width: 1200px) {
+  .desk-shell .chat-main { gap: var(--space-6); }
+  .desk-shell .chat-app .chat-col { flex: 1 1 640px; min-width: 560px; }
+  .desk-shell .chat-side { flex: 1 1 440px; min-width: 380px; max-width: 560px; display: flex; flex-direction: column; min-height: 0;
+    background: var(--surface-app); border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+}
+.chat-side .side-head { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle); }
+.chat-side .side-head .heading-s { margin: 0; font-family: var(--font-mono); }
+.chat-side .side-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-4) var(--space-4); }
+.chat-app .chat-side .chat-item, .chat-app .chat-side .chat-card { margin-left: 0; }
+.chat-app .chat-side .chat-item > .chat-card { margin-top: 0; margin-bottom: 0; }
+.chat-side .chat-open { border-top: 1px dashed var(--border-default); margin-top: var(--space-4); padding-top: var(--space-1); }
+.chat-side .side-body > .chat-open:first-child { border-top: 0; margin-top: 0; }
+.chat-app .ref-btn { font: inherit; text-indent: 0; padding: 0; margin: 0; border: 0; background: none; color: var(--text-tertiary);
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.chat-app .ref-btn:hover, .chat-app .ref-btn.on { color: var(--text-secondary); }
+.chat-app .ref-btn.on { text-decoration: underline solid var(--accent-ai); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 @keyframes term-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .chat-app .chat-pane .bubble.typing span { animation: none; } }
 .phone-app { height: 100%; display: flex; flex-direction: column; background: var(--phone-bg); }

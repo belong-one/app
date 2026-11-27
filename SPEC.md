@@ -335,6 +335,10 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   `Warden.exit_app_view`, with a version (an unchanged one skips a redraw). `light=1` (a hidden tab) has no effects.
 - **Acts** through `POST /me/do/<action>`, only `server.APP_PHONE_ACTIONS`, the slot always the signed-in account's;
   the reply is the new view.
+- **Never down because of one entry** (TRUST.md #152): a person's main chat keeps only entries the exit check passes,
+  each checked once as it is added (`warden.app_chat_entry`, `demo._MainChat`); one that fails is kept as the Warden's
+  fixed line "Something here couldn't be shown." with no cards. A view Belong still refuses (500) leaves the page on its
+  last good view, says so once in fixed words, and keeps reading.
 - **Layout** (desktop): a thin rail with the "Belong." and "Found." tabs; the listings column; one listing frame with its
   Matches and its Listing profile; the Concierge beneath (pinned, floating or minimized). Phone-sized windows get the
   phone's own layout. Menu: Profile (the main profile, Your info, with the Concierge), Settings, Account, Receipts,
@@ -838,7 +842,11 @@ it is proven now and why: `severity`, `recheck`), answer read strictly (`read_re
 anything else left in review and tried again after 30 minutes, at most 50 reviews a day; or, without one, Belong staff in
 the admin panel's Public badges card (approve with proof kinds, lapses and severity, refuse with a reason, remove, clear; each an
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
-is made with its proof written down as fixed kinds.
+is made with its proof written down as fixed kinds. A name too broad to check one way may be answered `narrow` with 2 to 5
+narrower names (the review's own judgment, no list in code; TRUST.md #154): each through `public_name_problem` and
+`Warden.exit_badge_choices`, never the broad name again; the proposal is refused (`too_broad`, nothing made) and keeps
+those names (`narrower`), offered to its askers on their card as buttons and in their agent's fixed line
+(`main_agent.badge_narrower`); a tap sends "I'd like the ... badge." as their own message, asking as usual.
 
 *What a badge may stand for* (TRUST.md #147). General morals and common sense are always the baseline: Belong's review
 (`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere, doing it or
@@ -885,10 +893,12 @@ never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed 
 (`_proofs_lost`). A code sent to an email address isn't a proof kind yet (`badge_review.NOT_YET`). Belong's proof-check
 AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): with the applicant's ID check country, the country step
 first (above); then a research request once per badge (name and proof kinds
-only, with web search), then an examination (badge, proof kinds, research notes and the proof) with web search only by
+only, with web search: the real documents and records that prove the status, who issues them and how they differ across
+countries), then an examination (badge, proof kinds, research notes, the badge's checklist and the proof) with web search only by
 `search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
-strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, unsure sent back as not shown, or no
-verdict); no verdict (an error or an answer out of shape) is tried again after 1, 5 and 15 minutes
+strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, unsure sent back as not shown, with a
+checklist which item numbers a proof that didn't show it missed, or no verdict; the card and the agent's line say those
+items' own words, TRUST.md #153); no verdict (an error or an answer out of shape) is tried again after 1, 5 and 15 minutes
 (`CHECK_BACKOFF_MINUTES`, `backoff_due`) while the card says checking is taking longer (`late`, `CHECK_LATE`), then
 closes; only the error's type name goes to the server's error output (`DemoSession._said_error`); at most 100 checks a
 day; a verdict counts only for the proof it was sent
@@ -929,15 +939,20 @@ the badge's kinds now. A failed re-review, or one that would leave a badge from 
 most `REVIEW_TRIES` (3) times per rules version (column `review_tries`), then the badge is kept as it is with its setup.
 One `public_badge_reviewed` receipt each ("reproven" or "kept").
 
-*What to send, and sending again* (TRUST.md #148, #149, #150). Each made badge is set up once by the proof-check AI
-(`DemoSession.badge_setups`, `proof_check.setup_request`: name, kinds and severity only; `read_setup`: the line, the
-questions and `fit`), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no contact
+*What to send, and sending again* (TRUST.md #148, #149, #150, #153). Each made badge is set up once by the proof-check AI,
+and again once per setup rules version (`badges.SETUP_RULES`, column `setup_rules`, `BadgeBook._setups_renewed`)
+(`DemoSession.badge_setups`, `proof_check.setup_request`: name, kinds, severity and that badge's research notes only, the
+research step run first, with no tool of its own; `read_setup`: the line, the questions, one line saying what the badge
+means, for a document or register badge 2 to 5 checklist items of what its proof must show, and `fit`, any link, citation
+or markdown refusing the whole answer), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no contact
 details, trust wording, words to an AI or anything sensitive; 1 to 5 plain questions, as many as the severity calls for,
 that never ask for an identifier, contact details, money or a hidden detail, nor does the line, which on a document badge
-may name its document) and kept on the badge (`public_setup_done`; columns `guide`, `questions`, `setup`). It runs in the
+may name its document; the meaning and each checklist item by the same fixed text rules) and kept on the badge
+(`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `setup`). It runs in the
 proof check rather than the review so every made badge gets it, whoever reviewed it, and so the step that judges answers
 writes the questions. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
-kinds (`proof_line`), failing questions are dropped with at least one left; too little left is a failed try, asked afresh
+kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), failing
+questions are dropped with at least one left; too little left is a failed try, asked afresh
 up to `SETUP_TRIES` on the same backoff, then none for good (`QUESTIONS_NONE`). The card in "proof" says what to send first
 (`send_words`: the line, and a questionnaire's questions), then offers only what the badge takes: one box per question, an
 upload only for kinds a photo shows (`PHOTO_KINDS`), a number field only for a register. Answers (`answers_problem`: one

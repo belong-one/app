@@ -87,6 +87,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
+from . import warden as warden_rules
 from . import (accounts, agent, badge_review, badges as badges_module, banned, main_agent, payments, persona_chat, plans,
                preferences, proof_check, switches, usage, usernames, your_info)
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
@@ -401,11 +402,44 @@ class Chat(list):
         return [self.seq_of(e) for e in self]
 
 
-def _chat(attr):
-    """An attribute that is always a Chat: a plain list put there becomes one."""
+class _MainChat(Chat):
+    """A person's main chat (TRUST.md #152): it keeps only entries their web app view can show. Each entry is checked
+    once, as it is added in any way (append, insert, extend, +=, an index or a whole list put there), with the Warden's
+    own rule for that part of the view (warden.app_chat_entry); one that fails is kept as the Warden's fixed line
+    instead, and only the failing check's name goes to the server's error output, never the entry. So one entry can
+    never keep a person's page refused (Warden.exit_app_view still refuses any view that would leak)."""
+
+    @staticmethod
+    def _kept(e):
+        kept, problem = warden_rules.app_chat_entry(e)
+        if problem is not None:
+            print(f"Belong: a main chat entry was kept as a fixed line ({problem})", file=sys.stderr, flush=True)
+        return kept
+
+    def append(self, e) -> None:
+        super().append(self._kept(e))
+
+    def insert(self, i, e) -> None:
+        super().insert(i, self._kept(e))
+
+    def __setitem__(self, i, e) -> None:
+        if isinstance(i, slice):
+            e = [self._kept(x) for x in e]
+            super().__setitem__(i, e)
+            for x in e:
+                self._stamp(x)
+        else:
+            seq = self.seq_of(self[i])  # in the old entry's place in the order things were said
+            e = self._kept(e)
+            super().__setitem__(i, e)
+            self._seqs[id(e)] = (e, seq)
+
+
+def _chat(attr, kind=Chat):
+    """An attribute that is always a Chat (or kind): a plain list put there becomes one."""
     private = "_" + attr
     return property(lambda self: getattr(self, private),
-                    lambda self, value: setattr(self, private, value if isinstance(value, Chat) else Chat(value)))
+                    lambda self, value: setattr(self, private, value if isinstance(value, kind) else kind(value)))
 
 
 class _Listing:
@@ -485,7 +519,7 @@ def _current(attr):
 class _Slot:
     """One phone: one person with an account (verified or not, Person.verified), any number of listings."""
 
-    main_chat = _chat("main_chat")
+    main_chat = _chat("main_chat", _MainChat)
     info_chat = _chat("info_chat")
 
     def __init__(self, slot: str, person_id: str = None):
@@ -3171,7 +3205,7 @@ class DemoSession:
             if line is None:
                 continue
             entry = {"from": "agent", "text": line, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            if cards and r["state"] != "closed":
+            if cards and (r["state"] != "closed" or r.get("choices")):  # a closed one only to offer its choices
                 entry["cards"] = [{"kind": "badge_application", "id": r["ref"]}]
             st.main_chat.append(entry)
             self.changes += 1
@@ -5489,6 +5523,8 @@ class DemoSession:
         elif mine is None or mine["state"] == "closed":
             why = mine["why"] if mine is not None else out["reason"]
             said = main_agent.BADGE_REFUSED.format(reason=whys.get(why, badges_module.REFUSALS["unchecked"]))
+            if mine is not None and mine.get("choices"):  # too broad: the narrower ones, offered as choices on its card
+                said += " " + main_agent.badge_narrower(mine["choices"], bool(cards))
         elif mine["state"] == "held":
             said = main_agent.BADGE_HELD.format(name=mine["name"])
         elif out["outcome"] == "already":  # where it stands, and what to do next
@@ -5506,10 +5542,10 @@ class DemoSession:
         # A card goes under the reply only when it shows more than the reply says or offers something to do: at the
         # most, the card of each of theirs that counts (each with Withdraw or Leave), never one that is over; their
         # application's card while it isn't over; never a card for one that is over (refused or closed), whose reason
-        # the reply already says.
+        # the reply already says, unless it offers narrower badges to pick from (a name too broad: badges.TOO_BROAD).
         if cards and out["outcome"] == "full":
             opened += [{"kind": "badge_application", "id": a["ref"]} for a in apps if a["state"] != "closed"]
-        elif mine is not None and mine["state"] != "closed" and cards:
+        elif mine is not None and (mine["state"] != "closed" or mine.get("choices")) and cards:
             opened.append({"kind": "badge_application", "id": mine["ref"]})
         return f"Done; what happened: {said} Say it in a few words; never say more than this."
 
@@ -5646,6 +5682,9 @@ class DemoSession:
             if set(request) == set(proof_check.ANSWERS_KEYS):
                 self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
                 del self.proof_found[:-500]
+            elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
+                self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
+                del self.proof_found[:-500]
 
     def _expire_proofs(self) -> None:
         """Call with the lock held: a proof held badges.PROOF_HOLD_HOURS without a decision is dropped and its
@@ -5705,6 +5744,7 @@ class DemoSession:
                     failed = True
                     self._said_error("proof check", e)
                 p_kinds, n_questions = list(p["kinds"]), len(p.get("questions") or ())
+                n_items = len(p.get("checklist") or ())
                 proof_id, p = p["proof_id"], None  # the job's own copy of the proof goes now
                 with self.lock:
                     self._checking.discard(k)
@@ -5718,8 +5758,8 @@ class DemoSession:
                         verdict = None
                     elif badges_module.QUESTIONS in p_kinds:  # answers: their own strict reading, no unsure
                         verdict = proof_check.read_answers(answer, n_questions)
-                    else:
-                        verdict = proof_check.read_verdict(answer, real_now[:10])
+                    else:  # with the number of checklist items the request carried, never more
+                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items)
                     if verdict is None:
                         if not failed:
                             self._said_error("proof check", None)
@@ -5750,10 +5790,22 @@ class DemoSession:
         its name and proof kinds only; the notes kept in memory for that badge, asked once), then the examination
         (proof_check.examine_request: the badge, the notes and the person's proof, nothing else), each request kept for
         the audit without the proof (A30). The examination's answer, unread (proof_checks reads it strictly)."""
-        rkey = (p["name"], tuple(p["kinds"]))
-        notes = self._proof_research.get(rkey)
+        notes = self._research_notes(checker, p["name"], p["kinds"])
+        ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
+                                           p.get("severity"), p.get("checklist"))
+        self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+        return checker("examine", ereq)
+
+    def _research_notes(self, checker, name, kinds) -> str:
+        """Call WITHOUT the lock, inside a meter: the research notes for one badge (proof_check.research_request: its name
+        and proof kinds only), asked once and kept in memory for that badge, each request kept for the audit (A30) and
+        each set of notes as a keyed digest. The setup step and every examination of that badge are given these, so the
+        web is searched once per badge. Raises when there are none."""
+        rkey = (name, tuple(kinds))
+        with self.lock:
+            notes = self._proof_research.get(rkey)
         if notes is None:
-            rreq = proof_check.research_request(p["name"], p["kinds"])
+            rreq = proof_check.research_request(name, kinds)
             self._keep_proof_request(rreq)
             notes = proof_check.read_research(checker("research", rreq))
             if notes is None:
@@ -5763,10 +5815,7 @@ class DemoSession:
                 self.research_digests.append(proof_check.digest(
                     self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX]))
                 del self.research_digests[:-500]
-        ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"))
-        self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
-        return checker("examine", ereq)
+        return notes
 
     def _answers_step(self, checker, p: dict, k: tuple):
         """Call WITHOUT the lock, inside proof_checks' meter: a questionnaire badge's check (proof_check.answers_request:
@@ -5780,8 +5829,10 @@ class DemoSession:
         return checker("answers", areq)
 
     def badge_setups(self, limit: int = 3) -> int:
-        """Belong's setup of made public badges (proof_check.setup_request: each badge's name, proof kinds and severity,
-        once, before anyone sends anything): what to send, the same for everyone, and whether its proof kinds are
+        """Belong's setup of made public badges (proof_check.setup_request: each badge's name, proof kinds, severity and
+        research notes, the research step run first when that badge has none yet, once, before anyone sends anything,
+        and again once per setup rules version: badges.SETUP_RULES): what to send, what the badge means and the
+        checklist of what its proof must show, the same for everyone, and whether its proof kinds are
         realistic for it. An answer that they aren't (proof_check.read_setup's fit) sends the badge back to Belong's
         review with that code, at most once per review rules version (badges.BadgeBook.public_recheck), and nothing is
         kept; once that was used, the setup is kept like any other, so it never loops. Called WITHOUT the lock; the checker is
@@ -5805,7 +5856,10 @@ class DemoSession:
                 got = None
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
-                        sreq = proof_check.setup_request(b["name"], b["kinds"], b["severity"])
+                        # the web searched here, once per badge; a questionnaire has no document to research
+                        notes = "" if badges_module.QUESTIONS in b["kinds"] else self._research_notes(
+                            checker, b["name"], b["kinds"])
+                        sreq = proof_check.setup_request(b["name"], b["kinds"], b["severity"], notes)
                         self._keep_proof_request(sreq)
                         got = proof_check.read_setup(checker("setup", sreq), b["kinds"])
                 except Exception as e:
@@ -5948,6 +6002,10 @@ class DemoSession:
                     if verdict is None:
                         self.badges.public_failed(ref, self._real_now())
                         continue
+                    if verdict[0] == "narrow":  # too broad: only names that pass the fixed rule and the Warden's check
+                        names = [badges_module.public_display(n) for n in verdict[1]]
+                        verdict = ("narrow", tuple(self.warden.exit_badge_choices(
+                            [n for n in names if not badges_module.public_name_problem(n)])))
                     state = self.badges.public_decide(ref, verdict, "agent", self._real_now(), badge_review.RULES_VERSION)
                     if state is not None:
                         self._public_decided(ref, state)  # with its askers' own lines: open, or closed with its reason
@@ -5964,8 +6022,8 @@ class DemoSession:
         public_reviews: the request is the same fixed rule (badge_review.request, with how it is proven now and why it is
         back), kept for the audit (A29); the answer is read as strictly (read_review), within the same daily cap. An
         approval changes only how it is proven (proof kinds, expiry, severity: public_redecide, with the fixed rule on
-        its name again), and its setup is done again; anything else keeps it as it is under this version, and a failed
-        call is tried again later. It never takes a badge away and never grants it to anyone. A public_badge_reviewed
+        its name again), and its setup is done again when that changed or it predates badges.SETUP_RULES; anything
+        else keeps it as it is under this version, and a failed call is tried again later. It never takes a badge away and never grants it to anyone. A public_badge_reviewed
         receipt each ("reproven" or "kept", by "agent"). How many were decided."""
         reviewer = self.badge_reviewer
         with self.lock:

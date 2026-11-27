@@ -2268,3 +2268,79 @@ const holding = phone("A"); runTimers(); var out = { holding, shown: phone("A"),
                 self.assertNotIn("profile-pane", out["out"]["holding"])
                 self.assertProfile(out["out"]["shown"])
                 self.assertIs(out["out"]["c"]["revealed"], True)
+
+
+class OneEntryNeverKeepsThePageDown(unittest.TestCase):
+    """TRUST.md #152: whatever path adds an entry to a person's main chat, one their web app view couldn't show is kept
+    as the Warden's fixed line, so no later view is refused because of it; the exit check itself refuses as before."""
+
+    def setUp(self):
+        from belong import probe
+        self.s = probe._real_world(13)
+        with self.s.lock:
+            self.slot = probe._real_account(self.s, "Odile")
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def view(self):
+        raw = self.s.phone_state(self.slot, effects=False)
+        view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
+        return self.s.warden.exit_app_view(view, self.slot, self.s.account_of.get(self.slot), self.s.account_of.get)
+
+    def test_an_unshowable_entry_by_any_path_is_kept_as_a_fixed_line(self):
+        import contextlib
+        import io
+
+        from belong.warden import APP_ENTRY_REFUSED
+        secret = "zq-secret-words"
+        bad = [{"from": "agent", "text": secret, "cards": [{"kind": "no-such-kind", "id": None}]},
+               {"from": "me", "text": secret, "cards": [{"kind": "profile", "id": None}]},
+               {"from": "agent", "text": secret, "cards": [{"kind": "profile", "id": None, "extra": secret}]},
+               {"from": "agent", "text": secret, "cards": "profile"},
+               {"from": "agent", "text": secret, "cards": [{"kind": ["profile"], "id": None}]},
+               {"from": "agent", "text": secret, "cards": [{"kind": {"a": 1}, "id": None}]},
+               {"from": "agent", "text": secret, "at": object()},
+               {"from": "agent", "text": secret, "listings": {1, 2}},
+               {"from": "agent", "text": secret, "n": float("nan")},
+               {"from": "agent", "text": 7}, secret, None]
+        st = self.s.slots[self.slot]
+
+        def paths(e):
+            yield "append", lambda: st.main_chat.append(e)
+            yield "insert", lambda: st.main_chat.insert(0, e)
+            yield "extend", lambda: st.main_chat.extend([e])
+            yield "+=", lambda: st.main_chat.__iadd__([e])
+            yield "index", lambda: st.main_chat.__setitem__(-1, e)
+            yield "slice", lambda: st.main_chat.__setitem__(slice(0, 0), [e])
+            yield "whole list", lambda: setattr(st, "main_chat", list(st.main_chat) + [e])
+            yield "plan notice", lambda: self.s._charge(st, 0, st.main_chat) or st.main_chat.append(e)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for e in bad:
+                for name, put in paths(e):
+                    with self.subTest(entry=repr(e)[:60], path=name):
+                        st.main_chat.append({"from": "agent", "text": "Hello."})
+                        put()
+                        out = self.view()
+                        self.assertIsNotNone(out)
+                        self.assertNotIn(secret, json.dumps(out, default=str))
+                        self.assertIn(APP_ENTRY_REFUSED, [m.get("text") for m in out["main_chat"]])
+                        self.assertEqual(len(out["main_chat"]), len(out["chat_seq"]["main"]))
+        self.assertIn("a card in the chat of no fixed kind", err.getvalue())  # only the check's name
+        self.assertIn("an entry that can't be sent as it is", err.getvalue())
+        self.assertNotIn(secret, err.getvalue())
+
+    def test_a_showable_entry_is_kept_as_it_is_and_the_exit_check_still_refuses(self):
+        st = self.s.slots[self.slot]
+        good = {"from": "agent", "text": "Here.", "cards": [{"kind": "profile", "id": None}]}
+        st.main_chat.append(good)
+        self.assertIs(st.main_chat[-1], good)
+        self.assertEqual(self.view()["main_chat"][-1], good)
+        # The Warden's exit check is unchanged: a view carrying such a card, however it got there, is refused.
+        raw = self.s.phone_state(self.slot, effects=False)
+        view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
+        view["main_chat"] = list(view["main_chat"]) + [{"from": "agent", "text": "x",
+                                                        "cards": [{"kind": "no-such-kind", "id": None}]}]
+        self.assertIsNone(self.s.warden.exit_app_view(view, self.slot, self.s.account_of.get(self.slot),
+                                                      self.s.account_of.get))

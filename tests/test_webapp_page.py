@@ -507,6 +507,38 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertNotIn("Ada", out["emptied"])
         self.assertGreaterEqual(out["gets"], 2)
 
+    def test_a_refused_view_keeps_the_last_good_one_says_so_once_and_keeps_reading(self):
+        """TRUST.md #152: a poll or an action Belong answers 500 ("couldn't show that safely") never blanks the page."""
+        refused = '{ status: 500, body: { error: "Belong couldn\'t show that safely." } }'
+        out = self.run_page(f"""out.before = env.app();
+  let n = 0; env.onPhone = () => {{ n++; return {refused}; }};
+  env.onAct = () => ({{ status: 500, body: {{ error: "Belong couldn't show that safely." }} }});
+  await env.advance(6000); out.toast = env.el("toast").textContent;
+  await env.advance(10000); out.during = env.app(); out.refusedGets = n; out.quiet = env.el("toast").textContent;
+  await env.ctx.window.BelongApp.act("app_opened", {{}}); out.afterAct = env.app();
+  out.actQuiet = env.el("toast").textContent;
+  env.onPhone = () => null; await env.advance(6000); out.back = env.app();
+  await env.ctx.window.BelongApp.act("app_opened", {{}}); out.actToast = env.el("toast").textContent;""", self.ada)
+        self.assertIn("Ada", out["before"])
+        self.assertIn("Ada", out["during"])  # the last good view stays
+        self.assertNotIn("Loading", out["during"])
+        self.assertGreaterEqual(out["refusedGets"], 2)  # it keeps reading
+        self.assertIn("Your page couldn't be updated just now.", out["toast"])
+        self.assertNotIn("safely", out["toast"])
+        self.assertEqual(out["quiet"], "")  # said once, not on every poll
+        self.assertIn("Ada", out["afterAct"])  # an action whose view is refused keeps the last good one too
+        self.assertEqual(out["actQuiet"], "")
+        self.assertIn("Ada", out["back"])
+        self.assertIn("Your page couldn't be updated just now.", out["actToast"])  # said again after a good view
+
+    def test_a_refused_first_view_is_read_again_until_it_comes(self):
+        out = self.run_page("""out.first = env.app(); out.toast = env.el("toast").textContent;
+  env.onPhone = () => null; await env.advance(6000); out.later = env.app();""", self.ada,
+                            extra='env.onPhone = () => ({ status: 500, body: { error: "Belong couldn\'t show that safely." } });')
+        self.assertIn("Loading", out["first"])  # never an empty page
+        self.assertIn("Your page couldn't be updated just now.", out["toast"])
+        self.assertIn("Ada", out["later"])
+
 
 class TheChat(_Page, unittest.TestCase):
     """The page opens on one chat with the person's agent (the owner's choice); the dashboard is a menu item away and
@@ -822,6 +854,78 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn(">Age<", out["seg"])  # the age band is a shown fact
         self.assertIn("40\u201349", out["seg"])
 
+    def test_the_profile_shows_the_public_badges_they_hold_and_how_each_was_proven(self):
+        """A public badge they hold is on their own profile with how it was proven, in Belong's fixed words; one they
+        only applied for, or one that closed, is not."""
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        apps = [{"ref": "0123456789ab", "name": "Kite fliers", "state": "held", "proven": "Verified by answers to a few questions."},
+                {"ref": "ba9876543210", "name": "Harbor pilots", "state": "proof"},
+                {"ref": "aaaaaaaaaaaa", "name": "Glass blowers", "state": "closed"}]
+        view["badges"] = {**(view.get("badges") or {}), "applications": apps}
+        out = self.run_page("""const h = env.app(); const top = h.indexOf('class="profile-top"'), facts = h.indexOf('<div class="facts">', top);
+  out.seg = h.slice(top, facts); out.green = /class="badge success held-badge"[^>]*>Kite fliers/.test(out.seg);
+  out.label = out.seg.indexOf(">Badges<") > -1;""", view)
+        self.assertTrue(out["green"])  # under their name, in green, unlabeled
+        self.assertFalse(out["label"])
+        self.assertIn("Kite fliers", out["seg"])
+        self.assertIn("Verified by answers to a few questions.", out["seg"])
+        self.assertNotIn("Harbor pilots", out["seg"])
+        self.assertNotIn("Glass blowers", out["seg"])
+
+    def test_a_held_badges_note_says_what_it_means_then_how_it_was_verified(self):
+        """The hover note of a held badge on their profile: the line Belong's AI wrote once for the badge (the same for
+        everyone), then how it was verified in fixed words (TRUST.md #153)."""
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        apps = [{"ref": "0123456789ab", "name": "Bee keepers", "state": "held",
+                 "about": "Keeps honey bees and looks after their hives.", "proven": "Verified by answers to a few questions."}]
+        view["badges"] = {**(view.get("badges") or {}), "applications": apps}
+        out = self.run_page("""const h = env.app(); const t = h.indexOf('class="held-tip"'); out.tip = h.slice(t, h.indexOf("</span></span>", t));""",
+                            view)
+        self.assertIn("Keeps honey bees and looks after their hives.", out["tip"])
+        self.assertLess(out["tip"].index("Keeps honey bees"), out["tip"].index("Verified by answers to a few questions."))
+
+    def test_a_badge_card_names_its_checklist_what_a_proof_missed_and_narrower_choices(self):
+        """A badge with its own words shows them, never a generic caption: its checklist before anything is sent, what a
+        refused proof didn't show in that checklist's words, the plain lapse line; a name too broad offers the narrower
+        names as buttons, and picking one asks for it as their own message (TRUST.md #153, #154)."""
+        items = ["The rescue body that issued it", "The rescue grade it shows", "A date it is still valid until"]
+        due = {"ref": "0123456789ab", "name": "Swift water rescuers", "state": "proof",
+               "proof": {"kinds": ["issuer_confirms"], "lapses": True}, "why": None, "until": None,
+               "guide": "Send a photo of your rescue technician certificate.", "questions": None, "again": "not_shown",
+               "short": None, "late": False, "proven": None, "about": None, "checklist": items, "missing": [items[1]],
+               "choices": None}
+        broad = {"ref": "ba9876543210", "name": "Rescuers", "state": "closed", "proof": None, "why": "too_broad",
+                 "until": None, "guide": None, "questions": None, "again": None, "short": None, "late": False,
+                 "proven": None, "about": None, "checklist": None, "missing": None,
+                 "choices": ["Swift water rescuers", "Mountain rescuers"]}
+        view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [due, broad], "can_apply": True,
+                          "can_check": True}
+        out = self.run_page(f"""{TheSidePanel.WHERE} look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.due = card("{due['ref']}"); out.broad = card("{broad['ref']}");
+  env.click("bpick-{broad['ref']}-1"); await env.advance(20);
+  out.sent = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);""", view)
+        for i in items:
+            self.assertIn(i, out["due"])
+        self.assertIn("It didn&#39;t show: The rescue grade it shows.", out["due"].replace("'", "&#39;"))
+        self.assertIn("You&#39;ll renew it when your proof expires, or after a year.", out["due"].replace("'", "&#39;"))
+        for generic in ("Proof:", "public register", "Lasts until", "Doesn"):
+            self.assertNotIn(generic, out["due"])
+        self.assertIn("its name is too broad to check one way", out["broad"])
+        self.assertIn("Mountain rescuers", out["broad"])
+        self.assertEqual(out["sent"], ["I'd like the Mountain rescuers badge."])
+
+    def test_the_cards_words_for_each_kind_are_the_badge_stores(self):
+        """The card's plain words for each kind of proof, and how a held badge was verified, are the badge store's own
+        (badges.KIND_SEND, PROVEN_KIND), and so is why a proof was sent back (AGAIN)."""
+        from belong import badges
+        js = (Path(__file__).parent.parent / "belong" / "web" / "app.js").read_text()
+        for const, words in (("PROOF_WORDS", badges.KIND_SEND), ("VERIFIED_WORDS", badges.PROVEN_KIND),
+                             ("AGAIN_WORDS", badges.AGAIN)):
+            body = re.search(r"const " + const + r" = \{(.*?)\};", js, re.S).group(1)
+            got = dict(re.findall(r'(\w+): "((?:[^"\\]|\\.)*)"', body))
+            self.assertEqual(got, dict(words), const)
+
     def test_a_reply_with_a_listing_card_draws_that_listing_once_under_it(self):
         lid = self.lids["Ada"]
         view = self.with_reply(("Here's your listing.", [{"kind": "listing", "id": lid}]))
@@ -1025,10 +1129,34 @@ class TheSidePanel(_Page, unittest.TestCase):
                       "Please send one that is.</p>", out["listed"].replace("'", "&#39;"))
         self.assertIn("Register or license number", out["listed"])
         self.assertNotIn('type="file"', out["listed"])  # a register needs a number, not a photo
-        self.assertIn("Proven by answering a few questions, not a document.", out["held"])
+        self.assertIn("Verified by answers to a few questions.", out["held"])
         self.assertEqual(out["early"], 0)  # every question answered first
         self.assertEqual(out["sent"], [{"ref": light["ref"], "answers": ["A lopsided bowl", "Shapes from nothing",
                                                                          "My loop tool"]}])
+
+    def test_a_proof_whose_view_is_refused_keeps_the_last_good_view_and_is_not_offered_again(self):
+        # TRUST.md #152: POST /me/proof answering 500 means the proof was taken but the view refused: the held notice
+        # (never the server's words), the last good view stays, and the sent answers are cleared, not offered again.
+        qs = ["Which piece did you make first?", "What do you like most about the work?", "Which tool would you keep?"]
+        light = {"ref": "0123456789ab", "name": "Kiln hobbyists", "state": "proof",
+                 "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
+                 "guide": "Answer a few short questions about it.", "questions": qs, "again": None, "short": None,
+                 "late": False, "proven": None}
+        view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [light], "can_apply": True, "can_check": True}
+        r = light["ref"]
+        out = self.run_page(f"""{self.WHERE} look();
+  env.onProof = () => ({{ status: 500, body: {{ error: "Belong couldn't show that safely." }} }});
+  env.type("proof-answer-{r}-0", "A lopsided bowl"); env.type("proof-answer-{r}-1", "Shapes from nothing");
+  env.type("proof-answer-{r}-2", "My loop tool"); env.click("bproof-{r}"); await env.advance(20);
+  out.toast = env.el("toast").textContent; out.sent = env.calls.filter(c => c.url === "/me/proof").length;
+  out.left = (env.ctx.window.BelongApp.ui.proofAnswers || {{}})["{r}"] || null;
+  out.html = env.app();""", view)
+        self.assertEqual(out["sent"], 1)
+        self.assertIn("Your page couldn't be updated just now.", out["toast"])
+        self.assertNotIn("safely", out["toast"])
+        self.assertIsNone(out["left"])  # the proof was taken: nothing to send again
+        self.assertIn("Kiln hobbyists", out["html"])  # the last good view stays
 
     def test_a_badge_card_says_which_answers_fell_short_a_slow_check_and_how_a_held_badge_was_proven(self):
         # Answers sent back name which ones fell short and how, in fixed words in the error style (never the answers);
@@ -1044,7 +1172,7 @@ class TheSidePanel(_Page, unittest.TestCase):
         held = {"ref": "aaaaaaaaaaaa", "name": "Harbor pilots", "state": "held",
                 "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": "2027-11-27",
                 "guide": None, "questions": None, "again": None, "short": None, "late": False,
-                "proven": "A serious badge, proven by a public register."}
+                "proven": "Verified by a public register."}
         view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
         view["badges"] = {**(view.get("badges") or {}), "applications": [short, late, held], "can_apply": True,
                           "can_check": True}
@@ -1054,7 +1182,7 @@ class TheSidePanel(_Page, unittest.TestCase):
                       "those. Answer 2 repeats its question.</p>", out["short"])
         self.assertNotIn("Answer 1", out["short"])
         self.assertIn("Checking is taking longer than usual. Belong will keep trying.", out["late"])
-        self.assertIn("A serious badge, proven by a public register.", out["held"])
+        self.assertIn("Verified by a public register.", out["held"])
 
     def test_the_agents_progress_line_on_a_badge_comes_with_its_card(self):
         # The agent's own fixed line when proof is sent (main_agent.BADGE_PROOF_SENT) is a plain agent bubble in the
@@ -1514,39 +1642,29 @@ class TheSuggestions(_Page, unittest.TestCase):
         out = self.run_page(self.PILLS, self.mine([("a4", None, "live")], info[1:3]))
         self.assertFalse([i for i in out["ids"] if i.startswith(("pr-l-", "pr-i-"))])
 
-    def test_a_title_is_text_and_a_click_fills_it_and_sends_nothing(self):
+    def test_a_title_is_text_and_a_click_sends_it_as_typed(self):
         title = '<b>Bold</b> "q" & \'a\''
         out = self.run_page(self.PILLS + """
-  const before = env.writes().length;
-  env.click("pr-l-x-y-matches"); await env.advance(10);
-  out.value = env.el("comp-main").value; out.focus = env.ctx.document.activeElement && env.ctx.document.activeElement.id;
+  env.click("pr-l-x-y-matches"); await env.advance(50);
   out.bold = !!env.ctx.document.querySelector("#chat-prompts b");
-  out.sent = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);""",
+  out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);""",
                             self.mine([("x.y", title, "live")]))
         self.assertEqual(out["ids"][0], "pr-l-x-y-matches")
         self.assertEqual(out["words"][0], f"Any new matches for {title}?")
         self.assertFalse(out["bold"])  # drawn as text
-        self.assertEqual(out["value"], f"Any new matches for {title}?")
-        self.assertEqual(out["focus"], "comp-main")
-        self.assertEqual(out["sent"], [])
+        self.assertEqual(out["msgs"], [f"Any new matches for {title}?"])
 
-    def test_a_filled_one_the_list_has_since_dropped_is_still_a_suggestion(self):
-        # A poll pauses the listing, so the pill just filled is gone from the list; another pill still takes its place
-        # and the earlier one never comes back as if typed.
+    def test_while_a_reply_is_coming_a_suggestion_waits_in_the_box(self):
+        # Nothing is sent over a reply still being written: the suggestion waits in the box, as if typed.
         out = self.run_page(self.PILLS + """
-  env.click("pr-l-k1-matches"); await env.advance(10); out.filled = env.el("comp-main").value;
-  const v = JSON.parse(JSON.stringify(env.view().phone)); v.listings[0].active = false;
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_busy = true;
   env.ctx.window.BelongApp.setView(v); await env.advance(10);
-  out.after = [...env.ctx.document.querySelectorAll("#chat-prompts button")].map(b => b.id);
-  env.click("pr-settings"); await env.advance(10); out.swapped = env.el("comp-main").value;
-  env.click("send-main"); await env.advance(50);
-  out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text); out.back = env.el("comp-main").value;""",
+  env.click("pr-settings"); await env.advance(50);
+  out.value = env.el("comp-main").value;
+  out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);""",
                             self.mine([("k1", "Weekend canoe club", "live")]))
-        self.assertEqual(out["filled"], "Any new matches for weekend canoe club?")
-        self.assertNotIn("pr-l-k1-matches", out["after"])
-        self.assertEqual(out["swapped"], "Show my settings")
-        self.assertEqual(out["msgs"], ["Show my settings"])
-        self.assertEqual(out["back"], "")
+        self.assertEqual(out["value"], "Show my settings")
+        self.assertEqual(out["msgs"], [])
 
     def test_the_panel_takes_their_place_and_they_come_back_once_it_closes(self):
         out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -1558,33 +1676,18 @@ class TheSuggestions(_Page, unittest.TestCase):
         self.assertEqual((out["b"]["panel"], out["b"]["ids"]), (True, None))  # one or the other, never both
         self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]))
 
-    def test_a_suggestion_fills_the_composer_sends_nothing_and_never_loses_what_was_typed(self):
+    def test_a_suggestion_is_sent_at_once_and_never_loses_what_was_typed(self):
+        # A suggestion is entered as if typed and sent (the owner's choice): one message, its own words, never merged
+        # with what they had typed, which is held aside and comes back once it is sent.
         out = self.run_page(f"""{self.LOOK}
-  const proto = Object.getPrototypeOf(env.el("app")); proto.setSelectionRange = function (a, b) {{ this._sel = [a, b]; }};
-  const before = env.writes().length, box = () => env.el("comp-main");
-  env.click("pr-new"); await env.advance(10);
-  out.a = {{ value: box().value, focus: D.activeElement && D.activeElement.id, caret: box()._sel || null,
-    send: env.el("send-main").hasAttribute("disabled") }};
-  env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(env.view().phone))); await env.advance(10); out.polled = box().value;
-  env.click("pr-profile"); await env.advance(10); out.swapped = box().value;   // a prompt in place of a prompt
-  // The box focused when a suggestion is clicked (as Safari leaves it), caret at its start: the caret still goes to the end.
-  env.type("comp-main", ""); box().focus(); box().selectionStart = box().selectionEnd = 0; box()._sel = null;
-  env.click("pr-questions"); await env.advance(10); out.caret = box()._sel;
-  out.sent = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);
-  // What they typed is held aside, never sent with it, and comes back once it is sent.
-  env.type("comp-main", "half a thought"); env.click("pr-settings"); await env.advance(10); out.kept = box().value;
-  env.click("send-main"); await env.advance(50);
+  const box = () => env.el("comp-main");
+  env.click("pr-new"); await env.advance(50);
+  out.first = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text); out.after = box().value;
+  env.type("comp-main", "half a thought"); env.click("pr-settings"); await env.advance(50);
   out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text); out.back = box().value;""", self.view(True))
-        self.assertEqual(out["a"]["value"], "Make a new listing")
-        self.assertEqual(out["a"]["focus"], "comp-main")
-        self.assertEqual(out["a"]["caret"], [18, 18])  # the caret at its end
-        self.assertFalse(out["a"]["send"])  # Send ready, as if typed
-        self.assertEqual(out["polled"], "Make a new listing")  # a poll keeps it
-        self.assertEqual(out["swapped"], "Update my profile")
-        self.assertEqual(out["caret"], [18, 18])  # "Any new questions?": the end, not where the caret was
-        self.assertEqual(out["sent"], [])  # filling sends nothing
-        self.assertEqual(out["kept"], "Show my settings")
-        self.assertEqual(out["msgs"], ["Show my settings"])  # one message, never merged with what was typed
+        self.assertEqual(out["first"], ["Make a new listing"])
+        self.assertEqual(out["after"], "")
+        self.assertEqual(out["msgs"], ["Make a new listing", "Show my settings"])
         self.assertEqual(out["back"], "half a thought")  # what they typed stays
 
     def test_focus_on_a_suggestion_the_panel_replaces_goes_to_the_composer(self):

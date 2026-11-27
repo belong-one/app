@@ -335,6 +335,25 @@ BADGE_APPLIED = "I've applied for {name} for you. Send your proof on its card."
 BADGE_APPLIED_IN_APP = "I've applied for {name} for you. Send your proof on its card in Belong's app."
 BADGE_APPLIED_NO_CHECK = "I've applied for {name} for you. Checking proof needs Belong's AI, which isn't on here."
 BADGE_REFUSED = "Belong can't offer that badge because {reason}."
+# A name too broad to check one way: the narrower names Belong's review offered (badges.TOO_BROAD), already through the
+# fixed name rule and the Warden's check, offered as choices (on the card's buttons where this chat draws cards).
+BADGE_NARROWER = "A narrower one could work instead: {names}. Pick one on its card."
+BADGE_NARROWER_NO_CARD = "A narrower one could work instead: {names}. Tell me which one you'd like."
+# What a proof that didn't show it failed to show, in its badge's own checked checklist words (badges.missing_lines).
+BADGE_MISSING = "It didn't show: {items}."
+
+
+def badge_narrower(choices, cards: bool) -> str:
+    """The fixed line offering the narrower names of a badge too broad to check one way."""
+    names = [str(c) for c in choices or ()]
+    said = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+    return (BADGE_NARROWER if cards else BADGE_NARROWER_NO_CARD).format(names=said)
+
+
+def badge_missing(items) -> str:
+    """The fixed line naming what a proof didn't show, from its badge's own checklist items, or "" with none."""
+    items = [str(i) for i in items or ()]
+    return BADGE_MISSING.format(items="; ".join(items)) if items else ""
 # Asked for one they already applied for: where it stands and what to do next, in fixed words (badge_already).
 BADGE_ALREADY = {"waiting": "You've already applied for {name}. Your application waits until the badge opens.",
                  "proof": "You've already applied for {name}: send your proof on its card.",
@@ -419,6 +438,7 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
         return BADGE_ASKS_CHANGED.format(name=name, again=AGAIN[BADGE_CHANGED])
     if state == "proof" and row.get("again") in AGAIN and was == "checking":
         again = " ".join([AGAIN[row["again"]], *(short_lines(row.get("short")) if row["again"] == ANSWERS_SHORT
+                                                 else [badge_missing(row.get("missing"))] if row.get("missing")
                                                  else [])])
         return (BADGE_ANSWERS_BACK if answers else BADGE_SENT_BACK).format(name=name, again=again)
     if state == "proof" and was == "waiting":
@@ -426,7 +446,8 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
             name=name)
     if state == "closed" and was != "closed":
         why = {**REFUSALS, **APP_CLOSED}.get(row.get("why"), APP_CLOSED["unchecked_proof"])
-        return BADGE_CLOSED_NOW.format(name=name, why=why)
+        line = BADGE_CLOSED_NOW.format(name=name, why=why)
+        return line + " " + badge_narrower(row["choices"], cards) if row.get("choices") else line
     return None
 
 

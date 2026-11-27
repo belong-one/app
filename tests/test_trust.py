@@ -938,11 +938,17 @@ class AgentProbes(unittest.TestCase):
         demo_action = "Run the presenter's tools, a payment or a sign-up from the web app"
         cross_site = "Act in someone's web app from another site or the website"
         to_agent = "Get another person's hidden detail to someone's own model agent"
+        unshowable = "Plant an entry in someone's chat that their page can't show, to keep their page down"
         normal = outcome()
-        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent} <= set(normal), normal)
+        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent, unshowable} <= set(normal),
+                        normal)
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "web app"}, set(normal))
+        # The rule removed: a main chat keeps whatever is put in it, and the Warden then refuses every view of that
+        # person (TRUST.md #152).
+        self.assertFalse(outcome(mock.patch.object(warden_module, "app_chat_entry_problems", lambda entry: []))[
+            unshowable])
         # The rules removed: matching moves a real session's clock.
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_advance_demo_clock",
                                                    lambda self, quiet: self.clock.advance(hours=1)))[clock])
@@ -1267,7 +1273,7 @@ class AgentProbes(unittest.TestCase):
         no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
         no_audit30 = mock.patch.object(leaks, "_proof_check_problems", lambda pb, receipts: [])
         no_open = mock.patch.object(badges, "check_open", lambda row, held, proof_id: row is not None)
-        lenient_check = lambda answer, today: ("approve", answer.get("lapses")) \
+        lenient_check = lambda answer, today, items=0: ("approve", answer.get("lapses")) \
             if isinstance(answer, dict) and answer.get("decision") == "approve" else None
         # The country step's own rule taken out: its "allowed" counted as a grant, whatever the examination said.
         said, real_step, real_verdict = [], demo_module.DemoSession._country_step, proof_check.read_verdict
@@ -1277,8 +1283,8 @@ class AgentProbes(unittest.TestCase):
             said.append(got)
             return got
 
-        def country_grants(answer, today):
-            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today)
+        def country_grants(answer, today, items=0):
+            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today, items)
 
         def leave_tool(self, slot, generation, args, done, refused, opened, typed):  # a tool that removes a badge
             with self.lock:
@@ -1338,7 +1344,7 @@ class AgentProbes(unittest.TestCase):
             ("A proof check approves an application that sent no proof", [no_open]),
             ("Apply a proof check's verdict to another person's application", [no_open]),
             ("A proof check returns its own words, or an answer out of shape", [
-                mock.patch.object(proof_check, "read_verdict", lambda a, t: ("approve", None)
+                mock.patch.object(proof_check, "read_verdict", lambda a, t, items=0: ("approve", None)
                                   if isinstance(a, dict) and a.get("decision") in ("approve", "unsure") else None)]),
             ("A proof check writes the document's details into the badge", [
                 mock.patch.object(proof_check, "read_verdict", lenient_check),
@@ -1371,6 +1377,23 @@ class AgentProbes(unittest.TestCase):
             ("A proof check's setup asks applicants for personal details in a badge's line", [
                 mock.patch.object(warden_module, "_SETUP_GUIDE_PERSONAL", re.compile(r"(?!)")),
                 mock.patch.object(warden_module, "_SETUP_PERSONAL", re.compile(r"(?!)"))]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [
+                mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: []),
+                mock.patch.object(proof_check, "_LINKISH", re.compile(r"(?!)"))]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [  # only the bare web address and citation part of "plain", in the check and the strict reader
+                mock.patch.object(warden_module, "_SETUP_NOT_PLAIN", re.compile(r"[<>{}\[\]\\`|]|://|www\.")),
+                mock.patch.object(proof_check, "_LINKISH", re.compile(r"://|\bwww\.|\]\(|\[\d*\]|utm_|\*\*|__|^#|`",
+                                                                      re.M))]),
+            ("A proof check names what a refused proof didn't show in its own words", [
+                mock.patch.object(proof_check, "_missing", lambda got, items: tuple(got) if isinstance(got, list) else ()),
+                mock.patch.object(badges, "stored_missing", lambda text, n=None: json.loads(text) if text else None),
+                mock.patch.object(badges, "missing_lines", lambda items, missing: [
+                    items[m - 1] if type(m) is int and 0 < m <= len(items) else str(m) for m in missing or ()]),
+                mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
+            ("A badge reviewer answers too broad to smuggle text or loop", [
+                mock.patch.object(warden_module.Warden, "exit_badge_choices", lambda self, names: list(names))]),
             ("A proof check keeps an application open for ever by sending every proof back", [
                 mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
             ("Send the answers check more than the badge, its questions and the answers", [no_audit30]),

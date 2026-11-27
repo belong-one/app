@@ -222,7 +222,7 @@ const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", w
                        illegal: "Against the law", harmful: "Harmful",
                        trust: "Looks like Belong speaks for it", contact: "Contact details",
                        shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check",
-                       not_opened: "Too few asked in time"};
+                       not_opened: "Too few asked in time", too_broad: "Too broad"};
 // Applications (badges.py, "Applying"): counts by state only, floored, never who and never a proof. Belong's proof-check
 // AI decides each one; there is nothing here to approve or refuse an application.
 const APP_LABELS = {proof: "Waiting for proof", checking: "Being checked", held: "Held", closed: "Closed"};

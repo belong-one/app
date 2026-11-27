@@ -401,9 +401,9 @@ const realTransport = {
   async get(light) {
     const r = await fetch("/me/phone" + (light ? "?light=1" : ""), { credentials: "same-origin", cache: "no-store" });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 401) { location.replace(data.signin || "/"); return null; }
+    if (r.status === 401) { signingIn = true; location.replace(data.signin || "/"); return null; }
     if (r.status === 429) return null;  // read again a moment later
-    if (!r.ok) throw new Error(data.error || "Belong couldn't be reached.");
+    if (!r.ok) throw Object.assign(new Error(data.error || "Belong couldn't be reached."), { status: r.status });
     return data;
   },
   // Proof for a public badge application: its own path, the only one that takes a photo.
@@ -412,6 +412,7 @@ const realTransport = {
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json().catch(() => ({}));
     if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
+    if (r.status === 500) return { error: HELD_NOTE, held: true };  // the proof was taken, the view refused
     if (!r.ok) return { error: data.error || "That didn't work. Try again." };
     return data;
   },
@@ -420,10 +421,16 @@ const realTransport = {
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
     const data = await r.json().catch(() => ({}));
     if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
+    if (r.status === 500) return { error: HELD_NOTE, held: true };  // the view refused: the last good one stays
     if (!r.ok) return { error: data.error || "That didn't work. Try again." };
     return data;
   },
 };
+// When Belong refuses to send a view (its Warden's exit check found something it couldn't show safely), the page keeps
+// the last good view on screen, says so once in fixed words and keeps reading again: never a blank page (TRUST.md #152).
+const HELD_NOTE = "Your page couldn't be updated just now. It keeps trying.";
+let heldSaid = false, signingIn = false;
+function heldView() { if (!heldSaid) { heldSaid = true; toast(HELD_NOTE); } }
 let transport = realTransport;
 
 function take(data, light) {
@@ -445,6 +452,7 @@ async function act(name, body, opts = {}) {
   try {
     const out = await transport.act(name, body || {});
     if (mine !== epoch) return false;
+    if (out && out.held) { heldView(); return false; }
     if (out && out.error) { toast(out.error); return false; }
     take(out);
     return out || true;
@@ -478,8 +486,9 @@ async function poll() {
   try {
     const hidden = typeof document.hidden === "boolean" && document.hidden;
     const data = await transport.get(hidden);
+    if (data) heldSaid = false;
     if (!tourOn && take(data, hidden)) afterChange();
-  } catch (e) { /* the next one tries again */ }
+  } catch (e) { if (e && e.status === 500 && !tourOn) heldView(); /* the next one tries again */ }
   finally { polling = false; schedule(); }
 }
 function wake() { lastInput = now(); if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
@@ -747,7 +756,16 @@ function mainProfileHtml() {
   const birthday = born ? `<div class="body-s hidden-row">Birthday: <span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></div>`
     : addBirthday ? `<div class="fact-row"><label class="label tertiary" for="me-birthday">Birthday</label><span class="row"><input class="input" id="me-birthday" type="date" autocomplete="bday" value="${esc(ui.birthday || "")}" data-on-input="birthday" data-on-change="birthday"><button class="btn secondary sm" id="me-birthday-save" data-act="save-birthday">Save</button></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
-  return `<div class="profile-top"><div class="hello">${helloHtml(true)}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
+  // Their public badges they hold, drawn as badges; hovering or focusing one says what it means (one line Belong's AI
+  // wrote once for the badge, the same for everyone, through the Warden's check) and how it was verified, in Belong's
+  // fixed words (badges.proven_line). Never its severity, which is Belong's own.
+  const held = ((P && P.badges && P.badges.applications) || []).filter(a => a.state === "held");
+  // Under their name, unlabeled (a badge reads as one), in green (the owner's choice).
+  const badgeRows = held.length ? `<div class="held-badges" role="list" aria-label="Badges">${held.map(a => {
+    const tip = `tip-${idPart(a.ref)}`;
+    return `<span class="held-badge-wrap" role="listitem"><span class="badge success held-badge" tabindex="0" aria-describedby="${tip}">${esc(a.name)}</span><span class="held-tip" role="tooltip" id="${tip}"><span class="held-tip-name">${esc(a.name)}</span>${a.about ? `<span class="body-s">${esc(a.about)}</span>` : ""}${a.proven ? `<span class="caption secondary">${esc(a.proven)}</span>` : ""}</span></span>`;
+  }).join("")}</div>` : "";
+  return `<div class="profile-top"><div class="hello">${helloHtml(true)}${badgeRows}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
     <div class="profile-details"><div class="facts">${age}${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
       ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell your agent about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
     ${hidden.length || birthday ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
@@ -949,7 +967,19 @@ function fillPrompt(k) {
   const typed = (ui.drafts.main || "").trim();
   if (typed && typed !== ui.filledPrompt && !list.some(([, t]) => t === typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
   ui.drafts.main = p[1]; ui.filledPrompt = p[1];
-  ui.focusNext = "comp-main"; ui.caretEnd = true; render();
+  ui.focusNext = "comp-main"; ui.caretEnd = true;
+  // Sent at once, as if typed and entered (the owner's choice); while a reply is still coming it waits in the box.
+  if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
+}
+// A narrower badge picked on a card asks for it as usual: their own words to their Concierge, sent at once like a
+// suggestion (fillPrompt), what they had typed held aside.
+function pickBadge(name) {
+  if (typeof name !== "string" || !name) return;
+  const text = `I'd like the ${name} badge.`, typed = (ui.drafts.main || "").trim();
+  if (typed && typed !== ui.filledPrompt) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
+  ui.drafts.main = text; ui.filledPrompt = text;
+  ui.focusNext = "comp-main"; ui.caretEnd = true;
+  if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
 }
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
@@ -1356,12 +1386,23 @@ function oppAsks(o) {
 // checked, held (with Leave, and how it was proven, so answers never pass for a document), or closed with Belong's fixed
 // reason.
 // Withdraw (any time before it closes) and Leave ask first, then a destructive button does it. Never a count, never who
-// else asked.
-const PROOF_WORDS = {identity_document: "an identity document", email_code: "a code sent to an email address",
-  public_register: "a public register", issuer_confirms: "the issuer confirming it",
-  questions: "answering a few questions, not a document"};
+// else asked. A badge with its own words (its line of what to send, its checklist of what the proof must show) shows
+// those, never generic ones; what a refused proof didn't show is said in its checklist's own words; a name too broad to
+// check one way offers the narrower names Belong's review gave, each a button that asks for it.
+// What each kind of proof is, in plain words (badges.KIND_SEND, the same words): said while the badge isn't open yet.
+const PROOF_WORDS = {identity_document: "a clear photo of your passport, national identity card or driving license",
+  email_code: "a code sent to your organization's mail",
+  public_register: "your registration or license number, so it can be looked up in the public register",
+  issuer_confirms: "a photo of the certificate, card or letter that grants it",
+  questions: "answers to a few short questions"};
+// How a held badge was verified, by kind (badges.PROVEN_KIND, the same words): only where its row has no line of its own.
+const VERIFIED_WORDS = {identity_document: "an identity document", email_code: "a code sent to an organization's mail",
+  public_register: "a public register", issuer_confirms: "a letter, certificate or card from whoever grants it",
+  questions: "answers to a few questions"};
+// How long a held badge lasts, when it lapses: plain and short, nothing when it never does.
+const LAPSE_LINE = "You'll renew it when your proof expires, or after a year.";
 // Why it waits for proof again (badges.AGAIN), each followed by what to send.
-const AGAIN_WORDS = {not_shown: "That proof didn't show it. Please send one that clearly does.",
+const AGAIN_WORDS = {not_shown: "That proof didn't clearly show you hold this badge. Please send one that does.",
   unreadable: "That proof couldn't be read. Please send a clearer one.",
   wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
   expired: "That proof has expired. Please send one that's still current.",
@@ -1385,20 +1426,25 @@ const CLOSED_WORDS = {trust: "its name would look like Belong speaks for it",
   not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
   unreadable: "the proof couldn't be read", wrong_kind: "that isn't the proof this badge needs",
   not_allowed_where_you_are: "it isn't allowed in your country", unchecked_proof: "Belong couldn't check the proof",
-  removed: "Belong removed the badge", lapsed: "it ran out", tries: "the proof was sent back too many times"};
+  removed: "Belong removed the badge", lapsed: "it ran out", tries: "the proof was sent back too many times",
+  too_broad: "its name is too broad to check one way"};
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
 // The fixed opening of Belong's refusal of a badge (main_agent.BADGE_REFUSED), the same in every wording it has had.
 const REFUSED_OPENING = "Belong can't offer that badge";
-const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "You hold it"], closed: ["error", "Closed"]};
+const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"], closed: ["error", "Closed"]};
 function badgeAppCard(b) {
   const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
   // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
   const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.closed;
   const kinds = b.proof ? b.proof.kinds : [];
-  // A held badge says how it was proven in Belong's fixed words from its severity and kinds (badges.proven_line).
-  const how = b.state === "held" && b.proven ? esc(b.proven)
-    : `${b.state === "held" ? "Proven by" : "Proof:"} ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(b.state === "held" ? " or " : ", "))}.`;
-  const proof = b.proof ? `<p class="caption secondary">${how} ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
+  // Under the name: while it waits to open, what they'll send in plain words; once held, what it means and how it was
+  // verified (badges.proven_line); while proof is due, nothing generic (the badge's own line and checklist say it).
+  // Then, where it lapses, when it is renewed.
+  const how = b.state === "waiting" ? `You'll send ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(", or "))}.`
+    : b.state === "held" ? [b.about, b.proven || `Verified by ${kinds.map(k => VERIFIED_WORDS[k] || k).join(" or ")}.`]
+      .filter(Boolean).map(esc).join(" ") : "";
+  const lapse = b.proof && b.proof.lapses && b.state !== "closed" ? LAPSE_LINE : "";
+  const proof = how || lapse ? `<p class="caption secondary">${[how, esc(lapse)].filter(Boolean).join(" ")}</p>` : "";
   // Withdraw or Leave: the first tap asks, then Cancel or a destructive button that does it.
   const leave = word => ui.leaveAsk === b.ref
     ? `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bcancel-${id}" data-act="leave-public-cancel">Cancel</button>
@@ -1408,11 +1454,19 @@ function badgeAppCard(b) {
   if (b.state === "waiting") body = `<p class="body-s">Your application waits until the badge opens.</p>${leave("Withdraw")}`;
   else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${b.late ? `<p class="caption secondary" role="status">${esc(CHECK_LATE)}</p>` : ""}${leave("Withdraw")}`;
   else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${leave("Leave")}`;
-  else if (b.state === "closed") body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>`;
+  else if (b.state === "closed") {
+    const picks = Array.isArray(b.choices) ? b.choices.filter(n => typeof n === "string") : [];
+    body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>${picks.length ? `<p class="body-s">A narrower one could work instead.</p>
+      <div class="row wrap" role="group" aria-label="Narrower badges">${picks.map((n, i) => `<button class="btn secondary sm" id="bpick-${id}-${i}" data-act="badge-choice" data-name="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : ""}`;
+  }
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
     const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>`;
+    // What it didn't show, in the badge's own checklist words (badges.missing_lines), never the check's own words.
+    const missed = Array.isArray(b.missing) && b.missing.length ? [`It didn't show: ${b.missing.join("; ")}.`] : [];
+    const items = Array.isArray(b.checklist) ? b.checklist : [];
+    const must = items.length ? `<p class="label tertiary" id="bmust-${id}">It needs to show</p><ul class="body-s checklist" aria-labelledby="bmust-${id}">${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>${must}`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
     const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
@@ -1462,8 +1516,9 @@ async function sendProof(ref) {
   try {
     const out = await transport.proof(qs ? { ref, answers } : { ref, photo, text });
     if (mine !== epoch) return;
-    if (out && out.error) { toast(out.error); return; }
-    delete ui.proofPhoto[ref]; delete ui.proofText[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
+    if (out && out.error && !out.held) { toast(out.error); return; }
+    if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
+    if (out && out.held) { heldView(); return; }  // the proof went; the next read brings the view
     take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
   finally { if (mine === epoch) { pending--; afterChange(); } }
@@ -1866,6 +1921,7 @@ function toggleCollapse(k) {
 // Every click a control can make: its data-act names one of these, with its data-* as arguments.
 const ACTS = {
   "send-proof": el => sendProof(el.dataset.ref),
+  "badge-choice": el => pickBadge(el.dataset.name),
   "leave-public-ask": el => { ui.leaveAsk = el.dataset.ref; ui.focusNext = "bcancel-" + el.dataset.ref; render(); },
   "leave-public-cancel": () => { const ref = ui.leaveAsk; ui.leaveAsk = null; ui.focusNext = "bleave-" + ref; render(); },
   "leave-public": el => { ui.leaveAsk = null; act("badge_public_leave", { ref: el.dataset.ref }); },
@@ -2172,9 +2228,18 @@ async function mount() {
     if (window.BelongTour) window.BelongTour.start();
     return;
   }
+  // The first view: read again every few seconds until it comes (a refused or unreachable one never leaves the page
+  // empty for good).
   let data = null;
-  try { data = await realTransport.get(false); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
+  for (;;) {
+    try { data = await realTransport.get(false); lastPoll = now(); } catch (e) {
+      if (e && e.status === 500) heldView(); else toast("Belong couldn't be reached. Try again.");
+    }
+    if (data || signingIn) break;
+    await new Promise(r => setTimeout(r, 5000));
+  }
   if (!data) return;
+  heldSaid = false;
   take(data);
   ui.lastAgentLines = agentLines();
   // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload

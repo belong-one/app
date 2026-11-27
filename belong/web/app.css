@@ -569,10 +569,12 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .cs-mono .chat-prompts .prompt-btn, .cs-mono .chat-prompts .label { font-family: var(--font-mono); }
 .chat-app .ref-btn { font: inherit; text-indent: 0; padding: 0; margin: 0; border: 0; background: none; color: var(--text-tertiary);
   text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.chat-app .ref-btn:hover, .chat-app .ref-btn.on { color: var(--text-secondary); }
-.chat-app .ref-btn.on { text-decoration: underline solid var(--accent-ai); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.chat-app .ref-btn:hover { color: var(--text-secondary); }
+/* The one whose card is open in the side panel: coral, the thin accent line, until another opens or the panel closes. */
+.chat-app .ref-btn.on, .cs-messenger .chat-pane .bubble.me .ref-btn.on { color: var(--text-accent); text-decoration: underline solid var(--border-accent);
+  text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
-.cs-messenger .chat-pane .bubble.me .ref-btn { color: var(--text-secondary); }
+.cs-messenger .chat-pane .bubble.me .ref-btn:not(.on) { color: var(--text-secondary); }
 /* The switch of looks: the rail's chat style button, above dark mode; its tiles open in a row beside it on hover, or
    while it is open (a click or Enter: touch and the keyboard). Only on the desktop layout, where the rail is; the choice
    holds on the phone too. The pop's padding bridges the gap so the pointer can cross to it. */
@@ -741,3 +743,18 @@ html.tour-playing:not(.tour-pointer-moved), html.tour-playing:not(.tour-pointer-
 /* The Belong mark as a way back to the chat: the mark itself, no button look. */
 .logo-home { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; display: inline-flex; align-items: center; border-radius: var(--radius-sm); }
 .logo-home:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+
+/* Public badges on the profile: drawn as badges; a short note on hover or focus says how each was verified. */
+.held-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.held-badge-wrap { position: relative; display: inline-flex; }
+.held-badge { cursor: default; }
+.held-badge:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
+.held-tip { display: none; position: absolute; left: 0; top: calc(100% + var(--space-2)); z-index: 20; min-width: 200px; max-width: 280px;
+  flex-direction: column; gap: 4px; padding: var(--space-2) var(--space-3); background: var(--surface-card); color: var(--text-primary);
+  border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+.held-badge-wrap:hover .held-tip, .held-badge:focus + .held-tip { display: flex; }
+.held-tip-name { font-weight: 600; }
+/* A public badge's card: its checklist of what the proof must show, and narrower badges offered as buttons. */
+.checklist { margin: var(--space-1) 0 var(--space-3); padding-left: var(--space-5); }
+.checklist li + li { margin-top: var(--space-1); }
+.row.wrap { flex-wrap: wrap; }

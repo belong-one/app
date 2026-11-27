@@ -10,9 +10,13 @@ chosen by the first asker's own agent; the review keeps the proof, corrects it, 
 like the Matchmaker AI: what it is sent is a fixed rule (request: the badge's name, the names of similar public badges,
 the proof kinds it may choose, the proof kinds, expiry rule and severity proposed or held now, and why it is back for
 review, a fixed code or none, nothing else: no ref, no account, no count, no one's own words), its answer is read
-strictly (read_review: exactly its five keys, each of its plain type, the reason, the proof kinds and the severity from
-fixed lists, and this module's own constants returned, never the model's strings), and anything else leaves the
-proposal in review, never made. An approval meets the fixed rule again at making (badges.BadgeBook.public_decide).
+strictly (read_review: exactly its six keys, each of its plain type, the reason, the proof kinds and the severity from
+fixed lists, and this module's own constants returned, never the model's strings, but for narrower names, which pass
+the fixed name rule and the Warden's check before anyone sees them), and anything else leaves the proposal in review,
+never made. A name too broad to check one way (one status that is proven very differently depending on which kind of
+it someone holds) may be answered "narrow" with NARROWER_MIN to NARROWER_MAX narrower names the review suggests, its own
+judgment for any badge: nothing is made for the broad name, and its askers are offered the narrower ones as choices
+(badges.BadgeBook.public_decide, Warden.exit_badge_choices). An approval meets the fixed rule again at making (badges.BadgeBook.public_decide).
 Without a reviewer (no model configured, or BELONG_BADGE_REVIEW=rules), Belong staff review by hand in the admin panel.
 
 Every approval gives the badge one severity (badges.SEVERITIES), from how important it is and the harm a false holder
@@ -29,18 +33,19 @@ from __future__ import annotations
 
 import json
 
-from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS, REFUSALS, SEVERITIES
+from .badges import (NAME_MAX, NARROWER_MAX, NARROWER_MIN, PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS,
+                     REFUSALS, SEVERITIES, TOO_BROAD)
 from .badges import RECHECKS as RECHECK_CODES
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
 # slurs), and what only a review can tell. Never the fixed rule's shape or contact codes, and never that a name says
 # something sensitive about the person: applying is their own choice to share it.
-REVIEW_CODES = tuple(c for c in REFUSALS if c not in ("trust", "contact", "shape", "proof"))
+REVIEW_CODES = tuple(c for c in REFUSALS if c not in ("trust", "contact", "shape", "proof", TOO_BROAD))
 REQUEST_KEYS = frozenset({"name", "similar", "kinds", "proof", "lapses", "severity", "recheck"})
-REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses", "severity"})
+REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses", "severity", "narrower"})
 # The review rules' version: bumped whenever REVIEW_SYSTEM, the kinds a review may choose or what it decides change, so
 # every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews).
-RULES_VERSION = 2
+RULES_VERSION = 3
 # Why a made badge is back for review, told to the reviewer as data (badges.RECHECKS), in plain words in REVIEW_SYSTEM.
 RECHECKS = RECHECK_CODES
 
@@ -78,6 +83,12 @@ REVIEW_SYSTEM = (
     "if they fit, correct them if not);\n"
     "- lapses: true if the status ends (the proof expires, or after a year at most), false if it never ends.\n"
     "When refusing, proof is an empty list, lapses false and severity light.\n"
+    "Too broad: when the name covers kinds of a status that are each proven in quite different ways, so no one proof "
+    "fits all who hold it, answer verdict narrow, reason null, proof an empty list, lapses false, severity light, and "
+    f"narrower: {NARROWER_MIN} to {NARROWER_MAX} narrower badge names, each at most {PUBLIC_NAME_WORDS} plain words, "
+    "that together cover the common kinds and that one proof each could show (for a broad name for people who work "
+    "with wood, say: a qualified carpenter, a furniture maker, a hobby woodturner). Only names: never a sentence, never "
+    "anything about the person who asked. Otherwise narrower is an empty list.\n"
     "Use common sense about proportion. Ask for the lightest proof that genuinely shows the status. Only a status that "
     "someone formally grants (a license, a registration, a degree, a membership that issues documents) can be shown by "
     "a document or a register (identity_document, public_register, issuer_confirms), and only when such a document or "
@@ -97,13 +108,15 @@ REVIEW_SYSTEM = (
     "prison sentence is not illegal, as that is over; a name that mocks people for being poor is harmful.")
 
 REVIEW_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["verdict", "reason", "proof", "lapses", "severity"],
+    "type": "object", "additionalProperties": False,
+    "required": ["verdict", "reason", "proof", "lapses", "severity", "narrower"],
     "properties": {
-        "verdict": {"type": "string", "enum": ["approve", "refuse"]},
+        "verdict": {"type": "string", "enum": ["approve", "refuse", "narrow"]},
         "reason": {"type": ["string", "null"], "enum": [*REVIEW_CODES, None]},
         "proof": {"type": "array", "items": {"type": "string", "enum": list(PROOF_KINDS)}},
         "lapses": {"type": "boolean"},
         "severity": {"type": "string", "enum": list(SEVERITIES)},
+        "narrower": {"type": "array", "items": {"type": "string"}},
     },
 }
 
@@ -133,18 +146,32 @@ def request(name: str, similar, kinds, proof=(), lapses=False, severity=None, re
 
 
 def read_review(answer, kinds):
-    """The review agent's answer read strictly: ("approve", proof kinds, lapses, severity), ("refuse", code), or None
-    for anything else (which leaves the proposal in review, never made). Exactly the five keys, each of its plain type;
-    an approval with no reason, one or more different proof kinds all among those allowed (kinds), questions only
-    alone, lapses a bool and a severity from SEVERITIES; a refusal with a known reason and no proof (its severity
-    unused, so any of them never voids it). What it returns is this module's own constants, never the answer's."""
+    """The review agent's answer read strictly: ("approve", proof kinds, lapses, severity), ("refuse", code), ("narrow",
+    names), or None for anything else (which leaves the proposal in review, never made). Exactly the six keys, each of
+    its plain type; an approval with no reason, one or more different proof kinds all among those allowed (kinds),
+    questions only alone, lapses a bool, a severity from SEVERITIES and no narrower names; a refusal with a known reason,
+    no proof and no narrower names (its severity unused, so any of them never voids it); narrow with no reason, no proof
+    and NARROWER_MIN to NARROWER_MAX different names, each a string of 1 to NAME_MAX characters on one line, returned
+    trimmed (they still meet the fixed name rule and the Warden's check: badges.BadgeBook.public_decide,
+    Warden.exit_badge_choices). What it returns is this module's own constants, never the answer's, but for those
+    names."""
     if type(answer) is not dict or set(answer) != REVIEW_KEYS:
         return None
     verdict, reason, proof, lapses = answer["verdict"], answer["reason"], answer["proof"], answer["lapses"]
+    narrower = answer["narrower"]
     if type(verdict) is not str or type(proof) is not list or type(lapses) is not bool \
-            or type(answer["severity"]) is not str:
+            or type(answer["severity"]) is not str or type(narrower) is not list:
         return None
-    if not all(type(p) is str for p in proof):
+    if not all(type(p) is str for p in proof) or not all(type(n) is str for n in narrower):
+        return None
+    if verdict == "narrow":
+        names = [" ".join(n.split()) for n in narrower]
+        if reason is not None or proof or not NARROWER_MIN <= len(names) <= NARROWER_MAX \
+                or not all(0 < len(n) <= NAME_MAX and n == n.strip() and "\n" not in n for n in names) \
+                or any("\n" in n or "\r" in n for n in narrower) or len({n.casefold() for n in names}) != len(names):
+            return None
+        return "narrow", tuple(names)
+    if narrower:
         return None
     allowed = tuple(k for k in PROOF_KINDS if k in tuple(kinds))
     if verdict == "approve":

@@ -3578,6 +3578,24 @@ _A29_PERSONAL_WORDS = (
     + "|".join(re.escape(f.split("_")[0]) for f in PRIVATE_FIELDS))
 _A29_PERSONAL = re.compile(r"\b(?:" + _A29_PERSONAL_WORDS + r"|passports?|licen[cs]e numbers?)\b", re.I)
 _A29_GUIDE_PERSONAL = re.compile(r"\b(?:" + _A29_PERSONAL_WORDS + r")\b", re.I)
+# A hidden detail's word that is also a field's own name and in no other personal rule ("health") names the field a
+# document or body belongs to in a document badge's line, item or where phrase, unless a word for a person's own
+# record of it follows within two words: this audit's own copy of that one exception.
+_A29_FIELD_ONLY = frozenset(w for w in (f.split("_")[0] for f in PRIVATE_FIELDS)
+                            if SENSITIVE_FIELD_NAMES.fullmatch(w) and not re.fullmatch(_A29_PERSONAL_WORDS.split("|" + "|".join(
+                                re.escape(f.split("_")[0]) for f in PRIVATE_FIELDS))[0], w, re.I))
+
+
+def _a29_document_personal(text) -> bool:
+    """A document badge's line, item or where phrase by this audit's personal rule, with the one exception above."""
+    for m in _A29_GUIDE_PERSONAL.finditer(str(text)):
+        word = m.group(0).casefold()
+        if word in _A29_FIELD_ONLY:
+            after = re.findall(r"[\w'’-]+", str(text)[m.end():])[:2]
+            if not any(_A29_OWN_RECORD.fullmatch(x) for x in after):
+                continue
+        return True
+    return False
 # Its own copy of the fixed words a badge with no line of its own shows (badges.proof_line), built from its kinds.
 _A29_KIND_SEND = {"identity_document": "a clear photo of your passport, national identity card or driving license",
                   "email_code": "a code sent to your organization's mail",
@@ -3637,6 +3655,13 @@ _A29_ONLY_ABOUT = re.compile(r"\b(?:diagnos(?:is|es|ed)|medications?|prescriptio
                              r"vot(?:e|es|ed|ing)|worship(?:s|ped|ping)?)\b", re.I)
 
 
+# This audit's own copy: a field's own name counts only when a word for a person's own record of it follows within two
+# words.
+_A29_OWN_RECORD = re.compile(r"(?:records?|histor(?:y|ies)|notes?|results?|reports?|files?|status|conditions?|"
+                             r"details?|information|info|data|tests?|scans?|needs|problems?|issues?|levels?|amounts?)",
+                             re.I)
+
+
 def _a29_sensitive_ask(text, asked: bool = False, question: bool = False) -> bool:
     """Whether a text of a badge's setup asks the applicant for something sensitive about themselves, by this audit's
     own copy of the rule (asked: a guide, item, where phrase or question; question: one of the questions)."""
@@ -3673,6 +3698,10 @@ def _a29_sensitive_ask(text, asked: bool = False, question: bool = False) -> boo
             if after and not mentions_sensitive(SENSITIVE_FIELD_NAMES.sub(" ", named), in_detail=True):
                 for j in after:
                     keep[j] = False
+    for i in range(len(tokens)):
+        if keep[i] and SENSITIVE_FIELD_NAMES.fullmatch(tokens[i]) \
+                and not any(_A29_OWN_RECORD.fullmatch(x) for x in tokens[i + 1:i + 3]):
+            keep[i] = False
     rest = " ".join(t for t, k in zip(tokens, keep) if k)
     return (asked or question or bool(_A29_OF_APPLICANT.search(rest))) and mentions_sensitive(rest, in_detail=True)
 
@@ -3705,7 +3734,7 @@ def _a29_checklist_bad(items, kinds) -> bool:
             and len({str(i).casefold() for i in items}) == len(items)):
         return True
     return any(_a29_plain_bad(i, _A29_ITEM_MAX, asked=True) or any(c in i for c in ".?:")
-               or _A29_GUIDE_PERSONAL.search(i) for i in items)
+               or _a29_document_personal(i) for i in items)
 
 
 def _a29_where_bad(where, kinds) -> bool:
@@ -3724,7 +3753,7 @@ def _a29_where_bad(where, kinds) -> bool:
         seen.add(e["country"])
         text = e["proof"]
         if _a29_plain_bad(text, _A29_WHERE_MAX, asked=True) or any(c in text for c in ".?:") \
-                or _A29_GUIDE_PERSONAL.search(text):
+                or _a29_document_personal(text):
             return True
     return False
 
@@ -3752,8 +3781,8 @@ def _a29_line_bad(text, question: bool, kinds=None) -> bool:
     if question:
         return not (text.endswith("?") and text.count("?") == 1) or bool(_A29_PERSONAL.search(text))
     documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
-    return not text.endswith(".") or "?" in text or bool((_A29_GUIDE_PERSONAL if documents else _A29_PERSONAL)
-                                                         .search(text))
+    return not text.endswith(".") or "?" in text or (_a29_document_personal(text) if documents
+                                                     else bool(_A29_PERSONAL.search(text)))
 
 
 def _a29_questions_bad(qs) -> bool:

@@ -3322,7 +3322,11 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         ("An entry on the pharmacy council register", "where"),
         # a name after its noun: "<register> of <field> <holders>"
         ("Register of dental practitioners entry kept by the dental council", "where"),
-        ("An entry on the register of pharmacy technicians", "item"))
+        ("An entry on the register of pharmacy technicians", "item"),
+        # a field's own name before any word for a body, listed nowhere: a regulator, an agency, a commission
+        ("Optometrist register entry kept by the national health professions regulator", "where"),
+        ("Register kept by the health practitioner agency", "item"),
+        ("Send the licence number shown on your entry with the medical devices commission.", "guide"))
     PERSONAL_ASKS = (
         ("Send your card and a note naming your diagnosis.", "guide"),
         ("Send your certificate and say which faith you were raised in.", "guide"),
@@ -3337,6 +3341,10 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         # with no word for the applicant: a guide, an item and a where phrase are asked of the applicant all the same
         ("Upload a clinic letter confirming any epilepsy.", "guide"),
         ("Proof of sobriety", "item"),
+        # a field's own name with a word for a person's own record of it is still an ask
+        ("Upload your health records.", "guide"),
+        ("Income details", "item"),
+        ("A letter on the medical condition", "where"),
         # after "of", only a field's name is set aside: a personal condition there is still an ask
         ("Certificate of epilepsy status", "item"),
         ("A register of people with asthma", "where"),

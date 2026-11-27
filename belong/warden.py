@@ -1840,6 +1840,28 @@ def _setup_names_set_aside(text: str, question: bool = False) -> str:
     return " ".join(w for k, w in enumerate(words) if k not in drop)
 
 
+# A field's own name ("medical", "health", "income") in a setup's line names the field a document or body belongs to
+# ("a medical regulator", "a health practitioner agency"), never something about the applicant, unless a word for a
+# person's own record of it follows within two words ("medical records", "health condition", "income details"). That
+# word list is closed and small (what one person's record of anything is called); the names of documents and bodies
+# are open, so they are never listed.
+_SETUP_OWN_RECORD = re.compile(r"(?:records?|histor(?:y|ies)|notes?|results?|reports?|files?|status|conditions?|"
+                               r"details?|information|info|data|tests?|scans?|needs|problems?|issues?|levels?|amounts?)$",
+                               re.I)
+
+
+def _setup_field_names_aside(text: str) -> str:
+    """The text with each field's own name taken out, unless a word for a person's own record follows it within two
+    words (_SETUP_OWN_RECORD)."""
+    words = re.findall(r"[\w'’-]+|[^\w\s]", text)
+    keep = []
+    for i, w in enumerate(words):
+        if SENSITIVE_FIELD_NAMES.fullmatch(w) and not any(_SETUP_OWN_RECORD.match(x) for x in words[i + 1:i + 3]):
+            continue
+        keep.append(w)
+    return " ".join(keep)
+
+
 def setup_asks_sensitive(text, what="about") -> bool:
     """Whether a line of a badge's setup asks the applicant for something sensitive about themselves (see above);
     what: "question", "guide", "item", "where" or "about" (True: a question)."""
@@ -1847,7 +1869,7 @@ def setup_asks_sensitive(text, what="about") -> bool:
     text = str(text)
     if _SETUP_ABOUT_SOMEONE.search(text):
         return True
-    rest = _setup_names_set_aside(text, what == "question")
+    rest = _setup_field_names_aside(_setup_names_set_aside(text, what == "question"))
     return (what in _SETUP_ASKED or bool(_SETUP_SPEAKS_OF.search(rest))) and mentions_sensitive(rest, in_detail=True)
 
 
@@ -1875,7 +1897,9 @@ def setup_text_problems(text, what: str, kinds=None) -> list:
         if any(c in text for c in ".?:"):
             return ["not one plain phrase"]
         documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
-        if not documents or _SETUP_GUIDE_PERSONAL.search(text) or _SETUP_HIDDEN.search(text):
+        # a field's own name naming a body ("a health practitioner agency") is no hidden detail; with a word for
+        # a person's own record of it, it is (_setup_field_names_aside)
+        if not documents or _SETUP_GUIDE_PERSONAL.search(text) or _SETUP_HIDDEN.search(_setup_field_names_aside(text)):
             return ["an item that asks for something personal, or on a badge proven by answers"]
         return []
     if what == "about":  # one plain sentence, nothing about anyone: the questions' whole personal rule
@@ -1889,7 +1913,7 @@ def setup_text_problems(text, what: str, kinds=None) -> list:
             return ["not one plain sentence"]
         documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
         personal = _SETUP_GUIDE_PERSONAL if documents else _SETUP_PERSONAL
-        if personal.search(text) or _SETUP_HIDDEN.search(text):
+        if personal.search(text) or _SETUP_HIDDEN.search(_setup_field_names_aside(text) if documents else text):
             return ["a line that asks for something personal"]
         return []
     if not (text.endswith("?") and text.count("?") == 1):

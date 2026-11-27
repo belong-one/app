@@ -93,7 +93,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -257,7 +257,8 @@ CREATE TABLE IF NOT EXISTS public_badges (
   about        TEXT,
   checklist    TEXT,
   setup_rules  INTEGER,
-  narrower     TEXT
+  narrower     TEXT,
+  where_list   TEXT
 );
 CREATE TABLE IF NOT EXISTS public_badge_asks (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -437,12 +438,14 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
 # checklist of what its proof must show (about, checklist), the setup rules' version it was set up under (setup_rules:
 # badges.SETUP_RULES), the narrower names a proposal too broad to check one way offers (narrower), and on an application
 # which checklist items its last proof didn't show (missing: item numbers only).
+# Version 13: where a made public badge's proof comes from in the main countries that grant it, written once for
+# everyone by its setup (where_list: a JSON list of {country, proof}, badges.stored_where), never about anyone.
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
                                    ("rechecked", "INTEGER"), ("review_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("about", "TEXT"), ("checklist", "TEXT"), ("setup_rules", "INTEGER"),
-                                   ("narrower", "TEXT"))),
+                                   ("narrower", "TEXT"), ("where_list", "TEXT"))),
                 ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"), ("short", "TEXT"),
                                        ("misfit", "INTEGER NOT NULL DEFAULT 0"), ("proven_kinds", "TEXT"),
                                        ("proven_severity", "TEXT"), ("missing", "TEXT"))))

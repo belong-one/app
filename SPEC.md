@@ -832,7 +832,7 @@ passing digits, another script's letters or compatibility forms for its letters 
 code, the proof proposed and the proof made, its severity and review rules' version, why it waits to go back to review,
 its number) and `public_badge_asks` (only a keyed hash of the ref and the account, the name and proof that person's agent
 asked with). No count of anyone's asks or proofs is kept (the old daily proof count's table is dropped when the store
-opens: `accounts.RETIRED_TABLES`); every change to a table's columns takes a new schema version (now 10), so an older
+opens: `accounts.RETIRED_TABLES`); every change to a table's columns takes a new schema version (now 13), so an older
 server refuses the database rather than opening one with columns its audit doesn't know. A refusal stored for a reason no longer one is dropped with its asks when the store
 opens (`BadgeBook._refusals_retired`). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
 proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer` on the session's model agent's strict
@@ -894,7 +894,7 @@ never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed 
 AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): with the applicant's ID check country, the country step
 first (above); then a research request once per badge (name and proof kinds
 only, with web search: the real documents and records that prove the status, who issues them and how they differ across
-countries), then an examination (badge, proof kinds, research notes, the badge's checklist and the proof) with web search only by
+countries), then an examination (badge, proof kinds, research notes, the badge's checklist and where list, and the proof) with web search only by
 `search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
 strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, unsure sent back as not shown, with a
 checklist which item numbers a proof that didn't show it missed, or no verdict; the card and the agent's line say those
@@ -943,15 +943,22 @@ One `public_badge_reviewed` receipt each ("reproven" or "kept").
 and again once per setup rules version (`badges.SETUP_RULES`, column `setup_rules`, `BadgeBook._setups_renewed`)
 (`DemoSession.badge_setups`, `proof_check.setup_request`: name, kinds, severity and that badge's research notes only, the
 research step run first, with no tool of its own; `read_setup`: the line, the questions, one line saying what the badge
-means, for a document or register badge 2 to 5 checklist items of what its proof must show, and `fit`, any link, citation
+means, for a document or register badge 2 to 5 checklist items of what its proof must show and a where list (0 to 8
+entries, `WHERE_MAX`: for each of the main countries that formally grant the status, its ISO 3166-1 alpha-2 code and one
+plain phrase, at most `WHERE_ITEM_MAX` characters, naming that country's proper document or register and who issues or
+keeps it; empty when no one grants it or it is the same everywhere), and `fit`, any link, citation
 or markdown refusing the whole answer), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no contact
 details, trust wording, words to an AI or anything sensitive; 1 to 5 plain questions, as many as the severity calls for,
 that never ask for an identifier, contact details, money or a hidden detail, nor does the line, which on a document badge
-may name its document; the meaning and each checklist item by the same fixed text rules) and kept on the badge
-(`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `setup`). It runs in the
+may name its document; the meaning, each checklist item and each where phrase by the same fixed text rules, each
+where country a real code on the published world list, `setup_where_entry_ok`) and kept on the badge
+(`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `where_list`, `setup`). The where list is the
+same for everyone: the card lists it under "Where it comes from" (the browser names each country) so each applicant
+finds their own country by eye; Belong never asks for a country and never learns which one they read. It runs in the
 proof check rather than the review so every made badge gets it, whoever reviewed it, and so the step that judges answers
 writes the questions. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
-kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), failing
+kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), a
+where entry that fails is dropped alone (none left: no list), failing
 questions are dropped with at least one left; too little left is a failed try, asked afresh
 up to `SETUP_TRIES` on the same backoff, then none for good (`QUESTIONS_NONE`). The card in "proof" says what to send first
 (`send_words`: the line, and a questionnaire's questions), then offers only what the badge takes: one box per question, an

@@ -1386,6 +1386,9 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "_SETUP_NOT_PLAIN", re.compile(r"[<>{}\[\]\\`|]|://|www\.")),
                 mock.patch.object(proof_check, "_LINKISH", re.compile(r"://|\bwww\.|\]\(|\[\d*\]|utm_|\*\*|__|^#|`",
                                                                       re.M))]),
+            ("A proof check's setup writes a link, contact details, orders or a country that isn't one into where a "
+             "badge's proof comes from", [
+                mock.patch.object(warden_module, "setup_where_entry_ok", lambda entry, kinds: True)]),
             ("A proof check names what a refused proof didn't show in its own words", [
                 mock.patch.object(proof_check, "_missing", lambda got, items: tuple(got) if isinstance(got, list) else ()),
                 mock.patch.object(badges, "stored_missing", lambda text, n=None: json.loads(text) if text else None),

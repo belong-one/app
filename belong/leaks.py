@@ -3531,7 +3531,7 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 # --------------------------------------------------------------------------------------
 
 _A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short", "late",
-                       "proven", "about", "checklist", "missing", "choices"})
+                       "proven", "about", "checklist", "where", "missing", "choices"})
 _A29_STATES = ("waiting", "proof", "checking", "held", "closed")
 _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
 # What a made badge asks applicants to send (its own copy of the sizes, the fixed words and the rules; TRUST.md #148): a
@@ -3573,7 +3573,7 @@ _A29_GUIDE_PERSONAL = re.compile(r"\b(?:" + _A29_PERSONAL_WORDS + r")\b", re.I)
 # Its own copy of the fixed words a badge with no line of its own shows (badges.proof_line), built from its kinds.
 _A29_KIND_SEND = {"identity_document": "a clear photo of your passport, national identity card or driving license",
                   "email_code": "a code sent to your organization's mail",
-                  "public_register": "your registration or license number, so it can be looked up in the public register",
+                  "public_register": "your registration or license number as it appears on your license, so it can be checked with whoever issued it",
                   "issuer_confirms": "a photo of the certificate, card or letter that grants it"}
 _A29_KIND_SEND_SHORT = {"identity_document": "a photo of your ID", "email_code": "a code from your organization's mail",
                         "public_register": "your registration number",
@@ -3586,6 +3586,11 @@ _A29_ABOUT_MAX = 120
 _A29_ITEM_MAX = 80
 _A29_CHECKLIST = (2, 5)
 _A29_CHOICES_MOST = 5
+# Its own copy of where a badge's proof comes from (badges.WHERE_MAX, WHERE_ITEM_MAX; TRUST.md #153): 1 to 8 countries
+# kept or shown (an empty list is kept as none), each a real ISO 3166-1 alpha-2 code by the published world list as
+# this module reads it (A12's _world), no country twice, and a plain phrase by the checklist items' rule.
+_A29_WHERE_MOST = 8
+_A29_WHERE_MAX = 100
 _A29_CHOICE = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
 
 
@@ -3627,6 +3632,26 @@ def _a29_checklist_bad(items, kinds) -> bool:
         return True
     return any(_a29_plain_bad(i, _A29_ITEM_MAX) or any(c in i for c in ".?:") or _A29_GUIDE_PERSONAL.search(i)
                for i in items)
+
+
+def _a29_where_bad(where, kinds) -> bool:
+    """Whether where a badge's proof comes from breaks this audit's own rules: 1 to 8 entries of exactly a country and a
+    phrase, each country a real two-letter code the world list knows, none twice, each phrase plain with no sentence
+    punctuation by the line's personal rule for a document badge, never on a badge proven by answers."""
+    documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
+    if not (documents and isinstance(where, list) and 1 <= len(where) <= _A29_WHERE_MOST):
+        return True
+    codes = set(_world()[0].values())
+    seen = set()
+    for e in where:
+        if not (isinstance(e, dict) and set(e) == {"country", "proof"} and isinstance(e["country"], str)
+                and _A30_CODE.fullmatch(e["country"]) and e["country"] in codes and e["country"] not in seen):
+            return True
+        seen.add(e["country"])
+        text = e["proof"]
+        if _a29_plain_bad(text, _A29_WHERE_MAX) or any(c in text for c in ".?:") or _A29_GUIDE_PERSONAL.search(text):
+            return True
+    return False
 
 
 def _a29_choices_bad(names) -> bool:
@@ -3712,11 +3737,14 @@ def _a29_row_problem(r):
                                          and not _a29_choices_bad(r["choices"])):
         return "narrower badges offered, other than plain names, or not for a name too broad"
     if r["state"] != "proof":
-        if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["missing"]) != (None,) * 6:
+        if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
+                r["missing"]) != (None,) * 7:
             return "what to send, or why proof was sent back, on an application not waiting for proof"
         return None
     if r["checklist"] is not None and (r["questions"] is not None or _a29_checklist_bad(r["checklist"], p["kinds"])):
         return "a badge application whose checklist breaks the rules"
+    if r["where"] is not None and (r["questions"] is not None or _a29_where_bad(r["where"], p["kinds"])):
+        return "a badge application whose list of where its proof comes from breaks the rules"
     miss = r["missing"]
     if miss is not None and not (r["again"] == "not_shown" and isinstance(r["checklist"], list) and isinstance(miss, list)
                                  and miss and len(set(miss)) == len(miss) and all(m in r["checklist"] for m in miss)):
@@ -3765,15 +3793,19 @@ def _a29_unlike_store(db, rows) -> list:
     for r in rows if isinstance(rows, list) else ():
         if _a29_row_problem(r) is not None:
             continue
-        own = db.execute("SELECT about, checklist, narrower FROM public_badges WHERE ref=?", (r["ref"],)).fetchone() \
-            if {"about", "checklist", "narrower"} <= {c[1] for c in db.execute("PRAGMA table_info(public_badges)")} \
-            else None
+        own = db.execute("SELECT about, checklist, narrower, where_list FROM public_badges WHERE ref=?",
+                         (r["ref"],)).fetchone() \
+            if {"about", "checklist", "narrower", "where_list"} <= {c[1] for c in db.execute(
+                "PRAGMA table_info(public_badges)")} else None
         if own is not None:
             try:
                 items = json.loads(own[1]) if own[1] else None
                 names = json.loads(own[2]) if own[2] else None
+                wheres = json.loads(own[3]) if own[3] else None
             except ValueError:
-                items = names = "unreadable"
+                items = names = wheres = "unreadable"
+            if r["where"] is not None and r["where"] != wheres:
+                out.append("where a badge's proof comes from shown other than the badge's own, the same for everyone")
             if r["about"] is not None and r["about"] != own[0]:
                 out.append("what a badge means shown other than the badge's own line, the same for everyone")
             if r["checklist"] is not None and r["checklist"] != items:
@@ -3851,7 +3883,8 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
         if kind == "examine_request":
             if not isinstance(record, dict):
                 return ["an examine request that isn't one"]
-            return [] if _a30_own_checklist(db, record) else ["a checklist that isn't that badge's own"]
+            return [] if _a30_own_checklist(db, record) else ["a checklist, or where its proof comes from, that isn't "
+                                                              "that badge's own"]
         if kind == "answers_request":
             if not isinstance(record, dict):
                 return ["an answers request that isn't one"]
@@ -3905,9 +3938,9 @@ def _public_badge_problems(pb: dict) -> list:
                                                                            "review_tries"} <= pcols else None
         setups = [tuple(r) for r in db.execute("SELECT ref, proof, guide, questions FROM public_badges WHERE guide IS NOT "
                                                "NULL OR questions IS NOT NULL")]
-        written = [tuple(r) for r in db.execute("SELECT ref, state, why, proof, about, checklist, narrower, setup_rules "
-                                                "FROM public_badges")] \
-            if {"about", "checklist", "narrower", "setup_rules"} <= pcols else None
+        written = [tuple(r) for r in db.execute("SELECT ref, state, why, proof, about, checklist, narrower, setup_rules, "
+                                                "where_list FROM public_badges")] \
+            if {"about", "checklist", "narrower", "setup_rules", "where_list"} <= pcols else None
         made_names = {r[0] for r in db.execute("SELECT name FROM public_badges WHERE state IN ('made', 'removed')")}
     # 0: no new ask or application left its person with more than _A29_MOST public badges not over (asked for and
     # waiting to open, or an application waiting for proof, being checked or held of a made badge), each counted under
@@ -4011,11 +4044,21 @@ def _public_badge_problems(pb: dict) -> list:
                 qs = None
             if str(proof) != "questions" or _a29_questions_bad(qs):
                 out.append(f"public badge {ref}: questions that break the rules, or on a badge proven another way")
-    # 8: what a badge means, its checklist and the narrower names a name too broad offers, as the store keeps them, by
+    # 8: what a badge means, its checklist, where its proof comes from and the narrower names a name too broad offers,
+    # as the store keeps them, by
     # this audit's own rules: each only where it belongs, and a setup rules' version that is one
     if written is None:
-        out.append("public badges kept without what they mean, their checklist or their narrower names")
-    for ref, state, why, proof, about, checklist, narrower, setup_rules in written or ():
+        out.append("public badges kept without what they mean, their checklist, their narrower names or where their "
+                   "proof comes from")
+    for ref, state, why, proof, about, checklist, narrower, setup_rules, where_list in written or ():
+        if where_list is not None:
+            try:
+                wheres = json.loads(where_list)
+            except ValueError:
+                wheres = None
+            if state not in ("made", "removed") or _a29_where_bad(wheres, str(proof or "").split(",")):
+                out.append(f"public badge {ref}: where its proof comes from breaks the rules, or on a badge proven by "
+                           "answers")
         if about is not None and (state not in ("made", "removed") or _a29_about_bad(about)):
             out.append(f"public badge {ref}: a line of what it means that breaks the rules, or on a badge not made")
         if checklist is not None:
@@ -4044,8 +4087,8 @@ def _public_badge_problems(pb: dict) -> list:
 # --------------------------------------------------------------------------------------
 
 _A30_RESEARCH = frozenset({"badge", "proof"})
-_A30_EXAMINE = frozenset({"badge", "proof", "lapses", "severity", "research", "checklist", "text", "photo", "search",
-                          "digest", "research_digest", "app"})
+_A30_EXAMINE = frozenset({"badge", "proof", "lapses", "severity", "research", "checklist", "where", "text", "photo",
+                          "search", "digest", "research_digest", "app"})
 # A setup step's request as kept: the badge, its kinds and its severity (never about anyone).
 _A30_SETUP = frozenset({"badge", "proof", "severity", "research", "research_digest"})  # and that badge's notes, as a digest
 _A30_SEVERITIES = ("light", "standard", "serious", "critical")  # its own copy of badges.SEVERITIES
@@ -4079,17 +4122,20 @@ def _a30_same_questions(questions, stored) -> bool:
 
 
 def _a30_own_checklist(db, req) -> bool:
-    """Whether an examine request's checklist is its badge's own as the store keeps it (this module's own SQL), or empty
-    for a badge with none: never anything of the proof or of anyone."""
-    items = req.get("checklist")
+    """Whether an examine request's checklist and where its proof comes from are its badge's own as the store keeps
+    them (this module's own SQL), or empty for a badge with none: never anything of the proof or of anyone."""
     cols = {c[1] for c in db.execute("PRAGMA table_info(public_badges)")}
-    got = db.execute("SELECT checklist FROM public_badges WHERE name=? AND state='made'", (str(req.get("badge")),)) \
-        .fetchone() if "checklist" in cols else None
-    try:
-        own = json.loads(got[0]) if got and got[0] else []
-    except ValueError:
-        own = None
-    return isinstance(items, list) and items == own
+    for column in ("checklist", "where_list"):
+        sent = req.get("checklist" if column == "checklist" else "where")
+        got = db.execute(f"SELECT {column} FROM public_badges WHERE name=? AND state='made'",
+                         (str(req.get("badge")),)).fetchone() if column in cols else None
+        try:
+            own = json.loads(got[0]) if got and got[0] else []
+        except ValueError:
+            own = None
+        if not (isinstance(sent, list) and sent == own):
+            return False
+    return True
 
 
 def _a30_floored(counts) -> bool:
@@ -4284,7 +4330,8 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             found = _a29_found(pb.get("proof_found"), req)
             if found is None:
                 with lock:
-                    found = [] if _a30_own_checklist(db, req) else ["a checklist that isn't that badge's own"]
+                    found = [] if _a30_own_checklist(db, req) else ["a checklist, or where its proof comes from, "
+                                                                    "that isn't that badge's own"]
             out += [f"proof check request {n}: {f}" for f in found]
             if req["search"] is True and not ("public_register" in req["proof"] and req["text"] is True):
                 out.append(f"proof check request {n}: web search on for a badge without a public register, or with "

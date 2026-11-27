@@ -1092,6 +1092,19 @@ class TheSidePanel(_Page, unittest.TestCase):
   out.list = bubble("Here are your badge applications.");""", view)
         self.assertEqual(out["list"], [["Open badges"]])  # several cards: the plural
         self.assertEqual(sorted(out["a"]["side"]), sorted(["bapp:" + closed["ref"], "bapp:" + live["ref"]]))
+        # A refusal that offers narrower names to pick has something to do: its card opens under the refusal itself,
+        # and stays open, though the reply says its reason.
+        broad = {"ref": "00aa11bb22cc", "name": "Glass blowers", "state": "closed", "proof": None, "why": "too_broad",
+                 "until": None, "choices": ["Scientific glass blowers", "Art glass blowers"]}
+        said = main_agent.BADGE_REFUSED.format(reason=badges_module.REFUSALS["too_broad"])
+        view = self.with_reply((said, [{"kind": "badge_application", "id": broad["ref"]}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [broad], "can_apply": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const bubble = t => [...D.querySelectorAll(".bubble.agent")]
+  .filter(b => b.textContent.includes(t)).map(b => [...b.querySelectorAll(".ref-btn")].map(x => x.textContent.trim()));
+  out.refusal = bubble({json.dumps(said)}); out.picks = [...D.querySelectorAll("[data-act=badge-choice]")].map(x => x.textContent);""", view)
+        self.assertEqual(out["refusal"], [["Open badge"]])
+        self.assertIn("bapp:" + broad["ref"], out["a"]["all"])
+        self.assertEqual(out["picks"], broad["choices"])
 
     def test_a_badge_card_says_what_to_send_and_offers_only_that(self):
         # Waiting for proof, a card says what to send before anything is sent (the badge's own line), and offers only
@@ -1157,6 +1170,38 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertNotIn("safely", out["toast"])
         self.assertIsNone(out["left"])  # the proof was taken: nothing to send again
         self.assertIn("Kiln hobbyists", out["html"])  # the last good view stays
+
+    def test_a_badge_card_lists_where_its_proof_comes_from_by_country(self):
+        # Waiting for proof, a card lists where its proof comes from in the main countries (the badge's own list, the
+        # same for everyone): each country by the browser's own name for its code, then that country's phrase, escaped;
+        # a code the browser can't name is left out. Nothing is sent about which one the person reads. Made-up examples.
+        where = [{"country": "NZ", "proof": "A tide gauge permit from the harbor board"},
+                 {"country": "XK", "proof": "An entry in the gauge readers <b>roll</b>"},
+                 {"country": "ZZ", "proof": "A card from nowhere"}, {"country": "QQ", "proof": "A card from no one"}]
+        listed = {"ref": "ba9876543210", "name": "Tide gauge readers", "state": "proof",
+                  "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None,
+                  "guide": "Send a photo of your gauge permit or the permit number printed on it.", "questions": None,
+                  "again": None, "short": None, "late": False, "proven": None, "checklist": None, "where": where}
+        bare = {**listed, "ref": "aaaaaaaaaaaa", "name": "Sluice keepers", "where": None}
+        view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [listed, bare], "can_apply": True,
+                          "can_check": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const card = r => D.querySelector('[data-chat-item="bapp:' + r + '"]');
+  const items = e => e ? [...e.querySelectorAll("ul.checklist li")].map(li => li.textContent) : null;
+  out.items = items(card("{listed['ref']}")); out.html = card("{listed['ref']}") ? card("{listed['ref']}").innerHTML : "";
+  out.bare = card("{bare['ref']}") ? card("{bare['ref']}").innerHTML : null; out.calls = JSON.stringify(env.calls);""",
+                            view, width=320)
+        names = {"NZ": "New Zealand", "XK": "Kosovo"}
+        self.assertEqual(out["items"], [f"{names[e['country']]}: {e['proof']}" for e in where[:2]])
+        self.assertIn("Where it comes from", out["html"])
+        self.assertIn("&lt;b&gt;roll&lt;/b&gt;", out["html"])
+        self.assertNotIn("<b>", out["html"])
+        self.assertNotIn("nowhere", out["html"])
+        self.assertNotIn("no one", out["html"])
+        self.assertIsNotNone(out["bare"])
+        self.assertNotIn("Where it comes from", out["bare"])
+        for said in ("New Zealand", "Kosovo", '"NZ"', '"XK"'):  # nothing sent about which country is read
+            self.assertNotIn(said, out["calls"])
 
     def test_a_badge_card_says_which_answers_fell_short_a_slow_check_and_how_a_held_badge_was_proven(self):
         # Answers sent back name which ones fell short and how, in fixed words in the error style (never the answers);

@@ -75,7 +75,8 @@ badges alone.
                       last failed, a RECHECKS code while it waits to go back to review and the version that last sent it
                       back (recheck, rechecked), and its setup once made: what to send (guide, and a questionnaire
                       badge's questions as a JSON list), what it means and the checklist of what its proof must
-                      show (about, checklist as a JSON list), its state, tries and setup rules' version (setup,
+                      show (about, checklist as a JSON list), where it comes from in the main countries that grant
+                      it (where_list, a JSON list of {country, proof}), its state, tries and setup rules' version (setup,
                       setup_tries, setup_failed_at, setup_rules), and a proposal too broad to check one way keeps the
                       narrower names its review offered (narrower, a JSON list).
   public_badge_asks   the ref, the asker's keyed hash, the name and proof their agent asked with, and the day.
@@ -935,7 +936,7 @@ class BadgeBook:
 
     def public_applications_of(self, account: str) -> list:
         """This account's own applications for public badges, for its own phone only: [{ref, name, state, proof, why,
-        until, guide, questions, again, short, late, proven, about, checklist, missing, choices}]. state: "waiting" (they asked; the badge isn't open yet: the name and proof their agent chose), "proof"
+        until, guide, questions, again, short, late, proven, about, checklist, where, missing, choices}]. state: "waiting" (they asked; the badge isn't open yet: the name and proof their agent chose), "proof"
         (send proof), "checking" (being checked), "held" (they hold it) or "closed" (why: a REFUSALS code when Belong
         refused the badge, else an APP_CLOSED code). proof: {kinds, lapses}, Belong's own once the badge is made, None
         once closed. until: the day a held badge that lapses runs out, else None. While waiting for proof only: guide,
@@ -947,7 +948,9 @@ class BadgeBook:
         kinds are those too), so a later re-review never changes what a holding says. about: the line saying what the
         badge means (its setup's, the same for everyone), only while held. checklist: what its proof must show (its
         setup's, or None: the fixed words of its kinds say it), only while waiting for proof on a badge not proven by
-        answers; missing: the checklist items its last proof didn't show (missing_lines), only after one that didn't
+        answers; where: where its proof comes from in the main countries that grant it (its setup's, the same for
+        everyone: stored_where, or None), only then too; missing: the checklist items its last proof didn't show
+        (missing_lines), only after one that didn't
         show it. choices: the narrower names Belong's review offered for a name too broad to check one way, only on its
         closed row. Never a count, never anyone else's."""
         out = []
@@ -961,7 +964,7 @@ class BadgeBook:
             proof = lambda src: {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
                                  "lapses": bool(src["lapses"])}
             none = {"guide": None, "questions": None, "again": None, "short": None, "late": False, "proven": None,
-                    "about": None, "checklist": None, "missing": None, "choices": None}
+                    "about": None, "checklist": None, "where": None, "missing": None, "choices": None}
             if b["state"] in ("waiting", "reviewing") and mine:
                 row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None,
                        **none}
@@ -990,6 +993,7 @@ class BadgeBook:
                         row["short"] = stored_short(a["short"], len(row["questions"]))
                     if row["questions"] is None:  # what its proof must show, the badge's own checked words
                         row["checklist"] = stored_checklist(b["checklist"])
+                        row["where"] = stored_where(b["where_list"])
                     if row["again"] == "not_shown" and row["checklist"] is not None:
                         row["missing"] = missing_lines(row["checklist"], stored_missing(a["missing"],
                                                                                         len(row["checklist"]))) or None
@@ -1222,7 +1226,7 @@ class BadgeBook:
             db.execute("UPDATE public_badge_apps SET misfit=0 WHERE ref=?", (ref,))
             if redo:
                 db.execute("UPDATE public_badges SET setup=NULL, setup_tries=0, setup_failed_at=NULL, guide=NULL, "
-                           "questions=NULL, about=NULL, checklist=NULL WHERE ref=?", (ref,))
+                           "questions=NULL, about=NULL, checklist=NULL, where_list=NULL WHERE ref=?", (ref,))
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             asks_anew = kinds != old_kinds or (redo and QUESTIONS in kinds + old_kinds)
             if asks_anew:  # what was sent, or what it answered, no longer fits what the badge asks
@@ -1413,13 +1417,13 @@ class BadgeBook:
     def public_checks_pending(self, now, limit: int = 3) -> list:
         """Applications being checked whose proof is held, due again by CHECK_BACKOFF_MINUTES if a check failed, at most
         limit and what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, lapses, severity, photo,
-        mime, text, answers, questions, checklist}] (never
+        mime, text, answers, questions, checklist, where}] (never
         a country: the check reads it from the ID check when it runs, DemoSession._applicant_country). One being
         checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
         application no longer being checked is dropped."""
         left = max(0, min(limit, CHECKS_PER_DAY - self._checks_today(_day(now))))
         rows = self._rows("SELECT a.ref, a.app_key, a.failed_at, a.tries, b.name, b.proof, b.lapses, b.questions, "
-                          "b.severity, b.checklist FROM "
+                          "b.severity, b.checklist, b.where_list FROM "
                           "public_badge_apps a JOIN "
                           "public_badges b USING(ref) WHERE a.state='checking' AND b.state='made' ORDER BY a.started_on, "
                           "a.ref")
@@ -1443,7 +1447,8 @@ class BadgeBook:
                         "photo": held["photo"], "mime": held["mime"],
                         "text": held["text"], "answers": held.get("answers"),
                         "questions": stored_questions(r["questions"]),
-                        "checklist": stored_checklist(r["checklist"]) or []})
+                        "checklist": stored_checklist(r["checklist"]) or [],
+                        "where": stored_where(r["where_list"]) or []})
         return out
 
     def public_setups_pending(self, now, limit: int = 3) -> list:
@@ -1463,14 +1468,18 @@ class BadgeBook:
 
     def public_setup_done(self, ref, setup) -> bool:
         """A made badge's setup as the Warden let it through (Warden.exit_badge_setup: {"guide", "questions", "about",
-        "checklist"}), written once for everyone under SETUP_RULES: its line (a questionnaire badge's may be None:
+        "checklist", "where"}), written once for everyone under SETUP_RULES: its line (a questionnaire badge's may be None:
         proof_line's fixed words show), a questionnaire badge's questions (QUESTIONS_MIN to QUESTIONS_MAX), the line
         saying what it means (or None) and, for any other badge, the checklist of what its proof must show (or None: the
-        fixed words of its kinds show), never anything else. A badge set up again under newer rules keeps the questions
+        fixed words of its kinds show) and where its proof comes from in the main countries that grant it (stored_where's
+        shape, or None or an empty list: none kept), never anything else. A badge set up again under newer rules keeps the questions
         it has, so answers on their way still answer them. Only for a badge still made. Whether it was written."""
-        if not (isinstance(setup, dict) and set(setup) == {"guide", "questions", "about", "checklist"}):
+        if not (isinstance(setup, dict) and set(setup) == {"guide", "questions", "about", "checklist", "where"}):
             return False
         guide, qs, about, checklist = setup["guide"], setup["questions"], setup["about"], setup["checklist"]
+        where = setup["where"] or None
+        if not (where is None or (qs is None and stored_where(json.dumps(where)) is not None)):
+            return False
         if not (about is None or (isinstance(about, str) and 0 < len(about) <= ABOUT_MAX)):
             return False
         if not (checklist is None or (qs is None and stored_checklist(json.dumps(checklist)) is not None)):
@@ -1490,9 +1499,10 @@ class BadgeBook:
             if stored_checklist(row["checklist"]) != checklist:  # what a refusal didn't show named the old items
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             return db.execute("UPDATE public_badges SET setup='done', setup_rules=?, guide=?, questions=?, about=?, "
-                              "checklist=? WHERE ref=?",
+                              "checklist=?, where_list=? WHERE ref=?",
                               (SETUP_RULES, guide, json.dumps(kept or qs) if qs is not None else None, about,
-                               json.dumps(checklist) if checklist is not None else None, ref)).rowcount
+                               json.dumps(checklist) if checklist is not None else None,
+                               json.dumps(where, ensure_ascii=False) if where is not None else None, ref)).rowcount
         return bool(self._tx(run))
 
     def public_setup_failed(self, ref, now, final: bool = False) -> str | None:
@@ -1749,9 +1759,18 @@ GUIDE_MAX = 160  # characters of the one line that says what proof to send
 ABOUT_MAX = 120  # characters of the line that says what a badge means
 CHECK_ITEM_MAX = 80  # characters of one item of what a badge's proof must show
 CHECKLIST_MIN, CHECKLIST_MAX = 2, 5
+# Where a badge's proof comes from: for a badge proven by a document or a register whose proper document and register
+# differ between countries, the setup also writes, the same for everyone, a short list with one entry for each of the
+# main countries that grant the status (WHERE_MIN to WHERE_MAX, the AI's choice from the research notes): the country as
+# an ISO 3166-1 alpha-2 code and one plain phrase naming that country's proper document or register entry and who
+# issues or keeps it (at most WHERE_ITEM_MAX characters). Empty when no one formally grants it or it is the same
+# everywhere. The card lists it so each applicant finds their own country by eye: Belong never asks anyone for a
+# country and never learns which they read. The examine step is given it too, to know which register a number is in.
+WHERE_MIN, WHERE_MAX = 0, 8
+WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 2
+SETUP_RULES = 3
 ANSWER_MAX = 200  # characters of one answer
 # Kinds a photo can show (an upload is offered only for these) and the kind a typed number shows.
 PHOTO_KINDS = ("identity_document", "issuer_confirms")
@@ -1760,7 +1779,7 @@ NUMBER_KINDS = ("public_register",)
 # line failed the Warden's check), and what a questionnaire badge says while it has no questions.
 KIND_SEND = {"identity_document": "a clear photo of your passport, national identity card or driving license",
              "email_code": "a code sent to your organization's mail",
-             "public_register": "your registration or license number, so it can be looked up in the public register",
+             "public_register": "your registration or license number as it appears on your license, so it can be checked with whoever issued it",
              "issuer_confirms": "a photo of the certificate, card or letter that grants it",
              "questions": "answers to a few short questions"}
 # The same words, short, for a badge with more kinds than KIND_SEND's words fit in one line (GUIDE_MAX): the fixed line
@@ -2015,6 +2034,22 @@ def stored_checklist(text):
         return None
     if not (isinstance(got, list) and CHECKLIST_MIN <= len(got) <= CHECKLIST_MAX
             and all(isinstance(i, str) and 0 < len(i) <= CHECK_ITEM_MAX for i in got)):
+        return None
+    return got
+
+
+def stored_where(text):
+    """Where a badge's proof comes from as the store keeps it (a JSON list of 1 to WHERE_MAX entries, each exactly
+    {"country": an ISO 3166-1 alpha-2 code's shape, "proof": a short string}, no country twice), or None."""
+    try:
+        got = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if not (isinstance(got, list) and max(1, WHERE_MIN) <= len(got) <= WHERE_MAX
+            and all(isinstance(e, dict) and set(e) == {"country", "proof"} and isinstance(e["country"], str)
+                    and COUNTRY_CODE.fullmatch(e["country"]) and isinstance(e["proof"], str)
+                    and 0 < len(e["proof"]) <= WHERE_ITEM_MAX for e in got)
+            and len({e["country"] for e in got}) == len(got)):
         return None
     return got
 

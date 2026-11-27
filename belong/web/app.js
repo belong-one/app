@@ -1341,9 +1341,11 @@ function chatItems(carded, asked, inOverview) {
   // all of them when it showed their badges.
   // One that is over (closed) offers nothing to do, so it adds nothing (said) under a reply that already says its reason,
   // or under a reply that put that very card there as Belong's refusal of it (its fixed opening, in any wording since).
+  // One that offers something to pick (the narrower names for a name too broad) always shows: that is something to do.
   for (const b of ((P && P.badges) || {}).applications || []) if (asked("badge_application", b.ref) || asked("badges"))
     out.push({ key: "bapp:" + b.ref, label: "badge", labels: "badges", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b),
-      said: m => b.state === "closed" && typeof m.text === "string" && (m.text.includes(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)
+      said: m => b.state === "closed" && !(Array.isArray(b.choices) && b.choices.some(n => typeof n === "string"))
+        && typeof m.text === "string" && (m.text.includes(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)
         || (refsOf(m).some(c => c.kind === "badge_application" && c.id === b.ref) && m.text.startsWith(REFUSED_OPENING))) });
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", label: "suggestion", of: () => false, html: suggestionCard });
   // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
@@ -1392,7 +1394,7 @@ function oppAsks(o) {
 // What each kind of proof is, in plain words (badges.KIND_SEND, the same words): said while the badge isn't open yet.
 const PROOF_WORDS = {identity_document: "a clear photo of your passport, national identity card or driving license",
   email_code: "a code sent to your organization's mail",
-  public_register: "your registration or license number, so it can be looked up in the public register",
+  public_register: "your registration or license number as it appears on your license, so it can be checked with whoever issued it",
   issuer_confirms: "a photo of the certificate, card or letter that grants it",
   questions: "answers to a few short questions"};
 // How a held badge was verified, by kind (badges.PROVEN_KIND, the same words): only where its row has no line of its own.
@@ -1431,6 +1433,13 @@ const CLOSED_WORDS = {trust: "its name would look like Belong speaks for it",
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
 // The fixed opening of Belong's refusal of a badge (main_agent.BADGE_REFUSED), the same in every wording it has had.
 const REFUSED_OPENING = "Belong can't offer that badge";
+// A country's name in English from its ISO 3166-1 alpha-2 code (the browser's own list), or "" when it has none (a
+// code it doesn't know, or one it names only as the unknown region, ZZ's own name).
+const REGIONS = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { return null; } })();
+function regionName(code) {
+  if (!REGIONS || typeof code !== "string" || !/^[A-Z]{2}$/.test(code)) return "";
+  try { const n = REGIONS.of(code); return n && n !== code && n !== REGIONS.of("ZZ") ? n : ""; } catch (e) { return ""; }
+}
 const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"], closed: ["error", "Closed"]};
 function badgeAppCard(b) {
   const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
@@ -1466,7 +1475,12 @@ function badgeAppCard(b) {
     const missed = Array.isArray(b.missing) && b.missing.length ? [`It didn't show: ${b.missing.join("; ")}.`] : [];
     const items = Array.isArray(b.checklist) ? b.checklist : [];
     const must = items.length ? `<p class="label tertiary" id="bmust-${id}">It needs to show</p><ul class="body-s checklist" aria-labelledby="bmust-${id}">${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>${must}`;
+    // Where it comes from: each main country's own document or register (badges.stored_where), the same for everyone;
+    // the person finds their own by eye and nothing is sent about which. A code this browser can't name is left out.
+    const where = (Array.isArray(b.where) ? b.where : []).map(e => e && typeof e.proof === "string" ? [regionName(e.country), e.proof] : null)
+      .filter(e => e && e[0]);
+    const from = where.length ? `<p class="label tertiary" id="bfrom-${id}">Where it comes from</p><ul class="body-s checklist" aria-labelledby="bfrom-${id}">${where.map(([n, p]) => `<li><span class="where-country">${esc(n)}:</span> ${esc(p)}</li>`).join("")}</ul>` : "";
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>${must}${from}`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
     const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];

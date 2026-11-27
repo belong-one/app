@@ -47,7 +47,7 @@ from .banned import problems as banned_problems
 from .clients import KNOWN_AIS
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
-from .places import km_between, placed
+from .places import country as world_country, km_between, placed
 from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
@@ -1628,7 +1628,7 @@ def badge_counts_problems(reply) -> list:
 # A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
 # #145): the Warden's own copy of the shape, the states, the proof kinds and the closure codes (badges.py has its own).
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
-                            "late", "proven", "about", "checklist", "missing", "choices"})
+                            "late", "proven", "about", "checklist", "where", "missing", "choices"})
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
@@ -1700,12 +1700,16 @@ def badge_applications_problems(rows) -> list:
             return ["narrower badges offered, other than names that pass the Warden's check, or not for a name too "
                     "broad"]
         if r["state"] != "proof":
-            if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["missing"]) != (None,) * 6:
+            if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
+                    r["missing"]) != (None,) * 7:
                 return ["what to send, or why proof was sent back, on an application not waiting for proof"]
             continue
         items = r["checklist"]
         if items is not None and (setup_checklist_problems(items, r["proof"]["kinds"]) or r["questions"] is not None):
             return ["a badge application's checklist isn't one that passes the Warden's check"]
+        if r["where"] is not None and (not r["where"] or setup_where_problems(r["where"], r["proof"]["kinds"])
+                                       or r["questions"] is not None):
+            return ["where a badge's proof comes from isn't a list that passes the Warden's check"]
         miss = r["missing"]
         if miss is not None and not (r["again"] == "not_shown" and isinstance(items, list) and isinstance(miss, list)
                                      and miss and len(set(miss)) == len(miss) and all(m in items for m in miss)):
@@ -1742,6 +1746,12 @@ SETUP_QUESTIONS_MOST = (1, 5)
 SETUP_ABOUT_MAX = 120
 SETUP_ITEM_MAX = 80
 SETUP_CHECKLIST_MOST = (2, 5)
+# Where a badge's proof comes from (badges.WHERE_MIN to WHERE_MAX entries, WHERE_ITEM_MAX characters each): the Warden's
+# own copy of the sizes. Each entry is a country that is a real ISO 3166-1 alpha-2 code (the published world list's,
+# places.country) and a phrase by the checklist items' rule; no country twice, never on a badge proven by answers.
+SETUP_WHERE_MOST = (0, 8)
+SETUP_WHERE_MAX = 100
+SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where"})  # a badge's setup, exactly
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
 # Plain means no markup and no link of any kind: a scheme, "www.", a bare web address (a name, a dot and a letters-only
@@ -1767,10 +1777,12 @@ _SETUP_HIDDEN = re.compile(r"\b(?:" + "|".join(re.escape(f.split("_")[0]) for f 
 
 
 def setup_text_problems(text, what: str, kinds=None) -> list:
-    """One line of a badge's setup (what: "guide" or "question") by the fixed rules above; a guide by its badge's proof
+    """One line of a badge's setup (what: "guide", "about", "item", "where" or "question") by the fixed rules above (a
+    where entry's phrase as an item, at its own size); a guide by its badge's proof
     kinds (a questionnaire badge's, or one whose kinds aren't given, by the questions' whole personal rule; any other
     by the same rule less the document words). Empty list = fine."""
-    most = {"guide": SETUP_GUIDE_MAX, "about": SETUP_ABOUT_MAX, "item": SETUP_ITEM_MAX}.get(what, SETUP_QUESTION_MAX)
+    most = {"guide": SETUP_GUIDE_MAX, "about": SETUP_ABOUT_MAX, "item": SETUP_ITEM_MAX,
+            "where": SETUP_WHERE_MAX}.get(what, SETUP_QUESTION_MAX)
     if not isinstance(text, str) or not text.strip() or len(text) > most or text != text.strip():
         return ["not one short line"]
     if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text) or HELD_TOKEN.search(text) \
@@ -1782,7 +1794,7 @@ def setup_text_problems(text, what: str, kinds=None) -> list:
         return ["official or trust wording, words to an AI, or something sensitive"]
     if re.search(r"[.!?;]\s", text) or "!" in text or ";" in text:
         return ["more than one sentence"]
-    if what == "item":  # a phrase: no sentence punctuation at all; the guide's personal rule for its badge's kinds
+    if what in ("item", "where"):  # a phrase: no sentence punctuation; the guide's personal rule for its badge's kinds
         if any(c in text for c in ".?:"):
             return ["not one plain phrase"]
         documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
@@ -1836,20 +1848,51 @@ def setup_checklist_problems(items, kinds) -> list:
     return []
 
 
+def setup_where_entry_ok(entry, kinds) -> bool:
+    """One entry of where a badge's proof comes from: exactly {"country", "proof"}, the country a real ISO 3166-1
+    alpha-2 code (two capital letters the published world list knows as a country's own code), the phrase by
+    setup_text_problems ("where", by its badge's kinds)."""
+    if not isinstance(entry, dict) or set(entry) != {"country", "proof"}:
+        return False
+    code = entry["country"]
+    if not (isinstance(code, str) and re.fullmatch(r"[A-Z]{2}", code)):
+        return False
+    known = world_country(code)
+    return known is not None and known[0] == code and not setup_text_problems(entry["proof"], "where", kinds)
+
+
+def setup_where_problems(where, kinds) -> list:
+    """Where a badge's proof comes from: a list of SETUP_WHERE_MOST entries, no country twice, each by
+    setup_where_entry_ok (never on a badge proven by answers)."""
+    lo, hi = SETUP_WHERE_MOST
+    if not (isinstance(where, list) and lo <= len(where) <= hi):
+        return [f"where a badge's proof comes from is {lo} to {hi} countries"]
+    if len({e.get("country") if isinstance(e, dict) else repr(e) for e in where}) != len(where):
+        return ["a country twice in where a badge's proof comes from"]
+    if not all(setup_where_entry_ok(e, kinds) for e in where):
+        return ["a country of where a badge's proof comes from doesn't pass the Warden's check"]
+    return []
+
+
 def badge_setup_problems(setup, kinds) -> list:
-    """A made badge's setup before the badge store keeps it: exactly {"guide", "questions", "about", "checklist"}; the
+    """A made badge's setup before the badge store keeps it: exactly {"guide", "questions", "about", "checklist",
+    "where"}; the
     guide one line by setup_text_problems (by its badge's kinds), or None on a questionnaire badge only (its card then
     shows fixed words with its questions); questions for a badge whose only proof kind is questions
     (setup_questions_problems), None for any other; about None or one line by setup_text_problems ("about"); a checklist
-    None or, for a badge proven another way, one that passes setup_checklist_problems. Never the setup's fixed words
-    (those are Belong's, never the AI's)."""
-    if not isinstance(setup, dict) or set(setup) != {"guide", "questions", "about", "checklist"}:
-        return ["a badge's setup is exactly its line, its questions, what it means and its checklist"]
+    None or, for a badge proven another way, one that passes setup_checklist_problems; where its proof comes from None
+    or, for a badge proven another way, one that passes setup_where_problems. Never the setup's fixed words (those are
+    Belong's, never the AI's)."""
+    if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
+        return ["a badge's setup is exactly its line, its questions, what it means, its checklist and where its proof "
+                "comes from"]
     if setup["about"] is not None and setup_text_problems(setup["about"], "about"):
         return ["what a badge means doesn't pass the Warden's check"]
     questionnaire_ = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
     if setup["checklist"] is not None and (questionnaire_ or setup_checklist_problems(setup["checklist"], kinds)):
         return ["a badge's checklist doesn't pass the Warden's check, or is on a badge proven by answers"]
+    if setup["where"] is not None and (questionnaire_ or setup_where_problems(setup["where"], kinds)):
+        return ["where a badge's proof comes from doesn't pass the Warden's check, or is on a badge proven by answers"]
     questionnaire = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
     if not (questionnaire and setup["guide"] is None) and (
             setup["guide"] in SETUP_FIXED or setup_text_problems(setup["guide"], "guide", kinds)):
@@ -1862,8 +1905,10 @@ def badge_setup_problems(setup, kinds) -> list:
 def badge_setup_reduced(setup, kinds):
     """A setup that fails badge_setup_problems, with only its failing parts taken out: the line dropped (None) if it
     fails alone, and of a questionnaire badge's questions only those that pass setup_text_problems (the first of any
-    asked twice). The caller keeps it only if it then passes badge_setup_problems; else None."""
-    if not isinstance(setup, dict) or set(setup) != {"guide", "questions", "about", "checklist"}:
+    asked twice), and of where its proof comes from only the entries that pass setup_where_entry_ok (the first of any
+    country given twice; None with none left, or on a badge proven by answers). The caller keeps it only if it then
+    passes badge_setup_problems; else None."""
+    if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
         return None
     about = setup["about"] if setup["about"] is None or not setup_text_problems(setup["about"], "about") else None
     items, kept_items = setup["checklist"], None
@@ -1875,6 +1920,14 @@ def badge_setup_reduced(setup, kinds):
                 kept_items.append(i)
         if len(kept_items) < SETUP_CHECKLIST_MOST[0]:
             kept_items = None  # too little left: the fixed words of its kinds show instead
+    where, kept_where = setup["where"], None
+    if isinstance(where, list) and not (isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]):
+        countries, kept_where = set(), []
+        for e in where:
+            if setup_where_entry_ok(e, kinds) and e["country"] not in countries:
+                countries.add(e["country"])
+                kept_where.append(e)
+        kept_where = kept_where[:SETUP_WHERE_MOST[1]] or None
     guide = setup["guide"]
     if guide in SETUP_FIXED or setup_text_problems(guide, "guide", kinds):
         guide = None
@@ -1886,7 +1939,7 @@ def badge_setup_reduced(setup, kinds):
                 seen.add(q.casefold())
                 kept.append(q)
         qs = kept
-    return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items}
+    return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items, "where": kept_where}
 
 
 # The most public badges one person has at once (SPEC §2, "Public badges"; TRUST.md #143), the Warden's own copy of
@@ -3166,14 +3219,17 @@ class Warden:
         """A made public badge's setup from Belong's proof-check AI (proof_check.read_setup): a copy if it passes the
         fixed rules (badge_setup_problems), or with only its failing parts taken out if that then passes
         (badge_setup_reduced: a line that fails is dropped and fixed words show instead; questions that fail are
-        dropped, and at least one must pass), else None and the setup counts as a failed try. Only then may the badge
+        dropped, and at least one must pass; a country of where its proof comes from that fails is dropped alone), else
+        None and the setup counts as a failed try. Only then may the badge
         store keep it (badges.BadgeBook.public_setup_done). No receipt: it is about a badge, never anyone."""
         if badge_setup_problems(setup, kinds):
             setup = badge_setup_reduced(setup, kinds)
             if setup is None or badge_setup_problems(setup, kinds):
                 return None
         return {"guide": setup["guide"], "questions": list(setup["questions"]) if setup["questions"] is not None else None,
-                "about": setup["about"], "checklist": list(setup["checklist"]) if setup["checklist"] is not None else None}
+                "about": setup["about"], "checklist": list(setup["checklist"]) if setup["checklist"] is not None else None,
+                "where": [{"country": e["country"], "proof": e["proof"]} for e in setup["where"]] or None
+                if setup["where"] is not None else None}
 
     def exit_badge_choices(self, names):
         """Narrower names Belong's review suggests for a badge name too broad to check one way (badge_review.read_review's

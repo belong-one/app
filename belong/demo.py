@@ -5788,11 +5788,12 @@ class DemoSession:
     def _examine_step(self, checker, p: dict, k: tuple):
         """Call WITHOUT the lock, inside proof_checks' meter: the research for that badge (proof_check.research_request:
         its name and proof kinds only; the notes kept in memory for that badge, asked once), then the examination
-        (proof_check.examine_request: the badge, the notes and the person's proof, nothing else), each request kept for
-        the audit without the proof (A30). The examination's answer, unread (proof_checks reads it strictly)."""
+        (proof_check.examine_request: the badge, the notes, its checklist and where its proof comes from as the store
+        keeps them, and the person's proof, nothing else), each request kept for the audit without the proof (A30). The
+        examination's answer, unread (proof_checks reads it strictly)."""
         notes = self._research_notes(checker, p["name"], p["kinds"])
         ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"), p.get("checklist"))
+                                           p.get("severity"), p.get("checklist"), p.get("where"))
         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         return checker("examine", ereq)
 
@@ -5832,7 +5833,8 @@ class DemoSession:
         """Belong's setup of made public badges (proof_check.setup_request: each badge's name, proof kinds, severity and
         research notes, the research step run first when that badge has none yet, once, before anyone sends anything,
         and again once per setup rules version: badges.SETUP_RULES): what to send, what the badge means and the
-        checklist of what its proof must show, the same for everyone, and whether its proof kinds are
+        checklist of what its proof must show and where it comes from in the main countries that grant it, the same for
+        everyone, and whether its proof kinds are
         realistic for it. An answer that they aren't (proof_check.read_setup's fit) sends the badge back to Belong's
         review with that code, at most once per review rules version (badges.BadgeBook.public_recheck), and nothing is
         kept; once that was used, the setup is kept like any other, so it never loops. Called WITHOUT the lock; the checker is

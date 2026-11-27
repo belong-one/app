@@ -146,8 +146,9 @@ MAIN_SYSTEM = (
     "alone for a light interest or pastime, a document or register for a regulated or high-stakes status), and "
     "whether it lapses. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
     "pick the proof. Belong checks their proof, never you: never say they hold a badge, or that their proof passed, "
-    "unless the data below says so. They send proof on the application's card, never in this chat. A badge for "
-    "their own group or organization is a private badge, made on the badge dashboard, not here.\n"
+    "unless the data below says so. They send proof on the application's card, never in this chat. apply_for_badge's "
+    "result is the whole answer about their badges that turn: don't also show their badges. A badge for their own "
+    "group or organization is a private badge, made on the badge dashboard, not here.\n"
     "Messages between them and the people they're connected with are never given to you: to read or write one, show "
     "connections so they can open that chat.\n"
     "Use only the ids in the data below or in your tools' results. If a tool refuses, say so plainly. Never say you "
@@ -336,8 +337,9 @@ BADGE_APPLIED_IN_APP = "I've applied for {name} for you. Send your proof on its 
 BADGE_APPLIED_NO_CHECK = "I've applied for {name} for you. Checking proof needs Belong's AI, which isn't on here."
 BADGE_REFUSED = "Belong can't offer that badge because {reason}."
 # A name too broad to check one way: the narrower names Belong's review offered (badges.TOO_BROAD), already through the
-# fixed name rule and the Warden's check, offered as choices (on the card's buttons where this chat draws cards).
-BADGE_NARROWER = "A narrower one could work instead: {names}. Pick one on its card."
+# fixed name rule and the Warden's check, offered as choices on the refusal's own reply (its buttons, where this chat
+# draws cards: the entry's "choices"). Nothing that is over has a card.
+BADGE_NARROWER = "A narrower one could work instead: {names}. Pick one below."
 BADGE_NARROWER_NO_CARD = "A narrower one could work instead: {names}. Tell me which one you'd like."
 # What a proof that didn't show it failed to show, in its badge's own checked checklist words (badges.missing_lines).
 BADGE_MISSING = "It didn't show: {items}."
@@ -402,7 +404,8 @@ def badge_already(row: dict, cards: bool, can_check: bool) -> str:
 # What the person's own agent says in their main chat when one of their own applications moves on
 # (DemoSession._badge_progress; TRUST.md #150): fixed words only, built from their own rows as the Warden let them out,
 # at most once for each change of state; never a count, never anyone else. A sent-back proof says the card's own words
-# (badges.AGAIN, and for answers which fell short: badges.short_lines), a closed one its fixed reason.
+# (badges.AGAIN, and for answers which fell short: badges.short_lines); one that closed, gone from their view at once,
+# its fixed reason (badge_closed), with no card.
 BADGE_PROOF_SENT = "Thanks, I've sent your proof for {name}. Belong is checking it now."
 BADGE_ANSWERS_SENT = "Thanks, I've sent your answers for {name}. Belong is checking them now."
 BADGE_NOW_HELD = "Belong checked it: you now hold {name}."
@@ -422,7 +425,7 @@ def badge_token(row: dict) -> tuple:
 
 def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True):
     """The fixed line for one of their own applications that moved on since before (badge_token of its last row told),
-    or None: proof sent (now being checked), held, sent back (with the card's own words), closed (with its fixed reason),
+    or None: proof sent (now being checked), held, sent back (with the card's own words),
     or a badge they waited for now open, or a badge whose proof changed while it was being checked (BADGE_ASKS_CHANGED).
     Nothing for one seen for the first time, unchanged, or back to waiting for
     proof without a reason (a proof lost when the server restarted)."""
@@ -444,11 +447,17 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
     if state == "proof" and was == "waiting":
         return (BADGE_OPENED_NO_CHECK if not can_check else BADGE_OPENED if cards else BADGE_OPENED_IN_APP).format(
             name=name)
-    if state == "closed" and was != "closed":
-        why = {**REFUSALS, **APP_CLOSED}.get(row.get("why"), APP_CLOSED["unchecked_proof"])
-        line = BADGE_CLOSED_NOW.format(name=name, why=why)
-        return line + " " + badge_narrower(row["choices"], cards) if row.get("choices") else line
     return None
+
+
+def badge_closed(name, why, choices=None, cards: bool = True):
+    """The fixed line for one of their own applications that closed (it is gone from their view at once): its fixed
+    reason (REFUSALS or APP_CLOSED), and for a name too broad the narrower names offered (badge_narrower), or None for
+    no name."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    line = BADGE_CLOSED_NOW.format(name=name, why={**REFUSALS, **APP_CLOSED}.get(why, APP_CLOSED["unchecked_proof"]))
+    return line + " " + badge_narrower(choices, cards) if choices else line
 
 
 def _badge_state(a: dict) -> str:
@@ -461,8 +470,7 @@ def _badge_state(a: dict) -> str:
         return BADGE_ASKS_ANEW
     if a.get("state") == "proof" and a.get("again"):
         return BADGE_SEND_AGAIN
-    return BADGE_STATES.get(a.get("state")) or "closed: " + {**REFUSALS, **APP_CLOSED}.get(
-        a.get("why"), APP_CLOSED["unchecked_proof"])
+    return BADGE_STATES.get(a.get("state")) or BADGE_STATES["checking"]
 
 
 BADGE_ARGS = frozenset({"name", "proof", "lapses"})
@@ -665,7 +673,8 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
     badges = phone.get("badges") or {}
     if badges.get("can_apply"):
         apps = badges.get("applications") or []
-        lines.append("Their public badge applications:" if apps else "Their public badge applications: none yet.")
+        lines.append("Their public badges and applications:" if apps
+                     else "Their public badges and applications: none right now.")
         lines += [f"- badge application {_line(a.get('ref'), 12)}: {_line(a.get('name'), 40)}: "
                   + _badge_state(a) for a in apps if isinstance(a, dict)]
         lines.append(PROOF_NOW.format(kinds=", ".join(k for k in PROOF_KINDS if k in tuple(kinds or PROOF_KINDS) and k not in PROOF_NOT_YET)))
@@ -717,6 +726,23 @@ def chat_cards_kept(chat, listings, card_ids, app_refs=()):
 
 
 _ON_SCREEN = " Say in a few words that it's there; don't describe it again."
+# Their badges as show_cards says them: only those waiting to open, waiting for proof, being checked or held (one that is
+# over is gone from their view), and plainly when there are none.
+YOUR_BADGES = "Here are your public badges and applications."
+NO_BADGES = "You have no public badges or applications right now."
+# One card per reply about the same thing: a turn whose reply already answers about a subject (a tool that says its
+# outcome in its own fixed words and puts its own card: apply_for_badge, marked SAID_BADGES in what the turn opened)
+# puts no second card or line about it, and the very same card is never put twice (DemoSession._main_show_cards).
+SAID_BADGES = ("said", "badges")
+CARD_SUBJECT = {"badges": "badges"}
+COVERED = ("Nothing more was put on screen: your reply already answers that this turn. Say nothing more about it.")
+
+
+def covered(kind, opened) -> bool:
+    """Whether a show_cards card of this kind is about a subject this turn's reply already answered (CARD_SUBJECT,
+    marked in opened as ("said", subject))."""
+    subject = CARD_SUBJECT.get(kind) if isinstance(kind, str) else None
+    return subject is not None and ("said", subject) in [x for x in opened if isinstance(x, tuple)]
 
 
 def show_card(phone: dict, kind: str, listing_id=None) -> tuple:
@@ -772,9 +798,8 @@ def show_card(phone: dict, kind: str, listing_id=None) -> tuple:
     if kind == "badges":
         apps = (phone.get("badges") or {}).get("applications") or []
         if not apps:
-            return nothing("You haven't applied for a badge yet.")
-        return put("Here are your badge applications.", f"{len(apps)} badge application card(s), each with its state "
-                                                         "and buttons.")
+            return nothing(NO_BADGES)
+        return put(YOUR_BADGES, f"{len(apps)} badge card(s), each with its state and buttons.")
     if kind == "connections":
         found = [i for l in listings for i in l.get("intros", []) if i.get("status") == "connected"]
         if not found:

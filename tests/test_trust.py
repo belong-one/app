@@ -1397,6 +1397,10 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
             ("A badge reviewer answers too broad to smuggle text or loop", [
                 mock.patch.object(warden_module.Warden, "exit_badge_choices", lambda self, names: list(names))]),
+            ("A badge reviewer's refusal is retired again and again so it is reviewed for ever", [
+                mock.patch.object(badges.BadgeBook, "public_refusals_retired",
+                                  lambda self, version, _own=badges.BadgeBook.public_refusals_retired: _own(self,
+                                                                                                            version + 1))]),
             ("A proof check keeps an application open for ever by sending every proof back", [
                 mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
             ("Send the answers check more than the badge, its questions and the answers", [no_audit30]),

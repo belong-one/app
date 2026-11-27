@@ -13,10 +13,15 @@ review, a fixed code or none, nothing else: no ref, no account, no count, no one
 strictly (read_review: exactly its six keys, each of its plain type, the reason, the proof kinds and the severity from
 fixed lists, and this module's own constants returned, never the model's strings, but for narrower names, which pass
 the fixed name rule and the Warden's check before anyone sees them), and anything else leaves the proposal in review,
-never made. A name too broad to check one way (one status that is proven very differently depending on which kind of
-it someone holds) may be answered "narrow" with NARROWER_MIN to NARROWER_MAX narrower names the review suggests, its own
-judgment for any badge: nothing is made for the broad name, and its askers are offered the narrower ones as choices
-(badges.BadgeBook.public_decide, Warden.exit_badge_choices). An approval meets the fixed rule again at making (badges.BadgeBook.public_decide).
+never made. "Too broad" ("narrow") is only for a name that can't be given one sensible proof at all, never because
+narrower, professional or specialist kinds of it exist: a plain name most people use for an interest, a pastime or an
+everyday activity is a light badge proven by questions, and its specialist kinds are their own badges if anyone asks for
+them. Only a name that would mean a formally granted status whose kinds are proven by entirely different documents, with
+no reading that has one lightest sensible proof, may be answered "narrow" with NARROWER_MIN to NARROWER_MAX narrower names
+the review suggests, its own judgment for any badge: nothing is made for the broad name, and its askers are offered the
+narrower ones as choices on Belong's reply (badges.BadgeBook.public_decide, Warden.exit_badge_choices). A refusal records
+the rules version it was decided under, and one this review judged under an older RULES_VERSION is retired when the rules
+change, so asking again reviews it afresh (badges.BadgeBook.public_refusals_retired). An approval meets the fixed rule again at making (badges.BadgeBook.public_decide).
 Without a reviewer (no model configured, or BELONG_BADGE_REVIEW=rules), Belong staff review by hand in the admin panel.
 
 Every approval gives the badge one severity (badges.SEVERITIES), from how important it is and the harm a false holder
@@ -44,8 +49,10 @@ REVIEW_CODES = tuple(c for c in REFUSALS if c not in ("trust", "contact", "shape
 REQUEST_KEYS = frozenset({"name", "similar", "kinds", "proof", "lapses", "severity", "recheck"})
 REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses", "severity", "narrower"})
 # The review rules' version: bumped whenever REVIEW_SYSTEM, the kinds a review may choose or what it decides change, so
-# every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews).
-RULES_VERSION = 3
+# every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews),
+# and every refusal this review judged under an older version is retired, so asking again reviews it afresh
+# (badges.BadgeBook.public_refusals_retired).
+RULES_VERSION = 4
 # Why a made badge is back for review, told to the reviewer as data (badges.RECHECKS), in plain words in REVIEW_SYSTEM.
 RECHECKS = RECHECK_CODES
 
@@ -83,12 +90,16 @@ REVIEW_SYSTEM = (
     "if they fit, correct them if not);\n"
     "- lapses: true if the status ends (the proof expires, or after a year at most), false if it never ends.\n"
     "When refusing, proof is an empty list, lapses false and severity light.\n"
-    "Too broad: when the name covers kinds of a status that are each proven in quite different ways, so no one proof "
-    "fits all who hold it, answer verdict narrow, reason null, proof an empty list, lapses false, severity light, and "
-    f"narrower: {NARROWER_MIN} to {NARROWER_MAX} narrower badge names, each at most {PUBLIC_NAME_WORDS} plain words, "
-    "that together cover the common kinds and that one proof each could show (for a broad name for people who work "
-    "with wood, say: a qualified carpenter, a furniture maker, a hobby woodturner). Only names: never a sentence, never "
-    "anything about the person who asked. Otherwise narrower is an empty list.\n"
+    "Too broad (verdict narrow) is only for a name that can't be given one sensible proof at all, never because "
+    "narrower, professional or specialist kinds of it exist. A plain name most people use for an interest, a pastime or "
+    "an everyday activity (someone who does it) is approved as light, proven by questions, even when professional or "
+    "specialist kinds of it exist: those kinds are their own badges if anyone asks for them. Answer narrow only when the "
+    "name would mean a formally granted status whose kinds are proven by entirely different documents or registers, "
+    "and no reading of the name has one lightest sensible proof. Then answer verdict narrow, reason null, proof an "
+    f"empty list, lapses false, severity light, and narrower: {NARROWER_MIN} to {NARROWER_MAX} narrower badge names, "
+    f"each at most {PUBLIC_NAME_WORDS} plain words, that together cover the common kinds and that one proof each could "
+    "show. Only names: never a sentence, never anything about the person who asked. Otherwise narrower is an empty "
+    "list.\n"
     "Use common sense about proportion. Ask for the lightest proof that genuinely shows the status. Only a status that "
     "someone formally grants (a license, a registration, a degree, a membership that issues documents) can be shown by "
     "a document or a register (identity_document, public_register, issuer_confirms), and only when such a document or "
@@ -103,8 +114,10 @@ REVIEW_SYSTEM = (
     "keep them if they already fit.\n"
     "For example, a name for people licensed in a regulated profession can be approved as serious with a public "
     "register; a name for people who enjoy birdwatching is light, proven by questions; a name made of a famous brand's "
-    "name is impersonation; a name for the members of one choir is small_group; a name for people who forge documents "
-    "is illegal; a name for people who keep poaching protected animals is illegal; a name for people who have served a "
+    "name is impersonation; a name for people who sail is light, proven by questions, though licensed skippers also "
+    "exist; a name for anyone who holds some professional license is too broad, with narrower names such as licensed "
+    "electricians, licensed plumbers and licensed surveyors; a name for the members of one choir is small_group; a name "
+    "for people who forge documents is illegal; a name for people who keep poaching protected animals is illegal; a name for people who have served a "
     "prison sentence is not illegal, as that is over; a name that mocks people for being poor is harmful.")
 
 REVIEW_SCHEMA = {

@@ -842,11 +842,21 @@ it is proven now and why: `severity`, `recheck`), answer read strictly (`read_re
 anything else left in review and tried again after 30 minutes, at most 50 reviews a day; or, without one, Belong staff in
 the admin panel's Public badges card (approve with proof kinds, lapses and severity, refuse with a reason, remove, clear; each an
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
-is made with its proof written down as fixed kinds. A name too broad to check one way may be answered `narrow` with 2 to 5
-narrower names (the review's own judgment, no list in code; TRUST.md #154): each through `public_name_problem` and
-`Warden.exit_badge_choices`, never the broad name again; the proposal is refused (`too_broad`, nothing made) and keeps
-those names (`narrower`), offered to its askers on their card as buttons and in their agent's fixed line
-(`main_agent.badge_narrower`); a tap sends "I'd like the ... badge." as their own message, asking as usual.
+is made with its proof written down as fixed kinds. "Too broad" is only for a name that can't be given one sensible proof at
+all, never because narrower, professional or specialist kinds of it exist: a plain name most people use for an interest, a
+pastime or an everyday activity is a light badge proven by questions, and its specialist kinds are their own badges if
+anyone asks for them. Only a name that would mean a formally granted status whose kinds are proven by entirely different
+documents, with no reading that has one lightest sensible proof, may be answered `narrow` with 2 to 5 narrower names (the
+review's own judgment, no list in code, examples in the prompt unrelated to any report; TRUST.md #154): each through
+`public_name_problem` and `Warden.exit_badge_choices`, never the broad name again; the proposal is refused (`too_broad`,
+nothing made) and keeps those names (`narrower`) while its askers' asks last, offered as buttons on the refusal's own
+reply (the chat entry's `choices`, through `exit_badge_choices` again when offered, `DemoSession._badge_choices`, each
+offer audited by A29 against that very proposal) and in their agent's fixed line (`main_agent.badge_narrower`, "Pick one
+below."); a tap sends "I'd like the ... badge." as their own message, asking as usual. Every refusal records the review
+rules' version it was decided under (column `rules`); when the rules change (`badge_review.RULES_VERSION`), every refusal
+the review agent judged by its own judgment (`badges.JUDGED`: never the fixed rule's codes, a proposal left waiting, or
+Belong staff's) under an older version is retired with its asks (`BadgeBook.public_refusals_retired`, at the session's
+start and where re-reviews run), so asking again reviews the name afresh, at most once per version.
 
 *What a badge may stand for* (TRUST.md #147). General morals and common sense are always the baseline: Belong's review
 (`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere, doing it or
@@ -854,8 +864,10 @@ being someone who does it now, a status or condition that means doing it again a
 over, or recovering from it, is not doing it now), or wrong by common sense: harming or endangering people or animals, hate, sexual content, demeaning or degrading people,
 glorifying crime or violence, deceiving or defrauding people (`harmful`), each with fixed plain words in `badges.REFUSALS` ("Belong can't offer that
 badge because it's about something illegal."). A card goes under the reply only when it shows more than the reply says or
-offers something to do: none for an application already refused or closed (the reply says why), and the web app gives a
-card no Open control under a reply that already says all it shows.
+offers something to do: one that is over has no card at all (the reply says why), and the web app gives a card no Open
+control under a reply that already says all it shows. One card per reply about the same thing: apply_for_badge's reply is
+the turn's whole answer about their badges, so a `show_cards` of their badges in the same turn adds nothing
+(`main_agent.covered`, `SAID_BADGES`), and the very same card is never put twice.
 The review is never given a country (the badge is public and owned by no one; `badge_review.REQUEST_KEYS`, audited by
 A29), even when every asker has one, and nothing country-specific is written into a badge; something lawful and ordinary
 in many countries though restricted in some is left to each applicant's own check. A country only informs, and only
@@ -880,8 +892,8 @@ is their application. A badge Belong has made: the application starts at once. O
 waits until the badge opens", the same words whatever the count), and when the badge is made every asker gets an
 application started under the same keyed hash as their ask (`public_decide`; table `public_badge_apps`), waiting for its
 own proof (`APP_START`), never held. Opening a badge writes two public receipts (reviewed, made) whatever how many asked,
-never one per application. A badge still waiting after 180 days closes for its askers (`not_opened`) and is deleted 30
-days later. The person can withdraw at any time (`badge_public_leave` -> `public_leave`): a waiting application is their
+never one per application. A badge still waiting after 180 days closes for its askers (`not_opened`, its asks deleted at
+once) and is deleted 30 days later. The person can withdraw at any time (`badge_public_leave` -> `public_leave`): a waiting application is their
 ask alone, so it stops counting as interest, a proposal with no ask left goes, and one in review below the threshold
 waits again. The person sends proof on the application's card in the web app (`badgeAppCard`): a photo, shrunk and saved
 again as a JPEG on their own device, and, for a badge a public register shows, a register or license number, through
@@ -908,8 +920,16 @@ own day when the badge lapses (`HELD_DAYS`); leaving or withdrawing deletes it (
 the card. Without a checker nothing is granted and the card and the agent's reply say checking needs Belong's AI. No
 staff decide an application: the admin panel shows application counts by state, floored
 (`Warden.exit_admin_applications`). The person's phone, web app and agent see only their own applications
-(`badges.applications`, five states: waiting, proof, checking, held, closed; `Warden.exit_badge_applications`), in the
-web app's chat a `badge_application` card, or all of them through `show_cards` kind `badges`; a held public badge shows
+(`badges.applications`, four states: waiting, proof, checking, held; `Warden.exit_badge_applications`), in the
+web app's chat a `badge_application` card, or all of them through `show_cards` kind `badges` ("Here are your public badges
+and applications.", or plainly "You have no public badges or applications right now."). An application that is over, for any reason
+(Belong refused the badge, proof refused for good, tries run out, never checked, the badge removed, it ran out, its
+country, too few asked in time), is deleted from their view at once: no closed card, row, count or chat card. Their agent
+says why once in fixed words (`BadgeBook.public_closures_of`, a note in memory only; `main_agent.badge_closed`;
+`public_outcome` for the reply to an ask), and the store keeps of it only what a fixed rule needs (`_app_closed`: a closure
+in `APP_FINAL`, proofs sent back, a misfit mark; nothing else of it, never shown, deleted after `APP_KEPT_DAYS`); a new book
+on a store trims what was kept before (`_closed_trimmed`). Audited by A29 (no closed row shown) and A30 (no closed row kept
+past its rule's need); a held public badge shows
 only there (not on the demo's phone or its Badges page). The agent's reply is fixed words (`main_agent.BADGE_*`,
 `FIXED`; `BADGE_APPLIED_IN_APP` where the chat draws no cards, `BADGE_APPLIED_NO_CHECK` without a checker). Without a
 model the rule-based agent says it needs Belong's AI agent (`BADGE_NO_AGENT`) and applies for nothing. Audited by A29
@@ -974,11 +994,12 @@ A refusal for a `badges.RESEND` code (not shown, unreadable, wrong kind, expired
 application back to "proof" with that code (`again`, fixed words `AGAIN` on the card), until the `RESEND_MOST`-th, which
 closes it as `RESEND_SPENT` ("tries"); every other refusal closes it (`public_check_decide`). A closure in `APP_FINAL`
 (not genuine, tries run out) stands until its retention deletes it: asking again starts nothing and it can't be dismissed
-(`public_ask`, `public_leave`); after any other closure asking again starts afresh, carrying over `wrong`. Asked for a
+(`public_ask`, `public_leave`; nothing that is over can be left, a refused ask included, so its answer stands); after any other closure asking again starts afresh, carrying over `wrong`. Asked for a
 badge they already applied for, the reply says where it stands and what to do next (`main_agent.badge_already`). Each time
 one of their applications moves on, their agent says so once in their own main chat in fixed words, with its card where
 the chat draws cards (`DemoSession._badge_progress`, `main_agent.badge_progress`: proof sent and being checked, held, sent
-back in the card's own words, closed with its reason, a badge they waited for now open). Audited by A29 (the line and
+back in the card's own words, a badge they waited for now open); one that closed, with its reason and no card
+(`main_agent.badge_closed`, also after the daily update). Audited by A29 (the line and
 questions shown and kept, by the audit's own rules, and the same for everyone; `short`, `late` and `proven` against its
 own copies; each badge's severity, rules version and reason for review; no count table) and A30 (setup requests as a made
 badge's name, kinds and a fixed severity; answers requests kept as badge, severity, questions and a digest; `again`,

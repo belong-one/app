@@ -610,6 +610,9 @@ class _Slot:
         # change is said in their main chat once (DemoSession._badge_progress). None until first read: what is there
         # then is taken as told.
         self.badge_said = None
+        # Refs of public badges their agent's reply to an ask is answering right now (_main_apply_for_badge): the reply
+        # alone says where each stands, so _badge_progress says nothing of them meanwhile.
+        self.badge_replying = set()
         self.deleted = False
         # Values the person's own AI made shown, with when (DemoSession._ai_made_shown): what its messages are checked
         # against for a day (Warden.exit_ai_text). Theirs alone, in memory.
@@ -794,6 +797,8 @@ class DemoSession:
         self.review_found = []
         self.public_badge_list_found = []
         self.public_badge_counts = []
+        # Every offer of narrower badges put on a reply (_badge_choices), with the audit's moment check of it (A29).
+        self.public_badge_choices = []
         self._review_thread = None
         # Applications (badges.py, "Applying"): the proof checker's choice, every request it was sent as kept (the proof
         # replaced by whether it was sent; A30), the applications whose check is out now, the research notes per badge
@@ -998,6 +1003,8 @@ class DemoSession:
             attempts = self.badges.attempts  # failed invite codes are counted across a reset, never cleared by one
             self.badges.close()
         self.badges = BadgeBook(self.store, self._account_key if self.store is not None else None)
+        if self.store is not None:  # past judgments under older review rules don't stand: asked again, reviewed afresh
+            self.badges.public_refusals_retired(badge_review.RULES_VERSION)
         if attempts is not None:
             self.badges.attempts = attempts
         self._badge_key = secrets.token_bytes(32)
@@ -3173,8 +3180,8 @@ class DemoSession:
     def _public_applications(self, st: _Slot, account) -> list:
         """Their own applications for public badges (badges.BadgeBook.public_applications_of), as the Warden lets them
         out (exit_badge_applications): the badge's name, its state (waiting for the badge to open, send proof, being
-        checked, held, closed), its proof kinds and a closure's code; never a count, never anyone else's, never the proof
-        they sent. Nothing when the check refuses it."""
+        checked, held) and its proof kinds; never one that is over (deleted from their view at once), never a count,
+        never anyone else's, never the proof they sent. Nothing when the check refuses it."""
         rows = self.warden.exit_badge_applications(self.badges.public_applications_of(account)) or []
         if st.badge_said is None:  # first read: what is there now is taken as told, never said again
             st.badge_said = {r["ref"]: main_agent.badge_token(r) for r in rows}
@@ -3188,29 +3195,60 @@ class DemoSession:
     def _badge_progress(self, slot: str, st: _Slot) -> None:
         """Call with the lock held: each of their own public badge applications that moved on since their own agent last
         told them (main_agent.badge_progress: proof sent and being checked, held, sent back with the card's own words,
-        closed with its fixed reason, a badge they waited for now open) gets one fixed line in their own main chat, with
-        its card where this chat draws cards. Read from their own rows as the Warden lets them out
-        (_public_applications): never a count, never anyone else, at most once for each change of state."""
+        a badge they waited for now open) gets one fixed line in their own main chat, with its card where this chat
+        draws cards. Read from their own rows as the Warden lets them out (_public_applications): never a count, never
+        anyone else, at most once for each change of state. One that is over is gone from their rows at once; why it
+        closed is said once, in its fixed words, from the badge store's own note of it (public_closures_of), with no
+        card, and a name too broad offers its narrower names on that very line (_badge_choices)."""
         account = self._badge_account(slot, st)
         if account is None or st.person is None or self.badges._store is None:
             return
         first = st.badge_said is None
         rows = self._public_applications(st, account)
         if first:
-            return
+            return  # what is there now is taken as told; a note of one that closed waits for the next time
+        busy = set(st.badge_replying)
+        closed = self.badges.public_closures_of(account, skip=busy)  # each taken as it is said: said once at most
         said, cards = st.badge_said, st.front != "channel" and st.main_cards
+        at = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
         for r in rows:
+            if r["ref"] in busy:
+                continue  # the reply to their ask says where it stands
             line = main_agent.badge_progress(said.get(r["ref"]), r, bool(cards), self.proof_checker is not None)
             said[r["ref"]] = main_agent.badge_token(r)
             if line is None:
                 continue
-            entry = {"from": "agent", "text": line, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            if cards and (r["state"] != "closed" or r.get("choices")):  # a closed one only to offer its choices
+            entry = {"from": "agent", "text": line, "at": at()}
+            if cards:
                 entry["cards"] = [{"kind": "badge_application", "id": r["ref"]}]
             st.main_chat.append(entry)
             self.changes += 1
-        for ref in [k for k in said if k not in {r["ref"] for r in rows}]:
-            said.pop(ref, None)  # withdrawn, left or deleted: nothing to say
+        open_refs = {r["ref"] for r in rows}
+        for c in closed:
+            if c["ref"] in open_refs:
+                continue  # open again: nothing to say of its closing (one that closed as they asked: that reply said why)
+            choices = self._badge_choices(c["ref"], c["choices"])
+            line = main_agent.badge_closed(c["name"], c["why"], choices, bool(cards))
+            if line is None:
+                continue
+            entry = {"from": "agent", "text": line, "at": at()}
+            if cards and choices:
+                entry["choices"] = choices
+            st.main_chat.append(entry)
+            self.changes += 1
+        for ref in [k for k in said if k not in open_refs and k not in busy]:
+            said.pop(ref, None)  # over, withdrawn, left or deleted: nothing more to say
+
+    def _badge_choices(self, ref, names) -> list:
+        """Call with the lock held: the narrower badges a refusal of a name too broad offers, as the Warden lets them out
+        (exit_badge_choices) at the moment they are offered, each offer kept for the audit with its moment check against
+        the badge store (A29 "choices": the names Belong's review offered for that very proposal). [] for none."""
+        names = self.warden.exit_badge_choices(list(names or ())) if names else []
+        if names:
+            rec = {"ref": ref, "names": list(names)}
+            self.public_badge_choices.append({"of": rec, "found": self._badge_moment("choices", rec)})
+            del self.public_badge_choices[:-500]
+        return names
 
     def _badge_progress_of(self, ref=None, key=None) -> None:
         """Call with the lock held: _badge_progress for each seated person, or only whoever applied as (ref, key)."""
@@ -3227,7 +3265,8 @@ class DemoSession:
         if self.badges._store is None:
             return []
         return public_badge_moment({"db": self.badges.store._db, "lock": self.badges.store._lock,
-                                    "key": self.badges._key}, kind, copy.deepcopy(record), account)
+                                    "key": self.badges._key, "audit_key": getattr(self, "_proof_audit_key", None)},
+                                   kind, copy.deepcopy(record), account)
 
     def _made_badge_names(self, st: _Slot) -> list:
         """Call with the lock held: the names of the public badges Belong has made, for this person's main agent to
@@ -3387,6 +3426,7 @@ class DemoSession:
         ran = False
         if self.badges.daily_due(self.badges.last_daily(), now):
             self.badges.daily(now)
+            self._badge_progress_of()  # a held badge that ran out, a proposal left waiting: their own agents say so
             ran = True
         if force or ran or self.badges.tick_due(self._badge_tick_at, now):
             self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
@@ -3400,6 +3440,7 @@ class DemoSession:
         """The daily update now, whatever the hour (tests and the presenter's demo), then a batch."""
         now = self._real_now()
         self.badges.daily(now)
+        self._badge_progress_of()
         self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
         self._badge_tick_at = now
         self._apply_held()
@@ -5314,10 +5355,15 @@ class DemoSession:
                     # fixed kind and an id of their own), drawn by their phone under this reply from what it shows.
                     listed = [x for x in opened if isinstance(x, str)]
                     cards = [x for x in opened if isinstance(x, dict)]
+                    # And narrower badges a refusal offers, as buttons on this reply (each through the Warden's check
+                    # when offered: _badge_choices); the subject markers (main_agent.SAID_BADGES) draw nothing.
+                    picks = [list(x[1]) for x in opened if isinstance(x, tuple) and len(x) == 2 and x[0] == "choices"]
                     if listed:
                         entry["listings"] = list(dict.fromkeys(listed))
                     if cards:
                         entry["cards"] = [dict(c) for c in {(c["kind"], c["id"]): c for c in cards}.values()]
+                    if picks:
+                        entry["choices"] = picks[-1]
                     st.main_chat.append(entry)
                     # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
                     self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
@@ -5511,20 +5557,39 @@ class DemoSession:
                 self._app_receipt("public_badge_applied", out["ref"], account=account)
                 st.receipts.append(self.warden.receipts[-1].to_dict())
             cards = st.main_cards
-        if out["outcome"] == "asked" and out["state"] == "reviewing":
-            self.public_reviews(only=out["ref"])
-        with self.lock:
-            st = self._main_check(slot, generation)
-            apps = self._public_applications(st, account)
-            mine = next((a for a in apps if a["ref"] == out["ref"]), None)
+            asker = st
+            if out["ref"] is not None:
+                asker.badge_replying.add(out["ref"])  # this reply alone says where it stands
+        choices = []
+        try:
+            if out["outcome"] == "asked" and out["state"] == "reviewing":
+                self.public_reviews(only=out["ref"])
+            with self.lock:
+                st = self._main_check(slot, generation)
+                apps = self._public_applications(st, account)
+                mine = next((a for a in apps if a["ref"] == out["ref"]), None)
+                # One that is over is gone from their view: why, and for a name too broad its narrower names, come from
+                # what a fixed rule keeps of it (public_outcome), said on this reply alone.
+                over = self.badges.public_outcome(account, out["ref"]) if mine is None and out["ref"] else None
+                if over is not None and over.get("choices"):
+                    choices = self._badge_choices(out["ref"], over["choices"])
+                if mine is not None:  # told now, by this reply: its progress is said from here on
+                    st.badge_said[mine["ref"]] = main_agent.badge_token(mine)
+                elif out["ref"] is not None:  # over: this reply says why, so its note is never said again
+                    self.badges.public_closure_said(account, out["ref"])
+        finally:
+            with self.lock:
+                asker.badge_replying.discard(out["ref"])
         whys = {**badges_module.REFUSALS, **badges_module.APP_CLOSED}
         if out["outcome"] == "full":
             said = (main_agent.BADGE_FULL if cards else main_agent.BADGE_FULL_IN_APP).format(n=most)
-        elif mine is None or mine["state"] == "closed":
-            why = mine["why"] if mine is not None else out["reason"]
+        elif mine is None:
+            why = (over or {}).get("why") or out["reason"]
             said = main_agent.BADGE_REFUSED.format(reason=whys.get(why, badges_module.REFUSALS["unchecked"]))
-            if mine is not None and mine.get("choices"):  # too broad: the narrower ones, offered as choices on its card
-                said += " " + main_agent.badge_narrower(mine["choices"], bool(cards))
+            if choices:  # too broad: the narrower ones, offered on this reply (its buttons where this chat draws cards)
+                said += " " + main_agent.badge_narrower(choices, bool(cards))
+                if cards:
+                    opened.append(("choices", tuple(choices)))
         elif mine["state"] == "held":
             said = main_agent.BADGE_HELD.format(name=mine["name"])
         elif out["outcome"] == "already":  # where it stands, and what to do next
@@ -5539,13 +5604,14 @@ class DemoSession:
             said = main_agent.BADGE_APPLIED.format(name=mine["name"])
         done.append(said)
         refused.append(main_agent.FIXED)
-        # A card goes under the reply only when it shows more than the reply says or offers something to do: at the
-        # most, the card of each of theirs that counts (each with Withdraw or Leave), never one that is over; their
-        # application's card while it isn't over; never a card for one that is over (refused or closed), whose reason
-        # the reply already says, unless it offers narrower badges to pick from (a name too broad: badges.TOO_BROAD).
+        # This reply is the turn's whole answer about their badges (main_agent.covered): no second card or line about
+        # them in the same turn. A card goes under it only when it shows more than the reply says or offers something
+        # to do: at the most, the card of each of theirs (each with Withdraw or Leave); their application's card; never
+        # a card for one that is over, which is gone from their view (its narrower badges, if any, are on this reply).
+        opened.append(main_agent.SAID_BADGES)
         if cards and out["outcome"] == "full":
-            opened += [{"kind": "badge_application", "id": a["ref"]} for a in apps if a["state"] != "closed"]
-        elif mine is not None and (mine["state"] != "closed" or mine.get("choices")) and cards:
+            opened += [{"kind": "badge_application", "id": a["ref"]} for a in apps]
+        elif mine is not None and cards:
             opened.append({"kind": "badge_application", "id": mine["ref"]})
         return f"Done; what happened: {said} Say it in a few words; never say more than this."
 
@@ -5909,9 +5975,12 @@ class DemoSession:
             creq = self.warden.exit_country_request(proof_check.country_request(p["name"], p["kinds"], country), country)
             if creq is None:
                 raise proof_check.ProofCheckUnavailable("not let out")
-            self.proof_requests.append(proof_check.kept(creq, self._proof_audit_key,
-                                                        proof_check.digest(self._proof_audit_key, "app", k[0], k[1])))
+            rec = proof_check.kept(creq, self._proof_audit_key, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+            self.proof_requests.append(rec)
             del self.proof_requests[:-500]
+            # the audit's check that an application of that badge stood behind it then (A30 "country_request")
+            self.proof_found.append({"of": rec, "found": self._badge_moment("country_request", rec)})
+            del self.proof_found[:-500]
         got = proof_check.read_country(checker("country", creq))
         if got is None:
             raise proof_check.ProofCheckUnavailable("no country verdict")
@@ -6031,6 +6100,8 @@ class DemoSession:
         with self.lock:
             if reviewer is None or self.badges._store is None:
                 return 0
+            # where made badges go back to the review, the review agent's refusals under older rules are retired too
+            self.badges.public_refusals_retired(badge_review.RULES_VERSION)
             generation, now = self.generation, self._real_now()
             kinds = badge_review.allowed_kinds(self.verify_on)
             jobs = []
@@ -6396,10 +6467,14 @@ class DemoSession:
         with self.lock:
             self._main_check(slot, generation)
             phone = self.phone_state(slot)
+        if main_agent.covered(args.get("kind"), opened):  # one card per reply about the same thing
+            return main_agent.COVERED
         try:
             card, said, told = main_agent.show_card(phone, args.get("kind"), args.get("listing_id") or None)
         except ValueError as e:
             raise DemoError(str(e))
+        if card is not None and card in opened:  # that very card is already under this reply
+            return main_agent.COVERED
         if card is not None:
             opened.append(card)
         done.append(said)
@@ -7523,6 +7598,7 @@ class DemoSession:
                 "made_lists": list(self.public_badge_lists),
                 "made_found": list(self.public_badge_list_found),
                 "counts": list(self.public_badge_counts),
+                "choices": list(self.public_badge_choices),
                 "review_requests": list(self.review_requests),
                 "review_found": list(self.review_found),
                 "proof_requests": list(self.proof_requests),

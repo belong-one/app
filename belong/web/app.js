@@ -897,7 +897,7 @@ const PROMPTS = [
   ["profile", "Update my profile", () => true],
   ["settings", "Show my settings", () => true],
   ["badge-new", "Create a badge", () => !!(P && P.badges && P.badges.can_apply)],
-  ["badge-remove", "Remove a badge", () => !!(P && P.badges && ((P.badges.applications || []).some(a => a.state !== "closed") || (P.badges.held || []).length))],
+  ["badge-remove", "Remove a badge", () => !!(P && P.badges && ((P.badges.applications || []).length || (P.badges.held || []).length))],
   ["receipts", "Show my receipts", () => true],
 ];
 // Their own ones first, from their own view by fixed rules: a listing by its title as their phone shows it (the one
@@ -971,7 +971,13 @@ function fillPrompt(k) {
   // Sent at once, as if typed and entered (the owner's choice); while a reply is still coming it waits in the box.
   if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
 }
-// A narrower badge picked on a card asks for it as usual: their own words to their Concierge, sent at once like a
+// The narrower badges a refusal of a name too broad offers, as buttons on that very reply (the agent's entry's choices,
+// each let through by the Warden): secondary, never coral; a tap asks for that badge (pickBadge).
+function choiceButtons(m, n) {
+  const picks = m.from === "agent" && Array.isArray(m.choices) ? m.choices.filter(x => typeof x === "string" && x) : [];
+  return picks.length ? `<div class="row wrap" style="margin: var(--space-2) 0" role="group" aria-label="Narrower badges">${picks.map((x, i) => `<button class="btn secondary sm" id="bpick-${n}-${i}" data-act="badge-choice" data-name="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "";
+}
+// A narrower badge picked on a reply asks for it as usual: their own words to their Concierge, sent at once like a
 // suggestion (fillPrompt), what they had typed held aside.
 function pickBadge(name) {
   if (typeof name !== "string" || !name) return;
@@ -1038,7 +1044,7 @@ function conciergeBubbles() {
     if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}${under(n)}</p>${below(n)}`; }
     const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
-    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${m.from === "me" ? esc(m.text) : agentText(m.text)}${under(n)}</div>${time}${below(n)}`;
+    return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${m.from === "me" ? esc(m.text) : agentText(m.text)}${under(n)}</div>${choiceButtons(m, n)}${time}${below(n)}`;
   });
   // each sits right before the first thing they said after New listing was pressed (mineCount), under a line of its
   // own: a new listing is a new subject
@@ -1338,15 +1344,10 @@ function chatItems(carded, asked, inOverview) {
       out.push({ key: "opp:" + o.id, label: "opportunities", of: m => refers(m, "opportunity", o.id) || refers(m, "opportunities"), html: () => opportunityCard(o) });
   }
   // Their own public badge applications, each once the agent put its card here (a fixed kind and a ref of their own), or
-  // all of them when it showed their badges.
-  // One that is over (closed) offers nothing to do, so it adds nothing (said) under a reply that already says its reason,
-  // or under a reply that put that very card there as Belong's refusal of it (its fixed opening, in any wording since).
-  // One that offers something to pick (the narrower names for a name too broad) always shows: that is something to do.
+  // all of them when it showed their badges. One that is over is never among them: it is deleted from their view at
+  // once, the agent's reply saying why (and offering any narrower badges as buttons on that reply: choiceButtons).
   for (const b of ((P && P.badges) || {}).applications || []) if (asked("badge_application", b.ref) || asked("badges"))
-    out.push({ key: "bapp:" + b.ref, label: "badge", labels: "badges", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b),
-      said: m => b.state === "closed" && !(Array.isArray(b.choices) && b.choices.some(n => typeof n === "string"))
-        && typeof m.text === "string" && (m.text.includes(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)
-        || (refsOf(m).some(c => c.kind === "badge_application" && c.id === b.ref) && m.text.startsWith(REFUSED_OPENING))) });
+    out.push({ key: "bapp:" + b.ref, label: "badge", labels: "badges", of: m => refers(m, "badge_application", b.ref) || refers(m, "badges"), html: () => badgeAppCard(b) });
   if (P && P.suggestion && tab.suggestions !== false && !P.offered_suggestion) out.push({ key: "suggest", label: "suggestion", of: () => false, html: suggestionCard });
   // What the agent shows only when asked: the profile, the listings, receipts and settings, each its own card, named.
   const titled = (kind, html) => () => `<div role="group" aria-label="${esc(PAGE_TITLES[kind])}"><p class="caption tertiary chat-card-title">${esc(PAGE_TITLES[kind])}</p>${html()}</div>`;
@@ -1385,12 +1386,11 @@ function oppAsks(o) {
 // waiting for the badge to open, send your proof (what to send said first, the same for everyone: a photo only where a
 // document shows it, a register or license number only where a register does, a light badge's questions where it takes
 // answers; held only until Belong's proof check decides, and when it was sent back, why, before sending again), being
-// checked, held (with Leave, and how it was proven, so answers never pass for a document), or closed with Belong's fixed
-// reason.
-// Withdraw (any time before it closes) and Leave ask first, then a destructive button does it. Never a count, never who
-// else asked. A badge with its own words (its line of what to send, its checklist of what the proof must show) shows
-// those, never generic ones; what a refused proof didn't show is said in its checklist's own words; a name too broad to
-// check one way offers the narrower names Belong's review gave, each a button that asks for it.
+// checked, or held (with Leave, and how it was proven, so answers never pass for a document). One that is over has no
+// card: it is deleted from their view at once.
+// Withdraw and Leave ask first, then a destructive button does it. Never a count, never who else asked. A badge with its
+// own words (its line of what to send, its checklist of what the proof must show) shows those, never generic ones; what a
+// refused proof didn't show is said in its checklist's own words.
 // What each kind of proof is, in plain words (badges.KIND_SEND, the same words): said while the badge isn't open yet.
 const PROOF_WORDS = {identity_document: "a clear photo of your passport, national identity card or driving license",
   email_code: "a code sent to your organization's mail",
@@ -1416,23 +1416,7 @@ const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its que
 // A check that gave no verdict yet is tried again soon (badges.CHECK_LATE).
 const CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying.";
 const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
-const CLOSED_WORDS = {trust: "its name would look like Belong speaks for it",
-  official: "its name would look official", wording: "its wording isn't allowed",
-  contact: "its name looks like contact details", shape: "a badge's name is 1 to 5 plain words",
-  look_alike: "a word in its name uses digits or another alphabet's letters to look like other letters",
-  impersonation: "it would speak for a person or an organization", singles_out: "it would single out one person",
-  small_group: "a badge for one group or organization is a private badge, set up on the badge dashboard",
-  unchecked: "there's no way to check it", illegal: "it's about something illegal",
-  harmful: "it's about something harmful", proof: "Belong can't check it with that proof",
-  not_opened: "not enough people asked for it in time", not_shown: "the proof didn't show it",
-  not_genuine: "the proof didn't look genuine", expired: "the proof has expired",
-  unreadable: "the proof couldn't be read", wrong_kind: "that isn't the proof this badge needs",
-  not_allowed_where_you_are: "it isn't allowed in your country", unchecked_proof: "Belong couldn't check the proof",
-  removed: "Belong removed the badge", lapsed: "it ran out", tries: "the proof was sent back too many times",
-  too_broad: "its name is too broad to check one way"};
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
-// The fixed opening of Belong's refusal of a badge (main_agent.BADGE_REFUSED), the same in every wording it has had.
-const REFUSED_OPENING = "Belong can't offer that badge";
 // A country's name in English from its ISO 3166-1 alpha-2 code (the browser's own list), or "" when it has none (a
 // code it doesn't know, or one it names only as the unknown region, ZZ's own name).
 const REGIONS = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { return null; } })();
@@ -1440,11 +1424,11 @@ function regionName(code) {
   if (!REGIONS || typeof code !== "string" || !/^[A-Z]{2}$/.test(code)) return "";
   try { const n = REGIONS.of(code); return n && n !== code && n !== REGIONS.of("ZZ") ? n : ""; } catch (e) { return ""; }
 }
-const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"], closed: ["error", "Closed"]};
+const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"]};
 function badgeAppCard(b) {
   const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
   // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
-  const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.closed;
+  const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.waiting;
   const kinds = b.proof ? b.proof.kinds : [];
   // Under the name: while it waits to open, what they'll send in plain words; once held, what it means and how it was
   // verified (badges.proven_line); while proof is due, nothing generic (the badge's own line and checklist say it).
@@ -1452,7 +1436,7 @@ function badgeAppCard(b) {
   const how = b.state === "waiting" ? `You'll send ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(", or "))}.`
     : b.state === "held" ? [b.about, b.proven || `Verified by ${kinds.map(k => VERIFIED_WORDS[k] || k).join(" or ")}.`]
       .filter(Boolean).map(esc).join(" ") : "";
-  const lapse = b.proof && b.proof.lapses && b.state !== "closed" ? LAPSE_LINE : "";
+  const lapse = b.proof && b.proof.lapses ? LAPSE_LINE : "";
   const proof = how || lapse ? `<p class="caption secondary">${[how, esc(lapse)].filter(Boolean).join(" ")}</p>` : "";
   // Withdraw or Leave: the first tap asks, then Cancel or a destructive button that does it.
   const leave = word => ui.leaveAsk === b.ref
@@ -1463,11 +1447,6 @@ function badgeAppCard(b) {
   if (b.state === "waiting") body = `<p class="body-s">Your application waits until the badge opens.</p>${leave("Withdraw")}`;
   else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${b.late ? `<p class="caption secondary" role="status">${esc(CHECK_LATE)}</p>` : ""}${leave("Withdraw")}`;
   else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${leave("Leave")}`;
-  else if (b.state === "closed") {
-    const picks = Array.isArray(b.choices) ? b.choices.filter(n => typeof n === "string") : [];
-    body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>${picks.length ? `<p class="body-s">A narrower one could work instead.</p>
-      <div class="row wrap" role="group" aria-label="Narrower badges">${picks.map((n, i) => `<button class="btn secondary sm" id="bpick-${id}-${i}" data-act="badge-choice" data-name="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : ""}`;
-  }
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
     const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];

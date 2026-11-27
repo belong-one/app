@@ -1626,10 +1626,11 @@ def badge_counts_problems(reply) -> list:
 
 
 # A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
-# #145): the Warden's own copy of the shape, the states, the proof kinds and the closure codes (badges.py has its own).
+# #145, #155): the Warden's own copy of the shape, the states and the proof kinds (badges.py has its own). One that is
+# over is never shown: it is deleted from the person's view at once, so "closed" is no state a phone may get.
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
-                            "late", "proven", "about", "checklist", "where", "missing", "choices"})
-BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
+                            "late", "proven", "about", "checklist", "where", "missing"})
+BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
 BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "badge_changed")
@@ -1649,10 +1650,6 @@ def badge_proven_lines(kinds) -> set:
     if not kinds:
         return set()
     return {"Verified by " + " or ".join(BADGE_PROVEN_KIND[k] for k in kinds) + "."}
-BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "impersonation", "singles_out",
-                 "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine", "expired",
-                 "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed", "lapsed",
-                 "not_opened", "tries", "too_broad")
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")
 _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1661,9 +1658,10 @@ _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 def badge_applications_problems(rows) -> list:
     """A person's own public badge applications, as their phone may show them: a list of at most BADGE_ASKS_MAX rows,
     each exactly its keys; a 12-hex ref; a name of plain short text (no board token, no account id or keyed hash); a
-    state of five; the proof (what their agent proposed while waiting, Belong's once the badge is open) as exactly its
-    fixed kinds and whether it lapses, and none once closed; a closure's code only once closed; a day it runs out only
-    while held, as a day. Never a count: no number anywhere, and never the proof they sent."""
+    state of four (never closed: one that is over is deleted from their view); the proof (what their agent proposed
+    while waiting, Belong's once the badge is open) as exactly its fixed kinds and whether it lapses; never a closure's
+    code; a day it runs out only while held, as a day. Never a count: no number anywhere, and never the proof they
+    sent."""
     if not isinstance(rows, list) or len(rows) > BADGE_ASKS_MAX:
         return ["a person's badge applications are a short list"]
     for r in rows:
@@ -1674,17 +1672,14 @@ def badge_applications_problems(rows) -> list:
         if not _badge_text_ok(r["name"], "name") or not r["name"].strip():
             return ["a badge application's name isn't plain short text"]
         if r["state"] not in BADGE_APP_STATES:
-            return ["a badge application's state isn't one of its five"]
+            return ["a badge application's state isn't one of its four (one that is over is never shown)"]
         p = r["proof"]
-        if r["state"] != "closed":
-            if not (isinstance(p, dict) and set(p) == {"kinds", "lapses"} and type(p["lapses"]) is bool
-                    and isinstance(p["kinds"], list) and p["kinds"] and len(p["kinds"]) <= len(BADGE_ASK_PROOF)
-                    and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in p["kinds"])):
-                return ["a badge application's proof isn't its fixed kinds"]
-        elif p is not None:
-            return ["a closed badge application carries proof"]
-        if (r["state"] == "closed") != (r["why"] in BADGE_APP_WHY) or (r["state"] != "closed" and r["why"] is not None):
-            return ["a badge application's reason isn't a known one, or it isn't closed"]
+        if not (isinstance(p, dict) and set(p) == {"kinds", "lapses"} and type(p["lapses"]) is bool
+                and isinstance(p["kinds"], list) and p["kinds"] and len(p["kinds"]) <= len(BADGE_ASK_PROOF)
+                and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in p["kinds"])):
+            return ["a badge application's proof isn't its fixed kinds"]
+        if r["why"] is not None:
+            return ["a badge application with a closure's reason (one that is over is never shown)"]
         u = r["until"]
         if u is not None and not (r["state"] == "held" and isinstance(u, str) and _APP_DAY.fullmatch(u)):
             return ["a badge application's day isn't a day of a held badge"]
@@ -1695,10 +1690,6 @@ def badge_applications_problems(rows) -> list:
             return ["how a badge was proven, other than its fixed words, or on a badge not held"]
         if r["about"] is not None and not (r["state"] == "held" and not setup_text_problems(r["about"], "about")):
             return ["what a badge means, other than a line that passes the Warden's check, or on a badge not held"]
-        if r["choices"] is not None and not (r["state"] == "closed" and r["why"] == "too_broad"
-                                             and not badge_choices_problems(r["choices"])):
-            return ["narrower badges offered, other than names that pass the Warden's check, or not for a name too "
-                    "broad"]
         if r["state"] != "proof":
             if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
                     r["missing"]) != (None,) * 7:
@@ -2306,7 +2297,8 @@ def app_cards_problems(view: dict) -> list:
     """Why the cards in a web app view's main chat can't go ([] when they can). A fixed rule: only the agent's own
     entries carry cards, each exactly a kind of APP_CARD_KINDS and an id of this view's own (a listing, a match or an
     opportunity card it holds), or no id for the kinds that name nothing, so a card can only ever draw what the
-    person's own phone already shows them."""
+    person's own phone already shows them. An entry's narrower badges to pick from (choices: a refusal of a name too
+    broad, TRUST.md #154) only on the agent's own entry, as names that pass badge_choices_problems."""
     chat = view.get("main_chat")
     if not isinstance(chat, list):
         return []
@@ -2319,6 +2311,9 @@ def app_cards_problems(view: dict) -> list:
     aids = {a.get("ref") for a in badges.get("applications") or [] if isinstance(a, dict)
             and isinstance(a.get("ref"), str)}
     for m in chat:
+        if isinstance(m, dict) and "choices" in m and (m.get("from") != "agent" or badge_choices_problems(m["choices"])):
+            # the narrower badges a refusal offers, on the agent's own reply (exit_badge_choices let each through)
+            return ["narrower badges in the chat that aren't the agent's, or names that don't pass the Warden's check"]
         if not isinstance(m, dict) or "cards" not in m:
             continue
         if m.get("from") != "agent" or not isinstance(m["cards"], list):

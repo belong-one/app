@@ -61,10 +61,12 @@ waiting for proof with that code, until RESEND_MOST of them, and any other refus
 anything is sent (send_words: a line written once for everyone by Belong's proof-check AI and let through by the Warden,
 or fixed words from its kinds), and a light badge proven by QUESTIONS alone takes answers to its own few questions instead
 of a photo or a number (answers_problem), held and dropped like any proof. The proof is dropped at the decision. A person
-sees only their own applications, in five states (waiting for the badge, send proof, being checked, held, closed), never
-a count, and can leave a badge or withdraw an application at any time, one still waiting for its badge included (their
-ask then no longer counts: public_leave). A proposal still waiting after PUBLIC_WAITING_DAYS closes for its askers
-("not_opened"). Public badges held show only on their application cards for now: holders-only listings take private
+sees only their own applications, in four states (waiting for the badge, send proof, being checked, held), never a
+count, and can leave a badge or withdraw an application at any time, one still waiting for its badge included (their
+ask then no longer counts: public_leave). One that is over (Belong refused the badge, or the application closed for any
+reason) is deleted from their view at once, their own agent saying why once (public_closures_of, public_outcome); the
+store keeps of it only what a fixed rule needs (_app_closed), never shown. A proposal still waiting after
+PUBLIC_WAITING_DAYS closes for its askers ("not_opened"). Public badges held show only on their application cards for now: holders-only listings take private
 badges alone.
 
   public_badges       its random ref, its name (the first ask's wording, tidied: public_display) and key, its state
@@ -78,10 +80,12 @@ badges alone.
                       show (about, checklist as a JSON list), where it comes from in the main countries that grant
                       it (where_list, a JSON list of {country, proof}), its state, tries and setup rules' version (setup,
                       setup_tries, setup_failed_at, setup_rules), and a proposal too broad to check one way keeps the
-                      narrower names its review offered (narrower, a JSON list).
+                      narrower names its review offered (narrower, a JSON list). A refusal keeps the review rules'
+                      version it was decided under too (rules), so one judged under older rules is retired.
   public_badge_asks   the ref, the asker's keyed hash, the name and proof their agent asked with, and the day.
-  public_badge_apps   the ref, the applicant's keyed hash (their ask's), the state (proof, checking, held, closed), a
-                      closure's code, its days, failed checks, who decided ("agent"), the day a held badge runs out,
+  public_badge_apps   the ref, the applicant's keyed hash (their ask's), the state (proof, checking, held, closed: a
+                      closed one only while a fixed rule needs it, with nothing but its code, its days, wrong and
+                      misfit), a closure's code, its days, failed checks, who decided ("agent"), the day a held badge runs out,
                       why its last proof was sent back and how many were (again, wrong), for answers sent back which
                       fell short (short: SHORT_CODES), and whether a proof of theirs was sent back as not fitting the
                       badge since its proof was last decided (misfit), and which checklist items its last proof
@@ -294,9 +298,15 @@ class BadgeBook:
         # {(ref, app_key): {"id", "photo", "mime", "text", "at"}}, dropped at the decision (public_check_decide), or once
         # held PROOF_HOLD_HOURS (public_expire_proofs).
         self._proofs = {}
+        # Why an application of theirs closed, in memory only, for its applicant's own agent to say once in their chat
+        # (DemoSession._badge_progress through public_closures_of): {(ref, app_key): {"name", "why", "choices", "at"}},
+        # taken when said, dropped after CLOSED_NOTE_HOURS, at most CLOSED_NOTES_MAX. The closed application itself is
+        # deleted at once (_app_closed), so this is the only trace of it a person's own view is told by.
+        self._closed = {}
         if store is not None:
             self._proofs_lost()
             self._refusals_retired()
+            self._closed_trimmed()
             self._setups_renewed()
 
     def _proofs_lost(self) -> None:
@@ -335,6 +345,137 @@ class BadgeBook:
                                             codes)], delete=True)
         except Exception:
             pass
+
+    def _closed_trimmed(self) -> None:
+        """A new book on a store: a closed application keeps only what a fixed rule needs (_app_closed): one no rule
+        needs is deleted, with its ask, and the rest keep only their keyed hashes, why they closed, how many proofs were
+        sent back and whether one didn't fit the badge; the asks of a proposal closed because too few asked in time go
+        too. So closed applications from before this rule, and their asks, are trimmed by themselves."""
+        marks = ",".join("?" * len(APP_FINAL))
+        try:
+            self._tx(lambda db: [
+                db.execute(f"DELETE FROM public_badge_apps WHERE state='closed' AND COALESCE(why, '') NOT IN ({marks}) "
+                           "AND ((wrong=0 AND misfit=0) OR COALESCE(why, '')='removed')", APP_FINAL),
+                db.execute("UPDATE public_badge_apps SET tries=0, failed_at=NULL, until=NULL, again=NULL, short=NULL, "
+                           "missing=NULL, proven_kinds=NULL, proven_severity=NULL WHERE state='closed'"),
+                db.execute("DELETE FROM public_badge_asks WHERE ref IN (SELECT ref FROM public_badges WHERE state IN "
+                           "('made', 'removed')) AND NOT EXISTS (SELECT 1 FROM public_badge_apps a WHERE "
+                           "a.ref=public_badge_asks.ref AND a.app_key=public_badge_asks.asker_key AND a.state IN "
+                           "('proof', 'checking', 'held'))"),
+                db.execute("DELETE FROM public_badge_asks WHERE ref IN (SELECT ref FROM public_badges WHERE "
+                           "state='refused' AND why='not_opened')")], delete=True)
+        except Exception:
+            pass
+
+    def public_refusals_retired(self, version: int) -> int:
+        """Past judgments under older rules don't stand: every proposal Belong's review agent refused by its own
+        judgment (reviewed_by "agent", for a JUDGED code) under older review rules than version (badge_review
+        .RULES_VERSION; one stored before refusals recorded a version counts as older) is deleted with its asks
+        (overwritten), so asking for its name again is reviewed afresh under the rules now. A refusal by the fixed
+        rule (RULE_CODES, or reviewed by "rules"), by Belong staff, or by the agent under these rules stands. The caller
+        passes the version (DemoSession, at its start and wherever re-reviews are scheduled): this module never imports
+        the review. How many were retired."""
+        codes = JUDGED
+        marks = ",".join("?" * len(codes))
+        where = (f"state='refused' AND reviewed_by='agent' AND why IN ({marks}) AND (rules IS NULL OR rules<?)")
+        args = (*codes, int(version))
+        try:
+            refs = [r["ref"] for r in self._rows(f"SELECT ref FROM public_badges WHERE {where}", args)]
+        except Exception:
+            return 0
+        if not refs:
+            return 0
+        self._tx(lambda db: [db.execute(f"DELETE FROM public_badge_asks WHERE ref IN (SELECT ref FROM public_badges "
+                                        f"WHERE {where})", args),
+                             db.execute(f"DELETE FROM public_badges WHERE {where}", args)], delete=True)
+        for k in [k for k in self._closed if k[0] in refs]:
+            self._closed.pop(k, None)
+        return len(refs)
+
+    # -- closed applications: deleted from view at once (SPEC §2, "Public badges") ------------------------------------
+
+    def _closed_expired(self) -> None:
+        """Every note of why an application closed that is older than CLOSED_NOTE_HOURS goes: called by each reader and
+        writer of the notes, so none is ever said, or kept, past its hours."""
+        now = time.monotonic()
+        for k in [k for k, v in self._closed.items() if now - v["at"] > CLOSED_NOTE_HOURS * 3600]:
+            self._closed.pop(k, None)
+
+    def _note_closed(self, ref, key, name, why, choices=None) -> None:
+        """Keep, in memory only, why one application closed, for its applicant's own agent to say once."""
+        now = time.monotonic()
+        self._closed_expired()
+        self._closed.pop((ref, key), None)
+        self._closed[(ref, key)] = {"name": str(name or ""), "why": why, "choices": list(choices) if choices else None,
+                                    "at": now}
+        while len(self._closed) > CLOSED_NOTES_MAX:
+            self._closed.pop(next(iter(self._closed)))
+
+    def _app_closed(self, db, ref, key, why, day, by=None) -> bool:
+        """Inside a transaction: one application closes. It goes from its applicant's view at once, and from the store
+        too unless a fixed rule needs it: a closure that stands until its retention (APP_FINAL), how many proofs were
+        sent back (wrong, carried over to a new application) and whether a proof of theirs didn't fit the badge
+        (misfit, counted for MISFIT_APPLICANTS). Kept, it keeps only those, its keyed hashes and its days, never shown,
+        until its retention (APP_KEPT_DAYS); its ask goes either way. Why it closed is noted in memory for its applicant's
+        own agent to say once (_note_closed). by: who decided ("agent"), or None to leave it as it is. Whether it was
+        open."""
+        row = db.execute("SELECT a.state, a.wrong, a.misfit, b.name FROM public_badge_apps a JOIN public_badges b "
+                         "USING(ref) WHERE a.ref=? AND a.app_key=?", (ref, key)).fetchone()
+        if row is None or row["state"] == "closed":
+            return False
+        # A badge Belong removed takes no new application (until staff clear it, which deletes its rows), so how many
+        # proofs were sent back and whether one didn't fit serve no rule there.
+        if why in APP_FINAL or (why != "removed" and (int(row["wrong"] or 0) > 0 or int(row["misfit"] or 0) == 1)):
+            db.execute("UPDATE public_badge_apps SET state='closed', why=?, decided_on=?, decided_by=COALESCE(?, "
+                       "decided_by), tries=0, failed_at=NULL, until=NULL, again=NULL, short=NULL, missing=NULL, "
+                       "proven_kinds=NULL, proven_severity=NULL WHERE ref=? AND app_key=?", (why, day, by, ref, key))
+        else:
+            db.execute("DELETE FROM public_badge_apps WHERE ref=? AND app_key=?", (ref, key))
+        db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key))
+        self._note_closed(ref, key, row["name"], why)
+        return True
+
+    def public_closures_of(self, account: str, skip=()) -> list:
+        """Why this account's own applications closed since its agent last said, taken from memory as they are read
+        (each said once): [{ref, name, why, choices}], why an APP_CLOSED or REFUSALS code and choices the narrower names
+        of a name too broad (or None). For its own agent's line alone (DemoSession._badge_progress), never a card. skip:
+        refs whose notes stay for now (a reply to their ask is answering about them: public_closure_said)."""
+        out = []
+        self._closed_expired()
+        for k in list(self._closed):
+            if k[0] not in skip and hmac.compare_digest(self.asker_key(k[0], account), str(k[1])):
+                v = self._closed.pop(k)
+                out.append({"ref": k[0], "name": v["name"], "why": v["why"], "choices": v["choices"]})
+        return out
+
+    def public_closure_said(self, account: str, ref) -> None:
+        """The reply to their own ask already said why this one is over (DemoSession._main_apply_for_badge): its note
+        goes, so it is never said a second time."""
+        if ref is not None:
+            self._closed.pop((ref, self.asker_key(ref, account)), None)
+        self._closed_expired()
+
+    def public_outcome(self, account: str, ref):
+        """Why one of this account's own asks or applications is over, for the reply that says so: {"why", "choices"}
+        (a REFUSALS or APP_CLOSED code, and for a name too broad the narrower names Belong's review offered), or None
+        when nothing of theirs is kept for it. Read from what a fixed rule keeps (a refused proposal and their ask, a
+        badge Belong removed, a closed application kept for its rule); never shown as a card."""
+        b = self.public_row(ref)
+        if b is None:
+            return None
+        key = self.asker_key(ref, account)
+        if b["state"] == "removed":
+            return {"why": "removed", "choices": None}
+        if b["state"] == "refused":
+            if not self._rows("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key)):
+                return None
+            why = b["why"] if b["why"] in REFUSALS else "unchecked"
+            return {"why": why, "choices": stored_names(b["narrower"]) if why == TOO_BROAD else None}
+        if b["state"] == "made":
+            app = self._rows("SELECT why FROM public_badge_apps WHERE ref=? AND app_key=? AND state='closed'", (ref, key))
+            if app:
+                return {"why": app[0]["why"] if app[0]["why"] in APP_CLOSED else "unchecked_proof", "choices": None}
+        return None
 
     @property
     def store(self) -> AccountStore:
@@ -936,10 +1077,12 @@ class BadgeBook:
 
     def public_applications_of(self, account: str) -> list:
         """This account's own applications for public badges, for its own phone only: [{ref, name, state, proof, why,
-        until, guide, questions, again, short, late, proven, about, checklist, where, missing, choices}]. state: "waiting" (they asked; the badge isn't open yet: the name and proof their agent chose), "proof"
-        (send proof), "checking" (being checked), "held" (they hold it) or "closed" (why: a REFUSALS code when Belong
-        refused the badge, else an APP_CLOSED code). proof: {kinds, lapses}, Belong's own once the badge is made, None
-        once closed. until: the day a held badge that lapses runs out, else None. While waiting for proof only: guide,
+        until, guide, questions, again, short, late, proven, about, checklist, where, missing}]. state: "waiting" (they
+        asked; the badge isn't open yet: the name and proof their agent chose), "proof" (send proof), "checking" (being
+        checked) or "held" (they hold it). One that is over (Belong refused the badge, or the application closed for any
+        reason) is never here: it is deleted from their view at once, and their own agent says why once
+        (public_closures_of, public_outcome); why is always None. proof: {kinds, lapses}, Belong's own once the badge
+        is made. until: the day a held badge that lapses runs out, else None. While waiting for proof only: guide,
         the one line that says what to send (send_words: the badge's own, or fixed words), questions, a questionnaire
         badge's questions (or None), again, the SENT_BACK code it waits for proof again for (or None), and short, for
         answers sent back, one SHORT_CODES code or None per question (stored_short). late: whether a check of it gave no
@@ -951,8 +1094,7 @@ class BadgeBook:
         answers; where: where its proof comes from in the main countries that grant it (its setup's, the same for
         everyone: stored_where, or None), only then too; missing: the checklist items its last proof didn't show
         (missing_lines), only after one that didn't
-        show it. choices: the narrower names Belong's review offered for a name too broad to check one way, only on its
-        closed row. Never a count, never anyone else's."""
+        show it. Never a count, never anyone else's."""
         out = []
         for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused', "
                             "'removed') ORDER BY proposed_on, ref"):
@@ -964,26 +1106,16 @@ class BadgeBook:
             proof = lambda src: {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
                                  "lapses": bool(src["lapses"])}
             none = {"guide": None, "questions": None, "again": None, "short": None, "late": False, "proven": None,
-                    "about": None, "checklist": None, "where": None, "missing": None, "choices": None}
+                    "about": None, "checklist": None, "where": None, "missing": None}
             if b["state"] in ("waiting", "reviewing") and mine:
                 row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None,
                        **none}
-            elif b["state"] == "refused" and mine:
-                row = {"name": mine[0]["wording"], "state": "closed", "proof": None,
-                       "why": b["why"] if b["why"] in REFUSALS else "unchecked", "until": None, **none}
-                if row["why"] == TOO_BROAD:  # the narrower names Belong's review offered instead, as choices
-                    row["choices"] = stored_names(b["narrower"])
-            elif b["state"] in ("made", "removed") and app:
+            elif b["state"] == "made" and app and app[0]["state"] in ("proof", "checking", "held"):
                 a = app[0]
-                state = a["state"] if a["state"] in APP_STATES else "closed"
+                state = a["state"]
                 if state == "checking" and (b["ref"], key) not in self._proofs:
                     state = "proof"  # its proof was lost (a restart): they send it again
-                if b["state"] == "removed":
-                    state = "closed"
-                why = None
-                if state == "closed":
-                    why = "removed" if b["state"] == "removed" else (a["why"] if a["why"] in APP_CLOSED else "unchecked_proof")
-                row = {"name": b["name"], "state": state, "proof": proof(b) if state != "closed" else None, "why": why,
+                row = {"name": b["name"], "state": state, "proof": proof(b), "why": None,
                        "until": a["until"] if state == "held" and _DAY.fullmatch(str(a["until"] or "")) else None,
                        **none}
                 if state == "proof":  # what to send, the same for everyone, and why the last proof was sent back
@@ -1093,8 +1225,11 @@ class BadgeBook:
 
     def public_decide(self, ref, verdict, by: str, now, rules=None):
         """Belong's decision on a proposal in review (its review agent's verdict as badge_review.read_review read it, or
-        Belong staff's): ("approve", proof kinds, lapses, severity) or ("refuse", code). rules: the review rules'
-        version it was decided under (badge_review.RULES_VERSION), kept with a made badge. Taken only while it is still in review;
+        Belong staff's): ("approve", proof kinds, lapses, severity), ("refuse", code) or ("narrow", names). rules: the
+        review rules' version it was decided under (badge_review.RULES_VERSION), kept with a made badge and with a
+        refusal (so one the review agent judged under older rules is retired: public_refusals_retired). Each asker of a
+        refused proposal is noted, in memory, for their own agent to say why once (_note_closed): nothing of it stays in
+        their view. Taken only while it is still in review;
         an approval meets the fixed rule again first (a word added to the list since it was asked refuses it, by
         "rules"), then the badge is made with its proof kinds, its expiry rule and a new number. Returns the state it
         ends in ("made" or "refused"), or None if nothing changed. Made, every account that asked has an application
@@ -1124,16 +1259,23 @@ class BadgeBook:
             row = db.execute("SELECT * FROM public_badges WHERE ref=?", (ref,)).fetchone()
             if row is None or row["state"] != "reviewing":
                 return None
+            version = int(rules) if isinstance(rules, int) and not isinstance(rules, bool) else None
+
+            def told(code, choices=None):  # each asker's own agent says it once; nothing stays in their view
+                for a in db.execute("SELECT asker_key, wording FROM public_badge_asks WHERE ref=?", (ref,)).fetchall():
+                    self._note_closed(ref, a["asker_key"], a["wording"], code, choices)
             if narrower is not None:  # never the broad name again, under any spelling
                 kept = [n for n in narrower if public_key(n) != public_key(row["name"])]
-                db.execute("UPDATE public_badges SET state='refused', why=?, narrower=?, reviewed_on=?, reviewed_by=? "
-                           "WHERE ref=?", (TOO_BROAD, json.dumps(kept) if kept else None, day, by, ref))
+                db.execute("UPDATE public_badges SET state='refused', why=?, narrower=?, reviewed_on=?, reviewed_by=?, "
+                           "rules=? WHERE ref=?", (TOO_BROAD, json.dumps(kept) if kept else None, day, by, version, ref))
+                told(TOO_BROAD, kept)
                 return "refused"
             if verdict[0] == "approve":
                 code = public_name_problem(row["name"])
                 if code:
-                    db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by='rules' "
-                               "WHERE ref=?", (code, day, ref))
+                    db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by='rules', "
+                               "rules=? WHERE ref=?", (code, day, version, ref))
+                    told(code)
                     return "refused"
                 while True:
                     number = secrets.randbelow(9 * 10 ** (NUMBER_DIGITS - 1)) + 10 ** (NUMBER_DIGITS - 1)
@@ -1143,14 +1285,15 @@ class BadgeBook:
                 db.execute("UPDATE public_badges SET state='made', why=NULL, proof=?, lapses=?, severity=?, rules=?, "
                            "number=?, reviewed_on=?, made_on=?, reviewed_by=? WHERE ref=?",
                            (",".join(k for k in PROOF_KINDS if k in verdict[1]), int(verdict[2]), verdict[3],
-                            int(rules) if isinstance(rules, int) else None, number, day, day, by, ref))
+                            version, number, day, day, by, ref))
                 # Everyone who asked gets an application, started now under the same keyed hash as their ask (no second
                 # ask): each waits for its own proof. Making a badge never grants it to anyone.
                 db.execute("INSERT OR IGNORE INTO public_badge_apps(ref, app_key, state, started_on) SELECT ref, asker_key, "
                            "?, ? FROM public_badge_asks WHERE ref=?", (APP_START, day, ref))
                 return "made"
-            db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by=? WHERE ref=?",
-                       (verdict[1], day, by, ref))
+            db.execute("UPDATE public_badges SET state='refused', why=?, reviewed_on=?, reviewed_by=?, rules=? WHERE ref=?",
+                       (verdict[1], day, by, version, ref))
+            told(verdict[1])
             return "refused"
         return self._tx(run)
 
@@ -1259,17 +1402,18 @@ class BadgeBook:
 
     def public_remove(self, ref, now=None) -> bool:
         """Belong takes a made public badge away (the admin panel): it reads as removed, and its name can't be asked
-        for again until Belong clears it. Every application of it closes ("removed"), its holders' included, and any
-        proof held for one is dropped."""
+        for again until Belong clears it. Every application of it closes ("removed", _app_closed: gone from its
+        applicant's view at once), its holders' included, and any proof held for one is dropped."""
         day = _day(now) if now else datetime.utcnow().date().isoformat()
 
         def run(db):
             n = db.execute("UPDATE public_badges SET state='removed' WHERE ref=? AND state='made'", (ref,)).rowcount
             if n:
-                db.execute("UPDATE public_badge_apps SET state='closed', why='removed', decided_on=?, proven_kinds=NULL, "
-                           "proven_severity=NULL WHERE ref=? AND state!='closed'", (day, ref))
+                for (key,) in db.execute("SELECT app_key FROM public_badge_apps WHERE ref=? AND state!='closed'",
+                                         (ref,)).fetchall():
+                    self._app_closed(db, ref, key, "removed", day)
             return n
-        done = bool(self._tx(run))
+        done = bool(self._tx(run, delete=True))
         if done:
             self._drop_proofs(ref)
         return done
@@ -1341,10 +1485,10 @@ class BadgeBook:
         day = _day(now)
 
         def run(db):
-            return [k for k in old if db.execute(
-                "UPDATE public_badge_apps SET state='closed', why='unchecked_proof', decided_on=?, decided_by='agent' "
-                "WHERE ref=? AND app_key=? AND state='checking'", (day, k[0], k[1])).rowcount]
-        closed = self._tx(run)
+            return [k for k in old if db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND "
+                                                 "state='checking'", k).fetchone()
+                    and self._app_closed(db, k[0], k[1], "unchecked_proof", day, "agent")]
+        closed = self._tx(run, delete=True)
         for k in old:
             self._proofs.pop(k, None)
         return closed
@@ -1584,9 +1728,8 @@ class BadgeBook:
                     return "proof"
                 if code in RESEND:  # tries run out: say so, not the last proof's own reason
                     code = RESEND_SPENT
-                db.execute("UPDATE public_badge_apps SET state='closed', why=?, again=NULL, short=NULL, missing=NULL, "
-                           "wrong=?, decided_on=?, decided_by='agent' WHERE ref=? AND app_key=?",
-                           (code, wrong, day, ref, key))
+                db.execute("UPDATE public_badge_apps SET wrong=? WHERE ref=? AND app_key=?", (wrong, ref, key))
+                self._app_closed(db, ref, key, code, day, "agent")
                 return "closed"
             if verdict[0] == "approve":
                 expires = verdict[1]
@@ -1603,7 +1746,7 @@ class BadgeBook:
                            (day, until, kinds, row["severity"] if row["severity"] in SEVERITIES else None, ref, key))
                 return "held"
             return refuse(verdict[1])
-        state = self._tx(run)
+        state = self._tx(run, delete=True)
         if state is not None:
             self._proofs.pop((ref, key), None)
         return state
@@ -1621,13 +1764,12 @@ class BadgeBook:
             if not check_open(row, self._proofs.get((ref, key)), proof_id):
                 return None
             if row["tries"] + 1 >= CHECK_TRIES:
-                db.execute("UPDATE public_badge_apps SET state='closed', why='unchecked_proof', tries=?, decided_on=?, "
-                           "decided_by='agent' WHERE ref=? AND app_key=?", (row["tries"] + 1, day, ref, key))
+                self._app_closed(db, ref, key, "unchecked_proof", day, "agent")
                 return "closed"
             db.execute("UPDATE public_badge_apps SET tries=?, failed_at=? WHERE ref=? AND app_key=?",
                        (row["tries"] + 1, str(now), ref, key))
             return "checking"
-        state = self._tx(run)
+        state = self._tx(run, delete=True)
         if state == "closed":
             self._proofs.pop((ref, key), None)
         return state
@@ -1637,26 +1779,27 @@ class BadgeBook:
         and any proof held): deleted at once (overwritten). An application still waiting for its badge to open is their
         ask alone: withdrawn, it no longer counts as interest, and in the same transaction a proposal not yet reviewed
         that has no ask left goes too, and with the threshold one in review that no longer has enough waits again
-        (forget_asker's rule). A closed one of a badge Belong refused is dismissed the same way. Asking again starts a
-        new application. BadgeError (LEAVE_NONE) if there is none."""
+        (forget_asker's rule). Asking again starts a new application. Nothing of theirs that is over can be left: it is
+        no longer in their view, and what a fixed rule keeps of it (an ask Belong refused, so asking again gets the same
+        answer; a closure that stands, APP_FINAL) stands until its own retention. BadgeError (LEAVE_NONE) if there is
+        none."""
         if not isinstance(ref, str) or not _REF.fullmatch(ref):
             raise BadgeError(LEAVE_NONE)
         key = self.asker_key(ref, account)
 
         def run(db):
-            if db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND state='closed' AND why IN (?, ?)",
-                          (ref, key, *APP_FINAL)).fetchone():
-                return 0  # a closure that stands until its retention (APP_FINAL): nothing to leave
+            if db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND state='closed'",
+                          (ref, key)).fetchone():
+                return 0  # closed: no longer theirs to leave, and what is kept of it stands until its retention
             n = db.execute("DELETE FROM public_badge_apps WHERE ref=? AND app_key=?", (ref, key)).rowcount
             if n:
                 db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key))
                 return n
             row = db.execute("SELECT state, reviewed_on FROM public_badges WHERE ref=?", (ref,)).fetchone()
-            if row is None or not (row["state"] == "refused" or (row["state"] in ("waiting", "reviewing")
-                                                                 and row["reviewed_on"] is None)):
+            if row is None or not (row["state"] in ("waiting", "reviewing") and row["reviewed_on"] is None):
                 return 0
             n = db.execute("DELETE FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key)).rowcount
-            if n and row["state"] != "refused":
+            if n:
                 self._recheck_interest(db, threshold)
             return n
         if not self._tx(run, delete=True):
@@ -1697,26 +1840,35 @@ class BadgeBook:
         n = self._tx(run, delete=True)
         for k in keys:  # only once the rows are gone: never an application left being checked with no proof
             self._proofs.pop(k, None)
+        for k in [k for k in self._closed if hmac.compare_digest(self.asker_key(k[0], account), str(k[1]))]:
+            self._closed.pop(k, None)  # every note of theirs, a proposal since deleted included
         return n
 
     def _public_daily(self, db, today: str) -> None:
         """Part of the daily update: asks of a made or refused badge ASKS_KEPT_DAYS after the ask and the decision,
         and proposals not yet reviewed with no ask left, deleted. A proposal still waiting
-        after PUBLIC_WAITING_DAYS closes for its askers ("not_opened", in fixed words on their card), and is deleted
-        ASKS_KEPT_DAYS later."""
+        after PUBLIC_WAITING_DAYS closes for its askers ("not_opened", their own agent saying so once: _note_closed),
+        its asks deleted at once (no rule needs them), and is deleted ASKS_KEPT_DAYS later."""
         old = _day_before(today, ASKS_KEPT_DAYS)
         db.execute("DELETE FROM public_badge_asks WHERE asked_on<? AND ref IN (SELECT ref FROM public_badges WHERE "
                    "state IN ('made', 'refused', 'removed') AND COALESCE(reviewed_on, '')<?)", (old, old))
         db.execute("DELETE FROM public_badges WHERE state='waiting' AND ref NOT IN (SELECT ref FROM public_badge_asks)")
-        db.execute("UPDATE public_badges SET state='refused', why='not_opened', reviewed_on=?, reviewed_by='rules' "
-                   "WHERE state='waiting' AND proposed_on<?", (today, _day_before(today, PUBLIC_WAITING_DAYS)))
+        stale = [r["ref"] for r in db.execute("SELECT ref FROM public_badges WHERE state='waiting' AND proposed_on<?",
+                                              (_day_before(today, PUBLIC_WAITING_DAYS),)).fetchall()]
+        for ref in stale:
+            for a in db.execute("SELECT asker_key, wording FROM public_badge_asks WHERE ref=?", (ref,)).fetchall():
+                self._note_closed(ref, a["asker_key"], a["wording"], "not_opened")
+            db.execute("UPDATE public_badges SET state='refused', why='not_opened', reviewed_on=?, reviewed_by='rules' "
+                       "WHERE ref=?", (today, ref))
+            db.execute("DELETE FROM public_badge_asks WHERE ref=?", (ref,))
         db.execute("DELETE FROM public_badges WHERE state='refused' AND why='not_opened' AND reviewed_on<?", (old,))
         db.execute("DELETE FROM public_badges WHERE state='reviewing' AND reviewed_on IS NULL AND ref NOT IN (SELECT ref "
                    "FROM public_badge_asks)")
-        # Applications: a held badge that lapses runs out on its day; a closed application is kept for its applicant
-        # APP_KEPT_DAYS, then deleted.
-        db.execute("UPDATE public_badge_apps SET state='closed', why='lapsed', decided_on=?, proven_kinds=NULL, "
-                   "proven_severity=NULL WHERE state='held' AND until IS NOT NULL AND until<?", (today, today))
+        # Applications: a held badge that lapses runs out on its day (_app_closed: gone from its holder's view at once);
+        # what a fixed rule keeps of a closed application is deleted APP_KEPT_DAYS after it closed.
+        for ref, key in db.execute("SELECT ref, app_key FROM public_badge_apps WHERE state='held' AND until IS NOT NULL "
+                                   "AND until<?", (today,)).fetchall():
+            self._app_closed(db, ref, key, "lapsed", today)
         db.execute("DELETE FROM public_badge_apps WHERE state='closed' AND COALESCE(decided_on, started_on)<?",
                    (_day_before(today, APP_KEPT_DAYS),))
 
@@ -1901,7 +2053,10 @@ CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying."
 PROOF_HOLD_HOURS = 24  # a proof held this long without a decision is dropped and its application closes
 PROOFS_HELD_MAX = 200  # proofs held at once across the whole store; past it a new one waits
 HELD_DAYS = 365  # a badge that lapses is held at most this long from its check
-APP_KEPT_DAYS = NOTICE_DAYS  # a closed application stays on its applicant's phone this long
+APP_KEPT_DAYS = NOTICE_DAYS  # what a fixed rule keeps of a closed application (never shown) is deleted after this
+# Why an application closed, held in memory only until its applicant's own agent says it (BadgeBook._note_closed).
+CLOSED_NOTE_HOURS = 24
+CLOSED_NOTES_MAX = 1000
 PROOF_TYPES = ("image/jpeg", "image/png", "image/webp")
 PROOF_MAX_BYTES = 4 * 1024 * 1024
 PROOF_TEXT_MAX = 120
@@ -2134,6 +2289,9 @@ def check_open(row, held, proof_id) -> bool:
 
 
 RULE_CODES = ("trust", "official", "wording", "contact", "shape", "look_alike", "proof")
+# Refusals that are Belong's review agent's own judgment (never the fixed rule's, never a proposal left waiting): one
+# decided under older review rules is retired when they change (BadgeBook.public_refusals_retired).
+JUDGED = tuple(c for c in REFUSALS if c not in RULE_CODES and c != "not_opened")
 _REF = re.compile(r"[0-9a-f]{12}")
 _JOINERS = "'’-"
 

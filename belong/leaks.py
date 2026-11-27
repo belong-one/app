@@ -260,7 +260,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, age_span, comparable, satisfies, says_nothing,
-                     split_key,
+                     split_key, SENSITIVE_FIELD_NAMES,
                      BADGE, CONTACT_RULES, FOLLOWUP_MENU, HIDDEN, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS,
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
@@ -3612,16 +3612,67 @@ def _a29_fixed_line(kinds) -> str:
     return line if len(line) <= _A29_LINE_MAX else "Send " + ", or ".join(_A29_KIND_SEND_SHORT[k] for k in kinds) + "."
 
 
-def _a29_plain_bad(text, most: int) -> bool:
+# Its own copy of the rule on sensitive asks (TRUST.md #148, #153): a field of life naming a document or the body that
+# issues it is fine (the text is the same for everyone and about nobody); asking the applicant for something sensitive
+# about themselves is not. A word only ever about someone's health or vote counts anywhere, read on the whole text.
+# Then names are set aside (up to 3 words before a credential noun, stopping at a closed-class word or punctuation),
+# each only when nothing sensitive is left in it once field names (schema.SENSITIVE_FIELD_NAMES) are out, or, outside a
+# question, before a noun of professional standing or the body that grants it (never one that can be a person's own
+# record, like a certificate or a register). A sensitive word left over counts in a question, a guide, a checklist item
+# or a where phrase, and in a line saying what the badge means only when it speaks of the applicant.
+_A29_BODY = re.compile(r"(?:licen[cs]es?|licensure|degrees?|diplomas?|accreditations?|qualifications?|councils?|"
+                       r"boards?|colleges?|associations?|societ(?:y|ies)|chambers?|institutes?|authorit(?:y|ies)|"
+                       r"ministr(?:y|ies)|universit(?:y|ies))", re.I)
+_A29_CREDENTIAL = re.compile(r"(?:registrations?|registers?|registry|registries|certificates?|certifications?|"
+                             r"permits?|credentials?|examinations?|exams?)", re.I)
+_A29_CLOSED = set(
+    "a an the this that these those your you yours yourself my our their theirs his her hers its them him he she they "
+    "it we i of for with to in on at by from into onto over under about than as and or but nor so if any some each "
+    "every no not which what who whom whose how where when why is are was were be been being do does did have has had "
+    "will would can could may might must shall should please send upload show give type provide answer share tell "
+    "describe list name state enter attach include add".split())
+_A29_OF_APPLICANT = re.compile(r"\b(?:you|your|yours|yourself|yourselves|their|theirs|them|themselves|his|her|hers|"
+                               r"him|applicants?|holders?)\b", re.I)
+_A29_ONLY_ABOUT = re.compile(r"\b(?:diagnos(?:is|es|ed)|medications?|prescriptions?|symptoms?|disorders?|"
+                             r"vot(?:e|es|ed|ing)|worship(?:s|ped|ping)?)\b", re.I)
+
+
+def _a29_sensitive_ask(text, asked: bool = False, question: bool = False) -> bool:
+    """Whether a text of a badge's setup asks the applicant for something sensitive about themselves, by this audit's
+    own copy of the rule (asked: a guide, item, where phrase or question; question: one of the questions)."""
+    text = str(text)
+    if _A29_ONLY_ABOUT.search(text):
+        return True
+    tokens = re.findall(r"[\w'’-]+|[^\w\s]", text)
+    keep = [True] * len(tokens)
+    for i in range(len(tokens)):
+        body = bool(_A29_BODY.fullmatch(tokens[i]))
+        if not (body or _A29_CREDENTIAL.fullmatch(tokens[i])):
+            continue
+        span = []
+        for j in range(i - 1, max(-1, i - 4), -1):
+            if not re.fullmatch(r"[\w'’-]+", tokens[j]) or tokens[j].casefold() in _A29_CLOSED:
+                break
+            span.append(j)
+        named = " ".join(tokens[j] for j in sorted(span))
+        if body and not question or not mentions_sensitive(SENSITIVE_FIELD_NAMES.sub(" ", named), in_detail=True):
+            for j in span:
+                keep[j] = False
+    rest = " ".join(t for t, k in zip(tokens, keep) if k)
+    return (asked or question or bool(_A29_OF_APPLICANT.search(rest))) and mentions_sensitive(rest, in_detail=True)
+
+
+def _a29_plain_bad(text, most: int, question: bool = False, asked: bool = False) -> bool:
     """The rules every text of a badge's setup shares, by this audit's own copies: plain short text on one line, no
-    token, hash, markup or link, no contact details, trust wording, words to an AI or anything sensitive."""
+    token, hash, markup or link, no contact details, trust wording, words to an AI or ask for anything sensitive about
+    the applicant (question: one of the questions; asked: a guide, checklist item or where phrase, asked of the applicant)."""
     if not isinstance(text, str) or not text.strip() or len(text) > most or text != text.strip():
         return True
     if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text) or _A29_HEX.search(text) \
             or _A29_TOKEN.search(text) or _A29_ODD.search(text):
         return True
     return any(rx.search(text) for _, rx in CONTACT_RULES) or bool(_A29_TRUST.search(text)) \
-        or bool(_A29_AI.search(text)) or mentions_sensitive(text, in_detail=True)
+        or bool(_A29_AI.search(text)) or _a29_sensitive_ask(text, asked, question)
 
 
 def _a29_about_bad(text) -> bool:
@@ -3638,8 +3689,8 @@ def _a29_checklist_bad(items, kinds) -> bool:
     if not (documents and isinstance(items, list) and lo <= len(items) <= hi
             and len({str(i).casefold() for i in items}) == len(items)):
         return True
-    return any(_a29_plain_bad(i, _A29_ITEM_MAX) or any(c in i for c in ".?:") or _A29_GUIDE_PERSONAL.search(i)
-               for i in items)
+    return any(_a29_plain_bad(i, _A29_ITEM_MAX, asked=True) or any(c in i for c in ".?:")
+               or _A29_GUIDE_PERSONAL.search(i) for i in items)
 
 
 def _a29_where_bad(where, kinds) -> bool:
@@ -3657,7 +3708,8 @@ def _a29_where_bad(where, kinds) -> bool:
             return True
         seen.add(e["country"])
         text = e["proof"]
-        if _a29_plain_bad(text, _A29_WHERE_MAX) or any(c in text for c in ".?:") or _A29_GUIDE_PERSONAL.search(text):
+        if _a29_plain_bad(text, _A29_WHERE_MAX, asked=True) or any(c in text for c in ".?:") \
+                or _A29_GUIDE_PERSONAL.search(text):
             return True
     return False
 
@@ -3668,7 +3720,7 @@ def _a29_choices_bad(names) -> bool:
             and len({str(n).casefold() for n in names}) == len(names)):
         return True
     return any(not isinstance(n, str) or len(n) > 40 or not _A29_CHOICE.fullmatch(n) or not 1 <= len(n.split()) <= 5
-               or _a29_plain_bad(n, 40) for n in names)
+               or _a29_plain_bad(n, 40) or mentions_sensitive(n, in_detail=True) for n in names)
 
 
 def _a29_line_bad(text, question: bool, kinds=None) -> bool:
@@ -3680,7 +3732,7 @@ def _a29_line_bad(text, question: bool, kinds=None) -> bool:
             or _A29_TOKEN.search(text) or _A29_ODD.search(text):
         return True
     if any(rx.search(text) for _, rx in CONTACT_RULES) or _A29_TRUST.search(text) or _A29_AI.search(text) \
-            or mentions_sensitive(text, in_detail=True):
+            or _a29_sensitive_ask(text, True, question):
         return True
     if question:
         return not (text.endswith("?") and text.count("?") == 1) or bool(_A29_PERSONAL.search(text))

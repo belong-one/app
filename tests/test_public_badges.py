@@ -3303,5 +3303,127 @@ class OneAnswer(unittest.TestCase):
         self.assertIn("whole answer about their badges", main_agent.MAIN_SYSTEM)
 
 
+
+class SensitiveFieldsNameDocuments(unittest.TestCase):
+    """A setup's text is the same for everyone and about nobody, and a sensitive badge is never refused for being
+    sensitive (TRUST.md #147): a sensitive field of life naming a document or the body that issues it passes, while an
+    ask for something sensitive about the applicant is still refused, by the Warden and by the audit's own copy
+    (TRUST.md #148, #153)."""
+
+    DOCUMENT_LINES = (
+        ("Send a photo of your psychotherapy board registration or its number.", "guide"),
+        ("Send a photo of your chaplaincy certificate.", "guide"),
+        ("Send your entry number on the pharmacy council register.", "guide"),
+        ("Send a photo of your religious studies teaching diploma.", "guide"),
+        ("Send a photo of your political science degree.", "guide"),
+        ("Someone registered with a pharmacy council to dispense.", "about"),
+        ("The psychotherapy board that keeps the register", "item"),
+        ("A current chaplaincy certificate", "item"),
+        ("An entry on the pharmacy council register", "where"))
+    PERSONAL_ASKS = (
+        ("Send your card and a note naming your diagnosis.", "guide"),
+        ("Send your certificate and say which faith you were raised in.", "guide"),
+        ("Someone who shares their political views openly.", "about"),
+        ("The holder's sexuality", "item"),
+        ("A letter listing the medication taken", "where"),
+        ("Which faith were you raised in?", "question"),
+        ("Do you take any medication for it?", "question"),
+        ("Which party did you vote for?", "question"),
+        ("Are you a member of a church?", "question"),
+        ("Are you autistic?", "question"),
+        # with no word for the applicant: a guide, an item and a where phrase are asked of the applicant all the same
+        ("Upload a clinic letter confirming any epilepsy.", "guide"),
+        ("Proof of sobriety", "item"),
+        ("A letter stating any asthma", "where"),
+        # a name before a credential noun is set aside only when it names a field and nothing more
+        ("Send a photo of your epilepsy registration card.", "guide"),
+        ("Your synagogue membership", "item"),
+        ("An entry on the deaf register", "where"),
+        ("Upload your bipolar diagnosis letter.", "guide"),
+        ("Which wheelchair permit do you hold?", "question"),
+        ("Which Sikh university did you attend?", "question"))
+
+    @staticmethod
+    def _audit_bad(leaks, text, what):
+        """The audit's own check of one checklist item or where phrase, through its real functions."""
+        if what == "item":
+            return leaks._a29_checklist_bad([text, "A date it is valid until"], REG)
+        return leaks._a29_where_bad([{"country": "PT", "proof": text}], REG)
+
+    def test_a_sensitive_field_naming_a_document_passes(self):
+        from belong import leaks
+        from belong.warden import setup_text_problems as rule
+        for text, what in self.DOCUMENT_LINES:
+            with self.subTest(text=text):
+                self.assertEqual(rule(text, what, REG), [])
+                if what == "guide":
+                    self.assertFalse(leaks._a29_line_bad(text, False, REG))  # the audit's own copy agrees
+                elif what == "about":
+                    self.assertFalse(leaks._a29_about_bad(text))
+                else:
+                    self.assertFalse(self._audit_bad(leaks, text, what))
+
+    def test_an_ask_for_something_sensitive_about_the_applicant_is_still_refused(self):
+        from belong import leaks
+        from belong.warden import setup_text_problems as rule, setup_problem_codes
+        for text, what in self.PERSONAL_ASKS:
+            with self.subTest(text=text):
+                self.assertTrue(rule(text, what, REG if what != "question" else None))
+                if what == "question":
+                    self.assertTrue(leaks._a29_line_bad(text, True))
+                elif what == "guide":
+                    self.assertTrue(leaks._a29_line_bad(text, False, REG))
+                elif what == "about":
+                    self.assertTrue(leaks._a29_about_bad(text))
+                else:
+                    self.assertTrue(self._audit_bad(leaks, text, what))
+        # the code said on the server's error output is fixed words, never the text
+        codes = setup_problem_codes({"guide": self.PERSONAL_ASKS[0][0], "questions": None, "about": None,
+                                     "checklist": None, "where": None}, REG)
+        self.assertEqual(codes, ["guide:sensitive_ask"])
+
+    def test_a_setup_naming_sensitive_fields_in_its_documents_is_kept_whole(self):
+        setup = {"guide": "Send a photo of your chaplaincy certificate or its number on the national register.",
+                 "questions": [], "about": "Someone registered with a pharmacy council to dispense.",
+                 "checklist": ["The psychotherapy board that keeps the register", "A date it is valid until"],
+                 "where": [{"country": "PT", "proof": "An entry on the pharmacy council register"}], "fit": "fits"}
+        s = opened(Checker(setup=setup))
+        s.proof_checks()
+        row = s.badges._rows("SELECT setup, guide, about, checklist, where_list FROM public_badges")[0]
+        self.assertEqual((row["setup"], row["guide"], row["about"], json.loads(row["checklist"]),
+                          json.loads(row["where_list"])),
+                         ("done", setup["guide"], setup["about"], setup["checklist"], setup["where"]))
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"], [])
+
+    def test_a_setup_that_failed_under_the_previous_rules_is_tried_again(self):
+        ck = Checker()
+        s = opened(ck)
+        s.proof_checks()
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET setup='failed', setup_tries=?, setup_rules=?",
+                                           (badges_module.SETUP_TRIES, badges_module.SETUP_RULES - 1)))
+        s.badges._setups_renewed()  # what a restart does
+        s.badge_setups()
+        row = s.badges._rows("SELECT setup, setup_rules FROM public_badges")[0]
+        self.assertEqual((len(ck.setups), row["setup"], row["setup_rules"]), (2, "done", badges_module.SETUP_RULES))
+
+    def test_the_setup_step_names_documents_by_their_proper_names(self):
+        for words in ("sensitive field", "by their kind", "never by the field"):
+            self.assertNotIn(words, proof_check.SETUP_SYSTEM)
+        self.assertIn("anything else personal or sensitive about them", proof_check.SETUP_SYSTEM)
+
+    def test_a_refused_or_failed_setup_is_said_by_its_codes_alone(self):
+        import contextlib
+        import io
+        line = "Send your certificate and say which faith you were raised in."
+        s = opened(Checker(setup={"guide": line, "questions": [], "fit": "fits"}))
+        s.run_inline = False
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s.badge_setups()
+        said = err.getvalue()
+        self.assertIn("guide:sensitive_ask", said)
+        self.assertNotIn("faith", said)
+        self.assertNotIn("Ridge", said)
+
 if __name__ == "__main__":
     unittest.main()

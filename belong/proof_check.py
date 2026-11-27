@@ -45,7 +45,8 @@ Two more steps are about the badge or a questionnaire:
      instead of publishing what no one could send (badges.BadgeBook.public_recheck). Read strictly (read_setup), then let
      through only
      by the Warden's fixed check (Warden.exit_badge_setup: no contact details, trust words, instructions, personal
-     identifiers, money, health or anything sensitive or hidden) before the badge store keeps it; otherwise the badge
+     identifiers, money, an ask for anything sensitive about the applicant or anything hidden; a sensitive field may
+     name a document) before the badge store keeps it; otherwise the badge
      keeps fixed words (badges.proof_line) and a questionnaire badge none (badges.QUESTIONS_NONE); a checklist that fails
      leaves the fixed words of its kinds, a where entry that fails the Warden's check is dropped alone (one outside
      read_setup's own bounds, a country twice, or more than WHERE_MAX, makes the whole answer no answer, like a
@@ -202,9 +203,7 @@ SETUP_SYSTEM = (
     "electrician, say: a photo of your electrical contractor license or the license number printed on it), never a "
     "vague phrase such as just a document, a license number or a public register. Where the document and who issues it "
     "differ between countries, the guide names it in words that hold in each of them, and where names each country's "
-    "own. Words naming a sensitive field of life (health, religion, politics, sexuality, income) are refused in "
-    "everything you write, even inside the name of a document or of the body that issues it: name those by their kind "
-    "and level instead (a license to practice from the national licensing board, say), never by the field.\n"
+    "own.\n"
     "fit: whether these kinds of proof are realistic for this badge, by common sense about proportion. Proof should be "
     "the lightest that genuinely shows the status. Only a status someone formally grants (a license, a registration, a "
     "degree, a membership that issues documents) can be shown by a document or a register, and only when one really "

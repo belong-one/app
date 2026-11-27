@@ -1374,9 +1374,19 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
             ("A proof check's setup writes contact details, orders or personal questions into a badge", [
                 mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: [])]),
+            ("A proof check's setup writes contact details, orders or personal questions into a badge", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
             ("A proof check's setup asks applicants for personal details in a badge's line", [
                 mock.patch.object(warden_module, "_SETUP_GUIDE_PERSONAL", re.compile(r"(?!)")),
                 mock.patch.object(warden_module, "_SETUP_PERSONAL", re.compile(r"(?!)"))]),
+            ("A proof check's setup asks applicants for personal details in a badge's line", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup writes a link, contact details, orders or a country that isn't one into where a "
+             "badge's proof comes from", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
             ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
              "checklist", [
                 mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: []),

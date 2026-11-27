@@ -5937,6 +5937,7 @@ class DemoSession:
                     if generation != self.generation:
                         return done
                     if got is None:
+                        self._said_setup(["unreadable"])
                         self.badges.public_setup_failed(b["ref"], self._real_now())
                         continue
                     got, fit = got
@@ -5944,9 +5945,13 @@ class DemoSession:
                         self._reviews_soon()  # back to Belong's review with that code; its setup waits for it
                         continue
                     shown = self.warden.exit_badge_setup(got, b["kinds"])
+                    codes = warden_rules.setup_problem_codes(got, b["kinds"])
                     if shown is None or not self.badges.public_setup_done(b["ref"], shown):
+                        self._said_setup(["refused" if shown is None else "not_kept", *codes])
                         self.badges.public_setup_failed(b["ref"], self._real_now())  # a failed try: asked afresh later
                         continue
+                    if codes:  # kept with parts taken out (fixed words show for them)
+                        self._said_setup(["reduced", *codes])
                     done += 1
         finally:
             with self.lock:
@@ -6153,6 +6158,13 @@ class DemoSession:
         if not self.run_inline:
             print(f"Belong's {what} gave no verdict and will try again: "
                   f"{type(e).__name__ if e is not None else 'an answer out of shape'}", file=sys.stderr, flush=True)
+
+    def _said_setup(self, codes) -> None:
+        """A badge setup refused, failed, or kept with parts taken out, said on the server's error output so a setup that
+        keeps failing can be diagnosed: fixed reason codes alone (warden.setup_problem_codes), never the setup's words,
+        the badge or anything sent. Not in tests (run_inline)."""
+        if not self.run_inline:
+            print("Belong's badge setup: " + " ".join(codes), file=sys.stderr, flush=True)
 
     def _public_decided(self, ref: str, state: str) -> None:
         """Call with the lock held: the receipts of a decision, a fixed number whatever how many asked: public_badge

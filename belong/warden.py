@@ -54,7 +54,7 @@ from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
                      START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
-                     field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive,
+                     field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive, SENSITIVE_FIELD_NAMES,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
                      text_problems)
 
@@ -1725,9 +1725,10 @@ def badge_applications_problems(rows) -> list:
 # by Belong's proof-check AI (proof_check.setup_request) and let through only by these fixed rules: a line (guide) and,
 # for a questionnaire badge, its questions. Each is plain short text on one line: no board token, account id or keyed
 # hash, no markup or link, no contact details, no wording that isn't allowed, nothing that makes it look like Belong or
-# an authority speaks for it, nothing addressed to an AI (orders, "ignore", "approve"), nothing sensitive (schema's
-# sensitive words); a question also never asks for a personal identifier, contact details, money, or anything a hidden
-# detail holds (schema.PRIVATE_FIELDS), and is one plain question. The Warden's own copy of the sizes and fixed words.
+# an authority speaks for it, nothing addressed to an AI (orders, "ignore", "approve"), no ask for anything sensitive
+# about the applicant (setup_asks_sensitive: a sensitive field naming a document is fine); a question also never asks
+# for a personal identifier, contact details, money, or anything a hidden detail holds (schema.PRIVATE_FIELDS), and
+# is one plain question. The Warden's own copy of the sizes and fixed words.
 SETUP_GUIDE_MAX = 160
 SETUP_QUESTION_MAX = 160
 SETUP_QUESTIONS_MOST = (1, 5)
@@ -1765,6 +1766,75 @@ _SETUP_PERSONAL_WORDS = (
 _SETUP_PERSONAL = re.compile(r"\b(?:" + _SETUP_PERSONAL_WORDS + "|" + _SETUP_DOCUMENT_WORDS + r")\b", re.I)
 _SETUP_GUIDE_PERSONAL = re.compile(r"\b(?:" + _SETUP_PERSONAL_WORDS + r")\b", re.I)
 _SETUP_HIDDEN = re.compile(r"\b(?:" + "|".join(re.escape(f.split("_")[0]) for f in PRIVATE_FIELDS) + r")\b", re.I)
+# Sensitive asks about the applicant (TRUST.md #148, #153). A setup's text is the same for everyone and about nobody,
+# and a badge is never refused for being sensitive (#147), so a field of life naming a document or the body that issues
+# it ("a medical license", "registration with the pharmacy council") is fine: the topic alone is never the reason. What
+# is refused is asking the applicant for something sensitive about themselves. A name is the words just before a
+# credential noun (at most _SETUP_NAME_WORDS of them, back to a closed-class word or punctuation), set aside only when
+# it names a field and nothing more: once the field names (schema.SENSITIVE_FIELD_NAMES) are taken out, no sensitive
+# word is left. The one exception, outside a question, is a name before a noun of professional standing or the body
+# that grants it (_SETUP_STANDING: a license, a degree, a council): a subject or an institution named after a faith or
+# a condition says nothing about the applicant. A noun that can be a person's own record (_SETUP_RECORDS: a
+# certificate, a registration, a register of people) never sets aside a name that says something about someone ("a
+# disability certificate"), and in a question, asked of the applicant, only a field's name is set aside. Then what is
+# left is refused when it has a sensitive word (schema's sensitive words, the category names counting anywhere) and the
+# line asks it of the applicant: a question, a guide (an order to the applicant), a checklist item or a where-list
+# phrase (what their proof must show) always do; a line saying what the badge means only by a second- or third-person
+# word, or the applicant or holder. A word that only ever says something about someone's health or vote is refused
+# anywhere, read before anything is set aside.
+_SETUP_STANDING = (r"licen[cs]es?|licensure|degrees?|diplomas?|accreditations?|qualifications?|councils?|boards?|"
+                   r"colleges?|associations?|societ(?:y|ies)|chambers?|institutes?|authorit(?:y|ies)|ministr(?:y|ies)|"
+                   r"universit(?:y|ies)")
+_SETUP_RECORDS = (r"registrations?|registers?|registry|registries|certificates?|certifications?|permits?|"
+                  r"credentials?|examinations?|exams?")
+_SETUP_CREDENTIAL = re.compile(r"(?:" + _SETUP_STANDING + "|" + _SETUP_RECORDS + r")$", re.I)
+_SETUP_BODY = re.compile(r"(?:" + _SETUP_STANDING + r")$", re.I)
+_SETUP_CLOSED = frozenset((
+    "a an the this that these those your you yours yourself my our their theirs his her hers its them him he she they "
+    "it we i of for with to in on at by from into onto over under about than as and or but nor so if any some each "
+    "every no not which what who whom whose how where when why is are was were be been being do does did have has had "
+    "will would can could may might must shall should please send upload show give type provide answer share tell "
+    "describe list name state enter attach include add").split())
+_SETUP_NAME_WORDS = 3
+_SETUP_SPEAKS_OF = re.compile(r"\b(?:you|your|yours|yourself|yourselves|their|theirs|them|themselves|his|her|hers|him|"
+                              r"applicants?|holders?)\b", re.I)
+_SETUP_ABOUT_SOMEONE = re.compile(r"\b(?:diagnos(?:is|es|ed)|medications?|prescriptions?|symptoms?|disorders?|"
+                                  r"vot(?:e|es|ed|ing)|worship(?:s|ped|ping)?)\b", re.I)
+_SETUP_ASKED = ("question", "guide", "item", "where")
+
+
+def _setup_says_of_someone(words) -> bool:
+    """Whether these words say something sensitive once the field names in them are taken out."""
+    return mentions_sensitive(SENSITIVE_FIELD_NAMES.sub(" ", " ".join(words)), in_detail=True)
+
+
+def _setup_names_set_aside(text: str, question: bool = False) -> str:
+    """The text with every document's or issuing body's name set aside (see above)."""
+    words = re.findall(r"[\w'’-]+|[^\w\s]", text)
+    drop = set()
+    for i, w in enumerate(words):
+        if not _SETUP_CREDENTIAL.match(w):
+            continue
+        j, name = i - 1, []
+        while j >= 0 and i - j <= _SETUP_NAME_WORDS and re.match(r"[\w'’-]+$", words[j]) \
+                and words[j].casefold() not in _SETUP_CLOSED:
+            name.append(j)
+            j -= 1
+        if name and (not question and _SETUP_BODY.match(w)
+                     or not _setup_says_of_someone([words[k] for k in reversed(name)])):
+            drop.update(name)
+    return " ".join(w for k, w in enumerate(words) if k not in drop)
+
+
+def setup_asks_sensitive(text, what="about") -> bool:
+    """Whether a line of a badge's setup asks the applicant for something sensitive about themselves (see above);
+    what: "question", "guide", "item", "where" or "about" (True: a question)."""
+    what = "question" if what is True else what
+    text = str(text)
+    if _SETUP_ABOUT_SOMEONE.search(text):
+        return True
+    rest = _setup_names_set_aside(text, what == "question")
+    return (what in _SETUP_ASKED or bool(_SETUP_SPEAKS_OF.search(rest))) and mentions_sensitive(rest, in_detail=True)
 
 
 def setup_text_problems(text, what: str, kinds=None) -> list:
@@ -1781,8 +1851,10 @@ def setup_text_problems(text, what: str, kinds=None) -> list:
         return ["not plain text"]
     if any(rx.search(text) for _, rx in CONTACT_RULES) or banned_problems(text, "badge"):
         return ["contact details, or wording that isn't allowed"]
-    if _SETUP_TRUST.search(text) or _SETUP_ORDERS.search(text) or mentions_sensitive(text, in_detail=True):
-        return ["official or trust wording, words to an AI, or something sensitive"]
+    if _SETUP_TRUST.search(text) or _SETUP_ORDERS.search(text):
+        return ["official or trust wording, or words to an AI"]
+    if setup_asks_sensitive(text, what):
+        return ["an ask for something sensitive about the applicant"]
     if re.search(r"[.!?;]\s", text) or "!" in text or ";" in text:
         return ["more than one sentence"]
     if what in ("item", "where"):  # a phrase: no sentence punctuation; the guide's personal rule for its badge's kinds
@@ -1931,6 +2003,48 @@ def badge_setup_reduced(setup, kinds):
                 kept.append(q)
         qs = kept
     return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items, "where": kept_where}
+
+
+# Why a setup's parts were taken out, as fixed codes only (never the text), for the server's error output so a setup
+# that keeps failing can be diagnosed (demo.DemoSession.badge_setups). Diagnostic only: it decides nothing.
+SETUP_PROBLEM_CODES = {
+    "not one short line": "size", "not plain text": "not_plain",
+    "contact details, or wording that isn't allowed": "contact_or_wording",
+    "official or trust wording, or words to an AI": "trust_or_orders",
+    "an ask for something sensitive about the applicant": "sensitive_ask", "more than one sentence": "sentences",
+    "not one plain phrase": "not_phrase", "not one plain sentence": "not_sentence",
+    "not one plain question": "not_question",
+    "an item that asks for something personal, or on a badge proven by answers": "personal",
+    "a line that says something personal": "personal", "a line that asks for something personal": "personal",
+    "a question that asks for something personal": "personal", "fixed": "fixed_words", "country": "country"}
+
+
+def setup_problem_codes(setup, kinds) -> list:
+    """For each part of a setup that fails the fixed rules, "part:code" (part: guide, about, item, where, question; code
+    a value of SETUP_PROBLEM_CODES, or "other"), each once, in that order. Fixed words only, never anything the setup
+    says. Empty when nothing fails or the setup isn't one."""
+    if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
+        return ["setup:shape"]
+    out = []
+
+    def note(part, problems):
+        code = f"{part}:{SETUP_PROBLEM_CODES.get(problems[0], 'other')}" if problems else None
+        if code and code not in out:
+            out.append(code)
+    if setup["guide"] is not None:
+        note("guide", ["fixed"] if setup["guide"] in SETUP_FIXED else setup_text_problems(setup["guide"], "guide",
+                                                                                         kinds))
+    if setup["about"] is not None:
+        note("about", setup_text_problems(setup["about"], "about"))
+    for i in setup["checklist"] if isinstance(setup["checklist"], list) else ():
+        note("item", setup_text_problems(i, "item", kinds))
+    for e in setup["where"] if isinstance(setup["where"], list) else ():
+        if not setup_where_entry_ok(e, kinds):
+            text = e.get("proof") if isinstance(e, dict) else None
+            note("where", setup_text_problems(text, "where", kinds) or ["country"])
+    for q in setup["questions"] if isinstance(setup["questions"], list) else ():
+        note("question", setup_text_problems(q, "question"))
+    return out
 
 
 # The most public badges one person has at once (SPEC §2, "Public badges"; TRUST.md #143), the Warden's own copy of

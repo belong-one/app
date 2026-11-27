@@ -996,6 +996,10 @@ _NOUN_FORMS = {category: re.compile(
     for category, nouns in _CATEGORY_NOUNS.items()}
 # In an open detail's name, value or step, the category nouns count anywhere.
 _IN_DETAIL = {category: re.compile(r"\b(?:" + nouns + r")\b") for category, nouns in _CATEGORY_NOUNS.items()}
+# The category nouns alone, any case: a field of life's own name ("medical", "health"), which says nothing about anyone
+# by itself. A badge's setup may name a document or the body that issues it by its field (warden.setup_asks_sensitive,
+# and leaks.py's own copy); what is left once these are taken out is read as saying something about someone.
+SENSITIVE_FIELD_NAMES = re.compile(r"\b(?:" + "|".join(_CATEGORY_NOUNS.values()) + r")\b", re.I)
 # Where each category belongs on a listing: its hidden built-in. Identity has none: it stays in the
 # description, which is never shown.
 SENSITIVE_FIELD = {"religion": "religion", "politics": "politics", "health": "health", "intimacy": "kinks",

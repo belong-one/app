@@ -1922,7 +1922,7 @@ WHERE_MIN, WHERE_MAX = 0, 8
 WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 4
+SETUP_RULES = 5
 ANSWER_MAX = 200  # characters of one answer
 # Kinds a photo can show (an upload is offered only for these) and the kind a typed number shows.
 PHOTO_KINDS = ("identity_document", "issuer_confirms")

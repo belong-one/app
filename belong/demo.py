@@ -99,7 +99,7 @@ from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_h
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
-from .leaks import leak_report, public_badge_moment
+from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
 from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
@@ -1031,6 +1031,9 @@ class DemoSession:
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
         self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
         self._seed_receipts = len(self.warden.receipts)
+        # The holdings already kept when this receipt log begins (leaks A30: their receipts are in a log that is gone).
+        self.public_held_at_start = leaks_held_at_start(
+            {"db": self.badges.store._db, "lock": self.badges.store._lock} if self.badges._store is not None else None)
         # The Matchmaker doesn't remember who was introduced, so it ranks everyone; the demo skips pairs
         # already introduced and sends the Warden at most PER_RUN new ones per listing each run. The rules alone or
         # with the Matchmaker AI (_make_matchmaker); either way the same Proposal contract and the same Warden checks.
@@ -7622,6 +7625,7 @@ class DemoSession:
                 "countries": self._kyc_audit(people),
                 "verify": self.verify_on,
                 "decided_receipts": list(self.public_decided_receipts),
+                "held_at_start": sorted(getattr(self, "public_held_at_start", ()) or ()),
                 "admin": list(self.public_admin_replies),
                 "accounts": sorted({a for a in people.values() if isinstance(a, str)} | set(self.seats))}
 

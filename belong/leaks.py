@@ -3658,6 +3658,21 @@ def _a29_sensitive_ask(text, asked: bool = False, question: bool = False) -> boo
         if body and not question or not mentions_sensitive(SENSITIVE_FIELD_NAMES.sub(" ", named), in_detail=True):
             for j in span:
                 keep[j] = False
+        # The same in the other order: up to three words after "<noun> of" (and "the"), only when they name a field alone.
+        j = i + 1
+        if j < len(tokens) and tokens[j].casefold() == "of":
+            j += 1
+            if j < len(tokens) and tokens[j].casefold() == "the":
+                j += 1
+            after = []
+            while j < len(tokens) and len(after) < 3 and re.fullmatch(r"[\w'’-]+", tokens[j]) \
+                    and tokens[j].casefold() not in _A29_CLOSED:
+                after.append(j)
+                j += 1
+            named = " ".join(tokens[j] for j in after)
+            if after and not mentions_sensitive(SENSITIVE_FIELD_NAMES.sub(" ", named), in_detail=True):
+                for j in after:
+                    keep[j] = False
     rest = " ".join(t for t, k in zip(tokens, keep) if k)
     return (asked or question or bool(_A29_OF_APPLICANT.search(rest))) and mentions_sensitive(rest, in_detail=True)
 
@@ -4240,6 +4255,17 @@ def _a30_floored(counts) -> bool:
         for v in counts.values())
 
 
+def public_held_at_start(pb) -> frozenset:
+    """The applications held in the badge store when a receipt log begins, read with this module's own SQL: (ref,
+    keyed name) pairs, for A30's check that every holding granted since has a receipt of Belong's proof check in that
+    log (a holding kept from before a restart has its receipt in a log that is gone). Empty without a store."""
+    if not isinstance(pb, dict) or pb.get("db") is None:
+        return frozenset()
+    with pb["lock"]:
+        return frozenset((r[0], r[1]) for r in pb["db"].execute(
+            "SELECT ref, app_key FROM public_badge_apps WHERE state='held'"))
+
+
 def _proof_check_problems(pb: dict, receipts) -> list:
     out = []
     db, lock = pb.get("db"), pb.get("lock")
@@ -4342,7 +4368,10 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         if not (isinstance(d, dict) and d.get("state") in _A30_DECIDED and d.get("receipts") == _A30_DECIDED[d["state"]]):
             out.append(f"public badge decision {n}: a number of public receipts that isn't its fixed one (it could "
                        "count who asked)")
-    held = sum(1 for a in apps if a[2] == "held")
+    # Receipts live in memory and start again with each log, while holdings are kept in the store: only holdings that
+    # weren't held when this log began (public_held_at_start, the audit's own SQL, taken then) need a receipt in it.
+    before = {tuple(k) for k in pb.get("held_at_start") or ()}
+    held = sum(1 for a in apps if a[2] == "held" and (a[0], a[1]) not in before)
     checked = sum(1 for r in receipts or () if (r.get("check") if isinstance(r, dict) else getattr(r, "check", None))
                   == "public_badge_checked")
     if held > checked:

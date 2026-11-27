@@ -3319,7 +3319,10 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         ("Someone registered with a pharmacy council to dispense.", "about"),
         ("The psychotherapy board that keeps the register", "item"),
         ("A current chaplaincy certificate", "item"),
-        ("An entry on the pharmacy council register", "where"))
+        ("An entry on the pharmacy council register", "where"),
+        # a name after its noun: "<register> of <field> <holders>"
+        ("Register of dental practitioners entry kept by the dental council", "where"),
+        ("An entry on the register of pharmacy technicians", "item"))
     PERSONAL_ASKS = (
         ("Send your card and a note naming your diagnosis.", "guide"),
         ("Send your certificate and say which faith you were raised in.", "guide"),
@@ -3334,6 +3337,9 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         # with no word for the applicant: a guide, an item and a where phrase are asked of the applicant all the same
         ("Upload a clinic letter confirming any epilepsy.", "guide"),
         ("Proof of sobriety", "item"),
+        # after "of", only a field's name is set aside: a personal condition there is still an ask
+        ("Certificate of epilepsy status", "item"),
+        ("A register of people with asthma", "where"),
         ("A letter stating any asthma", "where"),
         # a name before a credential noun is set aside only when it names a field and nothing more
         ("Send a photo of your epilepsy registration card.", "guide"),
@@ -3427,3 +3433,30 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HoldingsAcrossRestarts(unittest.TestCase):
+    """Receipts live in memory and start again with each log; holdings are kept in the store. A30 asks a receipt of
+    Belong's proof check only for a holding granted since the log began (leaks.public_held_at_start)."""
+
+    RECEIPT = "an application held without a receipt of Belong's proof check"
+
+    def test_a_holding_kept_from_before_a_restart_is_no_finding_and_a_new_one_without_a_receipt_still_is(self):
+        store, key = AccountStore(":memory:"), bytes(range(32))
+        store.check_key(key)
+        b = BadgeBook(store, key)
+        ref = b.public_ask("acct-1", "Canal boaters", ["questions"], False, NOW, 1)["ref"]
+        b.public_decide(ref, ("approve", ("questions",), False, "light"), "agent", NOW, badge_review.RULES_VERSION)
+        held = lambda account: store._db.execute(
+            "UPDATE public_badge_apps SET state='held', decided_on='2026-11-27', decided_by='agent' WHERE ref=? AND "
+            "app_key=?", (ref, b.asker_key(ref, account)))
+        held("acct-1")  # granted in an earlier log, whose receipts went with that server
+        store._db.commit()
+        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store, account_key=key)
+        found = lambda: [f for f in s._leak_report()["findings"] if f.get("detail") == self.RECEIPT]
+        self.assertEqual(found(), [])
+        # One held now with no receipt in this log is still found.
+        s.badges.public_ask("acct-2", "Canal boaters", ["questions"], False, NOW, 1)
+        held("acct-2")
+        store._db.commit()
+        self.assertEqual(len(found()), 1)

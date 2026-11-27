@@ -1823,6 +1823,20 @@ def _setup_names_set_aside(text: str, question: bool = False) -> str:
         if name and (not question and _SETUP_BODY.match(w)
                      or not _setup_says_of_someone([words[k] for k in reversed(name)])):
             drop.update(name)
+        # A name may also follow its noun ("a register of <field> <holders>"): the words after "of" (and "the"), up to
+        # the same few, are set aside only when they name a field and nothing more, the same rule in either order.
+        j = i + 1
+        if j < len(words) and words[j].casefold() == "of":
+            j += 1
+            if j < len(words) and words[j].casefold() == "the":
+                j += 1
+            after = []
+            while j < len(words) and len(after) < _SETUP_NAME_WORDS and re.match(r"[\w'’-]+$", words[j]) \
+                    and words[j].casefold() not in _SETUP_CLOSED:
+                after.append(j)
+                j += 1
+            if after and not _setup_says_of_someone([words[k] for k in after]):
+                drop.update(after)
     return " ".join(w for k, w in enumerate(words) if k not in drop)
 
 

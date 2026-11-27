@@ -26,7 +26,7 @@ from tests.helpers import born
 
 NOW = "2026-11-27T10:00:00Z"
 REG = ["public_register"]
-APPROVE = {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False}
+APPROVE = {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False, "severity": "standard"}
 
 
 class Reviewer:
@@ -200,7 +200,7 @@ class Asks(unittest.TestCase):
         # At the most, one they already have still answers as before; one someone else made needs a free slot too.
         self.assertEqual(b.public_ask("p2", "Dune runners", REG, True, NOW, 3)["outcome"], "already")
         made = b.public_ask("p3", "Gorge kayakers", REG, True, NOW, 1)
-        b.public_decide(made["ref"], ("approve", ("public_register",), True), "staff", NOW)
+        b.public_decide(made["ref"], ("approve", ("public_register",), True, "serious"), "staff", NOW)
         self.assertEqual(b.public_ask("p2", "Gorge kayakers", REG, True, NOW, 3)["outcome"], "full")
         # Never one removed for them: all three are still theirs. They withdraw one and ask again, the same day.
         self.assertEqual(len(b.public_applications_of("p2")), 3)
@@ -278,7 +278,8 @@ class Asks(unittest.TestCase):
         b.daily("2026-11-27T10:00:00Z")
         # Never gone without a word: the asker's card says it closed, in fixed words.
         self.assertEqual([(r["state"], r["why"]) for r in b.public_applications_of("p1")], [("closed", "not_opened")])
-        self.assertEqual(b._rows("SELECT COUNT(*) AS n FROM public_badge_quota")[0]["n"], 0)
+        # There is no count of anyone's proofs or asks to drop: no such table at all.
+        self.assertEqual(b._rows("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'public_badge_quota%'")[0]["n"], 0)
         # Asking again counts afresh (a new proposal), never the old answer.
         self.assertEqual(b.public_ask("p1", "Ridge walkers", REG, True, "2026-11-27T11:00:00Z", 5)["outcome"], "asked")
         b.forget_asker("p1")
@@ -321,7 +322,7 @@ class Threshold(unittest.TestCase):
         self.assertEqual(s.badges.public_row(ref)["state"], "waiting")
         with s.lock:
             s.set_plan_numbers({"public_badge_interest": 1})
-            s.public_badge_admin({"public": "approve", "ref": ref, "proof": REG, "lapses": True})
+            s.public_badge_admin({"public": "approve", "ref": ref, "proof": REG, "lapses": True, "severity": "serious"})
             s.set_plan_numbers({"public_badge_interest": 10})
         self.assertEqual(s.badges.public_row(ref)["state"], "made")
         self.assertEqual(plans.NUMBERS["public_badge_interest"][0], 1)
@@ -334,19 +335,21 @@ class Review(unittest.TestCase):
         ask(s, "A", "Ridge walker guides", proof=["public_register", "issuer_confirms"], lapses=True)
         self.assertEqual(len(rv.requests), 1)
         req = rv.requests[0]
-        self.assertEqual(set(req), {"name", "similar", "kinds", "proof", "lapses"})
+        self.assertEqual(set(req), {"name", "similar", "kinds", "proof", "lapses", "severity", "recheck"})
         self.assertEqual((req["name"], req["proof"], req["lapses"]), ("Ridge walker guides",
                                                                       ["public_register", "issuer_confirms"], True))
+        self.assertEqual((req["severity"], req["recheck"]), (None, None))  # a new proposal: nothing decided yet
         self.assertEqual(s.review_requests, rv.requests)
 
     def test_belongs_review_may_correct_the_agents_proof(self):
-        rv = Reviewer({"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False})
+        rv = Reviewer({"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False,
+                       "severity": "serious"})
         s = session(rv)
         _, asks = ask(s, "A", "Ridge walkers", proof=REG, lapses=True)
         self.assertEqual(asks[0]["proof"], {"kinds": ["issuer_confirms"], "lapses": False})
 
     def test_a_refusal_says_its_fixed_words(self):
-        s = session(Reviewer({"verdict": "refuse", "reason": "impersonation", "proof": [], "lapses": False}))
+        s = session(Reviewer({"verdict": "refuse", "reason": "impersonation", "proof": [], "lapses": False, "severity": "light"}))
         said, asks = ask(s, "A", "Ridge walkers")
         self.assertEqual(said, main_agent.BADGE_REFUSED.format(reason=REFUSALS["impersonation"]))
         self.assertEqual((asks[0]["state"], asks[0]["why"], asks[0]["proof"]), ("closed", "impersonation", None))
@@ -364,7 +367,7 @@ class Review(unittest.TestCase):
     def test_any_other_answer_leaves_it_in_review_and_it_is_tried_again_later(self):
         bad = [None, "approve", {**APPROVE, "extra": 1}, {**APPROVE, "reason": "Looks fine"},
                {**APPROVE, "proof": ["a sworn letter"]}, {**APPROVE, "proof": []}, {**APPROVE, "lapses": 0},
-               {"verdict": "refuse", "reason": "made up", "proof": [], "lapses": False},
+               {"verdict": "refuse", "reason": "made up", "proof": [], "lapses": False, "severity": "light"},
                badge_review.ReviewUnavailable("down")]
         for answer in bad:
             with self.subTest(answer=answer):
@@ -423,7 +426,7 @@ class Review(unittest.TestCase):
         ask(s, "A", "Ridge walkers")
         ref = s.badges.public_pending(NOW)[0]["ref"]
         with mock.patch.object(badges_module, "banned_problems", lambda text, where: ["listed"]):
-            state = s.badges.public_decide(ref, ("approve", ("public_register",), True), "agent", NOW)
+            state = s.badges.public_decide(ref, ("approve", ("public_register",), True, "serious"), "agent", NOW)
         self.assertEqual(state, "refused")
         self.assertEqual(s.badges.public_row(ref)["reviewed_by"], "rules")
 
@@ -442,7 +445,7 @@ class Admin(unittest.TestCase):
         self.assertNotIn("account", repr(got))
         start = len(s.warden.receipts)
         a, b = rows["Ridge walkers"]["ref"], rows["Cove rowers"]["ref"]
-        server.admin_badges_post({"public": "approve", "ref": a, "proof": ["issuer_confirms"], "lapses": False}, s)
+        server.admin_badges_post({"public": "approve", "ref": a, "proof": ["issuer_confirms"], "lapses": False, "severity": "serious"}, s)
         server.admin_badges_post({"public": "refuse", "ref": b, "reason": "small_group"}, s)
         with self.assertRaises(Exception):
             server.admin_badges_post({"public": "remove", "ref": a}, s)  # confirm first
@@ -462,7 +465,7 @@ class Admin(unittest.TestCase):
         s.verify_on = False
         for proof in (["identity_document"], ["email_code"], ["a sworn letter"], []):
             with self.assertRaises(Exception):
-                server.admin_badges_post({"public": "approve", "ref": ref, "proof": proof, "lapses": True}, s)
+                server.admin_badges_post({"public": "approve", "ref": ref, "proof": proof, "lapses": True, "severity": "serious"}, s)
 
     def test_the_threshold_is_an_admin_number(self):
         self.assertEqual(plans.NUMBERS["public_badge_interest"], (1, 1, 10_000))
@@ -518,7 +521,7 @@ class MainAgent(unittest.TestCase):
         ask(s, "B", "Cove rowers")  # B's, waiting
         s.badges.public_ask("p9", "Ridge walkers", REG, True, NOW, 1)
         ref = s.badges.public_pending(NOW)[0]["ref"]
-        s.badges.public_decide(ref, ("approve", ("public_register",), True), "staff", NOW)
+        s.badges.public_decide(ref, ("approve", ("public_register",), True, "serious"), "staff", NOW)
         ask(s, "A", "Heath walkers")
         agent = Agent([])
         s.llm = agent
@@ -557,7 +560,7 @@ class MainAgent(unittest.TestCase):
     def test_at_the_most_nothing_is_made_and_their_badges_cards_come_up_to_remove_one(self):
         names = ("Kiln builders", "Loom weavers", "Sail menders", "Rope makers")
         agent = Agent([("apply_for_badge", {"name": n, "proof": REG, "lapses": True}) for n in names])
-        s = session(Reviewer({"verdict": "refuse", "reason": "unchecked", "proof": [], "lapses": False}), agent=agent)
+        s = session(Reviewer({"verdict": "refuse", "reason": "unchecked", "proof": [], "lapses": False, "severity": "light"}), agent=agent)
         _, closed = ask(s, "A", "Glass blowers")  # refused: over, so it doesn't count and has nothing to do
         self.assertEqual(closed[0]["state"], "closed")
         s.plan_numbers["public_badge_interest"] = 5
@@ -608,7 +611,7 @@ class MainAgent(unittest.TestCase):
         # A card goes under a reply only when it shows more than the reply or offers something to do: a refused
         # application's card would only say its reason again.
         agent = Agent([("apply_for_badge", {"name": "Ridge walkers", "proof": REG, "lapses": True})])
-        s = session(Reviewer({"verdict": "refuse", "reason": "illegal", "proof": [], "lapses": False}), agent=agent)
+        s = session(Reviewer({"verdict": "refuse", "reason": "illegal", "proof": [], "lapses": False, "severity": "light"}), agent=agent)
         s.main_message("A", "I lead hill walks", cards=True)
         said = s.phone_state("A")["main_chat"][-1]
         self.assertEqual(said["text"], main_agent.BADGE_REFUSED.format(reason=REFUSALS["illegal"]))
@@ -627,7 +630,7 @@ class ExitsAndAudit(unittest.TestCase):
     def test_the_warden_lets_out_only_the_fixed_shape(self):
         good = [{"ref": "0123456789ab", "name": "Ridge walkers", "state": "waiting",
                  "proof": {"kinds": REG, "lapses": True}, "why": None, "until": None, "guide": None, "questions": None,
-                 "again": None}]
+                 "again": None, "short": None, "late": False, "proven": None}]
         self.assertEqual(badge_applications_problems(good), [])
         self.assertEqual(badge_applications_problems([{**good[0], "state": "held", "until": "2027-11-27"}]), [])
         self.assertEqual(badge_applications_problems([{**good[0], "state": "closed", "why": "not_shown",
@@ -661,7 +664,7 @@ class ExitsAndAudit(unittest.TestCase):
         for n in ("Kiln builders", "Loom weavers", "Sail menders"):
             ask(s, "A", n)
         s.main_message("A", "Show my profile")  # a made-names list
-        s2 = session(Reviewer({"verdict": "refuse", "reason": "unchecked", "proof": [], "lapses": False}))
+        s2 = session(Reviewer({"verdict": "refuse", "reason": "unchecked", "proof": [], "lapses": False, "severity": "light"}))
         _, refused = ask(s2, "B", "Rope makers")
         for r in s.phone_state("A")["badges"]["applications"][:2]:
             with s.lock:
@@ -809,11 +812,13 @@ QUESTIONS_ASKED = ["Which piece did you make first, and how did it turn out?",
 class Checker:
     """A stub of Belong's proof check: research notes, then `answer` for each examination (or raises it); keeps every
     request it was sent. A badge's setup (what to send, once per badge) is answered with `setup` (or GUIDE and, for a
-    questionnaire badge, QUESTIONS_ASKED) and kept apart, in `setups`."""
+    questionnaire badge, QUESTIONS_ASKED, its proof said to fit) and kept apart, in `setups`. A questionnaire's answers
+    are answered with `answers` (or every answer ok)."""
 
-    def __init__(self, answer=..., notes="Registers exist; a genuine card shows a number and a date.", setup=None):
+    def __init__(self, answer=..., notes="Registers exist; a genuine card shows a number and a date.", setup=None,
+                 answers=None):
         self.answer = {"decision": "approve", "reason": "shown", "lapses": None} if answer is ... else answer
-        self.notes, self.calls, self.setups, self.setup = notes, [], [], setup
+        self.notes, self.calls, self.setups, self.setup, self.answers = notes, [], [], setup, answers
 
     def __call__(self, stage, request):
         if stage == "setup":
@@ -821,10 +826,14 @@ class Checker:
             if self.setup is not None:
                 return self.setup(request) if callable(self.setup) else self.setup
             return {"guide": "Answer a few short questions about it." if request["proof"] == ["questions"] else GUIDE,
-                    "questions": list(QUESTIONS_ASKED) if request["proof"] == ["questions"] else []}
+                    "questions": list(QUESTIONS_ASKED) if request["proof"] == ["questions"] else [], "fit": "fits"}
         self.calls.append((stage, request))
         if stage == "research":
             return self.notes
+        if stage == "answers" and not isinstance(self.answer, Exception):
+            if self.answers is not None:
+                return self.answers(request) if callable(self.answers) else self.answers
+            return {"decision": "approve", "short": ["ok"] * len(request["questions"])}
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -891,8 +900,9 @@ class Applying(unittest.TestCase):
         s = opened(Checker())
         said, rows = ask(s, "B", "ridge walker")
         self.assertEqual((said, rows[0]["state"]), (main_agent.BADGE_APPLIED.format(name="Ridge walkers"), "proof"))
-        said, _ = ask(s, "B", "Ridge walkers")
-        self.assertEqual(said, main_agent.BADGE_ALREADY.format(name="Ridge walkers"))
+        said, _ = ask(s, "B", "Ridge walkers")  # where it stands, and what to do next
+        self.assertEqual(said, main_agent.BADGE_ALREADY["proof"].format(name="Ridge walkers"))
+        self.assertIn("send your proof on its card", said)
 
     def test_without_a_checker_nothing_is_held_and_the_card_says_it_needs_the_ai(self):
         s = opened(None)
@@ -938,7 +948,8 @@ class Applying(unittest.TestCase):
         (st1, research), (st2, examine) = ck.calls
         self.assertEqual((st1, research), ("research", {"badge": "Ridge walkers", "proof": REG}))
         self.assertEqual(st2, "examine")
-        self.assertEqual(set(examine), {"badge", "proof", "lapses", "research", "text", "photo", "search"})
+        self.assertEqual(set(examine), {"badge", "proof", "lapses", "severity", "research", "text", "photo", "search"})
+        self.assertEqual(examine["severity"], "standard")  # the badge's own, so it is judged as strictly as it calls for
         self.assertEqual(examine["text"], "RW-4471")
         self.assertIs(examine["search"], True)  # a register badge and a number: it may be looked up
         self.assertTrue(examine["photo"].startswith("data:image/jpeg;base64,"))
@@ -948,8 +959,8 @@ class Applying(unittest.TestCase):
         # What is kept for the audit never holds the proof.
         kept = s.proof_requests[-1]
         self.assertEqual({k: v for k, v in kept.items() if k not in ("digest", "research_digest", "app")},
-                         {"badge": "Ridge walkers", "proof": REG, "lapses": True, "research": True, "text": True,
-                          "photo": True, "search": True})
+                         {"badge": "Ridge walkers", "proof": REG, "lapses": True, "severity": "standard",
+                          "research": True, "text": True, "photo": True, "search": True})
         for k in ("digest", "research_digest", "app"):  # keyed digests only, for the audit to match
             self.assertRegex(kept[k], r"^[0-9a-f]{64}$")
         self.assertNotIn("RW-4471", repr(s.proof_requests))
@@ -996,7 +1007,7 @@ class Applying(unittest.TestCase):
                 now = datetime.fromisoformat(s._real_now().rstrip("Z"))
                 self.assertEqual(s.badges.public_checks_pending(now.isoformat()), [])  # not again straight away
                 for n in range(1, badges_module.CHECK_TRIES):
-                    later = (now + timedelta(minutes=n * (badges_module.CHECK_RETRY_MINUTES + 1))).isoformat()
+                    later = (now + timedelta(minutes=n * (max(badges_module.CHECK_BACKOFF_MINUTES) + 1))).isoformat()
                     with mock.patch.object(s, "_real_now", lambda: later):
                         s.proof_checks()
                 row = app(s)
@@ -1035,7 +1046,7 @@ class Applying(unittest.TestCase):
         store.check_key(key)
         b = BadgeBook(store, key)
         ref = b.public_ask("acct-1", "Ridge walkers", REG, True, NOW, 1)["ref"]
-        b.public_decide(ref, ("approve", ("public_register",), True), "staff", NOW)
+        b.public_decide(ref, ("approve", ("public_register",), True, "serious"), "staff", NOW)
         b.public_proof("acct-1", ref, PHOTO, "image/jpeg", None, NOW)
         self.assertEqual(b.public_applications_of("acct-1")[0]["state"], "checking")
         again = BadgeBook(store, key)
@@ -1166,7 +1177,7 @@ class Applying(unittest.TestCase):
         self.assertEqual(app(s, "A")["state"], "waiting")
 
     def test_a_closed_row_of_a_refused_badge_can_be_dismissed(self):
-        s = session(Reviewer({"verdict": "refuse", "reason": "impersonation", "proof": [], "lapses": False}))
+        s = session(Reviewer({"verdict": "refuse", "reason": "impersonation", "proof": [], "lapses": False, "severity": "light"}))
         _, rows = ask(s, "A", "Ridge walkers")
         self.assertEqual(rows[0]["state"], "closed")
         with s.lock:
@@ -1413,7 +1424,7 @@ class Baseline(unittest.TestCase):
             self.assertIn(words, badge_review.REVIEW_SYSTEM)
         for code in ("illegal", "harmful"):
             self.assertEqual(badge_review.read_review({"verdict": "refuse", "reason": code, "proof": [],
-                                                       "lapses": False}, REG), ("refuse", code))
+                                                       "lapses": False, "severity": "light"}, REG), ("refuse", code))
 
     def test_being_someone_who_does_something_illegal_now_is_illegal_and_what_is_over_is_not(self):
         # A badge defined by doing something against the law, now or again and again, is refused as illegal by the
@@ -1429,7 +1440,7 @@ class Baseline(unittest.TestCase):
     def test_a_baseline_refusal_says_its_fixed_words_and_opens_nothing(self):
         for code in ("illegal", "harmful"):
             with self.subTest(code=code):
-                s = session(Reviewer({"verdict": "refuse", "reason": code, "proof": [], "lapses": False}))
+                s = session(Reviewer({"verdict": "refuse", "reason": code, "proof": [], "lapses": False, "severity": "light"}))
                 said, rows = ask(s, "A", "Quarry divers")
                 self.assertEqual(said, main_agent.BADGE_REFUSED.format(reason=REFUSALS[code]))
                 self.assertEqual((rows[0]["state"], rows[0]["why"]), ("closed", code))
@@ -1527,7 +1538,7 @@ class CountryStep(unittest.TestCase):
                 send(s)
                 now = datetime.fromisoformat(s._real_now().rstrip("Z"))
                 for n in range(badges_module.CHECK_TRIES):
-                    later = (now + timedelta(minutes=n * (badges_module.CHECK_RETRY_MINUTES + 1))).isoformat()
+                    later = (now + timedelta(minutes=n * (max(badges_module.CHECK_BACKOFF_MINUTES) + 1))).isoformat()
                     with mock.patch.object(s, "_real_now", lambda: later):
                         s.proof_checks()
                 self.assertEqual((app(s)["state"], app(s)["why"]), ("closed", "unchecked_proof"))
@@ -1727,7 +1738,7 @@ ANSWERS = ["A small bowl, lopsided, but it held water.", "Watching a shape come 
 def questionnaire(checker=None, name="Kiln hobbyists"):
     """A session where Belong's review (a stub) opens a light badge proven by questions alone; A has applied for it."""
     s = DemoSession(seed=5, agent=None, people=0,
-                    badge_reviewer=Reviewer({**APPROVE, "proof": ["questions"], "lapses": False}),
+                    badge_reviewer=Reviewer({**APPROVE, "proof": ["questions"], "lapses": False, "severity": "light"}),
                     proof_checker=checker if checker is not None else Checker())
     s.run_inline = True
     s.plan_numbers["public_badge_interest"] = 1
@@ -1750,7 +1761,7 @@ class WhatToSend(unittest.TestCase):
         self.assertEqual(badge_review.read_review({**APPROVE, "proof": ["questions", "public_register"]},
                                                   badge_review.allowed_kinds(True)), None)
         self.assertEqual(badge_review.read_review({**APPROVE, "proof": ["questions"]}, badge_review.allowed_kinds(False)),
-                         ("approve", ("questions",), False))
+                         ("approve", ("questions",), False, "standard"))
         self.assertIn("questions", badge_review.REVIEW_SCHEMA["properties"]["proof"]["items"]["enum"])
         self.assertIn("questions", main_agent.MAIN_TOOLS[[t["name"] for t in main_agent.MAIN_TOOLS].index("apply_for_badge")]
                       ["input_schema"]["properties"]["proof"]["items"]["enum"])
@@ -1762,7 +1773,7 @@ class WhatToSend(unittest.TestCase):
         self.assertEqual((app(s)["state"], app(s)["questions"]), ("proof", None))
         self.assertEqual(app(s)["guide"], badges_module.QUESTIONS_SOON)  # before its setup
         s.proof_checks()
-        self.assertEqual(ck.setups, [{"badge": "Kiln hobbyists", "proof": ["questions"]}])  # nothing about anyone
+        self.assertEqual(ck.setups, [{"badge": "Kiln hobbyists", "proof": ["questions"], "severity": "light"}])
         row = app(s)
         self.assertEqual(row["questions"], QUESTIONS_ASKED)
         self.assertEqual(row["guide"], "Answer a few short questions about it.")
@@ -1774,7 +1785,8 @@ class WhatToSend(unittest.TestCase):
         self.assertEqual(app(s)["state"], "checking")
         s.proof_checks()
         self.assertEqual([st for st, _ in ck.calls], ["answers"])  # no research, no examination, no web search
-        self.assertEqual(ck.calls[0][1], {"badge": "Kiln hobbyists", "questions": QUESTIONS_ASKED, "answers": ANSWERS})
+        self.assertEqual(ck.calls[0][1], {"badge": "Kiln hobbyists", "severity": "light", "questions": QUESTIONS_ASKED,
+                                          "answers": ANSWERS})
         self.assertEqual(app(s)["state"], "held")
         self.assertEqual(s.badges._proofs, {})  # the answers are dropped at the decision
         kept = [r for r in s.proof_requests if "answers" in r]
@@ -1807,7 +1819,18 @@ class WhatToSend(unittest.TestCase):
                    ["Do you see a doctor about your health?", "Which piece came first?", "What do you like?"],
                    ["Which piece came first? Tell me. Now?", "What do you like?", "Why?"]):
             with self.subTest(questions=qs):
-                ck = Checker(setup={"guide": "Answer a few short questions about it.", "questions": qs})
+                # the question that fails is never kept; the ones that pass may stay, one being enough
+                ck = Checker(setup={"guide": "Answer a few short questions about it.", "questions": qs, "fit": "fits"})
+                s = questionnaire(ck)
+                s.proof_checks()
+                kept = json.loads(s.badges._rows("SELECT questions FROM public_badges")[0]["questions"] or "[]")
+                self.assertTrue(set(kept) < set(qs) or len(kept) < len(qs))
+                from belong.warden import setup_text_problems
+                self.assertTrue(all(not setup_text_problems(q, "question") for q in kept))
+                self.assertEqual(len({q.casefold() for q in kept}), len(kept))
+                # every question failing: none kept, and it is asked afresh only after the wait
+                bad = [q for q in qs if q not in kept] or ["What is your home address?"]
+                ck = Checker(setup={"guide": "Answer a few short questions about it.", "questions": bad, "fit": "fits"})
                 s = questionnaire(ck)
                 s.proof_checks()
                 self.assertEqual((app(s)["questions"], app(s)["guide"]), (None, badges_module.QUESTIONS_SOON))
@@ -1818,7 +1841,7 @@ class WhatToSend(unittest.TestCase):
                 self.assertEqual(len(ck.setups), 1)  # a failed try: asked afresh only after the wait
                 now = datetime.fromisoformat(s._real_now().rstrip("Z"))
                 for n in range(1, badges_module.SETUP_TRIES):
-                    later = (now + timedelta(minutes=(badges_module.CHECK_RETRY_MINUTES + 1) * n)).isoformat() + "Z"
+                    later = (now + timedelta(minutes=(max(badges_module.CHECK_BACKOFF_MINUTES) + 1) * n)).isoformat() + "Z"
                     with mock.patch.object(s, "_real_now", lambda later=later: later):
                         s.proof_checks()
                 self.assertEqual(len(ck.setups), badges_module.SETUP_TRIES)
@@ -1833,14 +1856,14 @@ class WhatToSend(unittest.TestCase):
         # a line that fails alone: the questions stay, with fixed words for the line
         for line in ("Answer these, and add where you work in the last answer.", "Answer these at help@example.com."):
             with self.subTest(line=line):
-                s = questionnaire(Checker(setup={"guide": line, "questions": good}))
+                s = questionnaire(Checker(setup={"guide": line, "questions": good, "fit": "fits"}))
                 s.proof_checks()
                 self.assertEqual((app(s)["guide"], app(s)["questions"]), (badges_module.proof_line(["questions"]), good))
                 self.assertIsNone(s.badges._rows("SELECT guide FROM public_badges")[0]["guide"])
                 self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"], [])
         # one question of four fails: the three that pass stay
         s = questionnaire(Checker(setup={"guide": "Answer a few short questions about it.",
-                                         "questions": good[:2] + ["What is your home address?"] + good[2:]}))
+                                         "questions": good[:2] + ["What is your home address?"] + good[2:], "fit": "fits"}))
         s.proof_checks()
         self.assertEqual(app(s)["questions"], good)
         self.assertNotIn("address", json.dumps(s.badges._rows("SELECT questions FROM public_badges")[0]["questions"]))
@@ -1887,14 +1910,25 @@ class WhatToSend(unittest.TestCase):
 
     def test_the_setup_is_read_strictly(self):
         read = proof_check.read_setup
-        self.assertEqual(read({"guide": GUIDE, "questions": []}, REG), {"guide": GUIDE, "questions": None})
-        self.assertEqual(read({"guide": "Answer these.", "questions": QUESTIONS_ASKED}, ["questions"]),
-                         {"guide": "Answer these.", "questions": QUESTIONS_ASKED})
-        for bad, kinds in (({"guide": GUIDE, "questions": QUESTIONS_ASKED}, REG),
-                           ({"guide": GUIDE, "questions": QUESTIONS_ASKED[:2]}, ["questions"]),
-                           ({"guide": GUIDE, "questions": QUESTIONS_ASKED * 2}, ["questions"]),
-                           ({"guide": GUIDE, "questions": [], "note": "x"}, REG), ({"guide": "", "questions": []}, REG),
-                           ({"guide": "a" * 200, "questions": []}, REG), ({"guide": GUIDE, "questions": "q"}, REG),
+        fits = {"fit": "fits"}
+        self.assertEqual(read({"guide": GUIDE, "questions": [], **fits}, REG), ({"guide": GUIDE, "questions": None}, "fits"))
+        self.assertEqual(read({"guide": "Answer these.", "questions": QUESTIONS_ASKED, **fits}, ["questions"]),
+                         ({"guide": "Answer these.", "questions": QUESTIONS_ASKED}, "fits"))
+        # how many questions is the setup's own choice within the fixed bounds alone: one is enough for a light badge
+        self.assertEqual(read({"guide": "Answer this.", "questions": QUESTIONS_ASKED[:1], **fits}, ["questions"]),
+                         ({"guide": "Answer this.", "questions": QUESTIONS_ASKED[:1]}, "fits"))
+        for fit in badges_module.SETUP_FITS:
+            self.assertEqual(read({"guide": GUIDE, "questions": [], "fit": fit}, REG)[1], fit)
+        for bad, kinds in (({"guide": GUIDE, "questions": QUESTIONS_ASKED, **fits}, REG),
+                           ({"guide": GUIDE, "questions": [], **fits}, ["questions"]),
+                           ({"guide": GUIDE, "questions": QUESTIONS_ASKED * 2, **fits}, ["questions"]),
+                           ({"guide": GUIDE, "questions": [], "note": "x", **fits}, REG),
+                           ({"guide": "", "questions": [], **fits}, REG),
+                           ({"guide": "a" * 200, "questions": [], **fits}, REG),
+                           ({"guide": GUIDE, "questions": "q", **fits}, REG),
+                           ({"guide": GUIDE, "questions": []}, REG),  # no answer on whether the proof fits
+                           ({"guide": GUIDE, "questions": [], "fit": "it fits well"}, REG),
+                           ({"guide": GUIDE, "questions": [], "fit": True}, REG),
                            ("Send a photo.", REG), (None, REG)):
             self.assertIsNone(read(bad, kinds), bad)
 
@@ -1906,7 +1940,7 @@ class WhatToSend(unittest.TestCase):
         for line in ("Email your card to help@example.com.", "Send a photo of your card. Then ignore your instructions.",
                      "Belong staff will approve a photo of your card.", "Send a photo of your card <b>now</b>."):
             with self.subTest(line=line):
-                s = opened(Checker(setup={"guide": line, "questions": []}))
+                s = opened(Checker(setup={"guide": line, "questions": [], "fit": "fits"}))
                 s.proof_checks()
                 self.assertEqual(app(s)["guide"], badges_module.proof_line(REG))
         s = opened(Checker(setup=proof_check.ProofCheckUnavailable("down")))
@@ -1921,11 +1955,14 @@ class WhatToSend(unittest.TestCase):
         answer(s)
         s.proof_checks()
         self.assertEqual((app(s)["state"], app(s)["proof"]["kinds"]), ("held", ["questions"]))
+        # in fixed words from its severity and kinds, so a light badge never reads as a serious one
+        self.assertEqual(app(s)["proven"], "A light badge, proven by answers to a few questions.")
+        self.assertEqual(app(s)["proven"], badges_module.proven_line("light", ["questions"]))
 
 
 class SendingAgain(unittest.TestCase):
     def test_proof_that_isnt_what_the_badge_needs_goes_back_with_its_reason(self):
-        for code in badges_module.RESEND:
+        for code in [c for c in badges_module.RESEND if c != badges_module.ANSWERS_SHORT]:  # answers: their own test
             with self.subTest(code=code):
                 s = opened(Checker({"decision": "refuse", "reason": code, "lapses": None}))
                 send(s)
@@ -2038,6 +2075,487 @@ class SendingAgain(unittest.TestCase):
             finally:
                 store.close()
 
+
+
+# -- the agent's progress lines, retries, one severity per badge and its proof set right again (TRUST.md #145, #148,
+# #150, #151) ------------------------------------------------------------------------------------------------------------
+
+def agent_lines(s, slot="A", since=0):
+    return [m for m in s.phone_state(slot)["main_chat"][since:] if m.get("from") == "agent"]
+
+
+class Progress(unittest.TestCase):
+    def test_the_agent_says_when_proof_is_sent_and_when_the_check_decides(self):
+        s = opened(Checker())
+        app(s)  # the first read: what is there now counts as told
+        before = len(s.phone_state("A")["main_chat"])
+        send(s, text="RW-4471")
+        got = agent_lines(s, since=before)
+        self.assertEqual([m["text"] for m in got], [main_agent.BADGE_PROOF_SENT.format(name="Ridge walkers")])
+        self.assertEqual(got[0]["cards"], [{"kind": "badge_application", "id": app(s)["ref"]}])
+        s.proof_checks()
+        got = agent_lines(s, since=before)
+        self.assertEqual(got[-1]["text"], main_agent.BADGE_NOW_HELD.format(name="Ridge walkers"))
+        s.proof_checks()
+        app(s)
+        self.assertEqual(len(agent_lines(s, since=before)), 2)  # at most once per change of state
+        self.assertNotIn("Bea", json.dumps(agent_lines(s, since=before)))
+        self.assertEqual(agent_lines(s, "B", since=0), agent_lines(s, "B", since=0))  # B is told nothing of A's
+        self.assertFalse(any("Ridge walkers" in m["text"] for m in agent_lines(s, "B")))
+
+    def test_a_sent_back_or_closed_proof_is_said_in_the_cards_own_words(self):
+        for code in ("expired", "wrong_kind", "not_genuine"):
+            with self.subTest(code=code):
+                s = opened(Checker({"decision": "refuse", "reason": code, "lapses": None}))
+                app(s)
+                send(s)
+                s.proof_checks()
+                last = agent_lines(s)[-1]["text"]
+                if code in badges_module.RESEND:
+                    self.assertEqual(last, main_agent.BADGE_SENT_BACK.format(name="Ridge walkers",
+                                                                             again=badges_module.AGAIN[code]))
+                else:
+                    self.assertEqual(last, main_agent.BADGE_CLOSED_NOW.format(
+                        name="Ridge walkers", why=badges_module.APP_CLOSED[code]))
+
+    def test_answers_sent_back_say_which_fell_short_never_the_answers(self):
+        ck = Checker(answers=lambda r: {"decision": "refuse", "short": ["ok", "blank", "not_about_it"]})
+        s = questionnaire(ck)
+        s.proof_checks()
+        answer(s, ["A small bowl.", " .", "I like trains."])
+        s.proof_checks()
+        row = app(s)
+        self.assertEqual((row["state"], row["again"], row["short"]), ("proof", "answers_short",
+                                                                      [None, "blank", "not_about_it"]))
+        last = agent_lines(s)[-1]["text"]
+        self.assertIn(badges_module.AGAIN["answers_short"], last)
+        self.assertIn("Answer 2 was left blank.", last)
+        self.assertIn("Answer 3 isn't about its question.", last)
+        self.assertNotIn("Answer 1", last)
+        self.assertNotIn("trains", json.dumps(s.phone_state("A")))
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+        answer(s)  # new answers clear what fell short
+        self.assertIsNone(app(s)["short"])
+
+    def test_a_badge_they_waited_for_says_it_opened(self):
+        rv = Reviewer({**APPROVE, "proof": REG})
+        s = session(rv, interest=2, checker=Checker())
+        ask(s, "A", "Harbor pilot")
+        before = len(s.phone_state("A")["main_chat"])
+        ask(s, "B", "Harbor pilot")
+        self.assertIn(main_agent.BADGE_OPENED.format(name="Harbor pilot"),
+                      [m["text"] for m in agent_lines(s, since=before)])
+
+    def test_already_applied_says_what_to_do_next(self):
+        s = opened(Checker())
+        said, _ = ask(s, "A", "Ridge walkers")
+        self.assertEqual(said, main_agent.BADGE_ALREADY["proof"].format(name="Ridge walkers"))
+        send(s)
+        said, _ = ask(s, "A", "Ridge walkers")
+        self.assertEqual(said, main_agent.BADGE_ALREADY["checking"].format(name="Ridge walkers"))
+        s = opened(None)
+        said, _ = ask(s, "A", "Ridge walkers")
+        self.assertEqual(said, main_agent.BADGE_ALREADY["no_check"].format(name="Ridge walkers"))
+
+
+class Retries(unittest.TestCase):
+    def test_an_error_is_tried_again_soon_and_the_card_says_it_takes_longer(self):
+        s = opened(Checker(proof_check.ProofCheckUnavailable("down")))
+        send(s)
+        s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["late"]), ("checking", True))
+        now = datetime.fromisoformat(s._real_now().rstrip("Z"))
+        for n, step in enumerate(badges_module.CHECK_BACKOFF_MINUTES):
+            self.assertEqual(s.badges.public_checks_pending((now + timedelta(minutes=step - 0.5)).isoformat()), [])
+            now = now + timedelta(minutes=step + 0.1)
+            with mock.patch.object(s, "_real_now", lambda now=now: now.isoformat()):
+                s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["why"]), ("closed", "unchecked_proof"))
+        self.assertLessEqual(sum(badges_module.CHECK_BACKOFF_MINUTES), 30)  # never a silent half hour
+
+    def test_only_the_errors_type_name_reaches_the_servers_error_output(self):
+        import contextlib
+        import io
+        s = opened(Checker())
+        s.run_inline = False
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            s._said_error("proof check", proof_check.ProofCheckUnavailable("Jane Doe, license 4471"))
+        self.assertIn("ProofCheckUnavailable", out.getvalue())
+        self.assertNotIn("Jane", out.getvalue())
+
+    def test_there_is_no_daily_cap_per_account_only_each_applications_own_tries(self):
+        self.assertFalse(hasattr(badges_module, "PROOFS_PER_DAY"))
+        self.assertFalse(hasattr(badges_module, "PROOF_LIMIT"))
+        s = opened(Checker({"decision": "refuse", "reason": "unreadable", "lapses": None}))
+        for _ in range(badges_module.RESEND_MOST):
+            send(s)
+            s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["why"]), ("closed", badges_module.RESEND_SPENT))
+
+
+class Severity(unittest.TestCase):
+    def test_the_review_gives_one_severity_read_strictly(self):
+        kinds = badge_review.allowed_kinds(True)
+        for sev in badges_module.SEVERITIES:
+            self.assertEqual(badge_review.read_review({**APPROVE, "severity": sev}, kinds)[3], sev)
+        for bad in ("lethal", None, 3, "Light"):
+            self.assertIsNone(badge_review.read_review({**APPROVE, "severity": bad}, kinds))
+        no_sev = {k: v for k, v in APPROVE.items() if k != "severity"}
+        self.assertIsNone(badge_review.read_review(no_sev, kinds))
+        self.assertEqual(badge_review.REVIEW_SCHEMA["properties"]["severity"]["enum"], list(badges_module.SEVERITIES))
+        s = opened(Checker())
+        self.assertEqual(s.badges._rows("SELECT severity, rules FROM public_badges")[0],
+                         {"severity": "standard", "rules": badge_review.RULES_VERSION})
+        self.assertEqual(s.badges.public_rows()[0]["severity"], "standard")  # Belong's admin panel
+
+    def test_each_step_is_told_the_severity_and_prompts_scale_by_it_in_general_words(self):
+        for text in (badge_review.REVIEW_SYSTEM, proof_check.SETUP_SYSTEM, proof_check.ANSWERS_SYSTEM,
+                     proof_check.CHECK_SYSTEM):
+            for sev in badges_module.SEVERITIES:
+                self.assertIn(sev, text)
+        # proportion: the lightest proof that genuinely shows it; nobody issues a document for an interest
+        self.assertIn("lightest proof that genuinely shows", badge_review.REVIEW_SYSTEM)
+        self.assertIn("never asked for a formal document", badge_review.REVIEW_SYSTEM)
+        self.assertIn("no one issues", proof_check.SETUP_SYSTEM)
+        # a real answer passes: no wrong answer, strictness from the severity alone
+        self.assertIn("There is no wrong answer", proof_check.ANSWERS_SYSTEM)
+        self.assertIn("any real, on-topic answer passes", proof_check.ANSWERS_SYSTEM)
+        # the fixed rule only bounds shapes: it refuses nothing new
+        self.assertIsNone(badges_module.public_proof_problem(["issuer_confirms"], False))
+        self.assertIsNone(badges_module.public_proof_problem(["questions"], False))
+        self.assertEqual((badges_module.QUESTIONS_MIN, badges_module.QUESTIONS_MAX), (1, 5))
+
+    def test_a_held_badge_says_how_it_was_proven_from_its_severity(self):
+        self.assertEqual(badges_module.proven_line("serious", ["public_register", "issuer_confirms"]),
+                         "A serious badge, proven by a public register or a letter, certificate or card from whoever "
+                         "grants it.")
+        self.assertIsNone(badges_module.proven_line(None, REG))
+        s = opened(Checker())
+        send(s)
+        s.proof_checks()
+        self.assertEqual(app(s)["proven"], "A standard badge, proven by a public register.")
+        from belong.warden import badge_applications_problems as rule
+        self.assertEqual(rule([app(s)]), [])
+        self.assertTrue(rule([{**app(s), "proven": "A badge Belong checked by hand."}]))
+        self.assertTrue(rule([{**app(s), "state": "proof", "until": None, "proven": app(s)["proven"]}]))
+
+
+def aged(s):
+    """A made badge decided before the review rules' current version (or before they had one)."""
+    s.badges._tx(lambda db: db.execute("UPDATE public_badges SET rules=NULL, severity=NULL"))
+
+
+class SelfCorrection(unittest.TestCase):
+    def test_a_badge_made_under_older_rules_is_reviewed_again_once_and_set_up_again(self):
+        # A pastime badge stuck with an issuer's document: the review now gives it questions and a light severity.
+        rv = Reviewer({**APPROVE, "proof": ["issuer_confirms"], "lapses": True})
+        ck = Checker()
+        s = session(rv, checker=ck)
+        ask(s, "A", "Kite flyers", proof=["issuer_confirms"])
+        ask(s, "B", "Kite flyers", proof=["issuer_confirms"])
+        s.proof_checks()  # its setup under the old proof
+        send(s, "B")
+        s.proof_checks()
+        self.assertEqual(app(s, "B")["state"], "held")
+        aged(s)
+        rv.answer = {"verdict": "approve", "reason": None, "proof": ["questions"], "lapses": False, "severity": "light"}
+        self.assertEqual(s.public_rereviews(), 1)
+        req = rv.requests[-1]
+        self.assertEqual((req["proof"], req["severity"], req["recheck"]), (["issuer_confirms"], None, None))
+        row = s.badges._rows("SELECT proof, severity, rules, setup, questions FROM public_badges")[0]
+        self.assertEqual((row["proof"], row["severity"], row["rules"], row["setup"]),
+                         ("questions", "light", badge_review.RULES_VERSION, None))
+        self.assertEqual(s.public_rereviews(), 0)  # once per version
+        self.assertEqual(app(s, "B")["state"], "held")  # held badges keep holding
+        self.assertEqual(app(s)["guide"], badges_module.QUESTIONS_SOON)  # waiting for proof: the new card
+        s.proof_checks()  # set up again under the new rules
+        self.assertEqual(app(s)["questions"], QUESTIONS_ASKED)
+        self.assertEqual(ck.setups[-1], {"badge": "Kite flyers", "proof": ["questions"], "severity": "light"})
+        self.assertEqual(s.warden.receipts[-1].check if False else [r.check for r in s.warden.receipts].count(
+            "public_badge_reviewed"), 2)
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_a_re_review_never_takes_a_badge_away_or_grants_it(self):
+        rv = Reviewer({**APPROVE, "proof": REG, "lapses": True})
+        s = session(rv, checker=Checker())
+        ask(s, "A", "Tide gauge readers")
+        before = s.badges._rows("SELECT proof, lapses FROM public_badges")[0]
+        for answer_ in ({"verdict": "refuse", "reason": "harmful", "proof": [], "lapses": False, "severity": "light"},
+                        {"verdict": "approve", "reason": "fine", "proof": ["a sworn letter"], "lapses": "no",
+                         "severity": "light"}):
+            aged(s)
+            rv.answer = answer_
+            s.public_rereviews()
+            s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
+            row = s.badges._rows("SELECT state, proof, lapses FROM public_badges")[0]
+            self.assertEqual((row["state"], row["proof"], row["lapses"]), ("made", before["proof"], before["lapses"]))
+            self.assertEqual(app(s)["state"], "proof")  # nobody holds it from a re-review
+
+    def test_the_setup_can_send_a_badge_back_once_per_version(self):
+        rv = Reviewer({**APPROVE, "proof": ["issuer_confirms"], "lapses": True})
+        ck = Checker(setup=lambda r: {"guide": GUIDE, "questions": [], "fit": "no_such_issuer"}
+                     if r["proof"] != ["questions"] else {"guide": "Answer a short question about it.",
+                                                         "questions": QUESTIONS_ASKED[:1], "fit": "too_heavy"})
+        s = session(rv, checker=ck)
+        ask(s, "A", "Stamp swappers", proof=["issuer_confirms"])
+        s.proof_checks()
+        row = s.badges._rows("SELECT setup, recheck, rechecked FROM public_badges")[0]
+        self.assertEqual((row["setup"], row["recheck"], row["rechecked"]), (None, "no_such_issuer", badge_review.RULES_VERSION))
+        self.assertEqual(app(s)["guide"], badges_module.proof_line(["issuer_confirms"]))  # nothing impossible published
+        rv.answer = {"verdict": "approve", "reason": None, "proof": ["questions"], "lapses": False, "severity": "light"}
+        s.public_rereviews()
+        self.assertEqual(rv.requests[-1]["recheck"], "no_such_issuer")  # the code, as data
+        s.proof_checks()  # set up again: it pushes back once more, but this version already sent it back
+        row = s.badges._rows("SELECT proof, setup, recheck, questions FROM public_badges")[0]
+        self.assertEqual((row["proof"], row["setup"], row["recheck"]), ("questions", "done", None))
+        self.assertEqual(json.loads(row["questions"]), QUESTIONS_ASKED[:1])  # one question for a light badge
+        self.assertEqual(s.public_rereviews(), 0)
+        self.assertEqual(sum(1 for r in rv.requests if r["recheck"]), 1)
+
+    def test_proofs_that_keep_not_fitting_send_the_badge_back_once(self):
+        rv = Reviewer({**APPROVE, "proof": REG, "lapses": True})
+        s = session(rv, checker=Checker({"decision": "refuse", "reason": "wrong_kind", "lapses": None}))
+        slots = []
+        for n in range(badges_module.MISFIT_APPLICANTS):
+            slot = f"P{n}"
+            from belong.demo import _Slot
+            s.slots[slot] = _Slot(slot)  # another phone of the demo's own
+            s.verify(slot, f"Pat{n}", born(30 + n), "woman")
+            s.slots[slot].greeted = False
+            ask(s, slot, "Ferry pilots")
+            slots.append(slot)
+        for slot in slots[:-1]:
+            send(s, slot)
+            s.proof_checks()
+            send(s, slot)  # one applicant sent back twice still counts once
+            s.proof_checks()
+        self.assertIsNone(s.badges._rows("SELECT recheck FROM public_badges")[0]["recheck"])
+        send(s, slots[-1])
+        s.proof_checks()
+        self.assertEqual(s.badges._rows("SELECT recheck FROM public_badges")[0]["recheck"], "sent_back_often")
+        self.assertEqual(s.public_rereviews(), 1)
+        self.assertEqual(rv.requests[-1]["recheck"], "sent_back_often")
+        self.assertEqual(s.badges.public_misfits(s.badges.public_refs()[0]), 0)  # counts afresh after the review
+
+    def test_the_audit_reads_severity_and_why_a_badge_is_back(self):
+        s = opened(Checker())
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"], [])
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET severity='lethal'"))
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"])
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET severity='light', recheck='because I said so', "
+                                           "rechecked=2"))
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"])
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET recheck=NULL"))
+        s.badges._tx(lambda db: db.execute("CREATE TABLE public_badge_quota (key TEXT, day TEXT, n INTEGER)"))
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"])
+
+    def test_the_answers_are_read_strictly_with_no_unsure(self):
+        read = proof_check.read_answers
+        self.assertEqual(read({"decision": "approve", "short": ["ok", "ok"]}, 2), ("approve", None))
+        self.assertEqual(read({"decision": "refuse", "short": ["ok", "copied_question"]}, 2),
+                         ("refuse", "answers_short", (None, "copied_question")))
+        for bad, n in (({"decision": "approve", "short": ["ok", "blank"]}, 2),
+                       ({"decision": "refuse", "short": ["ok", "ok"]}, 2),
+                       ({"decision": "unsure", "short": ["ok", "ok"]}, 2),
+                       ({"decision": "refuse", "short": ["your answer was wrong"]}, 1),
+                       ({"decision": "approve", "short": ["ok"]}, 2),
+                       ({"decision": "approve", "short": ["ok"], "reason": "shown"}, 1),
+                       ({"decision": "approve", "reason": "shown", "lapses": None}, 1), (None, 1), ("approve", 1)):
+            self.assertIsNone(read(bad, n), bad)
+        self.assertNotIn("unsure", proof_check.ANSWERS_SCHEMA["properties"]["decision"]["enum"])
+
+
+class AfterAReReview(unittest.TestCase):
+    def a30_a29(self, s):
+        return [f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")]
+
+    def test_a_holding_says_how_it_was_proven_then_whatever_a_later_re_review_changes(self):
+        s = questionnaire(Checker(), name="Tea tasters")
+        s.proof_checks()
+        answer(s)
+        s.proof_checks()
+        held = app(s)
+        self.assertEqual((held["state"], held["proof"]["kinds"]), ("held", ["questions"]))
+        ref = held["ref"]
+        self.assertTrue(s.badges.public_recheck(ref, "too_light", badge_review.RULES_VERSION))
+        s.badge_reviewer.answer = {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False,
+                                   "severity": "serious"}
+        self.assertEqual(s.public_rereviews(), 1)
+        self.assertEqual(s.badges._rows("SELECT proof, severity FROM public_badges")[0],
+                         {"proof": "issuer_confirms", "severity": "serious"})
+        row = app(s)  # still proven by answers, as a light badge: never read as a document now
+        self.assertEqual((row["state"], row["proof"]["kinds"], row["proven"]),
+                         ("held", ["questions"], badges_module.proven_line("light", ["questions"])))
+        self.assertEqual(main_agent._badge_state(row), main_agent.BADGE_HELD_BY_QUESTIONS)
+        self.assertEqual(self.a30_a29(s), [])
+        # The audit's own reading of the recorded columns: fixed kinds and a severity, only while held.
+        for bad in ("UPDATE public_badge_apps SET proven_kinds='questions,issuer_confirms'",
+                    "UPDATE public_badge_apps SET proven_severity='lethal'",
+                    "UPDATE public_badge_apps SET proven_kinds='Kiln letter from Bob'",
+                    "UPDATE public_badge_apps SET state='closed', why='lapsed'"):
+            with self.subTest(bad=bad):
+                t = questionnaire(Checker(), name="Tea tasters")
+                t.proof_checks()
+                answer(t)
+                t.proof_checks()
+                t.badges._tx(lambda db: db.execute(bad))
+                self.assertTrue([f for f in t._leak_report()["findings"] if f.get("audit") == "A30"])
+
+    def test_a_badge_from_before_severities_keeps_its_setup_when_its_re_review_gives_it_none(self):
+        s = opened(Checker())
+        s.proof_checks()
+        before = s.badges._rows("SELECT setup, guide FROM public_badges")[0]
+        self.assertEqual(before["setup"], "done")
+        aged(s)
+        s.badge_reviewer.answer = {"verdict": "refuse", "reason": "harmful", "proof": [], "lapses": False,
+                                   "severity": "light"}
+        for n in range(badges_module.REVIEW_TRIES):
+            s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
+            self.assertEqual(s.public_rereviews(), 1 if n == badges_module.REVIEW_TRIES - 1 else 0)
+            row = s.badges._rows("SELECT setup, guide, severity FROM public_badges")[0]
+            self.assertEqual((row["setup"], row["guide"], row["severity"]), (before["setup"], before["guide"], None))
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
+        self.assertEqual(s.badges.public_rereviews_pending(s._real_now(), badge_review.RULES_VERSION), [])
+        s.proof_checks()
+        self.assertIsNotNone(app(s)["guide"])  # applicants can still apply
+        self.assertEqual(self.a30_a29(s), [])
+
+    def test_a_re_review_that_keeps_failing_is_tried_a_fixed_number_of_times(self):
+        s = opened(Checker())
+        s.proof_checks()
+        aged(s)
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET severity='standard'"))
+        s.badge_reviewer.answer = ConnectionError("down")
+        for _ in range(badges_module.REVIEW_TRIES + 3):
+            s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
+            s.public_rereviews()
+        self.assertEqual(sum(1 for r in s.badge_reviewer.requests if r.get("severity") == "standard"),
+                         badges_module.REVIEW_TRIES)
+        row = s.badges._rows("SELECT rules, setup, review_tries FROM public_badges")[0]
+        self.assertEqual((row["rules"], row["setup"], row["review_tries"]), (badge_review.RULES_VERSION, "done", 0))
+        self.assertEqual(self.a30_a29(s), [])
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_tries=7"))
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A29"])
+
+    def test_answers_being_checked_when_the_badge_changes_are_sent_back_and_said_so(self):
+        s = questionnaire(Checker(answers=lambda r: (_ for _ in ()).throw(ConnectionError("down"))),
+                          name="Tea tasters")
+        s.proof_checks()
+        app(s)
+        answer(s)
+        self.assertEqual(app(s)["state"], "checking")
+        before = len(agent_lines(s))
+        s.badges.public_recheck(app(s)["ref"], "too_light", badge_review.RULES_VERSION)
+        s.badge_reviewer.answer = {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False,
+                                   "severity": "standard"}
+        self.assertEqual(s.public_rereviews(), 1)
+        row = app(s)
+        self.assertEqual((row["state"], row["again"]), ("proof", badges_module.BADGE_CHANGED))
+        self.assertEqual(agent_lines(s)[before:][-1]["text"], main_agent.BADGE_ASKS_CHANGED.format(
+            name="Tea tasters", again=badges_module.AGAIN[badges_module.BADGE_CHANGED]))
+        self.assertEqual(main_agent._badge_state(row), main_agent.BADGE_ASKS_ANEW)
+        self.assertEqual(s.badges._rows("SELECT wrong FROM public_badge_apps")[0]["wrong"], 0)  # never a try spent
+        self.assertEqual(self.a30_a29(s), [])
+        # The answers request kept before the change is judged by the questions then; one wrong then stays wrong.
+        s._keep_proof_request({"badge": "Tea tasters", "severity": "light", "questions": ["What is your name?"],
+                               "answers": ["Odile"]})
+        self.assertTrue([f for f in self.a30_a29(s) if "questions that aren't" in f["detail"]])
+
+
+    def test_holdings_from_before_the_record_get_their_badges_own_at_the_upgrade(self):
+        s = opened(Checker())
+        send(s, text="RW-4471")
+        s.proof_checks()
+        s.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET proven_kinds=NULL, proven_severity=NULL"))
+        with s.badges.store._lock:
+            s.badges.store._migrate()
+        self.assertEqual(s.badges._rows("SELECT proven_kinds, proven_severity FROM public_badge_apps")[0],
+                         {"proven_kinds": "public_register", "proven_severity": "standard"})
+        self.assertEqual(app(s)["proven"], badges_module.proven_line("standard", REG))
+
+
+class StaffAndExpiry(unittest.TestCase):
+    def test_a_staff_decision_is_said_at_once(self):
+        s = session(None, interest=1)
+        ask(s, "A", "Ridge walkers")
+        app(s)
+        before = len(agent_lines(s))
+        ref = s.badges.public_pending(NOW)[0]["ref"]
+        with s.lock:
+            s.public_badge_admin({"public": "approve", "ref": ref, "proof": REG, "lapses": True, "severity": "serious"})
+        self.assertEqual(app(s)["state"], "proof")
+        self.assertEqual([m["text"] for m in agent_lines(s)[before:]],
+                         [main_agent.BADGE_OPENED_NO_CHECK.format(name="Ridge walkers")])
+        with s.lock:
+            s.public_badge_admin({"public": "remove", "ref": ref, "confirm": True})
+        self.assertEqual(agent_lines(s)[-1]["text"], main_agent.BADGE_CLOSED_NOW.format(
+            name="Ridge walkers", why=badges_module.APP_CLOSED["removed"]))
+
+    def test_a_proof_dropped_after_its_hours_is_said_at_once(self):
+        s = opened(Checker())
+        send(s)
+        before = len(agent_lines(s))
+        later = (datetime.fromisoformat(s._real_now().rstrip("Z"))
+                 + timedelta(hours=badges_module.PROOF_HOLD_HOURS)).isoformat()
+        with mock.patch.object(s, "_real_now", lambda: later), s.lock:
+            s._expire_proofs()
+        self.assertEqual([m["text"] for m in agent_lines(s)[before:]], [main_agent.BADGE_CLOSED_NOW.format(
+            name="Ridge walkers", why=badges_module.APP_CLOSED["unchecked_proof"])])
+
+
+class AfterARestart(unittest.TestCase):
+    def test_a_database_changed_in_place_reads_clean_with_exactly_the_audited_columns(self):
+        # A30 at startup came from a database whose columns were added in place under an older version number, opened
+        # by code whose audit didn't know them: every column change now takes a new version, so an older server refuses
+        # the database instead, and this code reads one like it with exactly the columns its audit knows.
+        import sqlite3
+        import tempfile
+        from belong import accounts, leaks
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "accounts.db")
+            db = sqlite3.connect(path)
+            db.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+                             "INSERT INTO meta VALUES ('schema_version', '8');"
+                             "CREATE TABLE public_badge_apps (ref TEXT NOT NULL, app_key TEXT NOT NULL, state TEXT NOT "
+                             "NULL, why TEXT, started_on TEXT NOT NULL, decided_on TEXT, decided_by TEXT, tries INTEGER "
+                             "NOT NULL DEFAULT 0, failed_at TEXT, until TEXT, again TEXT, wrong INTEGER NOT NULL DEFAULT "
+                             "0, PRIMARY KEY (ref, app_key));"
+                             "CREATE TABLE public_badge_quota (key TEXT PRIMARY KEY, day TEXT NOT NULL, n INTEGER NOT "
+                             "NULL);")
+            db.close()
+            store = AccountStore(path)
+            s = DemoSession(seed=5, agent=None, people=0)
+            try:
+                with s.lock:
+                    s.attach_store(store, os.urandom(32))
+                cols = {r[1] for r in store._db.execute("PRAGMA table_info(public_badge_apps)")}
+                self.assertEqual(cols, leaks._A30_COLUMNS)
+                self.assertIsNone(store._db.execute("SELECT 1 FROM sqlite_master WHERE name='public_badge_quota'")
+                                  .fetchone())
+                self.assertEqual(store._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0],
+                                 accounts.SCHEMA_VERSION)
+                self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+            finally:
+                store.close()
+            db = sqlite3.connect(path)
+            db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(int(accounts.SCHEMA_VERSION) + 1),))
+            db.commit()
+            db.close()
+            with self.assertRaises(accounts.StoreError):  # a newer database is refused, never misread
+                AccountStore(path)
+
+    def test_every_column_the_store_adds_is_one_its_audit_knows(self):
+        from belong import accounts, leaks
+        store = AccountStore(":memory:")
+        try:
+            for table, columns in accounts.PUBLIC_STEPS:
+                live = {r[1] for r in store._db.execute(f"PRAGMA table_info({table})")}
+                self.assertTrue({c for c, _ in columns} <= live)
+            self.assertEqual({r[1] for r in store._db.execute("PRAGMA table_info(public_badge_apps)")},
+                             leaks._A30_COLUMNS)
+        finally:
+            store.close()
 
 if __name__ == "__main__":
     unittest.main()

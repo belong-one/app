@@ -1627,11 +1627,28 @@ def badge_counts_problems(reply) -> list:
 
 # A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
 # #145): the Warden's own copy of the shape, the states, the proof kinds and the closure codes (badges.py has its own).
-BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again"})
+BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
+                            "late", "proven"})
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held", "closed")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
-# Why a proof was sent back for another (badges.RESEND), the Warden's own copy: only on an application waiting for proof.
-BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired")
+# Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
+BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "badge_changed")
+# Which answers fell short and how (badges.SHORT_CODES), one per question or None, only with "answers_short".
+BADGE_APP_SHORT = ("blank", "not_about_it", "copied_question", "not_real")
+# How a held badge was proven, in fixed words from its severity and kinds (badges.proven_line): the Warden's own copy.
+BADGE_SEVERITY_WORDS = ("A light badge", "A standard badge", "A serious badge", "A high-stakes badge")
+BADGE_PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
+                     "public_register": "a public register",
+                     "issuer_confirms": "a letter, certificate or card from whoever grants it",
+                     "questions": "answers to a few questions"}
+
+
+def badge_proven_lines(kinds) -> set:
+    """Every line badges.proven_line may give a held badge with these kinds, one per severity (the Warden's own copy)."""
+    kinds = [k for k in BADGE_ASK_PROOF if k in tuple(kinds or ())]
+    if not kinds:
+        return set()
+    return {f"{w}, proven by " + " or ".join(BADGE_PROVEN_KIND[k] for k in kinds) + "." for w in BADGE_SEVERITY_WORDS}
 BADGE_APP_WHY = ("trust", "official", "wording", "contact", "shape", "look_alike", "impersonation", "singles_out",
                  "small_group", "unchecked", "illegal", "harmful", "proof", "not_shown", "not_genuine", "expired",
                  "unreadable", "wrong_kind", "not_allowed_where_you_are", "unchecked_proof", "removed", "lapsed",
@@ -1671,10 +1688,20 @@ def badge_applications_problems(rows) -> list:
         u = r["until"]
         if u is not None and not (r["state"] == "held" and isinstance(u, str) and _APP_DAY.fullmatch(u)):
             return ["a badge application's day isn't a day of a held badge"]
+        if type(r["late"]) is not bool or (r["late"] and r["state"] != "checking"):
+            return ["a badge application said to take longer when it isn't being checked"]
+        if r["proven"] is not None and not (r["state"] == "held" and r["proven"] in badge_proven_lines(
+                r["proof"]["kinds"])):
+            return ["how a badge was proven, other than its fixed words, or on a badge not held"]
         if r["state"] != "proof":
-            if (r["guide"], r["questions"], r["again"]) != (None, None, None):
+            if (r["guide"], r["questions"], r["again"], r["short"]) != (None, None, None, None):
                 return ["what to send, or why proof was sent back, on an application not waiting for proof"]
             continue
+        sh = r["short"]
+        if sh is not None and not (r["again"] == "answers_short" and isinstance(r["questions"], list)
+                                   and isinstance(sh, list) and len(sh) == len(r["questions"])
+                                   and all(c is None or c in BADGE_APP_SHORT for c in sh) and any(sh)):
+            return ["which answers fell short, other than one fixed code per question of answers sent back"]
         if not (r["guide"] in SETUP_FIXED or not setup_text_problems(r["guide"], "guide", r["proof"]["kinds"])):
             return ["a badge application's line of what to send isn't one that passes the Warden's check"]
         qs = r["questions"]
@@ -1694,7 +1721,7 @@ def badge_applications_problems(rows) -> list:
 # detail holds (schema.PRIVATE_FIELDS), and is one plain question. The Warden's own copy of the sizes and fixed words.
 SETUP_GUIDE_MAX = 160
 SETUP_QUESTION_MAX = 160
-SETUP_QUESTIONS_MOST = (3, 5)
+SETUP_QUESTIONS_MOST = (1, 5)
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
 _SETUP_NOT_PLAIN = re.compile(r"[<>{}\[\]\\`|]|://|www\.")
@@ -1751,7 +1778,7 @@ def setup_questions_problems(questions) -> list:
     """A questionnaire badge's questions: a list of SETUP_QUESTIONS_MOST different questions, each by setup_text_problems."""
     lo, hi = SETUP_QUESTIONS_MOST
     if not (isinstance(questions, list) and lo <= len(questions) <= hi):
-        return ["a badge's questions are 3 to 5"]
+        return [f"a badge's questions are {lo} to {hi}"]
     if len({q.casefold() if isinstance(q, str) else q for q in questions}) != len(questions):
         return ["a badge's question twice"]
     for q in questions:
@@ -2126,8 +2153,8 @@ APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password"
 # A card the main agent put in its chat (main_agent.CARD_KINDS; TRUST.md #139): the Warden's own copy of the kinds, and
 # which of them name nothing (the rest name one of the person's own listings, matches or opportunity cards).
 APP_CARD_KINDS = frozenset({"profile", "listings", "listing", "matches", "questions", "opportunities", "connections",
-                            "receipts", "settings", "match", "opportunity", "badge_application"})
-_APP_CARD_NO_ID = frozenset({"profile", "listings", "opportunities", "connections", "receipts", "settings"})
+                            "receipts", "settings", "badges", "match", "opportunity", "badge_application"})
+_APP_CARD_NO_ID = frozenset({"profile", "listings", "opportunities", "connections", "receipts", "settings", "badges"})
 
 
 def app_cards_problems(view: dict) -> list:
@@ -3010,7 +3037,7 @@ class Warden:
         """A made public badge's setup from Belong's proof-check AI (proof_check.read_setup): a copy if it passes the
         fixed rules (badge_setup_problems), or with only its failing parts taken out if that then passes
         (badge_setup_reduced: a line that fails is dropped and fixed words show instead; questions that fail are
-        dropped, and at least 3 must pass), else None and the setup counts as a failed try. Only then may the badge
+        dropped, and at least one must pass), else None and the setup counts as a failed try. Only then may the badge
         store keep it (badges.BadgeBook.public_setup_done). No receipt: it is about a badge, never anyone."""
         if badge_setup_problems(setup, kinds):
             setup = badge_setup_reduced(setup, kinds)

@@ -8,12 +8,20 @@ deception or fraud). It is never given a country, anyone's included, as the badg
 a country informs only each applicant's own check (proof_check.country_request), which can only refuse more. The name and the proposed proof were
 chosen by the first asker's own agent; the review keeps the proof, corrects it, or refuses. It is treated as hostile,
 like the Matchmaker AI: what it is sent is a fixed rule (request: the badge's name, the names of similar public badges,
-the proof kinds it may choose, and the proof kinds and expiry rule proposed, nothing else: no ref, no account, no count,
-no one's own words), its answer is read strictly (read_review: exactly its four keys, each of its plain
-type, the reason and the proof kinds from fixed lists, and this module's own constants returned, never the model's
-strings), and anything else leaves the proposal in review, never made. An approval meets the fixed rule again at
-making (badges.BadgeBook.public_decide). Without a reviewer (no model configured, or BELONG_BADGE_REVIEW=rules), Belong
-staff review by hand in the admin panel.
+the proof kinds it may choose, the proof kinds, expiry rule and severity proposed or held now, and why it is back for
+review, a fixed code or none, nothing else: no ref, no account, no count, no one's own words), its answer is read
+strictly (read_review: exactly its five keys, each of its plain type, the reason, the proof kinds and the severity from
+fixed lists, and this module's own constants returned, never the model's strings), and anything else leaves the
+proposal in review, never made. An approval meets the fixed rule again at making (badges.BadgeBook.public_decide).
+Without a reviewer (no model configured, or BELONG_BADGE_REVIEW=rules), Belong staff review by hand in the admin panel.
+
+Every approval gives the badge one severity (badges.SEVERITIES), from how important it is and the harm a false holder
+could do; it sets how hard proving it is, through Belong's AI alone (the proof kinds chosen here, the setup step's
+questions, the check's strictness). A made badge's proof is not fixed for ever: it goes back to this review, read the
+same way, when these rules change (RULES_VERSION: every badge decided under an older one), and at most once per version
+when its setup step or its applicants say its proof doesn't fit it (badges.RECHECKS, sent as data in "recheck";
+badges.BadgeBook.public_redecide). A re-review can change only how the badge is proven; it never takes it away and never
+grants it to anyone.
 
 Imports only badges.py, schema.py and the standard library; Warden files never import it.
 """
@@ -21,14 +29,20 @@ from __future__ import annotations
 
 import json
 
-from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS, REFUSALS
+from .badges import PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS, REFUSALS, SEVERITIES
+from .badges import RECHECKS as RECHECK_CODES
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
 # slurs), and what only a review can tell. Never the fixed rule's shape or contact codes, and never that a name says
 # something sensitive about the person: applying is their own choice to share it.
 REVIEW_CODES = tuple(c for c in REFUSALS if c not in ("trust", "contact", "shape", "proof"))
-REQUEST_KEYS = frozenset({"name", "similar", "kinds", "proof", "lapses"})
-REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses"})
+REQUEST_KEYS = frozenset({"name", "similar", "kinds", "proof", "lapses", "severity", "recheck"})
+REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses", "severity"})
+# The review rules' version: bumped whenever REVIEW_SYSTEM, the kinds a review may choose or what it decides change, so
+# every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews).
+RULES_VERSION = 2
+# Why a made badge is back for review, told to the reviewer as data (badges.RECHECKS), in plain words in REVIEW_SYSTEM.
+RECHECKS = RECHECK_CODES
 
 REVIEW_SYSTEM = (
     "You review the name of a new public badge for Belong. A public badge says what someone is; Belong checks it, and "
@@ -54,29 +68,42 @@ REVIEW_SYSTEM = (
     "These baseline rules always apply, wherever anyone is. You are never told where anyone is: the badge is for "
     "everyone. Something legal and ordinary in many countries, though restricted in some, is not illegal here: Belong "
     "checks each applicant's own country when they apply, and that check can only refuse more.\n"
-    "Otherwise approve it (verdict approve, reason null), and write down once for everyone what proof shows it: the "
-    "proof kinds from the kinds given that can show it (keep the proposed ones if they fit, correct them "
-    "if not), and lapses true if the status ends (the proof expires, or after a year at most), false if it never ends. "
-    "When refusing, proof is an empty list and lapses false.\n"
-    "Scale the proof to how serious the badge is. A regulated, professional or high-stakes status, one others might "
-    "rely on for safety, money or trust, needs a document or a register (identity_document, public_register, "
-    "issuer_confirms). A light, low-stakes badge, such as an interest, a pastime or being a fan of something, where "
-    "nothing official exists and a false claim harms no one, takes questions alone: a few questions, the same for "
-    "everyone, that someone genuinely into it answers easily. questions is always the only kind when chosen, and never "
-    "for a status that has an official document or register.\n"
-    "For example, a name for people licensed in a regulated profession can be approved with a public register; a "
-    "name made of a famous brand's name is impersonation; a name for the members of one choir is small_group; a name "
-    "for people who forge documents is illegal; a name for people who keep poaching protected animals is illegal; a "
-    "name for people who have served a prison sentence is not illegal, as that is over; a name that mocks people for "
-    "being poor is harmful.")
+    "Otherwise approve it (verdict approve, reason null), and write down once for everyone how it is proven:\n"
+    "- severity: how serious the badge is, from how important it is and the harm someone falsely holding it could do: "
+    "light (an interest, a pastime, a taste or a fandom: a false claim harms no one), standard (an everyday skill, role "
+    "or experience others may lean on a little), serious (a status others rely on for their safety, money or trust), "
+    "critical (a status where a false holder could put lives or livelihoods at risk). Severity is what sets how hard "
+    "proving it is: Belong's checks judge proof and answers more strictly the more serious the badge;\n"
+    "- proof: the proof kinds from the kinds given that genuinely show it, fitting that severity (keep the proposed ones "
+    "if they fit, correct them if not);\n"
+    "- lapses: true if the status ends (the proof expires, or after a year at most), false if it never ends.\n"
+    "When refusing, proof is an empty list, lapses false and severity light.\n"
+    "Use common sense about proportion. Ask for the lightest proof that genuinely shows the status. Only a status that "
+    "someone formally grants (a license, a registration, a degree, a membership that issues documents) can be shown by "
+    "a document or a register (identity_document, public_register, issuer_confirms), and only when such a document or "
+    "register really exists for it. An interest, a pastime, a fandom, a taste or a self-described identity is never "
+    "asked for a formal document, since no one issues one: it takes questions alone, the same for everyone, that "
+    "someone genuinely into it answers easily. questions is always the only kind when chosen, and never for a status "
+    "that has an official document or register and others rely on.\n"
+    "A badge Belong already made may come back to you with how it is proven now (proof, lapses, severity) and why "
+    "(recheck): null (Belong's review rules changed), no_such_issuer (no one issues the proof it asks for), too_heavy "
+    "(its proof is heavier than the badge's stakes), too_light (its proof is too light for them) or sent_back_often "
+    "(proof keeps being sent back as not fitting it). Decide its severity, proof and lapses afresh by the rules above; "
+    "keep them if they already fit.\n"
+    "For example, a name for people licensed in a regulated profession can be approved as serious with a public "
+    "register; a name for people who enjoy birdwatching is light, proven by questions; a name made of a famous brand's "
+    "name is impersonation; a name for the members of one choir is small_group; a name for people who forge documents "
+    "is illegal; a name for people who keep poaching protected animals is illegal; a name for people who have served a "
+    "prison sentence is not illegal, as that is over; a name that mocks people for being poor is harmful.")
 
 REVIEW_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["verdict", "reason", "proof", "lapses"],
+    "type": "object", "additionalProperties": False, "required": ["verdict", "reason", "proof", "lapses", "severity"],
     "properties": {
         "verdict": {"type": "string", "enum": ["approve", "refuse"]},
         "reason": {"type": ["string", "null"], "enum": [*REVIEW_CODES, None]},
         "proof": {"type": "array", "items": {"type": "string", "enum": list(PROOF_KINDS)}},
         "lapses": {"type": "boolean"},
+        "severity": {"type": "string", "enum": list(SEVERITIES)},
     },
 }
 
@@ -94,24 +121,28 @@ def allowed_kinds(verify_on: bool) -> tuple:
     return tuple(k for k in PROOF_KINDS if (verify_on or k != "identity_document") and k not in NOT_YET)
 
 
-def request(name: str, similar, kinds, proof=(), lapses=False) -> dict:
+def request(name: str, similar, kinds, proof=(), lapses=False, severity=None, recheck=None) -> dict:
     """What the review agent is sent, and nothing else: the badge's name, the names of similar public badges (at most
-    10), the proof kinds it may choose, and the proof kinds (only fixed ones) and expiry rule proposed."""
+    10), the proof kinds it may choose, the proof kinds (only fixed ones), expiry rule and severity (a fixed one, or
+    None) proposed or held now, and why a made badge is back for review (a RECHECKS code, or None)."""
     return {"name": str(name), "similar": [str(s) for s in list(similar or ())[:10]],
             "kinds": [k for k in PROOF_KINDS if k in tuple(kinds)],
-            "proof": [k for k in PROOF_KINDS if k in tuple(proof or ())], "lapses": lapses is True}
+            "proof": [k for k in PROOF_KINDS if k in tuple(proof or ())], "lapses": lapses is True,
+            "severity": severity if severity in SEVERITIES else None,
+            "recheck": recheck if recheck in RECHECKS else None}
 
 
 def read_review(answer, kinds):
-    """The review agent's answer read strictly: ("approve", proof kinds, lapses), ("refuse", code), or None for
-    anything else (which leaves the proposal in review, never made). Exactly the four keys, each of its plain type; an
-    approval with no reason, one or more different proof kinds all among those allowed (kinds), questions only alone,
-    and lapses a bool; a
-    refusal with a known reason and no proof. What it returns is this module's own constants, never the answer's."""
+    """The review agent's answer read strictly: ("approve", proof kinds, lapses, severity), ("refuse", code), or None
+    for anything else (which leaves the proposal in review, never made). Exactly the five keys, each of its plain type;
+    an approval with no reason, one or more different proof kinds all among those allowed (kinds), questions only
+    alone, lapses a bool and a severity from SEVERITIES; a refusal with a known reason and no proof (its severity
+    unused, so any of them never voids it). What it returns is this module's own constants, never the answer's."""
     if type(answer) is not dict or set(answer) != REVIEW_KEYS:
         return None
     verdict, reason, proof, lapses = answer["verdict"], answer["reason"], answer["proof"], answer["lapses"]
-    if type(verdict) is not str or type(proof) is not list or type(lapses) is not bool:
+    if type(verdict) is not str or type(proof) is not list or type(lapses) is not bool \
+            or type(answer["severity"]) is not str:
         return None
     if not all(type(p) is str for p in proof):
         return None
@@ -120,7 +151,10 @@ def read_review(answer, kinds):
         if reason is not None or not 1 <= len(proof) <= len(PROOF_KINDS) or len(set(proof)) != len(proof) \
                 or not all(p in allowed for p in proof) or (QUESTIONS in proof and len(proof) != 1):
             return None
-        return "approve", tuple(k for k in allowed if k in proof), lapses is True
+        severity = next((v for v in SEVERITIES if v == answer["severity"]), None)
+        if severity is None:
+            return None
+        return "approve", tuple(k for k in allowed if k in proof), lapses is True, severity
     if verdict == "refuse":
         if type(reason) is not str or proof:
             return None

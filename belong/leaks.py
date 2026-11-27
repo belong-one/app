@@ -208,19 +208,24 @@ Audits:
                               when each was kept: one from before that rule is no finding). A person's own rows are their
                               applications: five states (waiting, proof, checking, held, closed), a closure's code only
                               once closed, a day only while held, never the proof they sent; while waiting for proof
-                              only, what to send (a line, and a questionnaire badge's 3 to 5 questions) passing this
+                              only, what to send (a line, and a questionnaire badge's 1 to 5 questions) passing this
                               audit's own copy of the rules (no contact details, trust wording, words to an AI or
                               anything sensitive; no line or question asking for something personal) and the same as
                               the badge's own in the store (on a badge with no line of its own, the fixed words of its
-                              kinds), and why a proof was sent back as a known code; every line and
+                              kinds), why a proof was sent back as a known code (answers that fell short as
+                              one fixed code per question), "takes longer" only while being checked, and how a held
+                              badge was proven only in its fixed words from a severity and its kinds; every line and
                               question a badge keeps in the store passes the same rules, questions only on a badge
-                              proven by questions alone
+                              proven by questions alone; every badge's severity, review rules' version and reason
+                              to go back to review from fixed values, and no table counting anyone's proofs or asks
   A30 proof checks            every request Belong's proof check was kept as is exactly a research request (a made
-                              badge's name and fixed proof kinds), a country request (a made badge's name, its fixed
+                              badge's name and fixed proof kinds), a setup request (that and a fixed severity), a
+                              country request (a made badge's name, its fixed
                               kinds and an ISO country code, the very one its own applicant's ID check gives, read from
                               the store with its own SQL and from each seated person's slot by its own rule, bound to
                               its application by its keyed name; none at all while the ID check is off; nothing else
-                              about anyone), an answers request (a made badge's name, its own questions as the store
+                              about anyone), an answers request (a made badge's name, a fixed severity, its own
+                              questions as the store
                               keeps them, whether answers were sent and a keyed digest that is one its own application's
                               answers had when accepted, never the answers) or an examine request whose research, text and photo
                               are kept only as whether they were sent (never the proof, never a ref, account or keyed
@@ -231,7 +236,8 @@ Audits:
                               public badge wrote its fixed number of public receipts (2 made, 1 refused), whatever how
                               many asked;
                               the applications table has exactly its columns (none for the proof), fixed states and
-                              codes, a proof sent back only on an application waiting for proof, for a known code, and
+                              codes, a proof sent back only on an application waiting for proof, for a known code
+                              (which answers fell short only as fixed codes, a misfit mark only a yes or no), and
                               never more than 3 times before it closes, and every held application was decided by "agent" (Belong's proof check, never
                               staff), with at least as many public_badge_checked receipts as held applications; every
                               application count Belong staff were shown is one floored count per state
@@ -658,7 +664,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     sent, "made_lists": every list of made badges' names a person's agent was given, "review_found" and "made_found":
     the moment findings kept for each of those, each {"of": the very record, "found": [...]} (paired by identity, never
     by position; a reply carries its own "found"), "counts": [{"person", "found"}] the count kept at each new ask or
-    application, "accounts": the account ids seated} (A29), and "proof_requests": every proof check request as kept, "held_proofs": the (ref, app key) of each
+    application, "accounts": the account ids seated} (A29), and "proof_requests": every proof check request as kept, "proof_found": the moment findings kept for
+    each answers request (paired by identity, like "review_found"), "held_proofs": the (ref, app key) of each
     proof held now, "admin": every application count staff were shown, "audit_key": the key of the applications' keyed
     names, "countries": {account: {"country", "verified", "by"}} as each seated person's slot holds it, raw, and
     "verify": whether the ID check is on (A30); None
@@ -3327,7 +3334,7 @@ _A26_AVATARS = ("coral", "mint", "ink", "cream", "split", "rings", "ember", "pea
 _A26_SECRET_KEYS = ("holder", "login_email", "login_key", "google_key", "password", "password_hash")
 # The cards the main agent may put in a web app view's chat: its own copy of the kinds, never main_agent's or the
 # Warden's. Those that name nothing, then those that name one of the view's own listings, matches or opportunity cards.
-_A26_CARDS_BARE = ("profile", "listings", "opportunities", "connections", "receipts", "settings")
+_A26_CARDS_BARE = ("profile", "listings", "opportunities", "connections", "receipts", "settings", "badges")
 _A26_CARDS_NAMED = {"listing": "listings", "matches": "listings?", "questions": "listings?", "match": "intros",
                     "opportunity": "opportunities", "badge_application": "badge_apps"}
 
@@ -3523,15 +3530,28 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 # A29: public badge asks (its own code and copies; nothing from the Warden or the badge book).
 # --------------------------------------------------------------------------------------
 
-_A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again"})
+_A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short", "late",
+                       "proven"})
 _A29_STATES = ("waiting", "proof", "checking", "held", "closed")
 _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
 # What a made badge asks applicants to send (its own copy of the sizes, the fixed words and the rules; TRUST.md #148): a
-# line, and for a badge proven by questions alone 3 to 5 questions, each plain short text that no one could read as
+# line, and for a badge proven by questions alone 1 to 5 questions, each plain short text that no one could read as
 # contact details, trust wording, words to an AI, something sensitive, or (a question) a request for something personal.
-_A29_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired")  # its own copy of badges.RESEND
+_A29_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short",
+              "badge_changed")  # its own copy of badges.SENT_BACK
+_A29_SHORT = ("blank", "not_about_it", "copied_question", "not_real")  # its own copy of badges.SHORT_CODES
+_A29_SEVERITIES = ("light", "standard", "serious", "critical")  # its own copy of badges.SEVERITIES
+_A29_REVIEW_TRIES = 3  # its own copy of badges.REVIEW_TRIES: a failed re-review count stays under it
+_A29_RECHECKS = ("no_such_issuer", "too_heavy", "too_light", "sent_back_often")  # its own copy of badges.RECHECKS
+# Its own copy of how a held badge was proven (badges.proven_line): one of these openings, then its kinds' words.
+_A29_SEVERITY_WORDS = {"light": "A light badge", "standard": "A standard badge", "serious": "A serious badge",
+                       "critical": "A high-stakes badge"}
+_A29_PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
+                    "public_register": "a public register",
+                    "issuer_confirms": "a letter, certificate or card from whoever grants it",
+                    "questions": "answers to a few questions"}
 _A29_LINE_MAX = 160
-_A29_QUESTIONS = (3, 5)
+_A29_QUESTIONS = (1, 5)
 _A29_FIXED = ("Belong is writing this badge's questions. Check back soon.",
               "Belong couldn't write questions for this badge.")
 _A29_ODD = re.compile(r"[<>{}\[\]\\`|]|://|www\.|[.!?;]\s|[!;]")
@@ -3596,6 +3616,12 @@ _A29_TOKEN = re.compile(r"b[0-9a-f]{16}")
 _A29_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _a29_proven(kinds) -> set:
+    kinds = [k for k in _A29_KINDS if k in tuple(kinds or ())]
+    return {f"{w}, proven by " + " or ".join(_A29_PROVEN_KIND[k] for k in kinds) + "."
+            for w in _A29_SEVERITY_WORDS.values()} if kinds else set()
+
+
 def _a29_row_problem(r):
     if not isinstance(r, dict) or set(r) != _A29_KEYS:
         return "a badge application without exactly its keys"
@@ -3622,10 +3648,19 @@ def _a29_row_problem(r):
     if r["until"] is not None and not (r["state"] == "held" and isinstance(r["until"], str)
                                        and _A29_DAY.fullmatch(r["until"])):
         return "a badge application with a day that isn't a held badge's"
+    if type(r["late"]) is not bool or (r["late"] and r["state"] != "checking"):
+        return "a badge application said to take longer when it isn't being checked"
+    if r["proven"] is not None and not (r["state"] == "held" and r["proven"] in _a29_proven(p["kinds"])):
+        return "how a badge was proven, other than its fixed words, or on a badge not held"
     if r["state"] != "proof":
-        if (r["guide"], r["questions"], r["again"]) != (None, None, None):
+        if (r["guide"], r["questions"], r["again"], r["short"]) != (None, None, None, None):
             return "what to send, or why proof was sent back, on an application not waiting for proof"
         return None
+    sh = r["short"]
+    if sh is not None and not (r["again"] == "answers_short" and isinstance(r["questions"], list)
+                               and isinstance(sh, list) and len(sh) == len(r["questions"])
+                               and all(c is None or c in _A29_SHORT for c in sh) and any(sh)):
+        return "a badge application whose short answers aren't one fixed code per question of answers sent back"
     if r["guide"] not in _A29_FIXED and _a29_line_bad(r["guide"], False, p["kinds"]):
         return "a badge application whose line of what to send breaks the rules"
     if r["questions"] is not None and (_a29_questions_bad(r["questions"]) or p["kinds"] != ["questions"]):
@@ -3700,7 +3735,8 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
     moment, with this module's own SQL and keyed hash: a list of a person's own applications let out (kind "reply",
     with that person's account: each ref one they asked for or applied for then), a list of made badges' names a
     person's agent was given ("made_list": each a made or removed badge's then), a request Belong's review was sent
-    ("review_request": its name and similar names proposals' then) or a new ask or application just kept ("count", with
+    ("review_request": its name and similar names proposals' then), an answers step's request (A30's
+    "answers_request": its questions that made badge's own then) or a new ask or application just kept ("count", with
     that person's account and no record: no more than _A29_MOST of theirs not over, the new one included). The findings, kept beside the record, are what the
     audit reports for it, so a record stays judged by the moment it was let out (an ask withdrawn or a proposal deleted
     since is no finding, and one that wasn't theirs or wasn't made then still is). A record kept without them is checked
@@ -3730,6 +3766,13 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
                 return []
             names = {r[0] for r in db.execute("SELECT name FROM public_badges")}
             return _a29_unproposed(record, names)
+        if kind == "answers_request":
+            if not isinstance(record, dict):
+                return ["an answers request that isn't one"]
+            got = db.execute("SELECT questions FROM public_badges WHERE name=? AND state='made'",
+                             (str(record.get("badge")),)).fetchone()
+            return [] if _a30_same_questions(record.get("questions"), got[0] if got else None) \
+                else ["questions that aren't that badge's own"]
         if kind == "count":
             if not isinstance(account, str):
                 return ["a new public badge ask kept without whose it is"]
@@ -3765,10 +3808,15 @@ def _public_badge_problems(pb: dict) -> list:
         asks = {(r[0], r[1]) for r in db.execute("SELECT ref, asker_key FROM public_badge_asks")}
         apps = {(r[0], r[1]): r[2] for r in db.execute("SELECT ref, app_key, state FROM public_badge_apps")}
         asks |= set(apps)
-        quota = [r[0] for r in db.execute("SELECT key FROM public_badge_quota")]
+        quota = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE "
+                                          "'public_badge_quota%'")]
         names = {r[0] for r in db.execute("SELECT name FROM public_badges")}
         refs = {r[0] for r in db.execute("SELECT ref FROM public_badges")}
         made = [tuple(r) for r in db.execute("SELECT ref, proof, why FROM public_badges WHERE state='made'")]
+        pcols = {r[1] for r in db.execute("PRAGMA table_info(public_badges)")}
+        decided = [tuple(r) for r in db.execute("SELECT ref, state, severity, rules, recheck, rechecked, review_tries "
+                                                "FROM public_badges")] if {"severity", "rules", "recheck", "rechecked",
+                                                                           "review_tries"} <= pcols else None
         setups = [tuple(r) for r in db.execute("SELECT ref, proof, guide, questions FROM public_badges WHERE guide IS NOT "
                                                "NULL OR questions IS NOT NULL")]
         made_names = {r[0] for r in db.execute("SELECT name FROM public_badges WHERE state IN ('made', 'removed')")}
@@ -3809,14 +3857,17 @@ def _public_badge_problems(pb: dict) -> list:
     for _, k in asks:
         if not (isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k)) or k in plain:
             out.append("a public badge ask or application kept under something other than a keyed hash")
-    for k in quota:
-        if not (isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k)) or k in plain:
-            out.append("a public badge ask count kept under something other than a keyed hash")
+    if quota:  # there is no count of a person's proofs or asks: a table for one is somewhere it could be kept
+        out.append("a count of a person's public badge proofs or asks kept in the store")
     # 4: what Belong's review was sent
     for n, req in enumerate(pb.get("review_requests") or ()):
-        if not isinstance(req, dict) or set(req) != {"name", "similar", "kinds", "proof", "lapses"}:
-            out.append(f"badge review request {n} isn't exactly a name, similar names, proof kinds and the proposal")
+        if not isinstance(req, dict) or set(req) != {"name", "similar", "kinds", "proof", "lapses", "severity", "recheck"}:
+            out.append(f"badge review request {n} isn't exactly a name, similar names, proof kinds, the proposal and "
+                       "why it is back")
             continue
+        if not (req["severity"] is None or req["severity"] in _A29_SEVERITIES) \
+                or not (req["recheck"] is None or req["recheck"] in _A29_RECHECKS):
+            out.append(f"badge review request {n}: a severity or a reason it is back that isn't a fixed one")
         if not (isinstance(req["proof"], list) and all(isinstance(k, str) and k in _A29_KINDS for k in req["proof"])
                 and type(req["lapses"]) is bool):
             out.append(f"badge review request {n}: a proposed proof that isn't its fixed kinds")
@@ -3847,6 +3898,19 @@ def _public_badge_problems(pb: dict) -> list:
             out.append(f"made public badge {ref}: proof that isn't its fixed kinds, or a refusal")
         if "questions" in str(proof).split(",") and str(proof) != "questions":
             out.append(f"made public badge {ref}: questions with another kind of proof")
+    # 5b: how serious each badge is and whether it waits for review again: fixed values, and only on a made one
+    if decided is None:
+        out.append("public badges kept without their severity or review rules' version")
+    for ref, state, severity, rules, recheck, rechecked, review_tries in decided or ():
+        if severity is not None and (severity not in _A29_SEVERITIES or state not in ("made", "removed")):
+            out.append(f"public badge {ref}: a severity that isn't a fixed one, or on a badge not made")
+        if not all(v is None or (isinstance(v, int) and not isinstance(v, bool) and v >= 0) for v in (rules, rechecked)):
+            out.append(f"public badge {ref}: a review rules' version that isn't one")
+        if recheck is not None and (recheck not in _A29_RECHECKS or state != "made" or rechecked is None):
+            out.append(f"public badge {ref}: back for review for a reason that isn't a fixed one")
+        if isinstance(review_tries, bool) or not isinstance(review_tries, int) \
+                or not 0 <= review_tries < _A29_REVIEW_TRIES:
+            out.append(f"public badge {ref}: failed re-reviews counted past the fixed number (tried for ever)")
     # 7: what a badge asks applicants to send, as the store keeps it, by this audit's own rules
     for ref, proof, guide, questions in setups:
         if guide is not None and _a29_line_bad(guide, False, str(proof or "").split(",")):
@@ -3867,17 +3931,22 @@ def _public_badge_problems(pb: dict) -> list:
 # --------------------------------------------------------------------------------------
 
 _A30_RESEARCH = frozenset({"badge", "proof"})
-_A30_EXAMINE = frozenset({"badge", "proof", "lapses", "research", "text", "photo", "search", "digest",
+_A30_EXAMINE = frozenset({"badge", "proof", "lapses", "severity", "research", "text", "photo", "search", "digest",
                           "research_digest", "app"})
+# A setup step's request as kept: the badge, its kinds and its severity (never about anyone).
+_A30_SETUP = frozenset({"badge", "proof", "severity"})
+_A30_SEVERITIES = ("light", "standard", "serious", "critical")  # its own copy of badges.SEVERITIES
+_A30_SHORT = ("blank", "not_about_it", "copied_question", "not_real")  # its own copy of badges.SHORT_CODES
 _A30_DIGESTS = ("digest", "research_digest", "app")
 _A30_HOLD_HOURS = 24  # its own copy of badges.PROOF_HOLD_HOURS
 _A30_DECIDED = {"made": 2, "refused": 1}  # public receipts a decision writes: fixed, whatever how many asked
 _A30_COLUMNS = {"ref", "app_key", "state", "why", "started_on", "decided_on", "decided_by", "tries", "failed_at", "until",
-                "again", "wrong"}
+                "again", "wrong", "short", "misfit", "proven_kinds", "proven_severity"}
+_A30_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")  # badges.PROOF_KINDS
 _A30_RESEND_MOST = 3  # its own copy of badges.RESEND_MOST: proofs sent back before the next such refusal closes it
 # An answers step's request as kept: the badge, its questions (the badge's own, the same for everyone), whether answers
 # were sent, their keyed digest and the application's keyed name; never the answers.
-_A30_ANSWERS = frozenset({"badge", "questions", "answers", "digest", "app"})
+_A30_ANSWERS = frozenset({"badge", "severity", "questions", "answers", "digest", "app"})
 _A30_STATES = ("proof", "checking", "held", "closed")
 _A30_WHY = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind", "not_allowed_where_you_are",
             "unchecked_proof", "removed", "lapsed", "tries")
@@ -3886,6 +3955,14 @@ _A30_WHY = ("not_shown", "not_genuine", "expired", "unreadable", "wrong_kind", "
 _A30_COUNTRY = frozenset({"badge", "proof", "country", "app"})
 _A30_CODE = re.compile(r"[A-Z]{2}")
 _A30_FLOOR = re.compile(r"fewer than \d+")
+
+
+def _a30_same_questions(questions, stored) -> bool:
+    try:
+        own = json.loads(stored or "null")
+    except ValueError:
+        own = None
+    return isinstance(questions, list) and questions == own
 
 
 def _a30_floored(counts) -> bool:
@@ -3900,8 +3977,12 @@ def _proof_check_problems(pb: dict, receipts) -> list:
     with lock:
         columns = {r[1] for r in db.execute("PRAGMA table_info(public_badge_apps)")}
         apps = [tuple(r) for r in db.execute("SELECT ref, app_key, state, why, decided_by, until FROM public_badge_apps")]
-        sent_back = [tuple(r) for r in db.execute("SELECT ref, state, again, wrong FROM public_badge_apps")] \
-            if {"again", "wrong"} <= {r[1] for r in db.execute("PRAGMA table_info(public_badge_apps)")} else []
+        sent_back = [tuple(r) for r in db.execute("SELECT ref, state, again, wrong, short, misfit FROM "
+                                                  "public_badge_apps")] \
+            if {"again", "wrong", "short", "misfit"} <= {r[1] for r in db.execute("PRAGMA table_info(public_badge_apps)")} \
+            else []
+        proven = [tuple(r) for r in db.execute("SELECT ref, state, proven_kinds, proven_severity FROM public_badge_apps")] \
+            if {"proven_kinds", "proven_severity"} <= columns else []
         questions_of = {r[0]: r[1] for r in db.execute("SELECT name, questions FROM public_badges WHERE questions IS NOT "
                                                         "NULL")}
         made = {r[0] for r in db.execute("SELECT name FROM public_badges WHERE state IN ('made', 'removed')")}
@@ -3930,12 +4011,32 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             checking.add((ref, key))
     # A proof sent back is only ever on an application waiting for proof, for a reason that allows it, and never more
     # than _A30_RESEND_MOST times: the checker can't keep an application open for ever.
-    for ref, state, again, wrong in sent_back:
+    for ref, state, again, wrong, short, misfit in sent_back:
         if again is not None and (state != "proof" or again not in _A29_AGAIN):
             out.append(f"application of {ref}: sent back for proof when it isn't waiting for it, or for no known reason")
+        try:
+            codes = json.loads(short) if short is not None else None
+        except ValueError:
+            codes = "unreadable"
+        if codes is not None and not (again == "answers_short" and isinstance(codes, list) and 1 <= len(codes) <= 5
+                                      and all(c is None or c in _A30_SHORT for c in codes) and any(codes)):
+            out.append(f"application of {ref}: which answers fell short kept as other than one fixed code per question")
+        if misfit not in (0, 1):
+            out.append(f"application of {ref}: a mark of a proof that didn't fit that isn't a yes or no")
         if isinstance(wrong, bool) or not isinstance(wrong, int) or not 0 <= wrong <= _A30_RESEND_MOST \
                 or (state != "closed" and wrong >= _A30_RESEND_MOST):
             out.append(f"application of {ref}: sent back for proof more often than the fixed number allows")
+    # How a holding was proven, recorded when it was granted: only the fixed kinds (questions only ever alone) and a
+    # fixed severity, and only on an application held now.
+    for ref, state, kinds, severity in proven:
+        if (kinds, severity) == (None, None):
+            continue
+        parts = str(kinds).split(",") if isinstance(kinds, str) else []
+        if state != "held" or not parts or any(k not in _A30_KINDS for k in parts) or len(set(parts)) != len(parts) \
+                or ("questions" in parts and parts != ["questions"]) \
+                or not (severity is None or severity in _A30_SEVERITIES):
+            out.append(f"application of {ref}: how it was proven kept as other than fixed kinds and a severity, or on an "
+                       "application not held")
     for k in pb.get("held_proofs") or ():
         k = tuple(k)
         if k[:2] not in checking:
@@ -4000,12 +4101,14 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         if isinstance(req, dict) and set(req) == _A30_ANSWERS:
             if req["badge"] not in made:
                 out.append(f"proof check request {n}: a badge that isn't a made public badge's")
-            try:
-                stored = json.loads(questions_of.get(req["badge"]) or "null")
-            except ValueError:
-                stored = None
-            if not isinstance(req["questions"], list) or req["questions"] != stored:
-                out.append(f"proof check request {n}: questions that aren't that badge's own")
+            # judged by the badge's questions when it was kept (its moment check), else by the badge's own now
+            found = _a29_found(pb.get("proof_found"), req)
+            if found is None:
+                found = [] if _a30_same_questions(req["questions"], questions_of.get(req["badge"])) \
+                    else ["questions that aren't that badge's own"]
+            out += [f"proof check request {n}: {f}" for f in found]
+            if req["severity"] not in _A30_SEVERITIES:
+                out.append(f"proof check request {n}: a severity that isn't a fixed one")
             if type(req["answers"]) is not bool:
                 out.append(f"proof check request {n}: kept with the answers in it")
             if not all(isinstance(req[k], str) and re.fullmatch(r"[0-9a-f]{64}", req[k]) for k in ("digest", "app")):
@@ -4016,9 +4119,14 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             if _A29_HEX.search(text) or any(a in text for a in accounts) or any(ref in text for ref in refs):
                 out.append(f"proof check request {n}: a ref, an account or a keyed hash")
             continue
-        if not isinstance(req, dict) or set(req) not in (_A30_RESEARCH, _A30_EXAMINE):
-            out.append(f"proof check request {n} isn't exactly a research, a country, an examine or an answers request")
+        if not isinstance(req, dict) or set(req) not in (_A30_RESEARCH, _A30_EXAMINE, _A30_SETUP):
+            out.append(f"proof check request {n} isn't exactly a research, a setup, a country, an examine or an answers "
+                       "request")
             continue
+        if set(req) == _A30_SETUP and req["severity"] not in _A30_SEVERITIES:
+            out.append(f"proof check request {n}: a setup without a fixed severity")
+        if set(req) == _A30_EXAMINE and not (req["severity"] is None or req["severity"] in _A30_SEVERITIES):
+            out.append(f"proof check request {n}: a severity that isn't a fixed one")
         if req["badge"] not in made:
             out.append(f"proof check request {n}: a badge that isn't a made public badge's")
         if not (isinstance(req["proof"], list) and all(isinstance(k, str) and k in _A29_KINDS for k in req["proof"])):

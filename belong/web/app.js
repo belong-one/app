@@ -869,12 +869,17 @@ const PROMPTS = [
   ["questions", "Any new questions?", hasLive],
   ["listings", "Show my listings", () => listings().length > 0],
   ["edit-listings", "Edit my listings", () => listings().length > 0],
+  ["pause-listing", "Pause a listing", hasLive],
+  ["remove-listing", "Remove a listing", () => listings().length > 0],
   ["all-matches", "Show my matches", () => listings().length > 0],
+  ["close-matches", "Show close matches", hasLive],
   ["connections", "Show my connections", () => listings().some(l => (l.intros || []).some(i => i.status === "connected"))],
   ["opportunities", "Any opportunities?", () => !!(P && P.tab && P.tab.opportunities)],
   ["show-profile", "Show my profile", () => true],
   ["profile", "Update my profile", () => true],
   ["settings", "Show my settings", () => true],
+  ["badge-new", "Create a badge", () => !!(P && P.badges && P.badges.can_apply)],
+  ["badge-remove", "Remove a badge", () => !!(P && P.badges && ((P.badges.applications || []).some(a => a.state !== "closed") || (P.badges.held || []).length))],
   ["receipts", "Show my receipts", () => true],
 ];
 // Their own ones first, from their own view by fixed rules: a listing by its title as their phone shows it (the one
@@ -1130,7 +1135,7 @@ function appRail() {
   const chat = chatFirst();
   const tab = (k, label, count) => `<button id="nav-${k}" class="rail-tab${ui.nav === k ? " on" : ""}" aria-current="${ui.nav === k ? "page" : "false"}" data-act="nav" data-to="${k}">${count}<span class="logo-tab">${label}<span class="stop-t">.</span></span></button>`;
   const me = chat ? `<span class="rail-me-wrap"><button class="rail-me" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" title="${esc(P && P.name)}" data-act="menu-toggle">${myMonogram()}</button>${menuHtml(false, true)}</span>` : "";
-  return `<nav class="app-rail" aria-label="Main">${BICON}
+  return `<nav class="app-rail" aria-label="Main"><button class="logo-home" id="logo-home" aria-label="Back to the chat" title="Chat" data-act="logo-home">${BICON}</button>
       ${chat ? "" : tab("belong", "Belong", railCount(beltCount(), "waiting on you")) + tab("found", "Found", railCount(foundCount(), "unread"))}
       <span class="grow"></span>
       ${chat ? chatStyleMenu() : ""}<button class="icon-sq theme-btn" id="theme-btn" aria-label="${isDark() ? "Light mode" : "Dark mode"}" title="${isDark() ? "Light mode" : "Dark mode"}" data-act="theme">${isDark() ? SUN : MOON}</button>${me}</nav>`;
@@ -1355,11 +1360,18 @@ function oppAsks(o) {
 const PROOF_WORDS = {identity_document: "an identity document", email_code: "a code sent to an email address",
   public_register: "a public register", issuer_confirms: "the issuer confirming it",
   questions: "answering a few questions, not a document"};
-// Why a proof was sent back for another (badges.AGAIN), each followed by what to send.
+// Why it waits for proof again (badges.AGAIN), each followed by what to send.
 const AGAIN_WORDS = {not_shown: "That proof didn't show it. Please send one that clearly does.",
   unreadable: "That proof couldn't be read. Please send a clearer one.",
   wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
-  expired: "That proof has expired. Please send one that's still current."};
+  expired: "That proof has expired. Please send one that's still current.",
+  answers_short: "Some answers fell short. Please send new answers to those.",
+  badge_changed: "Belong changed what this badge asks for. Please send what its card asks for."};
+// Which answers fell short and how (badges.SHORT_WORDS), one line each: "Answer 2 was left blank."
+const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its question",
+  copied_question: "repeats its question", not_real: "doesn't read as a real answer"};
+// A check that gave no verdict yet is tried again soon (badges.CHECK_LATE).
+const CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying.";
 const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
 const CLOSED_WORDS = {trust: "its name would look like Belong speaks for it",
   official: "its name would look official", wording: "its wording isn't allowed",
@@ -1383,7 +1395,10 @@ function badgeAppCard(b) {
   // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
   const [tone, text] = b.state === "proof" && !canCheck ? APP_PILLS.waiting : APP_PILLS[b.state] || APP_PILLS.closed;
   const kinds = b.proof ? b.proof.kinds : [];
-  const proof = b.proof ? `<p class="caption secondary">${b.state === "held" ? "Proven by" : "Proof:"} ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(b.state === "held" ? " or " : ", "))}. ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
+  // A held badge says how it was proven in Belong's fixed words from its severity and kinds (badges.proven_line).
+  const how = b.state === "held" && b.proven ? esc(b.proven)
+    : `${b.state === "held" ? "Proven by" : "Proof:"} ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(b.state === "held" ? " or " : ", "))}.`;
+  const proof = b.proof ? `<p class="caption secondary">${how} ${b.proof.lapses ? "Lasts until the proof expires or a year passes." : "Doesn't expire."}</p>` : "";
   // Withdraw or Leave: the first tap asks, then Cancel or a destructive button that does it.
   const leave = word => ui.leaveAsk === b.ref
     ? `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bcancel-${id}" data-act="leave-public-cancel">Cancel</button>
@@ -1391,12 +1406,13 @@ function badgeAppCard(b) {
     : `<div class="row" style="margin-top: var(--space-3)"><button class="btn ghost sm" id="bleave-${id}" data-act="leave-public-ask" data-ref="${id}">${word}</button></div>`;
   let body = "";
   if (b.state === "waiting") body = `<p class="body-s">Your application waits until the badge opens.</p>${leave("Withdraw")}`;
-  else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${leave("Withdraw")}`;
+  else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${b.late ? `<p class="caption secondary" role="status">${esc(CHECK_LATE)}</p>` : ""}${leave("Withdraw")}`;
   else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${leave("Leave")}`;
   else if (b.state === "closed") body = `<p class="body-s">Closed: ${esc(CLOSED_WORDS[b.why] || CLOSED_WORDS.unchecked_proof)}.</p>`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc(AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind)}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>`;
+    const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
     const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
@@ -1468,7 +1484,7 @@ function opportunityCard(o) {
 // (with the dashboard) in its top bar. Profile, Settings and Receipts open over it.
 function chatHtml() {
   const desk = isDesk(), look = CHAT_STYLES.find(([k]) => k === chatStyle);
-  const top = desk ? "" : `<header class="chat-top">${WORDMARK}<span class="grow"></span>
+  const top = desk ? "" : `<header class="chat-top"><button class="logo-home" id="logo-home" aria-label="Back to the chat" title="Chat" data-act="logo-home">${WORDMARK}</button><span class="grow"></span>
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></header>`;
   const body = ui.page
     ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
@@ -1871,6 +1887,8 @@ const ACTS = {
   "cs-toggle": el => { let hovered = false; try { hovered = el.closest(".rail-cs-wrap").matches(":hover:not(.shut)"); } catch (e) { /* no :hover here */ }
     const shown = ui.csOpen || hovered;
     ui.csOpen = !shown; ui.csShut = shown; if (ui.csOpen) ui.focusNext = "cs-" + chatStyle; render(); },
+  // The Belong mark goes back to the chat from anywhere: a page (settings, profile, receipts) or the dashboard.
+  "logo-home": () => goMode("chat"),
   "logout-ask": () => { closeAll(); ui.dialog = "logout"; ui.focusNext = "dlg-cancel"; render(); },
   "logout": () => logout(),
   "dlg-cancel": () => { ui.dialog = null; render(); },

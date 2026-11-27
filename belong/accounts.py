@@ -28,18 +28,20 @@ the files 0600):
              name for it. Never anything about the device.
   badges, badge_invites, badge_holdings, badge_notices
              private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
-  public_badges, public_badge_asks, public_badge_quota
+  public_badges, public_badge_asks
              public badges proposed through the chat (badges.py, "Public badges"): each proposal's random ref, its name
              and key, its state, days, how it was reviewed, a refusal's code, the proof kinds and expiry rule the first
-             ask's agent proposed, Belong's own once made, and its number; who asked only as a keyed hash of the ref and
-             their account (different for each badge, so one person's asks can't be joined), with the name and proof
-             their agent chose; the day's ask count only under a keyed hash of the account and the day.
+             ask's agent proposed, Belong's own once made with its severity and the review rules' version, and its
+             number; who asked only as a keyed hash of the ref and their account (different for each badge, so one
+             person's asks can't be joined), with the name and proof their agent chose. No count of anyone's asks or
+             proofs.
   public_badge_apps
              applications for made public badges (badges.py, "Applying"): the badge's ref, the applicant only as the same
              keyed hash of the ref and their account as their ask, the application's state (send proof, being checked,
              held, closed), a closure's code, its days, how many checks failed, when one last failed, who decided
-             ("agent": Belong's proof-check AI, the only one that grants), and the day a lapsing badge runs out. Never
-             the proof itself: a photo or text sent as proof is held in memory only until the decision.
+             ("agent": Belong's proof-check AI, the only one that grants), the day a lapsing badge runs out, and why a
+             proof was last sent back (a fixed code, and for answers one fixed code per question). Never the proof
+             itself: a photo or text sent as proof is held in memory only until the decision.
   oauth_clients, oauth_grants, oauth_spent
              the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
              the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
@@ -91,7 +93,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "11"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -246,7 +248,12 @@ CREATE TABLE IF NOT EXISTS public_badges (
   setup_tries  INTEGER NOT NULL DEFAULT 0,
   setup_failed_at TEXT,
   guide        TEXT,
-  questions    TEXT
+  questions    TEXT,
+  severity     TEXT,
+  rules        INTEGER,
+  recheck      TEXT,
+  rechecked    INTEGER,
+  review_tries INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS public_badge_asks (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -256,11 +263,6 @@ CREATE TABLE IF NOT EXISTS public_badge_asks (
   lapses       INTEGER NOT NULL,
   asked_on     TEXT NOT NULL,
   PRIMARY KEY (ref, asker_key)
-);
-CREATE TABLE IF NOT EXISTS public_badge_quota (
-  key          TEXT PRIMARY KEY,
-  day          TEXT NOT NULL,
-  n            INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS public_badge_apps (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -275,6 +277,10 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   until        TEXT,
   again        TEXT,
   wrong        INTEGER NOT NULL DEFAULT 0,
+  short        TEXT,
+  misfit       INTEGER NOT NULL DEFAULT 0,
+  proven_kinds TEXT,
+  proven_severity TEXT,
   PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS account_notices (
@@ -413,9 +419,23 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
 # Version 9: what a made public badge asks applicants to send, written once for everyone (setup, setup_tries,
 # setup_failed_at, guide, questions: badges.BadgeBook.public_setup_done), and on an application why its last proof was
 # sent back and how many were (again, wrong: badges.RESEND), each added in place like the accounts' columns.
+# Version 10: a made public badge's severity, the review rules' version it was decided under and whether it waits to go
+# back to review (severity, rules, recheck, rechecked: badges.BadgeBook.public_redecide), and on an application which
+# answers fell short and whether a proof was sent back as not fitting (short, misfit); the daily proof count
+# (public_badge_quota) is gone, its table dropped. A change to any table's columns always takes a new version: an older
+# server then refuses the database (_check_version) instead of opening one with columns its audit doesn't know.
+# Version 11: how a held badge was proven, recorded on its application when it is granted (proven_kinds, proven_severity:
+# the badge's proof kinds and severity then, fixed codes only), so a later re-review never changes what a holding says;
+# held applications from before are given the badge's own at the upgrade. And on a made badge how many of its re-reviews
+# failed under the current review rules (review_tries: badges.BadgeBook.public_rereview_failed).
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
-                                   ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"))),
-                ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"))))
+                                   ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
+                                   ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
+                                   ("rechecked", "INTEGER"), ("review_tries", "INTEGER NOT NULL DEFAULT 0"))),
+                ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"), ("short", "TEXT"),
+                                       ("misfit", "INTEGER NOT NULL DEFAULT 0"), ("proven_kinds", "TEXT"),
+                                       ("proven_severity", "TEXT"))))
+RETIRED_TABLES = ("public_badge_quota",)
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other
 # derived facts are (payments.document_country). Never one of FACTS and never in what get() returns: read only through
@@ -550,6 +570,12 @@ class AccountStore:
                 for name, kind in columns:
                     if name not in there:
                         self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+            # version 11: held applications from before it say how they were proven by their badge's own kinds and severity
+            self._db.execute("UPDATE public_badge_apps SET proven_kinds=(SELECT proof FROM public_badges b WHERE "
+                             "b.ref=public_badge_apps.ref), proven_severity=(SELECT severity FROM public_badges b WHERE "
+                             "b.ref=public_badge_apps.ref) WHERE state='held' AND proven_kinds IS NULL")
+            for table in RETIRED_TABLES:  # tables nothing reads any more: dropped (secure_delete overwrites them)
+                self._db.execute(f"DROP TABLE IF EXISTS {table}")
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")
@@ -613,7 +639,7 @@ class AccountStore:
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
-                "SELECT 1 FROM public_badge_asks UNION ALL SELECT 1 FROM public_badge_quota UNION ALL "
+                "SELECT 1 FROM public_badge_asks UNION ALL "
                 "SELECT 1 FROM public_badge_apps UNION ALL "
                 "SELECT 1 FROM username_holds UNION ALL SELECT 1 FROM id_holds UNION ALL "
                 "SELECT 1 FROM payments WHERE id_key IS NOT NULL LIMIT 1").fetchone()

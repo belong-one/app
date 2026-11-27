@@ -42,9 +42,23 @@ class SentBackWordsMatch(unittest.TestCase):
         for code, words in badges.AGAIN.items():
             self.assertIn(f'{code}: "{words}"', block.replace("\n", " ").replace("\n  ", " "))
             self.assertIn("Please send", words)
-        self.assertEqual(set(badges.AGAIN), set(badges.RESEND))
+        self.assertEqual(set(badges.AGAIN), set(badges.SENT_BACK))
+        self.assertTrue(set(badges.RESEND) < set(badges.SENT_BACK))
         self.assertIn('class="body-s text-error" role="alert"', js)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EveryCardTheAgentMayAttachCanBeShown(unittest.TestCase):
+    """A card kind the main agent may attach that the Warden's view check (or the audit's own copy) doesn't know makes
+    the whole web app view refused, again on every poll while that card is in the chat: the site looks down. Every
+    kind main_agent.CARD_KINDS lists must pass both, so a new kind can't be added in one place only."""
+
+    def test_each_card_kind_passes_the_warden_and_the_audit(self):
+        from belong import leaks, main_agent, warden
+        self.assertEqual(set(main_agent.CARD_KINDS), set(warden.APP_CARD_KINDS))
+        bare = set(main_agent.CARD_KINDS) - set(leaks._A26_CARDS_NAMED)
+        self.assertEqual(bare, set(leaks._A26_CARDS_BARE))
+        self.assertEqual(set(warden._APP_CARD_NO_ID), set(leaks._A26_CARDS_BARE))

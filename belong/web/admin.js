@@ -213,6 +213,7 @@ async function revokeBadge() {
 // Remove, a refused or removed one Clear, each confirmed first. Everything from the store is set as text. Every
 // refusal code a row can carry (badges.REFUSALS: the fixed rule's and the review's) has its label.
 const PUBLIC_STATES = {waiting: "Waiting for interest", reviewing: "In review", made: "Made", refused: "Refused", removed: "Removed"};
+const SEVERITY_LABELS = {light: "Light", standard: "Standard", serious: "Serious", critical: "High stakes"};
 const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email code", public_register: "Public register",
                       issuer_confirms: "The issuer confirms", questions: "A few questions"};
 const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
@@ -244,6 +245,7 @@ function renderPublic(p) {
     li.append(el("p", "", `${PUBLIC_STATES[r.state] || r.state} · asked by ${fmt(r.asks)} · since ${r.proposed_on}` +
       (!r.proof && r.asked && r.state !== "refused" ? ` · proposed: ${r.asked.kinds.map(k => PROOF_LABELS[k] || k).join(", ")}` : "") +
       (r.proof ? ` · ${r.proof.kinds.map(k => PROOF_LABELS[k] || k).join(", ")} · ${r.proof.lapses ? "lapses" : "doesn't lapse"}` : "") +
+      (r.severity ? ` · ${SEVERITY_LABELS[r.severity] || r.severity}` : "") +
       (r.why ? ` · ${REASON_LABELS[r.why] || r.why}` : "")));
     if (r.applications && (r.state === "made" || r.state === "removed")) li.append(el("p", "caption secondary", "Applications: " + appLine(r.applications)));
     const actions = el("div", "row-actions");
@@ -282,7 +284,13 @@ function publicSheet(r, kind) {
     const sw = el("input", "");
     sw.type = "checkbox"; sw.name = "lapses"; sw.checked = r.asked ? r.asked.lapses : true;
     lapse.append(sw, " Lasts until the proof expires or a year passes");
-    form.append(set, lapse);
+    // How serious it is (badges.SEVERITIES): what the setup and the checks are told, so how hard proving it is.
+    const severity = el("select", "select");
+    severity.name = "severity";
+    severity.setAttribute("aria-label", "How serious it is");
+    for (const [v, label] of Object.entries(SEVERITY_LABELS)) { const o = el("option", "", label); o.value = v; severity.append(o); }
+    severity.value = "standard";
+    form.append(set, lapse, severity);
   } else {
     const select = el("select", "select");
     select.name = "reason";
@@ -322,7 +330,8 @@ $("public-list").addEventListener("submit", ev => {
   if (form.dataset.kind === "approve") {
     const proof = [...form.querySelectorAll('input[name="proof"]:checked')].map(i => i.value);
     if (!proof.length) return publicSay("Pick the proof that shows it.", true);
-    publicCall({public: "approve", ref, proof, lapses: form.querySelector('input[name="lapses"]').checked}, "Approved.");
+    publicCall({public: "approve", ref, proof, lapses: form.querySelector('input[name="lapses"]').checked,
+      severity: form.querySelector('select[name="severity"]').value}, "Approved.");
   } else {
     publicCall({public: "refuse", ref, reason: form.querySelector("select").value}, "Refused.");
   }

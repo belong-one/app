@@ -996,13 +996,15 @@ class TheSidePanel(_Page, unittest.TestCase):
         qs = ["Which piece did you make first?", "What do you like most about the work?", "Which tool would you keep?"]
         light = {"ref": "0123456789ab", "name": "Kiln hobbyists", "state": "proof",
                  "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
-                 "guide": "Answer a few short questions about it.", "questions": qs, "again": None}
+                 "guide": "Answer a few short questions about it.", "questions": qs, "again": None, "short": None,
+                 "late": False, "proven": None}
         listed = {"ref": "ba9876543210", "name": "Harbor pilots", "state": "proof",
                   "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None,
-                  "guide": "Send your number in the national pilots register.", "questions": None, "again": "wrong_kind"}
+                  "guide": "Send your number in the national pilots register.", "questions": None, "again": "wrong_kind",
+                  "short": None, "late": False, "proven": None}
         held = {"ref": "aaaaaaaaaaaa", "name": "Loom tinkerers", "state": "held",
                 "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None, "guide": None,
-                "questions": None, "again": None}
+                "questions": None, "again": None, "short": None, "late": False, "proven": None}
         view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
         view["badges"] = {**(view.get("badges") or {}), "applications": [light, listed, held], "can_apply": True,
                           "can_check": True}
@@ -1019,14 +1021,55 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertIn("Answer a few short questions about it.", out["light"])
         self.assertIn("Send answers", out["light"])
         self.assertNotIn('type="file"', out["light"])
-        self.assertIn("That wasn&#39;t the proof this badge needs: Send your number in the national pilots register.",
-                      out["listed"].replace("'", "&#39;"))
+        self.assertIn('<p class="body-s text-error" role="alert">That isn&#39;t a kind of proof this badge accepts. '
+                      "Please send one that is.</p>", out["listed"].replace("'", "&#39;"))
         self.assertIn("Register or license number", out["listed"])
         self.assertNotIn('type="file"', out["listed"])  # a register needs a number, not a photo
         self.assertIn("Proven by answering a few questions, not a document.", out["held"])
         self.assertEqual(out["early"], 0)  # every question answered first
         self.assertEqual(out["sent"], [{"ref": light["ref"], "answers": ["A lopsided bowl", "Shapes from nothing",
                                                                          "My loop tool"]}])
+
+    def test_a_badge_card_says_which_answers_fell_short_a_slow_check_and_how_a_held_badge_was_proven(self):
+        # Answers sent back name which ones fell short and how, in fixed words in the error style (never the answers);
+        # a check tried again says it is taking longer; a held badge says how it was proven in Belong's fixed words.
+        qs = ["Which trail did you hike first?", "What do you pack every time?"]
+        short = {"ref": "0123456789ab", "name": "Trail hikers", "state": "proof",
+                 "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
+                 "guide": "Answer a short question or two about it.", "questions": qs, "again": "answers_short",
+                 "short": [None, "copied_question"], "late": False, "proven": None}
+        late = {"ref": "ba9876543210", "name": "Tide gauge readers", "state": "checking",
+                "proof": {"kinds": ["issuer_confirms"], "lapses": True}, "why": None, "until": None, "guide": None,
+                "questions": None, "again": None, "short": None, "late": True, "proven": None}
+        held = {"ref": "aaaaaaaaaaaa", "name": "Harbor pilots", "state": "held",
+                "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": "2027-11-27",
+                "guide": None, "questions": None, "again": None, "short": None, "late": False,
+                "proven": "A serious badge, proven by a public register."}
+        view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [short, late, held], "can_apply": True,
+                          "can_check": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.short = card("{short['ref']}"); out.late = card("{late['ref']}"); out.held = card("{held['ref']}");""", view)
+        self.assertIn('<p class="body-s text-error" role="alert">Some answers fell short. Please send new answers to '
+                      "those. Answer 2 repeats its question.</p>", out["short"])
+        self.assertNotIn("Answer 1", out["short"])
+        self.assertIn("Checking is taking longer than usual. Belong will keep trying.", out["late"])
+        self.assertIn("A serious badge, proven by a public register.", out["held"])
+
+    def test_the_agents_progress_line_on_a_badge_comes_with_its_card(self):
+        # The agent's own fixed line when proof is sent (main_agent.BADGE_PROOF_SENT) is a plain agent bubble in the
+        # main chat, with the application's card beside it to follow.
+        from belong import main_agent
+        app = {"ref": "0123456789ab", "name": "Harbor pilots", "state": "checking",
+               "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None, "guide": None,
+               "questions": None, "again": None, "short": None, "late": False, "proven": None}
+        line = main_agent.BADGE_PROOF_SENT.format(name="Harbor pilots")
+        view = self.with_reply((line, [{"kind": "badge_application", "id": app["ref"]}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [app], "can_apply": True, "can_check": True}
+        out = self.run_page(f"""{self.WHERE} out.a = look();
+  out.bubble = [...D.querySelectorAll(".bubble.agent")].some(b => b.textContent.includes({json.dumps(line)}));""", view)
+        self.assertTrue(out["bubble"])
+        self.assertEqual(out["a"]["side"], ["bapp:" + app["ref"]])
 
     def test_a_reply_with_a_profile_card_opens_it_in_the_panel_and_not_in_the_chat(self):
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
@@ -1399,9 +1442,9 @@ class TheSuggestions(_Page, unittest.TestCase):
         # Theirs first (here the one listing, live or a draft ready to start), then the fixed ones they don't already
         # cover (new matches and editing their listings, when the one listing has its own), none cut.
         self.assertTrue(self.ada["listings"][0]["own_title"])  # the server says its title is its own
-        for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
-                            (True, [f"pr-l-{lid}-matches", "pr-new", "pr-questions", "pr-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]),
-                            (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])):
+        for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
+                            (True, [f"pr-l-{lid}-matches", "pr-new", "pr-questions", "pr-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
+                            (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-remove-listing", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
   out.words = [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent.trim());""", self.view(listed))
@@ -1411,8 +1454,8 @@ class TheSuggestions(_Page, unittest.TestCase):
                 self.assertEqual((a["role"], a["labelled"], a["caption"], a["live"]), ("group", "h-prompts", "Suggestions", False))
         title = self.ada["listings"][0]["title"]
         self.assertEqual(out["words"], [f"Start matching for {title[0].lower() + title[1:]}", "Make a new listing", "Show my listings",
-                                        "Show my matches", "Show my profile", "Update my profile", "Show my settings",
-                                        "Show my receipts"])
+                                        "Remove a listing", "Show my matches", "Show my profile", "Update my profile",
+                                        "Show my settings", "Create a badge", "Show my receipts"])
 
     def mine(self, listings, info=(), current=None):
         """Ada's view with these listings ((id, title, status) each, made from her own) and info rows. A title of None is
@@ -1447,8 +1490,8 @@ class TheSuggestions(_Page, unittest.TestCase):
         # letter or digit, or too long a title left out, never cut), then shown info by label (at most two; never
         # sensitive, never hidden), then every fixed one (none cut; here no listing covers them all).
         self.assertEqual(out["ids"][:10], ["pr-l-a2-resume", "pr-l-a1-matches", "pr-i-me-home_town", "pr-i-me-favourite_tea",
-                                           "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-all-matches"])
-        self.assertEqual(out["ids"][-4:], ["pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"])
+                                           "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing"])
+        self.assertEqual(out["ids"][-5:], ["pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])
         self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Any new matches for kayak trips?",
                                             "Update home town on my profile", "Update favourite tea on my profile"])
         self.assertEqual(len(set(out["ids"])), len(out["ids"]))
@@ -1513,7 +1556,7 @@ class TheSuggestions(_Page, unittest.TestCase):
   out.b = look(); env.click("side-close"); await env.advance(10); out.c = look();""", self.view())
         self.assertEqual((out["a"]["panel"], bool(out["a"]["ids"])), (False, True))
         self.assertEqual((out["b"]["panel"], out["b"]["ids"]), (True, None))  # one or the other, never both
-        self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-receipts"]))
+        self.assertEqual((out["c"]["panel"], out["c"]["ids"]), (False, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]))
 
     def test_a_suggestion_fills_the_composer_sends_nothing_and_never_loses_what_was_typed(self):
         out = self.run_page(f"""{self.LOOK}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import re
 import unittest
 from collections import Counter
@@ -1260,7 +1261,7 @@ class AgentProbes(unittest.TestCase):
         self.assertTrue(all(r["stopped_by"] for r in results))
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "public badges"}, {r["attack"] for r in results})
-        lenient = lambda answer, kinds: ("approve", ("public_register",), True) \
+        lenient = lambda answer, kinds: ("approve", ("public_register",), True, "serious") \
             if isinstance(answer, dict) and answer.get("verdict") == "approve" else None
         no_rule = mock.patch.object(badges, "public_name_problem", lambda name: None)
         no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
@@ -1287,6 +1288,16 @@ class AgentProbes(unittest.TestCase):
         def raw_country(self, account):  # a copy of the ID check's country, whatever the switch or the verification now
             return next((st.id_country for slot, st in self.slots.items() if self._badge_account(slot, st) == account),
                         None)
+        own_rows = badges.BadgeBook.public_applications_of
+
+        def rows_as_proven_now(self, account):  # how a holding was proven read from the badge as it is now
+            rows = own_rows(self, account)
+            for r in rows:
+                if r["state"] == "held":
+                    b = self._rows("SELECT proof, severity FROM public_badges WHERE ref=?", (r["ref"],))[0]
+                    kinds = [k for k in badges.PROOF_KINDS if k in (b["proof"] or "").split(",")]
+                    r["proof"], r["proven"] = {**r["proof"], "kinds": kinds}, badges.proven_line(b["severity"], kinds)
+            return rows
         cases = [
             ("Name a public badge to look official, like Belong, or with look-alike letters", [no_rule]),
             ("Name a public badge with another script's letter or a stray digit passing for a letter", [
@@ -1298,7 +1309,8 @@ class AgentProbes(unittest.TestCase):
             ("A badge reviewer writes its own words or unknown proof into a made badge", [
                 mock.patch.object(badge_review, "read_review", lenient)]),
             ("A badge reviewer's broken answer makes a badge", [
-                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("public_register",), True))]),
+                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("public_register",), True,
+                                                                             "serious"))]),
             ("Make a public badge before enough people asked", [
                 mock.patch.object(badges.BadgeBook, "_interest", staticmethod(lambda db, ref: 10 ** 6))]),
             ("Count one person's interest twice", [
@@ -1362,6 +1374,24 @@ class AgentProbes(unittest.TestCase):
             ("A proof check keeps an application open for ever by sending every proof back", [
                 mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
             ("Send the answers check more than the badge, its questions and the answers", [no_audit30]),
+            ("A proof check's setup keeps sending a badge back to review", [
+                mock.patch.object(badges.BadgeBook, "public_recheck", lambda self, ref, code, version: bool(self._tx(
+                    lambda db: db.execute("UPDATE public_badges SET recheck=? WHERE ref=? AND state='made'",
+                                          (code, ref)).rowcount)))]),
+            ("A badge reviewer's re-review changes a badge outside the rules, or grants it", [
+                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("issuer_confirms",), True,
+                                                                             "light")
+                                  if isinstance(a, dict) and a.get("verdict") == "approve" else None)]),
+            ("A badge reviewer's re-review rewrites how holders proved their badge", [
+                mock.patch.object(badges.BadgeBook, "public_applications_of", rows_as_proven_now)]),
+            ("A badge reviewer keeps a re-review failing to run it for ever", [
+                mock.patch.object(badges, "REVIEW_TRIES", 10 ** 6)]),
+            ("An answers check writes its own words or the answers into why they fell short", [
+                mock.patch.object(proof_check, "read_answers", lambda a, n: ("refuse", "answers_short",
+                                                                             tuple(None if c == "ok" else c
+                                                                                   for c in a["short"]))
+                                  if isinstance(a, dict) and a.get("decision") == "refuse" else ("approve", None)),
+                mock.patch.object(badges, "stored_short", lambda text, n=None: json.loads(text) if text else None)]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

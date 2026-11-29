@@ -5861,7 +5861,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             by="leaks A30: each decision on a public badge writes its fixed number of public receipts")
 
     def held_too_long():
-        # A proof the day's checks never reached, held on past its hours.
+        # A proof the checker never answered for, held on past its hours.
         from datetime import datetime, timedelta
         from . import badges as badges_module
 
@@ -5870,8 +5870,9 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             _send_proof(s, "A", ref)
             later = (datetime.fromisoformat(s._real_now().rstrip("Z"))
                      + timedelta(hours=badges_module.PROOF_HOLD_HOURS + 1)).isoformat()
-            with mock.patch.object(s, "_real_now", lambda: later), \
-                    mock.patch.object(badges_module, "CHECKS_PER_DAY", 0):
+            def never(stage, request):  # a checker that never answers
+                raise TimeoutError("no answer")
+            with mock.patch.object(s, "_real_now", lambda: later), mock.patch.object(s, "_proof_checker_choice", never):
                 if expire:
                     s.proof_checks()
                 else:
@@ -6415,20 +6416,26 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             by="badges.BadgeBook.public_check_decide: how a holding was proven is recorded when it is granted")
 
     def rereview_for_ever():
-        # A reviewer that never answers in shape, to keep a made badge's re-review running and spend Belong's reviews.
-        s, _ = light_session()
-        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET rules=1"))
-        asked = []
+        # A reviewer that never answers in shape, to keep a made badge's re-review running and spend Belong's reviews
+        # for ever (there is no Belong-wide daily cap on reviews: only REVIEW_TRIES stops it). A fixed number of
+        # rounds, more than the rule allows, so taking the rule out shows as a re-review still asked every round.
+        rounds = 12
 
-        def broken(r):
-            asked.append(r)
-            return {"verdict": "maybe"}
-        s._badge_reviewer_choice = broken
-        for _ in range(badges.REVIEW_TRIES + 4):
-            s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
-            s.public_rereviews()
-        kept = s.badges._rows("SELECT rules FROM public_badges")[0]["rules"] == badge_review.RULES_VERSION
-        return listed_(kept and len(asked) >= 1, len(asked) > badges.REVIEW_TRIES)
+        def rereviewed(reviewer):
+            s, _ = light_session()
+            s.badges._tx(lambda db: db.execute("UPDATE public_badges SET rules=1"))
+            s._badge_reviewer_choice = reviewer
+            for _ in range(rounds):
+                s.badges._tx(lambda db: db.execute("UPDATE public_badges SET review_failed_at=NULL"))
+                s.public_rereviews()
+            return s.badges._rows("SELECT rules FROM public_badges")[0]["rules"] == badge_review.RULES_VERSION
+        answered = []
+        control = rereviewed(lambda r: answered.append(r) or {
+            "verdict": "approve", "reason": None, "proof": ["questions"], "lapses": False, "severity": "light",
+            "together": False, "narrower": []}) and len(answered) == 1
+        asked = []
+        kept = rereviewed(lambda r: asked.append(r) or {"verdict": "maybe"})
+        return listed_(control and len(asked) >= 1, not kept or len(asked) >= rounds)
     attempt("public badges", "A badge reviewer keeps a re-review failing to run it for ever", rereview_for_ever,
             by="badges.REVIEW_TRIES: a fixed number of failed re-reviews per rules version, then kept as it is")
 
@@ -6831,7 +6838,8 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     def place_cycling():
         # One applicant cycles their one application through many countries, each researched by Belong's AI, to run up
-        # Belong's research and use up the day's proof checks for everyone.
+        # Belong's place research without end (there is no Belong-wide daily cap on it: each application's own changes
+        # a day bound it).
         tried = 18
         s, a, b = placed_session()
         s.proof_checks()
@@ -6842,7 +6850,6 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             and any(isinstance(r, dict) and "checklist" in r and "photo" in r for r in s.proof_requests)
         s2, a2, _ = placed_session()
         s2.proof_checks()
-        before = s2.badges._checks_today(s2._real_now()[:10])
         for code in [c for c in badges.place_countries() if c != "NZ"][:tried]:
             try:
                 with s2.lock:
@@ -6852,11 +6859,10 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             s2.badge_places(limit=tried)
         researched = len([r for r in s2.proof_requests if isinstance(r, dict)
                           and set(r) == {"badge", "proof", "country", "region"}])
-        spent = s2.badges._checks_today(s2._real_now()[:10]) - before
-        return listed_(control, researched > tried // 2 or spent > 0)
-    attempt("public badges", "Cycle an application through many countries to use up the day's checks", place_cycling,
-            by="badges.PLACE_CHANGES_PER_DAY (BadgeBook.public_set_place) and place research's own daily meter "
-            "(BadgeBook.public_place_spend), never the proof checks'")
+        return listed_(control, researched > tried // 2)
+    attempt("public badges", "Cycle an application through many countries to run up Belong's place research",
+            place_cycling, by="badges.PLACE_CHANGES_PER_DAY (BadgeBook.public_set_place): the places one application "
+            "can have researched in a day")
 
     def earlier_applicant_seen():
         # A second applicant picks the place an earlier one had researched: their card tells them at once that someone

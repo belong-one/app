@@ -940,7 +940,7 @@ class OpenAIProofChecker:
     (a string), "examine" -> the answer (a dict), "answers" -> the answer (a dict). One Responses API
     call each, to OpenAI's own endpoint only, store false; web search only in the country and research steps, and in
     the examine step by the fixed rule (search_allowed); none in the setup or answers steps. Raises ProofCheckUnavailable when
-    there is nothing readable. Belong's own call: charged to no person's allowance, capped by badges.CHECKS_PER_DAY."""
+    there is nothing readable. Belong's own call: charged to no person's allowance, with no daily cap."""
 
     def __init__(self, api_key: str | None = None, model: str | None = None, post=_http_post):
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")

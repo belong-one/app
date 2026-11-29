@@ -228,7 +228,7 @@ def read_review(answer, kinds):
 
 class AgentReviewer:
     """The review agent on the person-agent model's strict JSON call (agent_openai / agent_llm chat_json). Belong's own
-    call: charged to no person's allowance, capped by badges.REVIEWS_PER_DAY."""
+    call: charged to no person's allowance, with no daily cap."""
 
     def __init__(self, llm):
         self.llm = llm

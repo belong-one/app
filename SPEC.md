@@ -839,7 +839,7 @@ proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer`
 JSON call; `DemoSession(badge_reviewer=...)`, "auto" on the server, `BELONG_BADGE_REVIEW=ai|rules`), sent only
 `badge_review.request` (name, similar names, allowed kinds, proposed proof, and for a made badge back for review how
 it is proven now and why: `severity`, `recheck`), answer read strictly (`read_review`, with one severity),
-anything else left in review and tried again after 30 minutes, at most 50 reviews a day; or, without one, Belong staff in
+anything else left in review and tried again after 30 minutes (no Belong-wide daily cap on reviews); or, without one, Belong staff in
 the admin panel's Public badges card (approve with proof kinds, lapses and severity, refuse with a reason, remove, clear; each an
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
 is made with its proof written down as fixed kinds. "Too broad" is only for a name that can't be given one sensible proof at
@@ -1022,8 +1022,8 @@ tap and the person's main agent (`set_badge_place`, exactly ref, country and reg
 `DemoSession.badge_public_place` (`BadgeBook.public_set_place`). For each (badge, country[, region]) first asked for, the
 proof-check AI researches, with web search, what proves the status there (`DemoSession.badge_places`,
 `proof_check.place_request`: the badge's name, its kinds, the country and the region, nothing else, let out only through
-`Warden.exit_place_request`, at most `PLACES_PER_DAY` a day on a meter of its own, `public_place_spend`, never the proof
-checks' `CHECKS_PER_DAY`; `read_place`: granted there ("yes"), not tied to any country ("anywhere": a status no country
+`Warden.exit_place_request`, with no Belong-wide daily cap: one application can have at most `PLACE_CHANGES_PER_DAY`
+places researched a day; `read_place`: granted there ("yes"), not tied to any country ("anywhere": a status no country
 grants, such as a standing on a site or within a group, which shows the badge's own words and is never refused for the
 place), granted in some places but not this one ("no"), whether by region and the region names (2 to 80), and for
 a place that is done its own line, 2 to 5 checklist items, 1 to 4 documents in that place's own names, its local name in

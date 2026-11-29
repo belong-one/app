@@ -102,8 +102,9 @@ badges alone.
                       proven_severity, proven_together) and a random salt its one-time profile code is made from
                       (code_salt: the code itself is never kept, and is useless without Belong's key).
 
-There is no count of how often a person sends proof: each application has its own tries (RESEND_MOST), and the checks
-are capped Belong-wide (CHECKS_PER_DAY, PROOFS_HELD_MAX).
+There is no count of how often a person sends proof: each application has its own tries (RESEND_MOST), and at most
+PROOFS_HELD_MAX proofs are held at once. Belong's own AI calls (reviews, setups, place research, proof checks) have no
+Belong-wide daily cap: each badge, place and application has its own tries and backoff.
 
 Standard library only (and accounts.py, schema.py).
 """
@@ -1242,29 +1243,10 @@ class BadgeBook:
                     db.execute("UPDATE public_badges SET state='waiting' WHERE ref=?", (ref,))
         self._tx(run)
 
-    def _reviews_today(self, day: str) -> int:
-        rows = self._rows("SELECT value FROM meta WHERE key='public_reviews'")
-        if not rows or not str(rows[0]["value"]).startswith(day + "|"):
-            return 0
-        return int(str(rows[0]["value"]).split("|")[1])
-
-    def public_spend(self, now) -> bool:
-        """One of Belong's reviews today, under REVIEWS_PER_DAY: whether it may run (and it is counted)."""
-        day = _day(now)
-
-        def run(db):
-            row = db.execute("SELECT value FROM meta WHERE key='public_reviews'").fetchone()
-            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
-            if n >= REVIEWS_PER_DAY:
-                return False
-            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('public_reviews', ?)", (f"{day}|{n + 1}",))
-            return True
-        return self._tx(run)
-
-    def public_pending(self, now, limit: int = 3) -> list:
-        """Proposals waiting for Belong's review, not failed in the last REVIEW_RETRY_MINUTES, at most limit and what
-        is left of today's REVIEWS_PER_DAY: [{ref, name, proof, lapses}], with the proof its first ask proposed."""
-        left = max(0, min(limit, REVIEWS_PER_DAY - self._reviews_today(_day(now))))
+    def public_pending(self, now, limit=3) -> list:
+        """Proposals waiting for Belong's review, not failed in the last REVIEW_RETRY_MINUTES, at most limit (None: all;
+        no daily cap): [{ref, name, proof, lapses}], with the proof its first ask proposed."""
+        left = float("inf") if limit is None else max(0, limit)
         out = []
         for r in self._rows("SELECT ref, name, asked_proof, asked_lapses, review_failed_at FROM public_badges WHERE "
                             "state='reviewing' AND reviewed_on IS NULL ORDER BY proposed_on, ref"):
@@ -1389,9 +1371,9 @@ class BadgeBook:
     def public_rereviews_pending(self, now, version: int, limit: int = 3) -> list:
         """Made badges going back to Belong's review: decided under older review rules than version (or before rules had
         versions), or sent back with a RECHECKS code (public_recheck); not failed in the last REVIEW_RETRY_MINUTES, at
-        most limit and what is left of today's REVIEWS_PER_DAY: [{ref, name, proof, lapses, severity, together,
-        recheck}], with how it is proven now. Nothing about anyone."""
-        left = max(0, min(limit, REVIEWS_PER_DAY - self._reviews_today(_day(now))))
+        most limit (no daily cap): [{ref, name, proof, lapses, severity, together, recheck}], with how it is proven now.
+        Nothing about anyone."""
+        left = max(0, limit)
         out = []
         for r in self._rows("SELECT ref, name, proof, lapses, severity, together, recheck, review_failed_at FROM public_badges "
                             "WHERE state='made' AND (rules IS NULL OR rules<? OR recheck IS NOT NULL) ORDER BY made_on, "
@@ -1570,7 +1552,7 @@ class BadgeBook:
         return [(k[0], k[1], round(_minutes_since(v.get("at"), now) / 60, 3)) for k, v in self._proofs.items()]
 
     def public_expire_proofs(self, now) -> list:
-        """A proof held PROOF_HOLD_HOURS without a decision (the day's CHECKS_PER_DAY used up, or the checker down): its
+        """A proof held PROOF_HOLD_HOURS without a decision (the checker down or never answering): its
         application closes ("unchecked_proof") and the proof is dropped, so no proof is held longer than that. The
         (ref, app_key) of each closed."""
         old = [k for k, v in self._proofs.items() if _minutes_since(v.get("at"), now) >= PROOF_HOLD_HOURS * 60]
@@ -1596,9 +1578,9 @@ class BadgeBook:
         the first; a link only for a badge proven by a code on a profile, to one of its sites (link_problem); and for a
         badge proven by its kinds together, every one of them (_covers). Only for an application waiting for proof (or
         one being checked whose proof was lost when the server restarted): sending is bounded by the application's own
-        tries (RESEND_MOST) and Belong-wide (CHECKS_PER_DAY, PROOFS_HELD_MAX), never by a count per account. The proof
-        is held in memory only (never in the store), with a random id of its own, until Belong's proof check decides;
-        the application is then "checking". BadgeError with fixed words otherwise."""
+        tries (RESEND_MOST) and by the proofs held at once (PROOFS_HELD_MAX), never by a count per account or per day.
+        The proof is held in memory only (never in the store), with a random id of its own, until Belong's proof check
+        decides; the application is then "checking". BadgeError with fixed words otherwise."""
         has_answers = answers not in (None, [], ())
         has_id, has_link = id_photo not in (None, b""), link not in (None, "")
         if has_answers and (photo not in (None, b"") or text not in (None, "") or has_id or has_link):
@@ -1691,42 +1673,9 @@ class BadgeBook:
             return mark_code(code, page) if found else None
         return self._tx(run)
 
-    def _checks_today(self, day: str) -> int:
-        rows = self._rows("SELECT value FROM meta WHERE key='proof_checks'")
-        if not rows or not str(rows[0]["value"]).startswith(day + "|"):
-            return 0
-        return int(str(rows[0]["value"]).split("|")[1])
-
-    def public_check_spend(self, now) -> bool:
-        """One of Belong's proof checks today, under CHECKS_PER_DAY: whether it may run (and it is counted)."""
-        day = _day(now)
-
-        def run(db):
-            row = db.execute("SELECT value FROM meta WHERE key='proof_checks'").fetchone()
-            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
-            if n >= CHECKS_PER_DAY:
-                return False
-            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('proof_checks', ?)", (f"{day}|{n + 1}",))
-            return True
-        return self._tx(run)
-
-    def public_place_spend(self, now) -> bool:
-        """One of Belong's place researches today, under PLACES_PER_DAY, a meter of its own (never CHECKS_PER_DAY's, so
-        place research never uses up the proof checks): whether it may run (and it is counted)."""
-        day = _day(now)
-
-        def run(db):
-            row = db.execute("SELECT value FROM meta WHERE key='place_researches'").fetchone()
-            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
-            if n >= PLACES_PER_DAY:
-                return False
-            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('place_researches', ?)", (f"{day}|{n + 1}",))
-            return True
-        return self._tx(run)
-
-    def public_checks_pending(self, now, limit: int = 3) -> list:
+    def public_checks_pending(self, now, limit=3) -> list:
         """Applications being checked whose proof is held, due again by CHECK_BACKOFF_MINUTES if a check failed, at most
-        limit and what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, together, lapses,
+        limit (None: all; no daily cap): [{ref, key, proof_id, name, kinds, together, lapses,
         severity, photo, mime, id_photo, id_mime, text, link, sites, answers, questions, checklist, where}] (never
         a country: the check reads it from the ID check when it runs, DemoSession._applicant_country), with place, where
         they hold it and what its research found there (public_place_of, or None); one whose place's research isn't
@@ -1734,7 +1683,7 @@ class BadgeBook:
         for proof, its proof dropped, so the card asks again (public_place_gate). One being
         checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
         application no longer being checked is dropped."""
-        left = max(0, min(limit, CHECKS_PER_DAY - self._checks_today(_day(now))))
+        left = float("inf") if limit is None else max(0, limit)
         rows = self._rows("SELECT a.ref, a.app_key, a.failed_at, a.tries, b.name, b.proof, b.lapses, b.questions, "
                           "b.severity, b.checklist, b.where_list, b.together, b.sites FROM "
                           "public_badge_apps a JOIN "
@@ -2327,7 +2276,6 @@ class BadgeBook:
 # -- public badges (SPEC §2, "Badges", "Public badges") ------------------------------------------------------------------
 
 PUBLIC_BADGES_MAX = 3  # public badges a person has at once, counting every one not over (waiting, proof, checking, held)
-REVIEWS_PER_DAY = 50  # Belong's own reviews a day across the whole store (a cost cap)
 REVIEW_RETRY_MINUTES = 30  # a failed review is tried again after this
 PUBLIC_NAME_WORDS = 5
 PUBLIC_WAITING_DAYS = 180  # a proposal still waiting for interest is dropped after this
@@ -2430,11 +2378,9 @@ PLACE_STATES = ("done", "no", "regional", "anywhere", "failed")
 # not someone else's pick had it researched before ("looking" meanwhile, and what their place would say neither shown
 # nor acted on), so the first applicant from a place and a later one see the same thing (TRUST.md #159).
 PLACE_LOOK_MINUTES = 3
-# How often one application may change where it is held in a day, and how many places Belong's AI researches a day
-# across the whole store (a meter of its own, never charged to CHECKS_PER_DAY, so place research never uses up the
-# proof checks themselves).
+# How often one application may change where it is held in a day: this bounds the place research one application can
+# cause in a day (each new place at most one research). There is no Belong-wide daily cap on that research.
 PLACE_CHANGES_PER_DAY = 6
-PLACES_PER_DAY = 100
 PLACE_PROBLEMS = {"country": "Pick a country from the list.", "region": "Pick a region from the list.",
                   "none": "This badge doesn't ask where you hold it.",
                   "not_granted": "Belong found that this badge isn't granted there. Pick another place.",
@@ -2579,7 +2525,6 @@ COUNTRY_REFUSAL = "not_allowed_where_you_are"
 # The only country an application's check is ever given: the ISO 3166-1 alpha-2 code of the applicant's identity
 # document, from the ID check (accounts.AccountStore.id_country), read when the check runs and never held with the proof.
 COUNTRY_CODE = re.compile(r"[A-Z]{2}")
-CHECKS_PER_DAY = 100  # Belong's proof checks a day across the whole store (a cost cap)
 # A check or a setup that gave no verdict (the provider down, a timeout, an answer that isn't one) is tried again soon, on
 # a short fixed backoff, and the card says checking is taking longer (CHECK_LATE) from the first such try; after the last
 # step the application closes ("unchecked_proof"). Never a silent half hour.

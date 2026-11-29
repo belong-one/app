@@ -5843,8 +5843,8 @@ class DemoSession:
         research says it is granted region by region), once for everyone in that place. Called WITHOUT the lock; the
         request (proof_check.place_request: the badge's name, its kinds, the country and the region, nothing else) is
         let out only through the Warden's check (exit_place_request) and kept for the audit (A30); the checker is called
-        off the lock, under a meter of its own (charged to no person), within PLACES_PER_DAY (its own daily cap, never
-        CHECKS_PER_DAY's, so it never uses up the proof checks). Its answer is read strictly
+        off the lock, under a meter of its own (charged to no person), with no Belong-wide daily cap (one application
+        causes at most PLACE_CHANGES_PER_DAY places a day). Its answer is read strictly
         (proof_check.read_place), then let through only by the Warden (exit_place_research) before the badge store keeps
         it (public_place_done). Nothing usable: tried again later, PLACE_TRIES times in all, then that place shows the
         badge's own words (public_place_failed). How many places were researched."""
@@ -5854,7 +5854,7 @@ class DemoSession:
         with self.lock:
             generation, now = self.generation, self._real_now()
             jobs = [j for j in self.badges.public_places_pending(now, limit)
-                    if (j["ref"], j["country"], j["region"]) not in self._placing and self.badges.public_place_spend(now)]
+                    if (j["ref"], j["country"], j["region"]) not in self._placing]
             self._placing.update((j["ref"], j["country"], j["region"]) for j in jobs)
         done = 0
         try:
@@ -5925,7 +5925,7 @@ class DemoSession:
 
     def proof_checks(self, only=None, limit: int = 3) -> int:
         """Belong's proof check of applications whose proof is held (badges.BadgeBook.public_checks_pending). Called
-        WITHOUT the lock: each job is taken under it (one check out per application at once, under CHECKS_PER_DAY); the
+        WITHOUT the lock: each job is taken under it (one check out per application at once, no daily cap); the
         checker is called off it, under a meter of its own (charged to no person): first, when the ID check gave the
         applicant's identity document a country, the country step (_country_step), whose strict "not_allowed" closes
         that application alone (badges.COUNTRY_REFUSAL) before the proof is sent anywhere; then the research for that badge
@@ -5946,12 +5946,10 @@ class DemoSession:
                 return 0
             generation, now = self.generation, self._real_now()
             jobs = []
-            for p in self.badges.public_checks_pending(now, limit if only is None else badges_module.CHECKS_PER_DAY):
+            for p in self.badges.public_checks_pending(now, limit if only is None else None):
                 k = (p["ref"], p["key"])
                 if (only is not None and k != tuple(only)) or k in self._checking:
                     continue
-                if not self.badges.public_check_spend(now):
-                    break
                 self._checking.add(k)
                 jobs.append(p)
         decided, left = 0, [(p["ref"], p["key"]) for p in jobs]
@@ -6096,7 +6094,7 @@ class DemoSession:
         realistic for it. An answer that they aren't (proof_check.read_setup's fit) sends the badge back to Belong's
         review with that code, at most once per review rules version (badges.BadgeBook.public_recheck), and nothing is
         kept; once that was used, the setup is kept like any other, so it never loops. Called WITHOUT the lock; the checker is
-        called off it, under a meter of its own (charged to no person), within CHECKS_PER_DAY. The answer is read
+        called off it, under a meter of its own (charged to no person), with no daily cap. The answer is read
         strictly (proof_check.read_setup), then let through only by the Warden (exit_badge_setup) before the badge store
         keeps it (public_setup_done; the Warden takes out only the parts that fail, and refuses it if too little is
         left). Nothing readable, or nothing let through: tried again later, SETUP_TRIES times in all, then none for good
@@ -6107,8 +6105,7 @@ class DemoSession:
             return 0
         with self.lock:
             generation, now = self.generation, self._real_now()
-            jobs = [b for b in self.badges.public_setups_pending(now, limit) if b["ref"] not in self._setting_up
-                    and self.badges.public_check_spend(now)]
+            jobs = [b for b in self.badges.public_setups_pending(now, limit) if b["ref"] not in self._setting_up]
             self._setting_up.update(b["ref"] for b in jobs)
         done = 0
         try:
@@ -6255,11 +6252,9 @@ class DemoSession:
             generation, now = self.generation, self._real_now()
             kinds = badge_review.allowed_kinds(self.verify_on)
             jobs = []
-            for p in self.badges.public_pending(now, limit if only is None else badges_module.REVIEWS_PER_DAY):
+            for p in self.badges.public_pending(now, limit if only is None else None):
                 if (only is not None and p["ref"] != only) or p["ref"] in self._reviewing:
                     continue  # another run is reviewing it now: one review, one paid call
-                if not self.badges.public_spend(now):
-                    break
                 self._reviewing.add(p["ref"])
                 req = badge_review.request(p["name"], self.badges.public_similar(badges_module.public_key(p["name"])),
                                            kinds, p["proof"], p["lapses"], None, None)
@@ -6305,7 +6300,7 @@ class DemoSession:
         under older review rules than badge_review.RULES_VERSION, and one sent back once per version because its setup
         step or its applicants said its proof doesn't fit (badges.RECHECKS). Called WITHOUT the lock, like
         public_reviews: the request is the same fixed rule (badge_review.request, with how it is proven now and why it is
-        back), kept for the audit (A29); the answer is read as strictly (read_review), within the same daily cap. An
+        back), kept for the audit (A29); the answer is read as strictly (read_review), with no daily cap either. An
         approval changes only how it is proven (proof kinds, expiry, severity: public_redecide, with the fixed rule on
         its name again), and its setup is done again when that changed or it predates badges.SETUP_RULES; anything
         else keeps it as it is under this version, and a failed call is tried again later. It never takes a badge away and never grants it to anyone. A public_badge_reviewed
@@ -6320,7 +6315,7 @@ class DemoSession:
             kinds = badge_review.allowed_kinds(self.verify_on)
             jobs = []
             for p in self.badges.public_rereviews_pending(now, badge_review.RULES_VERSION, limit):
-                if p["ref"] in self._reviewing or not self.badges.public_spend(now):
+                if p["ref"] in self._reviewing:
                     continue
                 self._reviewing.add(p["ref"])
                 req = badge_review.request(p["name"], self.badges.public_similar(badges_module.public_key(p["name"])),

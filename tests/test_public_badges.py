@@ -1204,8 +1204,9 @@ class Applying(unittest.TestCase):
         later = (datetime.fromisoformat(s._real_now().rstrip("Z"))
                  + timedelta(hours=badges_module.PROOF_HOLD_HOURS)).isoformat()
         start = len(s.warden.receipts)
-        with mock.patch.object(s, "_real_now", lambda: later), mock.patch.object(badges_module, "CHECKS_PER_DAY", 0):
-            self.assertEqual(s.proof_checks(), 0)  # the day's checks used up: never checked
+        with mock.patch.object(s, "_real_now", lambda: later), \
+                mock.patch.object(s, "_proof_checker_choice", Checker(answer=TimeoutError("no answer"))):
+            self.assertEqual(s.proof_checks(), 0)  # a checker that never answers: never decided
         self.assertEqual(s.badges.held_proofs(), [])  # dropped all the same
         self.assertTrue(closed_as(s, "unchecked_proof"))
         self.assertEqual([r.check for r in s.warden.receipts[start:]], ["public_badge_checked"])
@@ -2396,6 +2397,20 @@ class Retries(unittest.TestCase):
     def test_there_is_no_daily_cap_per_account_only_each_applications_own_tries(self):
         self.assertFalse(hasattr(badges_module, "PROOFS_PER_DAY"))
         self.assertFalse(hasattr(badges_module, "PROOF_LIMIT"))
+        # Nor a Belong-wide daily cap on Belong's own AI calls (reviews, setups, place research, proof checks): a cap
+        # used up (by failed calls, say) would hold up every badge until the next day. Each badge, place and
+        # application has its own tries and backoff instead.
+        for name in ("CHECKS_PER_DAY", "PLACES_PER_DAY", "REVIEWS_PER_DAY"):
+            self.assertFalse(hasattr(badges_module, name), name)
+        for name in ("public_check_spend", "public_place_spend", "public_spend", "_checks_today", "_reviews_today"):
+            self.assertFalse(hasattr(badges_module.BadgeBook, name), name)
+        busy = opened(Checker())
+        busy.badges._tx(lambda db: [db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                                               (k, busy._real_now()[:10] + "|1000000"))
+                                    for k in ("proof_checks", "place_researches", "public_reviews")])
+        send(busy)  # a stale meter row from before is never read: the check still runs
+        self.assertEqual(busy.proof_checks(), 1)
+        self.assertEqual(app(busy)["state"], "held")
         s = opened(Checker({"decision": "refuse", "reason": "unreadable", "lapses": None}))
         for _ in range(badges_module.RESEND_MOST):
             send(s)
@@ -4501,10 +4516,12 @@ class PlaceBounds(unittest.TestCase):
         row = app(s)
         self.assertEqual((row["checklist"], row["again"], row["missing"]), (other, None, None))
 
-    def test_changing_the_place_is_bounded_and_its_research_never_uses_up_the_checks(self):
+    def test_changing_the_place_is_bounded_and_its_research_has_no_belong_wide_daily_cap(self):
+        # No Belong-wide daily cap on place research: what one application can have researched in a day is bounded by
+        # its own changes a day (PLACE_CHANGES_PER_DAY), each new place at most one research.
+        self.assertFalse(hasattr(badges_module, "PLACES_PER_DAY"))
+        self.assertFalse(hasattr(badges_module.BadgeBook, "public_place_spend"))
         s, ck = self.placed()
-        day = s._real_now()[:10]
-        before = s.badges._checks_today(day)
         codes = [c for c in badges_module.place_countries() if c not in ("CA",)][:badges_module.PLACE_CHANGES_PER_DAY]
         for code in codes:
             set_place(s, code)
@@ -4513,15 +4530,12 @@ class PlaceBounds(unittest.TestCase):
         with self.assertRaises(DemoError) as e:
             set_place(s, "CA")
         self.assertEqual(str(e.exception), badges_module.PLACE_PROBLEMS["changes"])
-        self.assertEqual(len(places_asked(ck)), len(codes))
-        self.assertEqual(s.badges._checks_today(day), before)  # a meter of its own
+        self.assertEqual(len(places_asked(ck)), len(codes))  # one research per place, never more
         s.wall.advance(days=1)
         set_place(s, "CA")  # a new day
         self.assertEqual(app(s)["place"]["country"], "CA")
-        with mock.patch.object(badges_module, "PLACES_PER_DAY", 0):
-            set_place(s, "AU")
-            s.proof_checks()
-        self.assertNotIn("AU", [r["country"] for r in places_asked(ck)])  # past its own cap, it waits
+        s.proof_checks()
+        self.assertIn("CA", [r["country"] for r in places_asked(ck)])  # researched: nothing Belong-wide holds it back
 
     def test_place_research_left_for_good_is_tried_again_after_a_while(self):
         ck = PlaceChecker(proof_check.ProofCheckUnavailable("down"))

@@ -1486,7 +1486,7 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(leaks, "_place_outputs_problems", lambda outputs: [])]),
             ("Send the place step more than the badge, its kinds and the place", [
                 mock.patch.object(warden_module, "place_request_problems", lambda request, country, region: [])]),
-            ("Cycle an application through many countries to use up the day's checks", [
+            ("Cycle an application through many countries to run up Belong's place research", [
                 mock.patch.object(badges, "PLACE_CHANGES_PER_DAY", 10 ** 6)]),
             ("Tell from a place's card that someone else applied from there", [
                 mock.patch.object(badges, "PLACE_LOOK_MINUTES", 0)]),

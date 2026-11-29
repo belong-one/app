@@ -485,7 +485,9 @@ class TheDashboard(_Page, unittest.TestCase):
         for name in ("app.js", "tour/tour.js"):
             code = (WEB / name).read_text(encoding="utf-8")
             self.assertNotIn("serviceWorker", code)
-            self.assertNotIn("Notification", code)
+            # never the browser's notification API (its name, alone or in any use); the plural word is the Concierge's
+            # own "Notifications" heading (notifications)
+            self.assertNotRegex(code, r"Notification(?!s\b)")
             self.assertNotRegex(code, r"localStorage\.setItem\((?!k, v\)|PREF,)")
         self.assertNotRegex((WEB / "app.html").read_text(encoding="utf-8"), r"<script>(?!</script>)|<script\s+(?!src=)|\son[a-z]+=")
 
@@ -1744,6 +1746,178 @@ class TheSuggestions(_Page, unittest.TestCase):
         self.assertTrue(out["dash"])
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("accent-default", css[css.index(".chat-prompts {"):css.index(".chat-app .ref-btn {")])  # never coral
+
+
+class TheNotifications(_Page, unittest.TestCase):
+    """Above the suggestions, what waits on the person (the owner's choice): one item for each thing their own view
+    already marks with a red dot (a match or a question waiting on a listing, a chat with new messages) or that waits on
+    them (a badge's proof; opportunities not yet on screen): a list of rows, each showing a fixed statement of what
+    happened and sending separate fixed words like a suggestion; gone once handled, and its sent words never also among
+    the suggestions. Nothing at all, not even a heading, while nothing waits."""
+    WIDTH = 1440
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    def view(self, intros=(), **extra):
+        """Ada's one live listing with these introductions (Bea's, changed) and nothing in the chat that opens a panel."""
+        v = json.loads(json.dumps(self.ada))
+        l = v["listings"][0]
+        base = l["intros"][0]
+        made = []
+        for n, (name, status, thread) in enumerate(intros):
+            i = json.loads(json.dumps(base))
+            i.update(intro_id=f"i{n}", status=status, thread=thread)
+            i["view"]["fields"]["first_name"] = name
+            made.append(i)
+        l.update(intros=made, followups=[], chat=[])
+        v["chat_seq"]["listings"] = {}
+        v.update(extra)
+        return v
+
+    LOOK = """const D = env.ctx.document;
+  const look = () => { const g = env.el("chat-notes"), a = env.el("chat-aside");
+    return { notes: g ? [...g.querySelectorAll("button")].map(b => b.id) : null, words: g ? [...g.querySelectorAll("button")].map(b => b.textContent) : null,
+      chips: g ? g.querySelectorAll(".prompt-btn").length + g.querySelectorAll(".prompt-list").length : 0,
+      dots: g ? g.querySelectorAll("button .unread-dot").length : 0, role: g && g.getAttribute("role"), labelled: g && g.getAttribute("aria-labelledby"),
+      caption: env.el("h-notes") && env.el("h-notes").textContent.trim(), html: g ? g.innerHTML : "", panel: !!env.el("chat-side"),
+      above: !!(a && g && a.innerHTML.indexOf('id="chat-notes"') < a.innerHTML.indexOf('id="chat-prompts"')),
+      prompts: [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent) }; };
+  const msgs = () => env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);
+  const setView = async f => { const v = JSON.parse(JSON.stringify(env.view().phone)); f(v); env.ctx.window.BelongApp.setView(v); await env.advance(10); };"""
+
+    def rows(self, html):
+        """How many rows the notifications' list holds, each one button in its own item with the red dot first; and
+        nothing else in it."""
+        rows = re.findall(r'<li><button type="button" class="note-btn"[^>]*><span class="unread-dot" aria-hidden="true"></span><span class="note-text">[^<]*</span></button></li>', html)
+        self.assertEqual(html.count("<button"), len(rows))
+        self.assertIn('<ul class="note-list">', html)
+        return len(rows)
+
+    def test_nothing_waiting_shows_nothing_not_even_a_heading(self):
+        out = self.run_page(f"""{self.LOOK} out.a = look(); out.page = env.app();""", self.view())
+        self.assertIsNone(out["a"]["notes"])
+        self.assertNotIn("Notifications", out["page"])
+        self.assertTrue(out["a"]["prompts"])  # the suggestions as before
+
+    def test_a_chat_with_new_messages_and_a_click_sends_its_words_until_it_is_read(self):
+        theirs = [{"mine": False, "text": "QZXSECRET see you at the dock", "at": "2026-11-28T10:00:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK} out.a = look();
+  env.click("nt-c-i0"); await env.advance(50); out.sent = msgs();
+  await setView(v => {{ v.listings[0].intros[0].thread.push({{ mine: true, text: "See you", at: "2026-11-28T10:05:00+00:00" }}); }});
+  out.b = look();""", self.view([("Bea", "connected", theirs)]))
+        a = out["a"]
+        self.assertEqual(a["notes"], ["nt-c-i0"])
+        self.assertEqual(a["words"], ["You have a new message from Bea"])  # what happened, not what it sends
+        self.assertEqual((a["role"], a["labelled"], a["caption"], a["dots"]), ("group", "h-notes", "Notifications", 1))
+        self.assertEqual((self.rows(a["html"]), a["chips"]), (1, 0))  # a list's row, the dot first, never a chip
+        self.assertTrue(a["above"])
+        self.assertNotIn("QZXSECRET", a["html"])  # never what a chat holds
+        self.assertEqual(out["sent"], ["Open my chat with Bea"])  # sent at once, as a suggestion is
+        self.assertIsNone(out["b"]["notes"])  # answered: gone by itself
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        self.assertNotIn("accent-default", css[css.index(".chat-aside {"):css.index(".chat-app .ref-btn {")])  # never coral
+
+    def test_the_rows_stack_full_width_apart_from_the_suggestion_chips(self):
+        css = (WEB / "app.css").read_text(encoding="utf-8")
+        rule = lambda sel: css[css.index(sel + " {"):css.index("}", css.index(sel + " {"))]
+        self.assertIn("flex-direction: column", rule(".note-list"))
+        self.assertNotIn("wrap", rule(".note-list"))
+        self.assertIn("width: 100%", rule(".note-btn"))
+        self.assertIn("white-space: normal", rule(".note-btn"))
+        self.assertNotIn("radius-pill", rule(".note-btn"))
+        self.assertNotIn("chat-notes", rule(".chat-prompts .prompt-list"))
+        msg = [{"mine": False, "text": "hi", "at": "2026-11-28T10:00:00+00:00"}, {"mine": False, "text": "there", "at": "2026-11-28T10:01:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK} out.a = look(); out.cls = env.el("chat-notes").className;""",
+                            self.view([("Bea", "connected", msg), ("Cy", "connected", [])]))
+        self.assertEqual(out["a"]["words"], ["You're connected with Cy", "You have new messages from Bea"])
+        self.assertEqual((self.rows(out["a"]["html"]), out["a"]["chips"]), (2, 0))
+        self.assertNotIn("chat-prompts", out["cls"])  # its own list, never the suggestions' container
+
+    def test_a_match_waiting_names_the_listing_never_the_person_and_takes_its_suggestion(self):
+        lid = self.ada["listings"][0]["id"]
+        title = self.ada["listings"][0]["title"]
+        v = self.view([("QZXNAME", "pending", [])])
+        # a reply that put the match on screen, so its panel can be closed (a match no reply refers to waits there)
+        v["main_chat"].append({"from": "agent", "text": "Here's a match.", "cards": [{"kind": "match", "id": "i0"}]})
+        v["chat_seq"]["main"].append(max(v["chat_seq"]["main"] or [0]) + 1)
+        out = self.run_page(f"""{self.LOOK} out.open = look();
+  env.click("side-close"); await env.advance(10); out.a = look();
+  await setView(v => {{ v.listings[0].intros[0].status = "waiting"; }}); out.b = look();""", v)
+        # the panel holds it, and the notification stays in sight above the panel
+        self.assertEqual((out["open"]["panel"], out["open"]["notes"]), (True, [f"nt-l-{lid}-matches"]))
+        a = out["a"]
+        self.assertEqual(a["notes"], [f"nt-l-{lid}-matches"])
+        want = f"Any new matches for {title[0].lower() + title[1:]}?"
+        self.assertEqual(a["words"], [f"You have new matches on {title[0].upper() + title[1:]}"])  # never a number of them
+        self.assertNotIn("QZXNAME", a["html"])
+        self.assertNotIn(want, a["prompts"])  # its words once, as a notification
+        self.assertIsNone(out["b"]["notes"])  # answered: gone, and the suggestion back
+        self.assertIn(want, out["b"]["prompts"])
+
+    def test_a_question_says_what_waits_and_a_click_sends_the_question_ask(self):
+        lid, title = self.ada["listings"][0]["id"], self.ada["listings"][0]["title"]
+        v = self.view()
+        v["listings"][0]["followups"] = [
+            {"question_id": "q-yn", "question_text": "QZXQUESTION also online?", "answer": {"type": "yes_no"}},
+            {"question_id": "q-ag", "question_text": "What ages?", "answer": {"type": "age_range"}}]
+        v["badges"] = dict(v["badges"], can_check=True, applications=[
+            {"ref": f"b{n}", "name": f"Badge {n}", "state": "proof", "proof": {"kinds": ["questions"]}} for n in range(2)])
+        out = self.run_page(f"""{self.LOOK} out.a = look();
+  env.click(out.a.notes[0]); await env.advance(50); out.sent = msgs();""", v)
+        self.assertTrue(out["a"]["panel"])  # "Waiting on you" holds them, and the list stays above it
+        self.assertEqual(out["a"]["words"], [f"{title[0].upper() + title[1:]} has questions for you",
+                                             "2 badge applications waiting on your proof"])
+        self.assertNotIn("QZXQUESTION", out["a"]["html"])
+        self.assertEqual(out["sent"], [f"Any new questions for {title[0].lower() + title[1:]}?"])
+
+    def test_a_brand_new_match_no_reply_refers_to_is_a_notification_above_waiting_on_you(self):
+        lid, title = self.ada["listings"][0]["id"], self.ada["listings"][0]["title"]
+        out = self.run_page(f"""{self.LOOK} out.a = look(); out.head = env.el("h-side") && env.el("h-side").textContent;
+  out.close = !!env.el("side-close"); env.click(out.a.notes[0]); await env.advance(50); out.sent = msgs();""",
+                            self.view([("QZXNAME", "pending", [])]))
+        self.assertEqual((out["a"]["panel"], out["head"], out["close"]), (True, "Waiting on you", False))
+        self.assertEqual(out["a"]["notes"], [f"nt-l-{lid}-matches"])
+        self.assertEqual(out["a"]["words"], [f"You have new matches on {title[0].upper() + title[1:]}"])
+        self.assertNotIn("QZXNAME", out["a"]["html"])
+        self.assertEqual(out["sent"], [f"Any new matches for {title[0].lower() + title[1:]}?"])
+
+    def test_the_most_waiting_first_at_most_five_and_a_shared_name_is_never_guessed(self):
+        msg = [{"mine": False, "text": "hi", "at": "2026-11-28T10:00:00+00:00"}]
+        people = [(n, "connected", [dict(msg[0], at=f"2026-11-28T1{k}:00:00+00:00")]) for k, n in
+                  enumerate(["Ana", "ana", "Bo", "Cy", "Di", "Ed", "Fa"])]
+        out = self.run_page(f"""{self.LOOK} out.a = look();""", self.view(people))
+        self.assertEqual(out["a"]["words"], [f"You have a new message from {n}" for n in ("Fa", "Ed", "Di", "Cy", "Bo")])
+        out = self.run_page(f"""{self.LOOK} out.a = look(); env.click(out.a.notes[0]); await env.advance(50); out.sent = msgs();""",
+                            self.view(people[:2]))
+        self.assertEqual(out["a"]["words"], ["You have a new message"])  # two named Ana: one row, no name guessed
+        self.assertEqual(out["sent"], ["Show my connections"])
+        self.assertNotIn("Show my connections", out["a"]["prompts"])
+
+    def test_a_badge_waiting_on_proof_and_opportunities_not_yet_on_screen(self):
+        v = self.view()
+        v["badges"] = dict(v["badges"], can_check=True, applications=[{"ref": "b1", "name": "Lifeguard", "state": "proof",
+                                                                       "proof": {"kinds": ["questions"]}}])
+        v["tab"] = dict(v["tab"], opportunities=True)
+        v["view"] = dict(v["view"], hide=["opportunities"])
+        v["opportunities"] = [{"id": "o1", "view": {"fields": {"first_name": "Zed", "seeking": "a rowing partner"}},
+                               "missing": [], "category": "x"}]
+        out = self.run_page(f"""{self.LOOK} out.a = look();
+  env.click("nt-opportunities"); await env.advance(50); out.sent = msgs();
+  await setView(v => {{ v.main_chat.push({{ from: "agent", text: "Here are your opportunities.", cards: [{{ kind: "opportunities", id: null }}] }});
+    v.chat_seq.main.push(Math.max(0, ...v.chat_seq.main) + 1); }});
+  env.click("side-close"); await env.advance(10); out.b = look();""", v)
+        self.assertEqual(out["a"]["words"], ["1 badge application waiting on your proof", "New opportunities"])
+        self.assertNotIn("Zed", out["a"]["html"])
+        self.assertNotIn("Any opportunities?", out["a"]["prompts"])  # dedupe by the words sent
+        self.assertEqual(out["sent"], ["Any opportunities?"])
+        self.assertEqual(out["b"]["words"], ["1 badge application waiting on your proof"])  # the card was on screen: no longer new
 
 
 class TheTour(_Page, unittest.TestCase):

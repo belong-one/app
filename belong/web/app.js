@@ -240,7 +240,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
@@ -874,7 +874,8 @@ function sideHtml() {
   const head = title ? `<div class="side-head"><h2 class="heading-s grow" id="h-side" tabindex="-1">${esc(title)}</h2>
       ${group ? `<button class="btn ghost sm" id="side-close" aria-label="Close" data-act="side-close">Close</button>` : ""}</div>` : "";
   if (!title) return "";
-  return `<aside class="chat-side" id="chat-side" role="complementary" aria-label="Cards">${head}<div class="side-body" data-scroll="chat-side">${group ? group.html() : ""}${waiting}</div></aside>`;
+  // What waits on them stays in sight above it (notesHtml): "Waiting on you" alone can't be closed.
+  return `<aside class="chat-side" id="chat-side" role="complementary" aria-label="Cards">${notesHtml()}${head}<div class="side-body" data-scroll="chat-side">${group ? group.html() : ""}${waiting}</div></aside>`;
 }
 // While nothing is open beside the chat, its place holds a few things to ask (the owner's choice), in the person's own
 // voice: each fills the composer and sends nothing. Which ones follow from what they have, by one rule: a prompt about
@@ -946,27 +947,89 @@ function promptList() {
     questions: live.length > 0 && live.every(l => has.has(own(l) + "-questions")),
     "edit-listings": all.length === 1 && ["-matches", "-resume", "-start", "-edit"].some(e => has.has(own(all[0]) + e)),
   };
+  // A notification takes its words: while one shows them, the suggestions leave them out.
+  for (const [k, , t] of notifications()) { seen.add(t.toLowerCase()); keys.add(k); }
   return [...mine, ...PROMPTS.filter(([k, , when]) => !covered[k] && when())].filter(([k, t]) => {
     const n = t.toLowerCase();
     if (seen.has(n) || keys.has(k)) return false;
     seen.add(n); keys.add(k); return true;
   });
 }
+// Above the suggestions, what waits on the person (the owner's choice): a list, one row for each thing their own view
+// already marks with a red dot or a count, from the same functions (so the list and the dots never disagree). Each row
+// is [key, shown, sent]: shown, a fixed statement of what happened, true for any listing or state; sent, the fixed words
+// a click sends like a suggestion, which the agent answers with or without a model. A match waiting on them on a
+// listing ("You have new matches on" its title; never the other person, no one is named before both say yes, and
+// never a number of them), or a question from Belong on it, by the listing's title as their phone shows it ("Any new
+// matches?" sent when the title isn't its own or can't be said back); a connection's chat with new messages, or a new
+// connection nobody has written in yet, by that connection's first name as Found shows it (main_agent.connection_asked;
+// "Show my connections" sent, and no name shown, when two share it or it has none); public badge applications waiting
+// on their proof, counted (their own); and, with opportunities on, one not yet on their screen on this visit. Nothing
+// hidden, never what a chat says, no count of anyone. Each goes by itself once the state it came from clears
+// (answered, read, sent, seen). The most waiting first: matches and questions in the listings' own order of what waits
+// on them, then chats, newest first; at most NOTE_MAX. Dedupe with the suggestions is by the sent words.
+const NOTE_MAX = 5;
+function notifications() {
+  if (!P) return [];
+  const out = [], named = l => !!l.own_title && nameable(l.title) && nameable(titleOf(l)), own = l => "l-" + idPart(l.id);
+  const waiting = listings().filter(l => hasProfile(l) && needsYou(l))
+    .sort((a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n);
+  for (const l of waiting) {
+    const ok = named(l), t = ok ? low(titleOf(l)) : null, q = questionsOf(l).length;
+    if (pendingOf(l)) out.push(ok ? [own(l) + "-matches", `You have new matches on ${titleOf(l)}`, `Any new matches for ${t}?`]
+      : ["matches", "You have new matches", "Any new matches?"]);
+    if (q) out.push(ok ? [own(l) + "-questions", `${titleOf(l)} has ${q === 1 ? "a question" : "questions"} for you`, `Any new questions for ${t}?`]
+      : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?"]);
+  }
+  const found = foundAll(), first = i => { const n = i.view && i.view.fields && i.view.fields.first_name; return typeof n === "string" ? n.trim() : ""; };
+  for (const i of found.filter(foundDot).sort(foundOrder)) {
+    const n = first(i), one = nameable(n) && found.filter(o => first(o).toLowerCase() === n.toLowerCase()).length === 1;
+    // How many of theirs came since the person last read it (the dot's own rule): a new connection has none yet.
+    const t = threadOf(i), from = ui.seen[i.intro_id] === undefined ? 0 : ui.seen[i.intro_id];
+    const k = t.slice(from).filter(m => !m.mine).length;
+    const shown = !t.length ? (one ? `You're connected with ${n}` : "You have a new connection")
+      : `You have ${k > 1 ? "new messages" : "a new message"}${one ? ` from ${n}` : ""}`;
+    out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`] : ["connections", shown, "Show my connections"]);
+  }
+  const B = P.badges || {}, proof = B.can_check ? (B.applications || []).filter(a => a.state === "proof").length : 0;
+  if (proof) out.push(["badges", `${proof} badge application${proof > 1 ? "s" : ""} waiting on your proof`, "Show my badges"]);
+  if (P.tab && P.tab.opportunities && (P.opportunities || []).some(o => !ui.oppSeen[o.id])) out.push(["opportunities", "New opportunities", "Any opportunities?"]);
+  // Two rows that send the same words are one (two connections sharing a name: one row for all of them).
+  const keys = new Set(), texts = new Set();
+  return out.filter(([k, , t]) => {
+    if (keys.has(k) || texts.has(t.toLowerCase())) return false;
+    keys.add(k); texts.add(t.toLowerCase()); return true;
+  }).slice(0, NOTE_MAX);
+}
+const promptBtn = (k, text) => `<button type="button" class="prompt-btn" id="pr-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}">${esc(text)}</button>`;
+// The notifications as a list: stacked full-width rows, the red dot first, each a button showing what happened; in its
+// own look, apart from the suggestion chips below. Nothing at all, not even a heading, while nothing waits. Wherever
+// the right-hand side shows something: above the suggestions, or above the side panel while that has their place.
+function notesHtml() {
+  const notes = notifications();
+  return notes.length ? `<div class="chat-notes" id="chat-notes" role="group" aria-labelledby="h-notes"><p class="label tertiary" id="h-notes">Notifications</p>
+    <ul class="note-list">${notes.map(([k, shown]) => `<li><button type="button" class="note-btn" id="nt-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}"><span class="unread-dot" aria-hidden="true"></span><span class="note-text">${esc(shown)}</span></button></li>`).join("")}</ul></div>` : "";
+}
 function promptsHtml() {
   const list = promptList();
-  return `<div class="chat-prompts" id="chat-prompts" role="group" aria-labelledby="h-prompts"><p class="label tertiary" id="h-prompts">Suggestions</p>
-    <div class="prompt-list">${list.map(([k, text]) => `<button type="button" class="prompt-btn" id="pr-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}">${esc(text)}</button>`).join("")}</div></div>`;
+  return `<div class="chat-aside" id="chat-aside">${notesHtml()}<div class="chat-prompts" id="chat-prompts" role="group" aria-labelledby="h-prompts"><p class="label tertiary" id="h-prompts">Suggestions</p>
+    <div class="prompt-list">${list.map(([k, text]) => promptBtn(k, text)).join("")}</div></div></div>`;
 }
 // A prompt goes in the composer as if typed, focus there with the caret at its end. What they typed is never lost, and
 // never sent with it as one message: an empty box, or one holding only another prompt (one on the list now, or the
 // last one filled, which the list may since have dropped), takes it in place; anything else they wrote is held aside
 // (ui.heldMain) and comes back in the box once that message is sent.
+// A notification is one more of these, the same path (sayFixed).
 function fillPrompt(k) {
-  const list = promptList(), p = list.find(([key]) => key === k);
-  if (!p) return;
+  const notes = notifications().map(([key, , t]) => [key, t]), list = [...notes, ...promptList()], p = list.find(([key]) => key === k);
+  if (p) sayFixed(p[1], list.map(([, t]) => t));
+}
+// Fixed words said as if typed (a suggestion, a notification, a narrower badge picked on a reply): what was typed is
+// held aside unless it is only such words (known, or the last ones filled).
+function sayFixed(text, known) {
   const typed = (ui.drafts.main || "").trim();
-  if (typed && typed !== ui.filledPrompt && !list.some(([, t]) => t === typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
-  ui.drafts.main = p[1]; ui.filledPrompt = p[1];
+  if (typed && typed !== ui.filledPrompt && !(known || []).includes(typed)) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
+  ui.drafts.main = text; ui.filledPrompt = text;
   ui.focusNext = "comp-main"; ui.caretEnd = true;
   // Sent at once, as if typed and entered (the owner's choice); while a reply is still coming it waits in the box.
   if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
@@ -981,11 +1044,7 @@ function choiceButtons(m, n) {
 // suggestion (fillPrompt), what they had typed held aside.
 function pickBadge(name) {
   if (typeof name !== "string" || !name) return;
-  const text = `I'd like the ${name} badge.`, typed = (ui.drafts.main || "").trim();
-  if (typed && typed !== ui.filledPrompt) ui.heldMain = ui.heldMain ? ui.heldMain + "\n" + typed : typed;
-  ui.drafts.main = text; ui.filledPrompt = text;
-  ui.focusNext = "comp-main"; ui.caretEnd = true;
-  if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
+  sayFixed(`I'd like the ${name} badge.`, []);
 }
 function conciergeBubbles() {
   const ctx = cContext(), only = ui.cRelevant && !!ctx;
@@ -1517,6 +1576,7 @@ async function sendProof(ref) {
   finally { if (mine === epoch) { pending--; afterChange(); } }
 }
 function opportunityCard(o) {
+  ui.oppSeen[o.id] = true;   // on their screen now: no longer a notification (notifications)
   const f = (o.view && o.view.fields) || {}, { facts, wishes } = matchFacts(f, false), id = esc(o.id);
   const picks = ui.oppPicks[o.id] || {}, asks = oppAsks(o), ready = asks.every(a => picks[a.name]);
   return `<div class="card sm intro opp-card"><div class="row"><h3 class="heading-l grow">${esc(f.first_name || "Someone")}</h3></div>
@@ -1610,8 +1670,8 @@ function render() {
   // A tap on a card in the chat that takes the card (or its buttons) away hands focus to the chat's composer, never to
   // the page itself.
   const inCard = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest(".chat-item, .chat-card"));
-  // So does a suggestion the side panel has taken the place of (promptsHtml).
-  const inPrompts = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest("#chat-prompts"));
+  // So does a suggestion or a notification the side panel has taken the place of (promptsHtml).
+  const inPrompts = !!(ae && app.contains && app.contains(ae) && ae.closest && ae.closest("#chat-aside, #chat-notes"));
   let sel = null;
   if (fid && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) { try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; } }
   const scrolls = {};
@@ -2197,7 +2257,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();

@@ -998,6 +998,42 @@ def named_asked(text: str, phone: dict, open_now=None):
     return None
 
 
+# A message that asks to see the chat with one of the person's connections by first name, as their own Found list shows
+# it ("open my chat with <name>", "show me my chats with <name>", "see the conversation with <name> please"): a short
+# lead-in at most, a word for seeing, "me", "my", "the" at most, a word for a chat, "with", then the name, read only
+# against the first names of the people they are connected with on their own phone (whole words, case and punctuation
+# aside), with nothing after it but what _AFTER allows or "yet". One connection by that name: that connection (its card,
+# with Open chat); two or more: all their connections, to pick from. Never anyone they aren't connected with, and nothing
+# about what a chat holds is read.
+_CHAT = frozenset({"chat", "chats", "conversation", "conversations", "messages", "thread"})
+
+
+def _connected(phone: dict) -> list:
+    return [(l, i) for l, i in _intros(phone) if i.get("status") == "connected"]
+
+
+def connection_asked(text: str, phone: dict):
+    """(kind, intro id or None) for a message that asks to see the chat with a connection by first name, as above:
+    ("match", that connection's intro id) when one connection has that name, ("connections", None) when several do, or
+    None."""
+    words = _tokens(text)
+    ids = []
+    for _, i in _connected(phone):
+        first = ((i.get("view") or {}).get("fields") or {}).get("first_name")
+        name = _tokens(first) if isinstance(first, str) else []
+        head = _named_at(words, name) if name else None
+        if head is None or len(head) < 2 or head[-1] != "with" or head[-2] not in _CHAT:
+            continue
+        if _head_names(head[:-2], _SEE) and i.get("intro_id"):
+            ids.append(i["intro_id"])
+    if not ids:
+        return None
+    return ("match", ids[0]) if len(ids) == 1 else ("connections", None)
+
+
+CHAT_WITH = "Here's {name}: tap Open chat to see your chat."
+
+
 # A message that only asks to start a listing, saying nothing of what for ("make a new listing", "another listing
 # please"): a short lead-in at most, then words for starting and for one more (at least one of them), "listing", and
 # nothing after it but what _AFTER allows. The rule-based agent then asks what it's for instead of starting a draft

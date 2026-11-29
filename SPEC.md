@@ -1066,14 +1066,30 @@ badge's name, kinds and a fixed severity; answers requests kept as badge, severi
   card changes, or a question whether there is any) shows that card instead of starting a listing; one that names one
   of their own listings by its title, or (with no listing open) an item of their info by its label, in such a shape or
   with a word for starting matching, pausing or resuming (`named_asked`, read only against their own phone's titles
-  and labels), shows that listing's matches or questions, its card (which holds those buttons) or their profile; and
+  and labels), shows that listing's matches or questions, its card (which holds those buttons) or their profile; one
+  that asks for the chat with a connection by first name ("open my chat with ...", `connection_asked`, read only
+  against the first names of the people they are connected with) shows that connection's card with Open chat (all
+  their connections when several share the name); and
   a message that only asks to start a listing (`start_asked`), with nothing or a new listing open, is asked what it's
   for, starting nothing yet. On wide screens, while nothing is open beside the chat, its place lists a few suggested
   messages (`promptList` in app.js): first their own, built on the page from their own view by fixed rules (a listing
   by a title of its own, never a stand-in like "New listing" (`own_title`): the open one, then those waiting on them;
   its new matches or questions when live, resuming when paused, starting matching when ready, else editing; an item
   of their info by its label, shown and not sensitive only, never a value), then the fixed ones, leaving out only
-  those their own already cover; a click only fills the message box.
+  those their own already cover; a click sends it at once, as if typed. Above them, only while something waits on the
+  person, a "Notifications" list (`notifications` in app.js) holds one row for each thing their own view already marks
+  with a red dot or that waits on them, from the same functions as the dots: a match or a question from Belong waiting
+  on a listing (by that listing's title as their phone shows it, never the other person), a connection's chat with new
+  messages or a new connection (by that connection's first name as Found shows it), public badge applications waiting
+  on their proof, and, with opportunities on, one not yet on their screen on this visit. Each row shows a fixed
+  statement of what happened ("You have new matches on" a listing, a listing "has a question for you", "You have a new
+  message from" a first name, how many of their badge applications wait on their proof, "New opportunities"), counting
+  only their own things, never the other person or a number of people; a click sends separate fixed words like a
+  suggestion ("Any new matches for" the listing, "Open my chat with" the name, "Show my badges"), left out of the
+  suggestions while the row shows and answered with or without a model. The rows stack full width, the red dot first,
+  apart from the suggestion chips, at most five, the most waiting first; the list stays above the side panel while that
+  has the suggestions' place ("Waiting on you" alone can't be closed), and each row goes by itself once what it came
+  from is answered, read, sent or seen.
 - **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
   refused with a short reason. The model is told only their own phone's view (`main_agent.context`: their listings
   with every detail shown or hidden, options and Belong's questions; their info and settings; their matches in every

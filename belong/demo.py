@@ -5204,7 +5204,8 @@ class DemoSession:
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
         the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked) or the card of one of
-        their listings or their profile it names by title or label (main_agent.named_asked), asks what a listing
+        their listings or their profile it names by title or label (main_agent.named_asked) or of a connection it names
+        by first name (main_agent.connection_asked), asks what a listing
         is for when a message only asks to start one with nothing or a new listing open (main_agent.start_asked), and
         otherwise starts a new listing from the message and says so; a model that can't be reached part-way starts nothing,
         and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning any listing's
@@ -5319,6 +5320,20 @@ class DemoSession:
                 kind, lid = main_agent.named_asked(text, phone, context)
                 self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
                                 opened, text)
+            elif main_agent.connection_asked(text, phone) is not None:
+                # The rule-based agent, asked for the chat with one of their connections by first name
+                # (main_agent.connection_asked: their own typed words, read against the first names their own Found
+                # list shows): that connection's card with its Open chat, or all their connections when several share
+                # the name.
+                kind, iid = main_agent.connection_asked(text, phone)
+                if kind == "connections" or not cards:  # (where no card is drawn, show_cards says so in fixed words)
+                    self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": None}, done, refused,
+                                    opened, text)
+                else:
+                    who = next(i["view"]["fields"]["first_name"] for l in phone["listings"] for i in l["intros"]
+                               if i["intro_id"] == iid)
+                    opened.append({"kind": "match", "id": iid})
+                    done.append(main_agent.CHAT_WITH.format(name=who))
             elif context in (None, "me") and main_agent.badge_asked(text):
                 # The rule-based agent, asked plainly for a public badge (main_agent.badge_asked: their own typed words
                 # only): a public badge's name and proof are its agent's choice, so it asks for nothing and says so in

@@ -857,6 +857,57 @@ class RulesNamedByTitle(unittest.TestCase):
         self.assertNotIn(other, json.dumps(s.phone_state("A")["main_chat"]))
 
 
+class RulesChatByFirstName(unittest.TestCase):
+    """Without a model, a message that asks for the chat with one of their connections by first name, as their own Found
+    list shows it, shows that connection's card with its Open chat (main_agent.connection_asked): read only against the
+    first names of the people they are connected with, never anyone else, and anything else goes on as before. It is
+    what a notification of new messages in that chat sends (the web app's notifications)."""
+
+    @staticmethod
+    def phone(*people):
+        return {"listings": [{"id": "x1", "title": "Kayak trips", "intros": [
+            {"intro_id": iid, "status": status, "view": {"fields": {"first_name": name}}} for iid, name, status in people]}]}
+
+    def test_a_connection_named_in_several_wordings(self):
+        p = self.phone(("i1", "Mirela", "connected"), ("i2", "Jean-Luc", "connected"), ("i3", "Oskar", "pending"))
+        for text, want in (("Open my chat with Mirela", ("match", "i1")),
+                           ("show me my chats with MIRELA please", ("match", "i1")),
+                           ("can I see the conversation with jean-luc", ("match", "i2")),
+                           ("open my messages with Jean Luc", ("match", "i2"))):
+            with self.subTest(text=text):
+                self.assertEqual(main_agent.connection_asked(text, p), want)
+        for text in ("Open my chat with Oskar",           # not connected: no chat to open, and never named
+                     "Open my chat with Ines",            # no one by that name
+                     "Mirela", "chat with Mirela", "I'd like to chat with Mirela about kayaks",
+                     "open my chat with Mirela tomorrow", "open my chat about Mirela", "open my profile with Mirela",
+                     "someone to see a chat with Mirela and more", ""):
+            with self.subTest(text=text):
+                self.assertIsNone(main_agent.connection_asked(text, p))
+        # Two connections share the name: all their connections, to pick from.
+        two = self.phone(("i1", "Mirela", "connected"), ("i4", "mirela", "connected"))
+        self.assertEqual(main_agent.connection_asked("Open my chat with Mirela", two), ("connections", None))
+
+    def test_the_rule_based_agent_shows_that_connection_and_starts_nothing(self):
+        s = matched()
+        s.llm = None
+        intro_id = next(i["intro_id"] for i in s.phone_state("A")["intros"] if i["status"] == "pending")
+        s.decide("A", intro_id, True)
+        if intro_id in {i["intro_id"] for i in s.phone_state("B")["intros"]}:
+            s.decide("B", intro_id, True)
+        intro = next(i for i in s.phone_state("A")["intros"] if i["intro_id"] == intro_id)
+        self.assertEqual(intro["status"], "connected")
+        name = intro["view"]["fields"]["first_name"]
+        n = len(s.slots["A"].listings)
+        s.main_message("A", f"Open my chat with {name}")
+        self.assertEqual(last(s)["cards"], [{"kind": "match", "id": intro_id}])
+        self.assertEqual(last(s)["text"], main_agent.CHAT_WITH.format(name=name))
+        self.assertEqual(len(s.slots["A"].listings), n)
+        # Where no card is drawn, it says so in fixed words and points at none.
+        s.main_message("A", f"Open my chat with {name}", cards=False)
+        self.assertNotIn("cards", last(s))
+        self.assertIn(main_agent.NO_CARDS_HERE, last(s)["text"])
+
+
 class NoCardsDrawn(unittest.TestCase):
     """Where the chat draws no cards (the message channel, the demo's phone), a tool that only puts a card on screen is
     refused in fixed words, so no reply points at a card that isn't there."""

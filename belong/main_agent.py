@@ -299,6 +299,15 @@ MAIN_TOOLS = [
                                                    "now."},
                           "lapses": {"type": "boolean", "description": "Whether it ends: the proof expires, or a "
                                                                        "year passes."}}}},
+    {"name": "set_badge_place", "description": "Say where they hold a badge they applied for, as they told you: the "
+                                             "country, and the region only when its application asks which region, "
+                                             "from the regions it lists. The same as choosing it on its card.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["ref", "country", "region"],
+                      "properties": {
+                          "ref": {"type": "string", "description": "The badge application's id, from their list."},
+                          "country": {"type": "string", "description": "The country as its ISO 3166-1 alpha-2 code."},
+                          "region": {"type": ["string", "null"], "description": "One of the regions its application "
+                                                                                 "lists, or null."}}}},
     {"name": "set_view", "description": "How their own phone lays things out, from these choices only. null keeps a "
                                         "choice as it is; reset true restores the usual layout first.",
      "input_schema": {"type": "object", "additionalProperties": False,
@@ -471,8 +480,29 @@ def _badge_state(a: dict) -> str:
     if a.get("state") == "proof" and a.get("again") == BADGE_CHANGED:
         return BADGE_ASKS_ANEW
     if a.get("state") == "proof" and a.get("again"):
-        return BADGE_SEND_AGAIN
-    return BADGE_STATES.get(a.get("state")) or BADGE_STATES["checking"]
+        return BADGE_SEND_AGAIN + _badge_place(a)
+    return (BADGE_STATES.get(a.get("state")) or BADGE_STATES["checking"]) + _badge_place(a)
+
+
+def _badge_place(a: dict) -> str:
+    """Where an application waiting for proof is held, in fixed words with its own codes and names, for their own
+    context only: what its card asks (which country, or which region from its list), or where they said."""
+    if a.get("state") != "proof":
+        return ""
+    place = a.get("place") if isinstance(a.get("place"), dict) else None
+    if a.get("place_ask") == "region" and isinstance(a.get("regions"), list):
+        return f" It asks which region of {_line(place and place.get('country'), 2)} they hold it in, one of: " \
+            + _line(", ".join(str(r) for r in a["regions"]), 3000) + "."
+    if a.get("place_ask") == "country":
+        return " It asks which country they hold it in." if place is None else \
+            " Belong found it isn't granted where they said; it asks which other country they hold it in."
+    if place:
+        where = _line(place.get("country"), 2) + (f", {_line(place.get('region'), 60)}" if place.get("region") else "")
+        return f" They hold it in {where}."
+    return ""
+
+
+BADGE_PLACE_ARGS = frozenset({"ref", "country", "region"})
 
 
 BADGE_ARGS = frozenset({"name", "proof", "lapses"})

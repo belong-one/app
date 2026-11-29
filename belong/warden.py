@@ -1629,7 +1629,9 @@ def badge_counts_problems(reply) -> list:
 # #145, #155): the Warden's own copy of the shape, the states and the proof kinds (badges.py has its own). One that is
 # over is never shown: it is deleted from the person's view at once, so "closed" is no state a phone may get.
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
-                            "late", "proven", "about", "checklist", "where", "missing", "code", "sites"})
+                            "late", "proven", "about", "checklist", "where", "missing", "code", "sites", "place",
+                            "place_ask", "place_hint", "regions", "place_state", "documents", "register"})
+BADGE_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
@@ -1687,6 +1689,85 @@ _ASK_REF = re.compile(r"[0-9a-f]{12}")
 _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def place_region_ok(name) -> bool:
+    """One region's name, by the Warden's own copy of the shape: 1 to PLACE_REGION_MAX characters of letters in words,
+    no digits, no contact details, wording that isn't allowed, trust wording or words to an AI."""
+    return isinstance(name, str) and 0 < len(name) <= PLACE_REGION_MAX and bool(_PLACE_REGION.fullmatch(name)) \
+        and not any(rx.search(name) for _, rx in CONTACT_RULES) and not banned_problems(name, "badge") \
+        and not _SETUP_TRUST.search(name) and not _SETUP_ORDERS.search(name)
+
+
+def place_regions_problems(names) -> list:
+    """The region names one country's research gave: PLACE_REGIONS_MOST different names, each by place_region_ok."""
+    lo, hi = PLACE_REGIONS_MOST
+    if not (isinstance(names, list) and lo <= len(names) <= hi and all(place_region_ok(n) for n in names)
+            and len({n.casefold() for n in names}) == len(names)):
+        return [f"a country's regions are {lo} to {hi} plain names"]
+    return []
+
+
+def place_known_country(code) -> bool:
+    """A real ISO 3166-1 alpha-2 code: two capital letters the published world list knows as a country's own."""
+    if not (isinstance(code, str) and _COUNTRY_CODE.fullmatch(code)):
+        return False
+    known = world_country(code)
+    return known is not None and known[0] == code
+
+
+def place_documents_problems(docs, kinds) -> list:
+    """The documents that prove a badge in one place: PLACE_DOCUMENTS_MOST different phrases, each by
+    setup_text_problems ("document", by its badge's kinds: never on a badge proven by answers)."""
+    lo, hi = PLACE_DOCUMENTS_MOST
+    if not (isinstance(docs, list) and lo <= len(docs) <= hi
+            and len({d.casefold() if isinstance(d, str) else repr(d) for d in docs}) == len(docs)):
+        return [f"a place's documents are {lo} to {hi}"]
+    if any(setup_text_problems(d, "document", kinds) for d in docs):
+        return ["a place's document doesn't pass the Warden's check"]
+    return []
+
+
+def badge_place_problem(r) -> str | None:
+    """Where an application waiting for proof is held, as its own phone may show it (TRUST.md #159): never on a badge
+    proven by answers; place None or exactly {country: a real code, region: None or a region's name}; place_ask None,
+    "country" (with no place, or a place where it isn't granted) or "region" (with a place and no region, and regions
+    the list it is picked from); place_hint only while the country is asked and none picked, a real code; place_state
+    one of BADGE_PLACE_STATES only with a place and nothing asked but a new country; documents and register only when
+    done, by their phrase rules, and then no where list."""
+    kinds = r["proof"]["kinds"]
+    place, ask, hint, regions, state = r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"]
+    docs, register = r["documents"], r["register"]
+    if kinds == ["questions"] or "questions" in kinds:
+        if (place, ask, hint, regions, state, docs, register) != (None,) * 7:
+            return "where a badge is held, on a badge proven by answers"
+        return None
+    if place is not None and not (isinstance(place, dict) and set(place) == {"country", "region"}
+                                  and place_known_country(place["country"])
+                                  and (place["region"] is None or place_region_ok(place["region"]))):
+        return "a badge's place that isn't a country and a region's name"
+    if ask not in (None, "country", "region"):
+        return "a badge's place asked for other than a country or a region"
+    if ask == "region" and not (place is not None and place["region"] is None and not place_regions_problems(regions)
+                                and state is None):
+        return "a region asked without its country's list of regions"
+    if ask != "region" and regions is not None:
+        return "a list of regions where no region is asked"
+    if hint is not None and not (ask == "country" and place is None and place_known_country(hint)):
+        return "a country to start on other than a real code, or where no country is asked"
+    if ask == "country" and place is not None and state != "no":
+        return "a new country asked where the badge isn't refused"
+    if state is not None and (place is None or state not in BADGE_PLACE_STATES):
+        return "how a badge's place stands, other than a fixed one, or without a place"
+    if place is not None and ask is None and state is None:
+        return "a badge's place that stands nowhere"
+    if (docs is not None or register is not None) and state != "done":
+        return "a place's documents on a place not done"
+    if state == "done" and (docs is None or place_documents_problems(docs, kinds) or r["where"] is not None
+                            or (register is not None and setup_text_problems(register, "register", kinds))
+                            or r["checklist"] is None):
+        return "what proves a badge in one place, other than what passes the Warden's check"
+    return None
+
+
 def badge_applications_problems(rows) -> list:
     """A person's own public badge applications, as their phone may show them: a list of at most BADGE_ASKS_MAX rows,
     each exactly its keys; a 12-hex ref; a name of plain short text (no board token, no account id or keyed hash); a
@@ -1726,9 +1807,15 @@ def badge_applications_problems(rows) -> list:
             return ["what a badge means, other than a line that passes the Warden's check, or on a badge not held"]
         if r["state"] != "proof":
             if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
-                    r["missing"], r["code"], r["sites"]) != (None,) * 9:
-                return ["what to send, or why proof was sent back, on an application not waiting for proof"]
+                    r["missing"], r["code"], r["sites"]) != (None,) * 9 \
+                    or (r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"], r["documents"],
+                        r["register"]) != (None,) * 7:
+                return ["what to send, why proof was sent back, or where it is held, on an application not waiting "
+                        "for proof"]
             continue
+        problem = badge_place_problem(r)
+        if problem:
+            return [problem]
         profile = "profile_code" in r["proof"]["kinds"]
         if r["code"] is not None and not (profile and isinstance(r["code"], str)
                                           and BADGE_PROFILE_CODE.fullmatch(r["code"])):
@@ -1783,6 +1870,14 @@ SETUP_CHECKLIST_MOST = (2, 5)
 # places.country) and a phrase by the checklist items' rule; no country twice, never on a badge proven by answers.
 SETUP_WHERE_MOST = (0, 8)
 SETUP_WHERE_MAX = 100
+# What proves a badge in one place (badges.DOCUMENTS_MIN to DOCUMENTS_MAX, DOCUMENT_MAX, REGISTER_MAX, REGIONS_MIN to
+# REGIONS_MAX, REGION_MAX; TRUST.md #159): the Warden's own copy of the sizes and of a region name's shape.
+PLACE_DOCUMENTS_MOST = (1, 4)
+PLACE_DOCUMENT_MAX = 100
+PLACE_REGISTER_MAX = 120
+PLACE_REGIONS_MOST = (2, 80)
+PLACE_REGION_MAX = 60
+_PLACE_REGION = re.compile(r"[^\W\d_]+(?:(?:[ '’.-]|, )+[^\W\d_]+)*\.?")
 SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where", "sites"})  # a badge's setup, exactly
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
@@ -1840,7 +1935,7 @@ _SETUP_SPEAKS_OF = re.compile(r"\b(?:you|your|yours|yourself|yourselves|their|th
                               r"applicants?|holders?)\b", re.I)
 _SETUP_ABOUT_SOMEONE = re.compile(r"\b(?:diagnos(?:is|es|ed)|medications?|prescriptions?|symptoms?|disorders?|"
                                   r"vot(?:e|es|ed|ing)|worship(?:s|ped|ping)?)\b", re.I)
-_SETUP_ASKED = ("question", "guide", "item", "where")
+_SETUP_ASKED = ("question", "guide", "item", "where", "document", "register")
 
 
 def _setup_says_of_someone(words) -> bool:
@@ -1915,11 +2010,12 @@ def setup_asks_sensitive(text, what="about") -> bool:
 
 def setup_text_problems(text, what: str, kinds=None) -> list:
     """One line of a badge's setup (what: "guide", "about", "item", "where" or "question") by the fixed rules above (a
-    where entry's phrase as an item, at its own size); a guide by its badge's proof
+    where entry's phrase as an item, at its own size, and so a place's document and register phrases, "document" and
+    "register"); a guide by its badge's proof
     kinds (a questionnaire badge's, or one whose kinds aren't given, by the questions' whole personal rule; any other
     by the same rule less the document words). Empty list = fine."""
-    most = {"guide": SETUP_GUIDE_MAX, "about": SETUP_ABOUT_MAX, "item": SETUP_ITEM_MAX,
-            "where": SETUP_WHERE_MAX}.get(what, SETUP_QUESTION_MAX)
+    most = {"guide": SETUP_GUIDE_MAX, "about": SETUP_ABOUT_MAX, "item": SETUP_ITEM_MAX, "where": SETUP_WHERE_MAX,
+            "document": PLACE_DOCUMENT_MAX, "register": PLACE_REGISTER_MAX}.get(what, SETUP_QUESTION_MAX)
     if not isinstance(text, str) or not text.strip() or len(text) > most or text != text.strip():
         return ["not one short line"]
     if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text) or HELD_TOKEN.search(text) \
@@ -1933,7 +2029,7 @@ def setup_text_problems(text, what: str, kinds=None) -> list:
         return ["an ask for something sensitive about the applicant"]
     if re.search(r"[.!?;]\s", text) or "!" in text or ";" in text:
         return ["more than one sentence"]
-    if what in ("item", "where"):  # a phrase: no sentence punctuation; the guide's personal rule for its badge's kinds
+    if what in ("item", "where", "document", "register"):  # a phrase: no sentence punctuation; the guide's personal rule
         if any(c in text for c in ".?:"):
             return ["not one plain phrase"]
         documents = isinstance(kinds, (list, tuple)) and bool(kinds) and "questions" not in kinds
@@ -2243,6 +2339,96 @@ def country_request_problems(request, country) -> list:
     if not (isinstance(c, str) and _COUNTRY_CODE.fullmatch(c) and isinstance(country, str) and c == country):
         return ["a country request's country isn't the applicant's own identity document's"]
     return []
+
+
+# The place step of Belong's proof check (proof_check.place_request; TRUST.md #159): the Warden's own copy of its shape.
+# It carries a badge, its kinds and a place, nothing about anyone: its answer is for everyone who holds it there.
+PLACE_REQUEST_KEYS = frozenset({"badge", "proof", "country", "region"})
+
+
+def place_request_problems(request, country, region) -> list:
+    """A place step's request, before it goes to Belong's proof check: exactly its four keys; the badge a short plain
+    name (as a country request's); its proof one or more different fixed kinds, never answers alone; the country a real
+    ISO 3166-1 alpha-2 code and the region None or a region's name, the very place the badge store asked to research
+    (country, region). Nothing else: no name, ref, account or proof."""
+    if not isinstance(request, dict) or set(request) != PLACE_REQUEST_KEYS:
+        return ["a place request has exactly its keys"]
+    name = request["badge"]
+    if not _badge_text_ok(name, "name") or not 1 <= len(name.split()) <= PUBLIC_NAME_MOST_WORDS \
+            or any(c in name for c in ".!?:;\"{}[]<>\n"):
+        return ["a place request's badge isn't a short plain name"]
+    proof = request["proof"]
+    if not (isinstance(proof, list) and 1 <= len(proof) <= len(BADGE_ASK_PROOF) and len(set(map(str, proof))) == len(proof)
+            and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in proof) and "questions" not in proof):
+        return ["a place request's proof isn't its fixed kinds"]
+    if not (place_known_country(request["country"]) and request["country"] == country):
+        return ["a place request's country isn't the place asked for"]
+    if not (request["region"] == region and (region is None or place_region_ok(region))):
+        return ["a place request's region isn't the place asked for"]
+    return []
+
+
+def place_research_problems(got, kinds, region) -> list:
+    """What Belong's AI found proves a badge in one place (proof_check.read_place), before the badge store keeps it:
+    ("no", None); ("anywhere", None) (a status not tied to any country); ("regional", names) only for a country alone (region None), the names by place_regions_problems; or
+    ("done", exactly {guide, checklist, documents, register}): the guide one line by setup_text_problems (by its badge's
+    kinds), the checklist by setup_checklist_problems, the documents by place_documents_problems and the register None
+    or a phrase by setup_text_problems ("register"). Never on a badge proven by answers."""
+    if not (isinstance(kinds, (list, tuple)) and kinds and "questions" not in kinds):
+        return ["a place's research on a badge proven by answers"]
+    if not (isinstance(got, tuple) and len(got) == 2 and got[0] in ("no", "anywhere", "regional", "done")):
+        return ["a place's research isn't one of its four answers"]
+    state, body = got
+    if state in ("no", "anywhere"):
+        return [] if body is None else ["a place where the badge isn't granted, or not tied to a country, with more said"]
+    if state == "regional":
+        if region is not None:
+            return ["regions of a region"]
+        return place_regions_problems(body)
+    if not (isinstance(body, dict) and set(body) == {"guide", "checklist", "documents", "register"}):
+        return ["what proves a badge in one place is exactly its line, checklist, documents and register"]
+    if body["guide"] in SETUP_FIXED or setup_text_problems(body["guide"], "guide", kinds):
+        return ["a place's line of what to send doesn't pass the Warden's check"]
+    out = setup_checklist_problems(body["checklist"], kinds) + place_documents_problems(body["documents"], kinds)
+    if body["register"] is not None and setup_text_problems(body["register"], "register", kinds):
+        out.append("a place's register doesn't pass the Warden's check")
+    return out
+
+
+def place_research_reduced(got, kinds):
+    """A place's research that fails place_research_problems, with only its failing parts taken out: a register phrase
+    that fails dropped (None), and of its documents only those that pass (the first of any given twice). The caller
+    keeps it only if it then passes; else None."""
+    if not (isinstance(got, tuple) and len(got) == 2 and got[0] == "done" and isinstance(got[1], dict)
+            and set(got[1]) == {"guide", "checklist", "documents", "register"}):
+        return None
+    body = dict(got[1])
+    if body["register"] is not None and setup_text_problems(body["register"], "register", kinds):
+        body["register"] = None
+    if isinstance(body["documents"], list):
+        kept, seen = [], set()
+        for d in body["documents"]:
+            if not setup_text_problems(d, "document", kinds) and d.casefold() not in seen:
+                seen.add(d.casefold())
+                kept.append(d)
+        body["documents"] = kept[:PLACE_DOCUMENTS_MOST[1]]
+    return "done", body
+
+
+EXAMINE_PLACE_KEYS = frozenset({"country", "region", "documents", "register"})
+
+
+def examine_place_problems(place, kinds) -> list:
+    """Where an applicant holds the badge, as an examine request carries it (proof_check.examine_place): exactly its
+    four keys, a real code, a region None or a region's name, documents and register by their phrase rules."""
+    if not isinstance(place, dict) or set(place) != EXAMINE_PLACE_KEYS:
+        return ["an examine request's place has exactly its keys"]
+    if not place_known_country(place["country"]) or not (place["region"] is None or place_region_ok(place["region"])):
+        return ["an examine request's place isn't a country and a region's name"]
+    out = place_documents_problems(place["documents"], kinds)
+    if place["register"] is not None and setup_text_problems(place["register"], "register", kinds):
+        out.append("an examine request's register doesn't pass the Warden's check")
+    return out
 
 
 def _badge(person) -> str:
@@ -3450,6 +3636,41 @@ class Warden:
         if country_request_problems(request, country):
             return None
         return {"badge": request["badge"], "proof": list(request["proof"]), "country": request["country"]}
+
+    def exit_place_request(self, request, country, region):
+        """A place step's request for Belong's proof check (proof_check.place_request): a copy if it has exactly its
+        shape and carries the very place the badge store asked to research (place_request_problems), else None and
+        nothing is sent. No receipt: it names no one."""
+        if place_request_problems(request, country, region):
+            return None
+        return {"badge": request["badge"], "proof": list(request["proof"]), "country": request["country"],
+                "region": request["region"]}
+
+    def exit_place_research(self, got, kinds, region):
+        """What Belong's AI found proves a badge in one place (proof_check.read_place): a copy if it passes the fixed
+        rules (place_research_problems), or with only its failing parts taken out if that then passes (a register phrase
+        that fails is dropped, and documents that fail, at least one passing), else None and the research counts as a
+        failed try. Only then may the badge store keep it
+        (badges.BadgeBook.public_place_done). No receipt: it is about a badge and a place, never anyone."""
+        if place_research_problems(got, kinds, region):
+            got = place_research_reduced(got, kinds)
+            if got is None or place_research_problems(got, kinds, region):
+                return None
+        state, body = got
+        if state == "done":
+            body = {"guide": body["guide"], "checklist": list(body["checklist"]), "documents": list(body["documents"]),
+                    "register": body["register"]}
+        elif state == "regional":
+            body = list(body)
+        return state, body
+
+    def exit_examine_place(self, place, kinds):
+        """Where an applicant holds the badge, for their own examine request only (proof_check.examine_place): a copy
+        if it passes examine_place_problems, else None and the request goes with no place (the badge's own words)."""
+        if place is None or examine_place_problems(place, kinds):
+            return None
+        return {"country": place["country"], "region": place["region"], "documents": list(place["documents"]),
+                "register": place["register"]}
 
     def exit_admin_applications(self, counts):
         """Application counts for Belong's admin panel (TRUST.md #145): a copy if they are exactly one floored count per

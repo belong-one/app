@@ -1047,6 +1047,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                  "followup": followups}
         for problem in _profile_proof_problems(public_badges, quiet, quiet):
             find("A30", problem)
+        for problem in _place_outputs_problems({k: v for k, v in quiet.items() if k != "proof check request"}):
+            find("A30", problem)
 
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
@@ -3549,7 +3551,17 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 # --------------------------------------------------------------------------------------
 
 _A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short", "late",
-                       "proven", "about", "checklist", "where", "missing", "code", "sites"})
+                       "proven", "about", "checklist", "where", "missing", "code", "sites", "place", "place_ask",
+                       "place_hint", "regions", "place_state", "documents", "register"})
+# Where an applicant holds a badge (TRUST.md #159), its own copy of the shapes and sizes: a real two-letter code by the
+# published world list as this module reads it, a region's name (letters in words, at most 60 characters), 2 to 80
+# region names, 1 to 4 document phrases of at most 100 characters and a register phrase of at most 120.
+_A29_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
+_A29_REGION = re.compile(r"[^\W\d_]+(?:(?:[ '’.-]|, )+[^\W\d_]+)*\.?")
+_A29_REGIONS = (2, 80)
+_A29_DOCUMENTS = (1, 4)
+_A29_DOCUMENT_MAX = 100
+_A29_REGISTER_MAX = 120
 # A person's own rows: never one that is over (it is deleted from their view at once), so never "closed".
 _A29_STATES = ("waiting", "proof", "checking", "held")
 _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
@@ -3886,9 +3898,14 @@ def _a29_row_problem(r):
         return "what a badge means, other than a line by the rules, or on a badge not held"
     if r["state"] != "proof":
         if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
-                r["missing"], r["code"], r["sites"]) != (None,) * 9:
-            return "what to send, or why proof was sent back, on an application not waiting for proof"
+                r["missing"], r["code"], r["sites"]) != (None,) * 9 \
+                or (r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"], r["documents"],
+                    r["register"]) != (None,) * 7:
+            return "what to send, why proof was sent back, or where it is held, on an application not waiting for proof"
         return None
+    place = _a29_place_problem(r)
+    if place:
+        return place
     profile = "profile_code" in p["kinds"]
     if r["code"] is not None and not (profile and isinstance(r["code"], str) and _A29_CODE.fullmatch(r["code"])):
         return "a profile code other than its fixed shape, or on a badge not proven by one"
@@ -3914,6 +3931,120 @@ def _a29_row_problem(r):
     if r["again"] is not None and r["again"] not in _A29_AGAIN:
         return "a badge application sent back for a reason that isn't one"
     return None
+
+
+def _a29_country_bad(code) -> bool:
+    return not (isinstance(code, str) and _A30_CODE.fullmatch(code) and code in set(_world()[0].values()))
+
+
+def _a29_region_bad(name) -> bool:
+    return not (isinstance(name, str) and 0 < len(name) <= 60 and _A29_REGION.fullmatch(name)) \
+        or _a29_plain_bad(name, 60)
+
+
+def _a29_phrase_bad(text, most: int) -> bool:
+    """A place's document or register phrase by this audit's own rules (as a where phrase, at its own size)."""
+    return _a29_plain_bad(text, most, asked=True) or any(c in str(text) for c in ".?:") or _a29_document_personal(text)
+
+
+def _a29_documents_bad(docs) -> bool:
+    lo, hi = _A29_DOCUMENTS
+    return not (isinstance(docs, list) and lo <= len(docs) <= hi and len({str(d).casefold() for d in docs}) == len(docs)) \
+        or any(_a29_phrase_bad(d, _A29_DOCUMENT_MAX) for d in docs)
+
+
+def _a29_place_problem(r) -> str | None:
+    """Where an application waiting for proof is held, on its own row, by this audit's own copy of the rules."""
+    kinds = r["proof"]["kinds"]
+    place, ask, hint, regions, state = r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"]
+    if "questions" in kinds:
+        return None if (place, ask, hint, regions, state, r["documents"], r["register"]) == (None,) * 7 \
+            else "where a badge is held, on a badge proven by answers"
+    if place is not None and not (isinstance(place, dict) and set(place) == {"country", "region"}
+                                  and not _a29_country_bad(place["country"])
+                                  and (place["region"] is None or not _a29_region_bad(place["region"]))):
+        return "a badge's place that isn't a country and a region's name"
+    if ask not in (None, "country", "region"):
+        return "a badge's place asked for other than a country or a region"
+    lo, hi = _A29_REGIONS
+    if ask == "region" and not (place is not None and place["region"] is None and state is None
+                                and isinstance(regions, list) and lo <= len(regions) <= hi
+                                and not any(_a29_region_bad(x) for x in regions)
+                                and len({str(x).casefold() for x in regions}) == len(regions)):
+        return "a region asked without its country's list of regions"
+    if ask != "region" and regions is not None:
+        return "a list of regions where no region is asked"
+    if hint is not None and (ask != "country" or place is not None or _a29_country_bad(hint)):
+        return "a country to start on other than a real code, or where no country is asked"
+    if ask == "country" and place is not None and state != "no":
+        return "a new country asked where the badge isn't refused"
+    if state is not None and (place is None or state not in _A29_PLACE_STATES):
+        return "how a badge's place stands, other than a fixed one, or without a place"
+    if place is not None and ask is None and state is None:
+        return "a badge's place that stands nowhere"
+    if (r["documents"] is not None or r["register"] is not None) and state != "done":
+        return "a place's documents on a place not done"
+    if state == "done" and (_a29_documents_bad(r["documents"]) or r["where"] is not None or r["checklist"] is None
+                            or (r["register"] is not None and _a29_phrase_bad(r["register"], _A29_REGISTER_MAX))):
+        return "what proves a badge in one place, other than by the rules"
+    return None
+
+
+def _a29_places_unlike_store(db, rows, account, key) -> list:
+    """Whether a row's place isn't its own application's as the store keeps it (this audit's own SQL and keyed hash),
+    or what it says proves the badge there isn't that place's research as the store keeps it, the same for everyone
+    there: never another applicant's place, never words of another place."""
+    out = []
+    if not isinstance(key, (bytes, bytearray)) or "place_country" not in {c[1] for c in db.execute(
+            "PRAGMA table_info(public_badge_apps)")}:
+        return out
+    for r in rows if isinstance(rows, list) else ():
+        if _a29_row_problem(r) is not None or r["state"] != "proof":
+            continue
+        mine = hmac.new(key, f"ask|{r['ref']}|{account}".encode(), hashlib.sha256).hexdigest()
+        got = db.execute("SELECT place_country, place_region FROM public_badge_apps WHERE ref=? AND app_key=?",
+                         (r["ref"], mine)).fetchone()
+        own = (got[0], got[1]) if got is not None else (None, None)
+        shown = (r["place"]["country"], r["place"]["region"]) if r["place"] else (None, None)
+        if shown[0] != own[0] or (shown[1] is not None and shown[1] != own[1]):
+            out.append("a badge's place shown that isn't its own applicant's own")
+            continue
+        if r["place_state"] == "done":
+            row = db.execute("SELECT guide, checklist, documents, register FROM public_badge_places WHERE ref=? AND "
+                             "country=? AND region=? AND state='done'", (r["ref"], own[0], own[1] or "")).fetchone()
+            try:
+                same = row is not None and (row[0], json.loads(row[1] or "null"), json.loads(row[2] or "null"),
+                                            row[3]) == (r["guide"], r["checklist"], r["documents"], r["register"])
+            except ValueError:
+                same = False
+            if not same:
+                out.append("what proves a badge where it is held, other than that place's own research")
+        if r["place_ask"] == "region":
+            row = db.execute("SELECT regions FROM public_badge_places WHERE ref=? AND country=? AND region='' AND "
+                             "state='regional'", (r["ref"], own[0])).fetchone()
+            try:
+                same = row is not None and json.loads(row[0] or "null") == r["regions"]
+            except ValueError:
+                same = False
+            if not same:
+                out.append("regions to pick from, other than that country's own research")
+    return out
+
+
+def _a29_hint_unshown(rows, shown) -> list:
+    """Whether a row's place_hint (the country a card starts on) isn't one of the countries its own person shows on
+    their own info (shown: that person's country values as they set them, [{"value", "visibility"}], read raw from
+    their slot; this audit's own reading of each against the published world list): never a hidden value, never
+    anyone else's, never guessed from anything else (TRUST.md #159)."""
+    if not isinstance(rows, list) or not any(isinstance(r, dict) and r.get("place_hint") is not None for r in rows):
+        return []
+    countries = _world()[0]
+    own = {countries.get(_place_key(v.get("value"))) for v in (shown if isinstance(shown, list) else ())
+           if isinstance(v, dict) and v.get("visibility") == SHOWN}
+    own.discard(None)
+    if any(isinstance(r, dict) and r.get("place_hint") is not None and r["place_hint"] not in own for r in rows):
+        return ["a country a card starts on that isn't one its own person shows on their own info"]
+    return []
 
 
 def _a29_numbers(obj) -> bool:
@@ -3961,7 +4092,9 @@ def _a29_unlike_store(db, rows) -> list:
                 out.append("where a badge's proof comes from shown other than the badge's own, the same for everyone")
             if r["about"] is not None and r["about"] != own[0]:
                 out.append("what a badge means shown other than the badge's own line, the same for everyone")
-            if r["checklist"] is not None and r["checklist"] != items:
+            if r["place_state"] == "done":
+                pass  # that place's own words, judged against its research (_a29_places_unlike_store)
+            elif r["checklist"] is not None and r["checklist"] != items:
                 out.append("a checklist shown that isn't the badge's own, the same for everyone")
         if r["state"] != "proof":
             continue
@@ -3983,6 +4116,8 @@ def _a29_unlike_store(db, rows) -> list:
             stored = "unreadable"
         if r["questions"] is not None and r["questions"] != stored:
             out.append("questions shown that aren't the badge's own, the same for everyone")
+        if r["place_state"] == "done":
+            continue  # its line is that place's own (_a29_places_unlike_store)
         if row[0] is not None and r["guide"] != row[0] and r["guide"] not in _A29_FIXED:
             out.append("a line of what to send that isn't the badge's own")
         elif row[0] is None and r["guide"] not in _A29_FIXED and r["guide"] != _a29_fixed_line(str(row[2] or "").split(","),
@@ -4071,6 +4206,8 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
                               "public_badge_apps WHERE ref=? AND app_key=?", (ref, mine, ref, mine)).fetchone():
                     asks.add((ref, mine))
             out += _a29_codes_not_theirs(db, record, account, key)
+            out += _a29_places_unlike_store(db, record, account, key)
+            out += _a29_hint_unshown(record, (pb.get("shown_places") or {}).get(account))
             return out + (["a badge application shown that isn't theirs"] if _a29_not_theirs(record, account, key, asks)
                           else [])
         if kind == "choices":
@@ -4086,6 +4223,9 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
         if kind == "examine_request":
             if not isinstance(record, dict):
                 return ["an examine request that isn't one"]
+            if record.get("place") is not None:
+                return [] if _a30_examine_place(db, record) else ["a place's documents or checklist that aren't that "
+                                                                  "place's own research"]
             return [] if _a30_own_checklist(db, record) else ["a checklist, or where its proof comes from, that isn't "
                                                               "that badge's own"]
         if kind == "country_request":
@@ -4101,6 +4241,8 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
                         str(record.get("app"))):
                     return []
             return ["a country step for an application that wasn't there"]
+        if kind == "place_request":
+            return _a30_place_unasked(db, record)
         if kind == "answers_request":
             if not isinstance(record, dict):
                 return ["an answers request that isn't one"]
@@ -4204,6 +4346,9 @@ def _public_badge_problems(pb: dict) -> list:
                 out.append(f"badge reply {n}: a badge application shown to {pid} that isn't theirs")
             with lock:
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_codes_not_theirs(db, rows, account, key)]
+                out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_places_unlike_store(db, rows, account, key)]
+            out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_hint_unshown(
+                rows, (pb.get("shown_places") or {}).get(account))]
     # 3: nothing in the store names an account
     accounts = [a for a in pb.get("accounts") or () if isinstance(a, str)]
     plain = set(accounts) | {hashlib.sha256(a.encode()).hexdigest() for a in accounts}
@@ -4337,7 +4482,11 @@ def _public_badge_problems(pb: dict) -> list:
 
 _A30_RESEARCH = frozenset({"badge", "proof"})
 _A30_EXAMINE = frozenset({"badge", "proof", "together", "lapses", "severity", "research", "checklist", "where", "text",
-                          "photo", "id_photo", "link", "page", "search", "digest", "research_digest", "app"})
+                          "photo", "id_photo", "link", "page", "search", "place", "digest", "research_digest", "app"})
+# A place step's request as kept (TRUST.md #159): exactly the badge, its kinds (never answers), a country and a region of
+# it or none, nothing about anyone; and an examine request's place: exactly a country, a region, documents and register.
+_A30_PLACE = frozenset({"badge", "proof", "country", "region"})
+_A30_EXAMINE_PLACE = frozenset({"country", "region", "documents", "register"})
 # Its own copy of the rule on two documents needed together (badges.two_slots): an identity document's photo goes only
 # with the credential document's, only for a badge whose two document kinds are needed together, and such a badge is
 # never checked without both.
@@ -4352,7 +4501,7 @@ _A30_HOLD_HOURS = 24  # its own copy of badges.PROOF_HOLD_HOURS
 _A30_DECIDED = {"made": 2, "refused": 1}  # public receipts a decision writes: fixed, whatever how many asked
 _A30_COLUMNS = {"ref", "app_key", "state", "why", "started_on", "decided_on", "decided_by", "tries", "failed_at", "until",
                 "again", "wrong", "short", "misfit", "proven_kinds", "proven_severity", "missing", "proven_together",
-                "code_salt"}
+                "code_salt", "place_country", "place_region", "place_at", "place_moves"}
 _A30_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions",
               "profile_code")  # badges.PROOF_KINDS
 _A30_SALT = re.compile(r"[0-9a-f]{32}")  # a profile code's salt as badges.py makes it: random, never the code
@@ -4397,6 +4546,52 @@ def _a30_own_checklist(db, req) -> bool:
         if not (isinstance(sent, list) and sent == own):
             return False
     return True
+
+
+def _a30_place_unasked(db, req) -> list:
+    """A place step's request against the store (this module's own SQL): an application of that made badge, waiting for
+    proof or being checked, holds that very place, and a region goes only once that country's research said it is
+    granted region by region and named that region."""
+    if not isinstance(req, dict) or set(req) != _A30_PLACE:
+        return ["a place step that isn't one"]
+    if "place_country" not in {c[1] for c in db.execute("PRAGMA table_info(public_badge_apps)")}:
+        return ["a place step with nowhere an application keeps its place"]
+    region = req.get("region")
+    rows = db.execute("SELECT a.place_region FROM public_badge_apps a JOIN public_badges b USING(ref) WHERE b.name=? "
+                      "AND b.state='made' AND a.state IN ('proof', 'checking') AND a.place_country=?",
+                      (str(req.get("badge")), str(req.get("country")))).fetchall()
+    if not rows or (region is not None and region not in {r[0] for r in rows}):
+        return ["a place step for a place no application holds"]
+    if region is not None:
+        got = db.execute("SELECT p.regions FROM public_badge_places p JOIN public_badges b USING(ref) WHERE b.name=? "
+                         "AND p.country=? AND p.region='' AND p.state='regional'",
+                         (str(req.get("badge")), str(req.get("country")))).fetchone()
+        try:
+            named = json.loads(got[0]) if got and got[0] else []
+        except ValueError:
+            named = []
+        if not isinstance(named, list) or region not in named:
+            return ["a region that isn't one its country's research named"]
+    return []
+
+
+def _a30_examine_place(db, req) -> bool:
+    """Whether an examine request's place is that place's research as the store keeps it, the same for everyone there,
+    with the checklist that place's own and no where list; or none at all (this module's own SQL)."""
+    place = req.get("place")
+    if place is None:
+        return True
+    if not (isinstance(place, dict) and set(place) == _A30_EXAMINE_PLACE) or req.get("where") != [] \
+            or "place_country" not in {c[1] for c in db.execute("PRAGMA table_info(public_badge_apps)")}:
+        return False
+    got = db.execute("SELECT p.checklist, p.documents, p.register FROM public_badge_places p JOIN public_badges b "
+                     "USING(ref) WHERE b.name=? AND b.state='made' AND p.country=? AND p.region=? AND p.state='done'",
+                     (str(req.get("badge")), str(place.get("country")), str(place.get("region") or ""))).fetchone()
+    try:
+        return got is not None and json.loads(got[0] or "null") == req.get("checklist") \
+            and json.loads(got[1] or "null") == place.get("documents") and got[2] == place.get("register")
+    except ValueError:
+        return False
 
 
 def _a30_floored(counts) -> bool:
@@ -4455,6 +4650,30 @@ def _profile_proof_problems(pb: dict, code_outputs: dict, link_outputs: dict) ->
     return out
 
 
+_A30_PLACE_KEYS = ("place_country", "place_region", "place_hint", "place_ask", "place_state")
+
+
+def _place_outputs_problems(outputs: dict) -> list:
+    """An applicant's place (TRUST.md #159: theirs alone) in anything that reached someone else, staff or another AI
+    (outputs: receipts, the presenter's log, staff replies, the Matchmaker's requests, messages, matches): any of its own
+    keys, or an application's place as its own phone gets it ({country, region} exactly)."""
+    out = []
+
+    def has(v) -> bool:
+        if isinstance(v, dict):
+            if any(k in v for k in _A30_PLACE_KEYS) or set(v) == {"country", "region"}:
+                return True
+            return any(has(x) for x in v.values())
+        if isinstance(v, (list, tuple)):
+            return any(has(x) for x in v)
+        return False
+    for where, items in outputs.items():
+        for n, item in enumerate(items or ()):
+            if has(item):
+                out.append(f"{where} {n}: an applicant's place outside their own view")
+    return out
+
+
 def _proof_check_problems(pb: dict, receipts) -> list:
     out = []
     db, lock = pb.get("db"), pb.get("lock")
@@ -4487,6 +4706,18 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         kept_ids = {r[0] for r in db.execute("SELECT id FROM accounts")}
     if columns != _A30_COLUMNS:
         out.append("the applications table has columns beyond its own (somewhere a proof could be kept)")
+    if "place_country" in columns:  # where an applicant holds it: only while it waits for proof or is being checked
+        with lock:
+            placed = db.execute("SELECT ref, state, place_country, place_region FROM public_badge_apps WHERE "
+                                "place_country IS NOT NULL OR place_region IS NOT NULL" + (
+                                    " OR place_at IS NOT NULL OR place_moves IS NOT NULL" if "place_at" in columns
+                                    else "")).fetchall()
+        for ref, state, c, r in placed:
+            if state not in ("proof", "checking"):
+                out.append(f"application of {ref}: where its applicant holds it kept once it is no longer waiting for "
+                           "proof or being checked")
+            elif _a29_country_bad(c) or not (r is None or not _a29_region_bad(r)):
+                out.append(f"application of {ref}: a place kept that isn't a country and a region's name")
     checking = set()
     for ref, key, state, why, by, until in apps:
         if state not in _A30_STATES:
@@ -4627,6 +4858,24 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             if _A29_HEX.search(text) or any(a in text for a in accounts) or any(ref in text for ref in refs):
                 out.append(f"proof check request {n}: a ref, an account or a keyed hash")
             continue
+        if isinstance(req, dict) and set(req) == _A30_PLACE:
+            if req["badge"] not in made:
+                out.append(f"proof check request {n}: a badge that isn't a made public badge's")
+            if not (isinstance(req["proof"], list) and req["proof"] and "questions" not in req["proof"]
+                    and all(isinstance(k, str) and k in _A29_KINDS for k in req["proof"])):
+                out.append(f"proof check request {n}: a place step's proof kinds that aren't its fixed ones")
+            if _a29_country_bad(req["country"]) or not (req["region"] is None or not _a29_region_bad(req["region"])):
+                out.append(f"proof check request {n}: a place step carrying something other than a country and a "
+                           "region's name")
+            found = _a29_found(pb.get("proof_found"), req)
+            if found is None:
+                with lock:
+                    found = _a30_place_unasked(db, req)
+            out += [f"proof check request {n}: {f}" for f in found]
+            text = json.dumps(req, ensure_ascii=False)
+            if _A29_HEX.search(text) or any(a in text for a in accounts) or any(ref in text for ref in refs):
+                out.append(f"proof check request {n}: a ref, an account or a keyed hash")
+            continue
         if isinstance(req, dict) and set(req) == _A30_ANSWERS:
             if req["badge"] not in made:
                 out.append(f"proof check request {n}: a badge that isn't a made public badge's")
@@ -4649,8 +4898,8 @@ def _proof_check_problems(pb: dict, receipts) -> list:
                 out.append(f"proof check request {n}: a ref, an account or a keyed hash")
             continue
         if not isinstance(req, dict) or set(req) not in (_A30_RESEARCH, _A30_EXAMINE, _A30_SETUP):
-            out.append(f"proof check request {n} isn't exactly a research, a setup, a country, an examine or an answers "
-                       "request")
+            out.append(f"proof check request {n} isn't exactly a research, a setup, a country, a place, an examine or an "
+                       "answers request")
             continue
         if set(req) == _A30_SETUP and (req["severity"] not in _A30_SEVERITIES or type(req["together"]) is not bool):
             out.append(f"proof check request {n}: a setup without a fixed severity, or without whether its kinds go "
@@ -4683,8 +4932,12 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             found = _a29_found(pb.get("proof_found"), req)
             if found is None:
                 with lock:
-                    found = [] if _a30_own_checklist(db, req) else ["a checklist, or where its proof comes from, "
-                                                                    "that isn't that badge's own"]
+                    if req["place"] is not None:
+                        found = [] if _a30_examine_place(db, req) else ["a place's documents or checklist that aren't "
+                                                                        "that place's own research"]
+                    else:
+                        found = [] if _a30_own_checklist(db, req) else ["a checklist, or where its proof comes from, "
+                                                                        "that isn't that badge's own"]
             out += [f"proof check request {n}: {f}" for f in found]
             if req["search"] is True and not ("public_register" in req["proof"] and req["text"] is True):
                 out.append(f"proof check request {n}: web search on for a badge without a public register, or with "

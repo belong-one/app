@@ -328,6 +328,9 @@ ACTIONS = {
     # Public badges (badges.py, "Applying"): leave one held, or withdraw an application. Proof goes only through the web
     # app's own upload path (POST /me/proof), never through an action.
     "badge_public_leave": lambda s, b: s.badge_public_leave(b.get("slot"), b.get("ref")),
+    # Where they hold a badge they applied for (a country, and a region from its research's list when it asks one).
+    "badge_public_place": lambda s, b: s.badge_public_place(b.get("slot"), b.get("ref"), b.get("country"),
+                                                            b.get("region")),
     # Stripe (payments.py): back from Stripe's page (the page's own same-origin check: a ref, or none for the account's
     # own ID check under way), and the person's own gender when their document gave none. Only with Stripe keys and
     # kept accounts (_pay_post); otherwise there is nothing to finish.
@@ -344,7 +347,7 @@ APP_PHONE_ACTIONS = frozenset({
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday", "set_avatar", "badge_public_leave"})
+    "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place"})
 
 
 class AppLimits(connected.Limits):

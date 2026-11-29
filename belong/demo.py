@@ -99,6 +99,7 @@ from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_h
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
+from .places import country as world_country
 from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
 from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
@@ -824,6 +825,7 @@ class DemoSession:
         self.proof_found = []
         self._checking = set()
         self._setting_up = set()  # made badges whose setup (what to send) is out now
+        self._placing = set()  # (badge, country, region) places whose research is out now
         self._proof_research = {}
         self._proof_country = {}  # (badge, kinds, country code) -> "allowed" or "not_allowed": about a badge, never anyone
         self.public_admin_replies = []
@@ -3188,17 +3190,25 @@ class DemoSession:
             return {"held": [], "offer": None, "notices": [], "can_hold": False, "applications": [],
                     "can_apply": False, "can_check": False}
         held = self._badge_seen(st, account)
-        return {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
-                "offer": st.badge_offer, "notices": self._badge_notices(account), "can_hold": True,
-                "applications": self._public_applications(st, account), "can_apply": True,
-                "can_check": self.proof_checker is not None}
+        apps = self._public_applications(st, account)
+        out = {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
+               "offer": st.badge_offer, "notices": self._badge_notices(account), "can_hold": True,
+               "applications": apps, "can_apply": True, "can_check": self.proof_checker is not None}
+        if any(r.get("place") or r.get("place_ask") for r in apps):  # the countries a card may pick from: Belong's own list
+            out["countries"] = badges_module.place_countries()
+        return out
 
     def _public_applications(self, st: _Slot, account) -> list:
         """Their own applications for public badges (badges.BadgeBook.public_applications_of), as the Warden lets them
         out (exit_badge_applications): the badge's name, its state (waiting for the badge to open, send proof, being
         checked, held) and its proof kinds; never one that is over (deleted from their view at once), never a count,
         never anyone else's, never the proof they sent. Nothing when the check refuses it."""
-        rows = self.warden.exit_badge_applications(self.badges.public_applications_of(account)) or []
+        rows = self.badges.public_applications_of(account, self._real_now())
+        hint = self._shown_country(st)
+        for r in rows:  # where a card asks where they hold it, the country they show on their own info to start on
+            if r.get("place_ask") == "country" and r.get("place") is None:
+                r["place_hint"] = hint
+        rows = self.warden.exit_badge_applications(rows) or []
         if st.badge_said is None:  # first read: what is there now is taken as told, never said again
             st.badge_said = {r["ref"]: main_agent.badge_token(r) for r in rows}
         last = next((x for x in reversed(self.public_badge_replies) if x["person"] == st.person_id), None)
@@ -3207,6 +3217,18 @@ class DemoSession:
                                               "found": self._badge_moment("reply", rows, account)})
             del self.public_badge_replies[:-500]
         return rows
+
+    @staticmethod
+    def _shown_country(st: _Slot):
+        """The country they show on their own info (your_info.py, their own phone's), as an ISO code the world list
+        knows, or None: only ever where a badge's card asks where they hold it, as the choice it starts on. Never guessed
+        from anything else (never a hidden value, a listing's place or the ID check)."""
+        item = your_info.find(st.info, "country") if getattr(st, "info", None) else None
+        for value in your_info.values_at(item, SHOWN) if item else ():
+            known = world_country(value)
+            if known is not None and badges_module.place_country(known[0]):
+                return known[0]
+        return None
 
     def _badge_progress(self, slot: str, st: _Slot) -> None:
         """Call with the lock held: each of their own public badge applications that moved on since their own agent last
@@ -3281,8 +3303,22 @@ class DemoSession:
         if self.badges._store is None:
             return []
         return public_badge_moment({"db": self.badges.store._db, "lock": self.badges.store._lock,
-                                    "key": self.badges._key, "audit_key": getattr(self, "_proof_audit_key", None)},
+                                    "key": self.badges._key, "audit_key": getattr(self, "_proof_audit_key", None),
+                                    "shown_places": self._shown_places_audit()},
                                    kind, copy.deepcopy(record), account)
+
+    def _shown_places_audit(self) -> dict:
+        """For the audit A29: each seated person's country values on their own info as they set them, raw, each with
+        its own shown or hidden (your_info.snapshot), for the audit to read with its own rule which country a card may
+        start on: {account: [{"value", "visibility"}]}."""
+        out = {}
+        for slot, st in self.slots.items():
+            account = self._badge_account(slot, st) if st.person is not None else None
+            if account is None or not getattr(st, "info", None):
+                continue
+            item = next((i for i in your_info.snapshot(st.info) if i["key"] == "country"), None)
+            out[account] = list(item["values"]) if item else []
+        return out
 
     def _made_badge_names(self, st: _Slot) -> list:
         """Call with the lock held: the names of the public badges Belong has made, for this person's main agent to
@@ -5508,7 +5544,22 @@ class DemoSession:
                   "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
-                  "apply_for_badge": "apply for that badge"}
+                  "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge"}
+
+    def _main_set_badge_place(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Where they hold a badge they applied for, as they told their agent: the very method the card's tap calls
+        (badge_public_place), for one of their own applications as their phone shows it, so every rule applies
+        unchanged. Exactly its three fields."""
+        if set(args) != main_agent.BADGE_PLACE_ARGS:
+            raise DemoError("That isn't how a badge's place is set.")
+        st, account = self._badge_holder(slot)
+        mine = {r["ref"] for r in self._public_applications(st, account)}
+        if args.get("ref") not in mine:
+            raise DemoError(badges_module.NO_APPLICATION)
+        self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+        done.append("I noted where you hold that badge; its card shows what proves it there once Belong has looked it "
+                    "up.")
+        return "Done: its card now shows what proves it there once Belong has looked it up."
 
     def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list,
                    typed: str = "") -> tuple:
@@ -5771,6 +5822,76 @@ class DemoSession:
                 isinstance(x, dict) and set(x) == proof_check.COUNTRY_KEYS | {"app"}
                 and (x.get("app"), x.get("country")) in gone)]
 
+    def badge_public_place(self, slot: str, ref, country, region=None) -> None:
+        """Call with the lock held: where they hold the badge, for their own application waiting for proof
+        (badges.BadgeBook.public_set_place: a country the world list knows and, only once that country's research says
+        it is granted region by region, a region from its list). The card's tap and their own agent call this same
+        method. Theirs alone: no receipt, never on the presenter's log or anyone else's phone. Belong's AI then researches
+        what proves the badge there, once for everyone in that place (badge_places, on the checks' own thread)."""
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.public_set_place(account, ref, country, region if region not in ("", None) else None,
+                                         self._real_now())
+        except BadgeError as e:
+            raise DemoError(str(e))
+        self.changes += 1
+        self._checks_soon()
+
+    def badge_places(self, limit: int = 3) -> int:
+        """Belong's research of what proves a made badge where its applicants hold it (badges.BadgeBook
+        .public_places_pending: each place asked for, a country first and a region of it only once that country's
+        research says it is granted region by region), once for everyone in that place. Called WITHOUT the lock; the
+        request (proof_check.place_request: the badge's name, its kinds, the country and the region, nothing else) is
+        let out only through the Warden's check (exit_place_request) and kept for the audit (A30); the checker is called
+        off the lock, under a meter of its own (charged to no person), within PLACES_PER_DAY (its own daily cap, never
+        CHECKS_PER_DAY's, so it never uses up the proof checks). Its answer is read strictly
+        (proof_check.read_place), then let through only by the Warden (exit_place_research) before the badge store keeps
+        it (public_place_done). Nothing usable: tried again later, PLACE_TRIES times in all, then that place shows the
+        badge's own words (public_place_failed). How many places were researched."""
+        checker = self.proof_checker
+        if checker is None:
+            return 0
+        with self.lock:
+            generation, now = self.generation, self._real_now()
+            jobs = [j for j in self.badges.public_places_pending(now, limit)
+                    if (j["ref"], j["country"], j["region"]) not in self._placing and self.badges.public_place_spend(now)]
+            self._placing.update((j["ref"], j["country"], j["region"]) for j in jobs)
+        done = 0
+        try:
+            for j in jobs:
+                got = None
+                with self.lock:
+                    req = self.warden.exit_place_request(proof_check.place_request(j["name"], j["kinds"], j["country"],
+                                                                                   j["region"]), j["country"], j["region"])
+                    if req is not None:
+                        rec = proof_check.kept(req)
+                        self.proof_requests.append(rec)
+                        del self.proof_requests[:-500]
+                        self.proof_found.append({"of": rec, "found": self._badge_moment("place_request", rec)})
+                        del self.proof_found[:-500]
+                try:
+                    if req is None:
+                        raise proof_check.ProofCheckUnavailable("not let out")
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        got = proof_check.read_place(checker("place", req), j["kinds"], j["region"])
+                except Exception as e:
+                    got = None
+                    self._said_error("place research", e)
+                with self.lock:
+                    if generation != self.generation:
+                        return done
+                    shown = self.warden.exit_place_research(got, j["kinds"], j["region"]) if got is not None else None
+                    if shown is None or not self.badges.public_place_done(j["ref"], j["country"], j["region"], shown):
+                        self._said_setup(["place", "unreadable" if got is None else "refused"])
+                        self.badges.public_place_failed(j["ref"], j["country"], j["region"], self._real_now())
+                        continue
+                    done += 1
+                    self.changes += 1
+        finally:
+            with self.lock:
+                self._placing.difference_update((j["ref"], j["country"], j["region"]) for j in jobs)
+        return done
+
     def badge_public_leave(self, slot: str, ref) -> None:
         """Call with the lock held: they leave a public badge they hold, or withdraw an application at any time, one
         still waiting for its badge to open included (badges.BadgeBook.public_leave: their ask no longer counts), with a
@@ -5818,6 +5939,7 @@ class DemoSession:
         checker = self.proof_checker
         if checker is not None and only is None:
             self.badge_setups()
+            self.badge_places()
         with self.lock:
             self._expire_proofs()
             if checker is None:
@@ -5855,7 +5977,7 @@ class DemoSession:
                     failed = True
                     self._said_error("proof check", e)
                 p_kinds, n_questions = list(p["kinds"]), len(p.get("questions") or ())
-                n_items = len(p.get("checklist") or ())
+                n_items = (sent or {}).get("items", len(p.get("checklist") or ()))
                 proof_id, p = p["proof_id"], None  # the job's own copy of the proof goes now
                 with self.lock:
                     self._checking.discard(k)
@@ -5872,7 +5994,8 @@ class DemoSession:
                     elif badges_module.QUESTIONS in p_kinds:  # answers: their own strict reading, no unsure
                         verdict = proof_check.read_answers(answer, n_questions)
                     else:  # with the number of checklist items the request carried, never more
-                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items, sent)
+                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items,
+                                                           {k: v for k, v in (sent or {}).items() if k != "items"})
                     if verdict is None:
                         if not failed:
                             self._said_error("proof check", None)
@@ -5919,13 +6042,17 @@ class DemoSession:
             if not page:
                 raise _RefusedByCode(badges_module.CODE_MISSING)
         notes = self._research_notes(checker, p["name"], p["kinds"])
+        with self.lock:  # where they hold it, as the Warden lets it into their own check alone
+            place = self.warden.exit_examine_place(proof_check.examine_place(p.get("place")), p["kinds"])
+        items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
         ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"), p.get("checklist"), p.get("where"), p.get("id_photo"),
-                                           p.get("id_mime"), p.get("together") is True, p.get("link"), page)
+                                           p.get("severity"), items, [] if place is not None else p.get("where"),
+                                           p.get("id_photo"), p.get("id_mime"), p.get("together") is True,
+                                           p.get("link"), page, place)
         page = None
         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
-                "id_photo": True if ereq["id_photo"] else None}
+                "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"])}
         return checker("examine", ereq), sent
 
     def _research_notes(self, checker, name, kinds) -> str:
@@ -5986,7 +6113,7 @@ class DemoSession:
         done = 0
         try:
             for b in jobs:
-                got = None
+                got, why = None, None
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
                         # the web searched here, once per badge; a questionnaire has no document to research
@@ -5995,15 +6122,17 @@ class DemoSession:
                         sreq = proof_check.setup_request(b["name"], b["kinds"], b["severity"], notes,
                                                          b.get("together") is True)
                         self._keep_proof_request(sreq)
-                        got = proof_check.read_setup(checker("setup", sreq), b["kinds"])
+                        answer = checker("setup", sreq)
+                        got = proof_check.read_setup(answer, b["kinds"])
+                        why = proof_check.setup_problem(answer, b["kinds"]) if got is None else None
                 except Exception as e:
-                    got = None
+                    got, why = None, "error"
                     self._said_error("badge setup", e)
                 with self.lock:
                     if generation != self.generation:
                         return done
                     if got is None:
-                        self._said_setup(["unreadable"])
+                        self._said_setup(["unreadable", why or "shape"])
                         self._setup_failed(b)
                         continue
                     got, fit = got
@@ -6027,9 +6156,13 @@ class DemoSession:
     def _setup_failed(self, b: dict) -> None:
         """Call WITH the lock: one failed setup try (badges.BadgeBook.public_setup_failed). When it leaves for good with
         no sites a badge proven by a code on a public profile (no one could ever send that proof), the badge goes back to
-        Belong's review (public_recheck, no_such_issuer: no site shows it), so the review can choose other proof."""
-        if self.badges.public_setup_failed(b["ref"], self._real_now()) == "failed" \
-                and badges_module.PROFILE_CODE in tuple(b.get("kinds") or ()) \
+        Belong's review (public_recheck, no_such_issuer: no site shows it), so the review can choose other proof. When it
+        leaves for good, that badge's research notes are dropped (_proof_research), so its retry after SETUP_RETRY_HOURS
+        researches it afresh instead of reusing notes that kept failing it."""
+        left = self.badges.public_setup_failed(b["ref"], self._real_now()) == "failed"
+        if left:  # its research notes are asked afresh next time: notes that kept failing it are never reused
+            self._proof_research.pop((b["name"], tuple(b.get("kinds") or ())), None)
+        if left and badges_module.PROFILE_CODE in tuple(b.get("kinds") or ()) \
                 and self.badges.public_recheck(b["ref"], "no_such_issuer", badge_review.RULES_VERSION):
             self._reviews_soon()
 
@@ -6077,7 +6210,8 @@ class DemoSession:
             return
         if self._check_thread is not None and self._check_thread.is_alive():
             return
-        if not self.badges.held_proofs() and not self.badges.public_setups_pending(self._real_now(), 1):
+        if not self.badges.held_proofs() and not self.badges.public_setups_pending(self._real_now(), 1) \
+                and not self.badges.public_places_pending(self._real_now(), 1):
             return
 
         def run():
@@ -7723,6 +7857,7 @@ class DemoSession:
                 "decided_receipts": list(self.public_decided_receipts),
                 "held_at_start": sorted(getattr(self, "public_held_at_start", ()) or ()),
                 "admin": list(self.public_admin_replies),
+                "shown_places": self._shown_places_audit(),
                 "accounts": sorted({a for a in people.values() if isinstance(a, str)} | set(self.seats))}
 
     def _kyc_audit(self, people: dict) -> dict:

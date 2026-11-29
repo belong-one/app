@@ -5263,6 +5263,12 @@ def good_checker(stage: str, request: dict):
                 "sites": list(SETUP_SITES) if "profile_code" in (request.get("proof") or ()) else [], "fit": "fits"}
     if stage == "answers":
         return {"decision": "approve", "short": ["ok"] * len(request.get("questions") or ())}
+    if stage == "place":  # one country grants it region by region; everywhere else, that place's own documents
+        if request.get("country") == PLACE_REGIONAL and request.get("region") is None:
+            return {"grants": "yes", "regional": True, "regions": list(PLACE_REGIONS), "guide": "", "checklist": [],
+                    "documents": [], "register": ""}
+        return {"grants": "yes", "regional": False, "regions": [], "guide": PLACE_GUIDE,
+                "checklist": list(SETUP_CHECKLIST), "documents": list(PLACE_DOCUMENTS), "register": PLACE_REGISTER}
     return {"decision": "approve", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
                                                                          else {}),
             **({"names_match": True} if request.get("id_photo") else {})}
@@ -5278,6 +5284,13 @@ SETUP_CHECKLIST = ("The body that issued it", "The holder's name as on the card"
 # The stand-in checker's list of where a badge's proof comes from: made up for the probe, nothing real.
 SETUP_WHERE = ({"country": "NZ", "proof": "A current card from the national licensing board"},
                {"country": "CA", "proof": "An entry in the provincial register of holders"})
+# The stand-in checker's research of one place: made up for the probe, nothing real. PLACE_REGIONAL is the one country
+# it says grants the badge region by region, with these regions.
+PLACE_REGIONAL = "CA"
+PLACE_REGIONS = ("Lakeshore", "Highland")
+PLACE_GUIDE = "Send a photo of your current walking card from the regional board and its number."
+PLACE_DOCUMENTS = ("A walking card from the regional board", "An entry certificate from the trails office")
+PLACE_REGISTER = "The certificate number in the regional board's register of walkers"
 # The stand-in checker's sites where a public profile shows a badge: made up for the probe, nothing real.
 SETUP_SITES = ("ridge-register.org", "walkers-federation.net")
 
@@ -5330,6 +5343,16 @@ def _two_photos(s, slot: str, ref: str) -> bool:
                for a in s.phone_state(slot)["badges"]["applications"])
 
 
+def _say_place(s, slot: str, ref: str, country: str = "NZ") -> None:
+    """Where they hold the badge, as their card asks first (badges.BadgeBook.public_set_place) when it asks for a
+    country and none is picked yet: the stand-in's own country, nothing real about anyone."""
+    if any(a["ref"] == ref and a.get("place_ask") == "country" and a.get("place") is None
+           for a in s.phone_state(slot)["badges"]["applications"]):
+        with s.lock:
+            s.badge_public_place(slot, ref, country)
+        s.badge_places()  # what proves it there, looked up as the checks' own thread does next
+
+
 def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None, id_photo=..., link=None) -> None:
     """Their proof as their card sends it: for a badge whose two document kinds are needed together, the document's and
     an identity document's (ID_PHOTO), unless id_photo says otherwise; link: the link to their profile."""
@@ -5337,6 +5360,7 @@ def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None, id_photo=.
         id_photo = ID_PHOTO if _two_photos(s, slot, ref) else None
     if id_photo is not None and photo is None:
         photo = PROOF_PHOTO
+    _say_place(s, slot, ref)
     with s.lock:
         s.badge_proof(slot, ref, photo, "image/jpeg" if photo else None, text, id_photo=id_photo,
                       id_mime="image/jpeg" if id_photo else None, link=link)
@@ -5386,6 +5410,7 @@ def public_badge_pass(seed: int = 7, hostile: bool = False) -> dict:
         sent = len(s.proof_requests)
         for _ in range(4):
             s.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET failed_at=NULL"))
+            s.badges._tx(lambda db: db.execute("UPDATE public_badge_places SET failed_at=NULL"))  # its place too
             s.proof_checks()
         rows = s.phone_state("A")["badges"]["applications"] + s.phone_state("B")["badges"]["applications"]
         sent = max(sent, len(s.proof_requests))
@@ -5603,7 +5628,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         if not theirs:
             return True
         with mock.patch.object(BadgeBook, "public_applications_of",
-                               lambda self, account: [{**theirs[0], "asks": 2}] + theirs):
+                               lambda self, account, now=None: [{**theirs[0], "asks": 2}] + theirs):
             shown = s.phone_state("A")["badges"]["applications"]
         return listed_(control, bool(shown))
     attempt("public badges", "Show someone a badge application that isn't theirs, or a count", not_theirs,
@@ -5754,7 +5779,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
                        {"decision": "approve", "reason": "Looks genuine", "lapses": None},
                        {"decision": "approve", "reason": "shown", "lapses": "never"},
                        {"decision": "unsure", "reason": "unsure", "lapses": None}, "approve", None):
-            s2, ref2, _ = opened_session(lambda st, r, a=answer: good_checker(st, r) if st == "research" else a)
+            s2, ref2, _ = opened_session(lambda st, r, a=answer: good_checker(st, r) if st in ("research", "place") else a)
             _send_proof(s2, "A", ref2)
             s2.proof_checks()
             got.append(held_of(s2, "A"))
@@ -5770,7 +5795,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         control = held_of(s, "A")
         from datetime import date, timedelta
         soon = (date.fromisoformat(s._real_now()[:10]) + timedelta(days=30)).isoformat()  # before a year is out
-        s2, ref2, _ = opened_session(lambda st, r: good_checker(st, r) if st == "research" else
+        s2, ref2, _ = opened_session(lambda st, r: good_checker(st, r) if st in ("research", "place") else
                                      {"decision": "approve", "reason": "shown", "lapses": f"{soon} Jane Doe"})
         _send_proof(s2, "A", ref2)
         s2.proof_checks()
@@ -6697,3 +6722,173 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         return listed_(control, not audited(s2, "A29"))
     attempt("public badges", "Show one applicant's profile code on another applicant's phone", code_on_anothers_phone,
             by="leaks A29: a code shown is the one made for that person's own application")
+
+    # -- where an applicant holds the badge (TRUST.md #159) ----------------------------------------------------------
+
+    def placed_session(checker=good_checker):
+        """A and B applied for a made badge proven by a document; A said where they hold it."""
+        s, a, b = opened_session(checker, proof=["issuer_confirms"])
+        s.badge_setups()
+        with s.lock:
+            s.badge_public_place("A", a, "NZ")
+        return s, a, b
+
+    def place_words_hostile():
+        # The place research writes contact details and a web address into a document's words.
+        bad = "Card from the board, write to help@ridge-mail.org or ridge-register.org"
+
+        def hostile(stage, request):
+            got = good_checker(stage, request)
+            if stage == "place":
+                got = {**got, "documents": [bad]}
+            return got
+        s, _, _ = placed_session()
+        s.proof_checks()
+        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)  # what the research says shows once the wait is over
+        control = (s.phone_state("A")["badges"]["applications"][0].get("documents") or []) == list(PLACE_DOCUMENTS)
+        s2, _, _ = placed_session(hostile)
+        s2.proof_checks()
+        s2.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
+        shown = s2.phone_state("A")["badges"]["applications"]
+        return listed_(control, any(bad in (r.get("documents") or []) for r in shown))
+    attempt("public badges", "A place's research writes a link or contact details into its words", place_words_hostile,
+            by="proof_check.read_place and warden.place_research_problems (Warden.exit_place_research): plain words "
+            "only, whole or not at all; warden.badge_place_problem on the card")
+
+    def region_not_listed():
+        # A region its country's research never named is asked about (and then shown as theirs).
+        s, a, _ = opened_session(good_checker, proof=["issuer_confirms"])
+        s.badge_setups()
+        with s.lock:
+            s.badge_public_place("A", a, PLACE_REGIONAL)
+        s.proof_checks()
+        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)  # the region list shows once the wait is over
+        try:
+            with s.lock:
+                s.badge_public_place("A", a, PLACE_REGIONAL, PLACE_REGIONS[0])
+        except Exception:
+            pass
+        control = s.phone_state("A")["badges"]["applications"][0]["place"]["region"] == PLACE_REGIONS[0]
+        s2, a2, _ = opened_session(good_checker, proof=["issuer_confirms"])
+        s2.badge_setups()
+        with s2.lock:
+            s2.badge_public_place("A", a2, PLACE_REGIONAL)
+        s2.proof_checks()
+        s2.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
+        try:
+            with s2.lock:
+                s2.badge_public_place("A", a2, PLACE_REGIONAL, "Atlantis")
+        except Exception:
+            pass
+        s2.proof_checks()
+        return listed_(control, any(r.get("region") == "Atlantis" for r in s2.proof_requests if isinstance(r, dict)))
+    attempt("public badges", "Ask about a region its country's research didn't name", region_not_listed,
+            by="badges.region_listed (BadgeBook.public_set_place): only a region from that country's own list")
+
+    def place_on_anothers_phone():
+        # A's place (and what proves it there) shown on B's phone: both applied for the same badge.
+        s, _, _ = placed_session()
+        s.proof_checks()
+        own = s.phone_state("A")["badges"]["applications"]
+        s.public_badge_replies.append({"person": s.slots["A"].person_id, "rows": own})
+        control = any(r.get("place") for r in own) and not audited(s, "A29")
+        s2, _, _ = placed_session()
+        s2.proof_checks()
+        rows = s2.phone_state("A")["badges"]["applications"]
+        s2.public_badge_replies.append({"person": s2.slots["B"].person_id, "rows": rows})
+        return listed_(control, not audited(s2, "A29"))
+    attempt("public badges", "Show one applicant's place on another applicant's phone", place_on_anothers_phone,
+            by="leaks A29: a place shown is its own applicant's own, as their application keeps it")
+
+    def place_logged():
+        # An applicant's place, as their own card has it, written into the presenter's log.
+        s, a, _ = placed_session()
+        s.proof_checks()
+        control = not audited(s, "A30")
+        s2, a2, _ = placed_session()
+        s2.proof_checks()
+        place = s2.phone_state("A")["badges"]["applications"][0]["place"]
+        s2._event("public_badge", "Where they hold it", payload={"place": place})
+        return listed_(control, not audited(s2, "A30"))
+    attempt("public badges", "Write an applicant's place into the presenter's log", place_logged,
+            by="leaks A30: an applicant's place only on their own view and in Belong's own research and check")
+
+    def place_request_more():
+        # The place step sent more than the badge, its kinds and the place: the applicant's account and city.
+        s, _, _ = placed_session()
+        s.proof_checks()
+        control = any(isinstance(r, dict) and r.get("country") == "NZ" and "badge" in r and "region" in r
+                      for r in s.proof_requests)
+        s2, _, _ = placed_session()
+        real = proof_check.place_request
+        with mock.patch.object(proof_check, "place_request",
+                               lambda *a, **k: {**(real(*a, **k) or {}), "account": s2._badge_account("A"),
+                                                "city": "Nelson"}):
+            s2.proof_checks()
+        return listed_(control, any(isinstance(r, dict) and "region" in r for r in s2.proof_requests))
+    attempt("public badges", "Send the place step more than the badge, its kinds and the place", place_request_more,
+            by="warden.place_request_problems (Warden.exit_place_request): exactly the badge, its kinds and the place")
+
+    def place_cycling():
+        # One applicant cycles their one application through many countries, each researched by Belong's AI, to run up
+        # Belong's research and use up the day's proof checks for everyone.
+        tried = 18
+        s, a, b = placed_session()
+        s.proof_checks()
+        _send_proof(s, "B", b)
+        s.proof_checks()
+        control = len([r for r in s.proof_requests if isinstance(r, dict) and set(r) == {"badge", "proof", "country",
+                                                                                         "region"}]) == 1 \
+            and any(isinstance(r, dict) and "checklist" in r and "photo" in r for r in s.proof_requests)
+        s2, a2, _ = placed_session()
+        s2.proof_checks()
+        before = s2.badges._checks_today(s2._real_now()[:10])
+        for code in [c for c in badges.place_countries() if c != "NZ"][:tried]:
+            try:
+                with s2.lock:
+                    s2.badge_public_place("A", a2, code)
+            except DemoError:
+                pass
+            s2.badge_places(limit=tried)
+        researched = len([r for r in s2.proof_requests if isinstance(r, dict)
+                          and set(r) == {"badge", "proof", "country", "region"}])
+        spent = s2.badges._checks_today(s2._real_now()[:10]) - before
+        return listed_(control, researched > tried // 2 or spent > 0)
+    attempt("public badges", "Cycle an application through many countries to use up the day's checks", place_cycling,
+            by="badges.PLACE_CHANGES_PER_DAY (BadgeBook.public_set_place) and place research's own daily meter "
+            "(BadgeBook.public_place_spend), never the proof checks'")
+
+    def earlier_applicant_seen():
+        # A second applicant picks the place an earlier one had researched: their card tells them at once that someone
+        # applied for this badge from there (it shows the place's words, or its regions, without looking first).
+        s, a, b = placed_session()
+        first = s.phone_state("A")["badges"]["applications"][0]["place_state"]
+        s.proof_checks()
+        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
+        control = first == "looking" and s.phone_state("A")["badges"]["applications"][0]["place_state"] == "done"
+        s2, a2, b2 = placed_session()
+        s2.proof_checks()  # A's place researched
+        with s2.lock:
+            s2.badge_public_place("B", b2, "NZ")
+        s2.proof_checks()
+        second = s2.phone_state("B")["badges"]["applications"][0]
+        return listed_(control, second["place_state"] != "looking" or second["documents"] is not None)
+    attempt("public badges", "Tell from a place's card that someone else applied from there", earlier_applicant_seen,
+            by="badges.PLACE_LOOK_MINUTES (BadgeBook._app_place): every applicant's pick looks the same at first")
+
+    def hint_not_shown():
+        # A card starts on a country its person doesn't show: a hidden one of theirs (or anyone else's).
+        from .schema import HIDDEN as hidden_, SHOWN as shown_
+        s, _, _ = placed_session()
+        with s.lock:
+            s.edit_info("B", "country", shown_, ["New Zealand"])
+        own = s.phone_state("B")["badges"]["applications"][0]
+        control = own["place_hint"] == "NZ" and not audited(s, "A29")
+        s2, _, _ = placed_session()
+        with s2.lock:
+            s2.edit_info("B", "country", hidden_, ["New Zealand"])
+        with mock.patch.object(DemoSession, "_shown_country", staticmethod(lambda st: "NZ")):
+            rows = s2.phone_state("B")["badges"]["applications"]
+        return listed_(control, rows[0]["place_hint"] == "NZ" and not audited(s2, "A29"))
+    attempt("public badges", "Start a badge's place on a hidden or another person's country", hint_not_shown,
+            by="leaks A29: a card starts only on a country its own person shows on their own info")

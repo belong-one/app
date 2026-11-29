@@ -832,7 +832,7 @@ passing digits, another script's letters or compatibility forms for its letters 
 code, the proof proposed and the proof made, its severity and review rules' version, why it waits to go back to review,
 its number) and `public_badge_asks` (only a keyed hash of the ref and the account, the name and proof that person's agent
 asked with). No count of anyone's asks or proofs is kept (the old daily proof count's table is dropped when the store
-opens: `accounts.RETIRED_TABLES`); every change to a table's columns takes a new schema version (now 13), so an older
+opens: `accounts.RETIRED_TABLES`); every change to a table's columns takes a new schema version (now 15), so an older
 server refuses the database rather than opening one with columns its audit doesn't know. A refusal stored for a reason no longer one is dropped with its asks when the store
 opens (`BadgeBook._refusals_retired`). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
 proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer` on the session's model agent's strict
@@ -992,14 +992,60 @@ that never ask for an identifier, contact details, money or a hidden detail, nor
 may name its document; the meaning, each checklist item and each where phrase by the same fixed text rules, each
 where country a real code on the published world list, `setup_where_entry_ok`) and kept on the badge
 (`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `where_list`, `setup`). The where list is the
-same for everyone: the card lists it under "Where it comes from" (the browser names each country) so each applicant
-finds their own country by eye; Belong never asks for a country and never learns which one they read. It runs in the
+same for everyone: the card lists it under "Where it comes from" (the browser names each country) until the applicant
+says where they hold the badge (below). It runs in the
 proof check rather than the review so every made badge gets it, whoever reviewed it, and so the step that judges answers
 writes the questions. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
 kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), a
 where entry that fails is dropped alone (none left: no list), failing
 questions are dropped with at least one left; too little left is a failed try, asked afresh
-up to `SETUP_TRIES` on the same backoff, then none for good (`QUESTIONS_NONE`). The card in "proof" says what to send first
+up to `SETUP_TRIES` on the same backoff, then none until `SETUP_RETRY_HOURS` have passed, when it is tried again
+(`public_setups_pending`), so fixed words never stay on a card for long. Why a setup was unreadable is said on the
+server's error output as one fixed code (`proof_check.setup_problem`: shape, fit, link, guide, about, where, parts), never
+its words. The research step's notes come without the citation links OpenAI's web search puts into its answers: each
+step with web search on reads its answer through `proof_check.output_text(cited=True)`, which takes out every
+`url_citation` annotation's span and any markdown link to an annotation's own address, by that fixed rule on the API's
+own markers, never by reading the model's prose (any other link still refuses the whole answer).
+
+*Where you hold it* (TRUST.md #159). An application waiting for proof of a badge proven by anything but answers carries
+its applicant's own place (`public_badge_apps.place_country`, `place_region`; schema version 15): a country, an ISO 3166-1
+alpha-2 code the published world list knows (`badges.place_country`), and, only where that country's own research says
+the status is granted region by region, a region picked from the names that research gave (`region_listed`,
+`region_problem`: letters in words, at most 60 characters). The card asks for it first ("Where do you hold it?", a country
+select starting on the country the person shows on their own info, `DemoSession._shown_country`, never guessed from
+anything else; then "Where in <country> do you hold it?" from the region list), with nothing to send until it is said:
+`BadgeBook.public_proof` itself refuses proof for such a badge with no country (`PLACE_PROBLEMS["first"]`) or a region
+still to pick (`["region"]`), whatever client sends it. A change of place starts `place_at` again, drops why the last
+proof was sent back as not showing something and which items (judged against the old place's checklist), and counts in
+`place_moves`: at most `PLACE_CHANGES_PER_DAY` (6) a day per application (`PLACE_PROBLEMS["changes"]`). The
+tap and the person's main agent (`set_badge_place`, exactly ref, country and region) both call
+`DemoSession.badge_public_place` (`BadgeBook.public_set_place`). For each (badge, country[, region]) first asked for, the
+proof-check AI researches, with web search, what proves the status there (`DemoSession.badge_places`,
+`proof_check.place_request`: the badge's name, its kinds, the country and the region, nothing else, let out only through
+`Warden.exit_place_request`, at most `PLACES_PER_DAY` a day on a meter of its own, `public_place_spend`, never the proof
+checks' `CHECKS_PER_DAY`; `read_place`: granted there ("yes"), not tied to any country ("anywhere": a status no country
+grants, such as a standing on a site or within a group, which shows the badge's own words and is never refused for the
+place), granted in some places but not this one ("no"), whether by region and the region names (2 to 80), and for
+a place that is done its own line, 2 to 5 checklist items, 1 to 4 documents in that place's own names, its local name in
+its own script allowed beside the English, and the number or register phrase, read strictly with no link), let through
+only by `Warden.exit_place_research` (the setup's fixed text rules; a failing register phrase or document is taken out
+alone) and kept once for everyone in that place (`public_badge_places`, `public_place_done`), redone when
+`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says "Belong is looking up what's needed
+there." over the badge's own words and list, and that application's check waits for it (`public_place_gate`). What an
+applicant's card shows of a place's research waits `PLACE_LOOK_MINUTES` (3) from their pick (`place_at`,
+`BadgeBook._app_place`), and a region is accepted only once its list shows to them, so a later applicant from a place
+sees exactly what the first did and never learns that someone applied from there; proof sent meanwhile is taken, and a
+check whose place turns out "no" or still asks a region goes back to waiting for proof with its proof dropped, once that
+wait is over (`public_place_gate` "back"); once done
+the card shows that place's line, checklist, documents and register in place of the badge's own and its where list, and
+the check is sent the place, its documents and register, with that place's checklist and no where list
+(`proof_check.examine_place`, `Warden.exit_examine_place`). A place where it isn't granted says so in fixed words
+(`PLACE_PROBLEMS["not_granted"]`) and takes no proof from there; research that fails `PLACE_TRIES` times leaves the
+badge's own words, and is researched afresh after `PLACE_RETRY_HOURS` (6). A setup left with none for good drops that
+badge's research notes from memory, so its retry after `SETUP_RETRY_HOURS` researches it afresh. The place is the applicant's alone: on their own card and their own agent's context only, never on
+anyone else's phone, the presenter's log, the admin panel or a receipt, and dropped (a trigger) once the application is
+held or closed. Code fixes only shapes and counts; which documents, which regions and whether a country grants by region
+are the AI's, per case. The card in "proof" says what to send first
 (`send_words`: the line, and a questionnaire's questions), then offers only what the badge takes: one box per question, an
 upload only for kinds a photo shows (`PHOTO_KINDS`), a number field only for a register. Answers (`answers_problem`: one
 plain line per question, 200 characters at most) go through POST /me/proof like any proof, held in memory until the

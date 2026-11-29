@@ -116,12 +116,13 @@ import re
 import secrets
 import time
 import unicodedata
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .accounts import AccountStore
 from .banned import base as banned_base
 from .banned import problems as banned_problems
 from .banned import folded  # the look-alike reading the trust words use (kept under this name for badges)
+from .places import countries as world_countries, country as world_country
 from .schema import contact_problems, text_problems, vouching_problems
 
 BANNED_WORDING = "that wording isn't allowed"  # a slur or hate number in a badge's text, never which
@@ -290,6 +291,11 @@ CODE_FAILS = "That code doesn't work."
 
 def _day(now) -> str:
     return str(now)[:10]
+
+
+def _now() -> str:
+    """Now in UTC, in the shape the demo's real clock gives (for a caller that passes no time of its own)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat() + "Z"
 
 
 def _day_before(day: str, days: int) -> str:
@@ -1089,7 +1095,35 @@ class BadgeBook:
     def _interest(db, ref: str) -> int:
         return db.execute("SELECT COUNT(*) FROM public_badge_asks WHERE ref=?", (ref,)).fetchone()[0]
 
-    def public_applications_of(self, account: str) -> list:
+    def _place_fields(self, row: dict, ref: str, a, now) -> None:
+        """An application waiting for proof of a badge proven by anything but answers: its place and what proves it
+        there (see public_applications_of), written into its row."""
+        c = place_country(a["place_country"])
+        r = a["place_region"] if c else None
+        if c is None:
+            row["place_ask"] = "country"  # place_hint: the caller's (their own shown country), never the store's
+            return
+        with self.store._lock:
+            state, regions, done = self._app_place(self.store._db, ref, c, r, a["place_at"], now)
+        row["place"] = {"country": c, "region": r if state not in ("region",) and r else None}
+        if state == "region":
+            row["place_ask"], row["regions"] = "region", regions
+            return
+        row["place_state"] = state
+        if state == "no":  # not granted there: they may pick another place
+            row["place_ask"] = "country"
+        if state != "done":
+            return
+        items = stored_checklist(done["checklist"])
+        docs = stored_list(done["documents"], DOCUMENTS_MIN, DOCUMENTS_MAX, DOCUMENT_MAX)
+        guide = done["guide"] if isinstance(done["guide"], str) and 0 < len(done["guide"]) <= GUIDE_MAX else None
+        if items is None or docs is None or guide is None:
+            row["place_state"] = "failed"
+            return
+        row["guide"], row["checklist"], row["documents"], row["where"] = guide, items, docs, None
+        row["register"] = done["register"] if isinstance(done["register"], str) and done["register"] else None
+
+    def public_applications_of(self, account: str, now=None) -> list:
         """This account's own applications for public badges, for its own phone only: [{ref, name, state, proof, why,
         until, guide, questions, again, short, late, proven, about, checklist, where, missing}]. state: "waiting" (they
         asked; the badge isn't open yet: the name and proof their agent chose), "proof" (send proof), "checking" (being
@@ -1110,21 +1144,34 @@ class BadgeBook:
         (missing_lines), only after one that didn't
         show it. code and sites: for a badge proven by a code on a public profile, only while waiting for proof, the
         application's own one-time code (profile_code) and the sites its setup named (stored_sites, or None), else None.
-        Never a count, never anyone else's."""
+        Never a count, never anyone else's.
+        Where they hold it (badges proven by anything but answers, only while waiting for proof): place, their own
+        {country, region} once picked (region None until one is); place_ask, what the card asks first: "country" (none
+        picked yet, or Belong found it isn't granted where they picked) or "region" (their country grants it region by
+        region: regions, the names its research gave); place_hint, always None here (the caller fills it, only while the
+        country is asked and never picked, with the country they show on their own info, for the card to start on);
+        place_state: "looking" (its research not done yet, or picked less than PLACE_LOOK_MINUTES before now: the
+        badge's own words show meanwhile), "done" (that
+        place's own line, checklist and documents, and its register phrase or None, in place of the badge's own and of
+        where; documents, register), "no", "anywhere" (a status not tied to any country) or "failed" (the badge's own
+        words show)."""
         out = []
         for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused', "
                             "'removed') ORDER BY proposed_on, ref"):
             key = self.asker_key(b["ref"], account)
             app = self._rows("SELECT state, why, until, again, short, tries, proven_kinds, proven_severity, "
-                             "proven_together, missing, code_salt FROM public_badge_apps WHERE ref=? AND app_key=?",
-                             (b["ref"], key))
+                             "proven_together, missing, code_salt, place_country, place_region, place_at FROM "
+                             "public_badge_apps "
+                             "WHERE ref=? AND app_key=?", (b["ref"], key))
             mine = self._rows("SELECT wording, proof, lapses FROM public_badge_asks WHERE ref=? AND asker_key=?",
                               (b["ref"], key))
             proof = lambda src: {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
                                  "lapses": bool(src["lapses"]),
                                  "together": bool(src["together"]) if "together" in src.keys() else False}
             none = {"guide": None, "questions": None, "again": None, "short": None, "late": False, "proven": None,
-                    "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None}
+                    "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None,
+                    "place": None, "place_ask": None, "place_hint": None, "regions": None, "place_state": None,
+                    "documents": None, "register": None}
             if b["state"] in ("waiting", "reviewing") and mine:
                 row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None,
                        **none}
@@ -1145,6 +1192,8 @@ class BadgeBook:
                     if row["questions"] is None:  # what its proof must show, the badge's own checked words
                         row["checklist"] = stored_checklist(b["checklist"])
                         row["where"] = stored_where(b["where_list"])
+                    if QUESTIONS not in row["proof"]["kinds"]:  # where they hold it, and what proves it there
+                        self._place_fields(row, b["ref"], a, now)
                     if row["again"] == "not_shown" and row["checklist"] is not None:
                         row["missing"] = missing_lines(row["checklist"], stored_missing(a["missing"],
                                                                                         len(row["checklist"]))) or None
@@ -1414,6 +1463,7 @@ class BadgeBook:
             if redo:
                 db.execute("UPDATE public_badges SET setup=NULL, setup_tries=0, setup_failed_at=NULL, guide=NULL, "
                            "questions=NULL, about=NULL, checklist=NULL, where_list=NULL, sites=NULL WHERE ref=?", (ref,))
+                db.execute("DELETE FROM public_badge_places WHERE ref=?", (ref,))  # researched again for what it is now
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             asks_anew = kinds != old_kinds or together != old_together or (redo and QUESTIONS in kinds + old_kinds)
             if asks_anew:  # what was sent, or what it answered, no longer fits what the badge asks
@@ -1563,13 +1613,22 @@ class BadgeBook:
             raise BadgeError(PROOF_BUSY)
 
         def run(db):
-            app = db.execute("SELECT a.state, a.code_salt, b.proof, b.questions, b.together, b.sites FROM "
-                             "public_badge_apps a JOIN public_badges b USING(ref) WHERE a.ref=? AND a.app_key=? AND "
-                             "b.state='made'", (ref, key)).fetchone()
+            app = db.execute("SELECT a.state, a.code_salt, a.place_country, a.place_region, a.place_at, b.proof, "
+                             "b.questions, b.together, b.sites FROM public_badge_apps a JOIN public_badges b USING(ref) "
+                             "WHERE a.ref=? AND a.app_key=? AND b.state='made'", (ref, key)).fetchone()
             if app is None or not (app["state"] == "proof" or (app["state"] == "checking" and
                                                                (ref, key) not in self._proofs)):
                 raise BadgeError(NO_APPLICATION)
             kinds = [k for k in (app["proof"] or "").split(",") if k in PROOF_KINDS]
+            if QUESTIONS not in kinds:  # where they hold it is said first, on the server as on the card
+                c = place_country(app["place_country"])
+                if c is None:
+                    raise BadgeError(PLACE_PROBLEMS["first"])
+                state = self._app_place(db, ref, c, app["place_region"], app["place_at"], now)[0]
+                if state == "region":
+                    raise BadgeError(PLACE_PROBLEMS["region"])
+                if state == "no":
+                    raise BadgeError(PLACE_PROBLEMS["not_granted"])  # never from a place where it isn't granted
             together = bool(app["together"])
             if QUESTIONS in kinds:
                 qs = stored_questions(app["questions"])
@@ -1651,11 +1710,28 @@ class BadgeBook:
             return True
         return self._tx(run)
 
+    def public_place_spend(self, now) -> bool:
+        """One of Belong's place researches today, under PLACES_PER_DAY, a meter of its own (never CHECKS_PER_DAY's, so
+        place research never uses up the proof checks): whether it may run (and it is counted)."""
+        day = _day(now)
+
+        def run(db):
+            row = db.execute("SELECT value FROM meta WHERE key='place_researches'").fetchone()
+            n = int(str(row[0]).split("|")[1]) if row and str(row[0]).startswith(day + "|") else 0
+            if n >= PLACES_PER_DAY:
+                return False
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('place_researches', ?)", (f"{day}|{n + 1}",))
+            return True
+        return self._tx(run)
+
     def public_checks_pending(self, now, limit: int = 3) -> list:
         """Applications being checked whose proof is held, due again by CHECK_BACKOFF_MINUTES if a check failed, at most
         limit and what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, together, lapses,
         severity, photo, mime, id_photo, id_mime, text, link, sites, answers, questions, checklist, where}] (never
-        a country: the check reads it from the ID check when it runs, DemoSession._applicant_country). One being
+        a country: the check reads it from the ID check when it runs, DemoSession._applicant_country), with place, where
+        they hold it and what its research found there (public_place_of, or None); one whose place's research isn't
+        done yet waits for it, and one whose place turned out not to grant it or to need a region goes back to waiting
+        for proof, its proof dropped, so the card asks again (public_place_gate). One being
         checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
         application no longer being checked is dropped."""
         left = max(0, min(limit, CHECKS_PER_DAY - self._checks_today(_day(now))))
@@ -1671,12 +1747,18 @@ class BadgeBook:
         if lost:
             self._tx(lambda db: [db.execute("UPDATE public_badge_apps SET state='proof' WHERE ref=? AND app_key=? AND "
                                             "state='checking'", k) for k in lost])
-        out = []
+        out, back = [], []
         for r in rows:
             held = self._proofs.get((r["ref"], r["app_key"]))
             if held is None or len(out) >= left:
                 continue
             if not backoff_due(r["failed_at"], r["tries"], now):
+                continue
+            gate = self.public_place_gate(r["ref"], r["app_key"], now)
+            if gate == "wait":
+                continue  # what proves it where they hold it is being looked up: checked against that once it is
+            if gate == "back":  # their place turned out not to grant it, or to need a region: the card asks again
+                back.append((r["ref"], r["app_key"]))
                 continue
             out.append({"ref": r["ref"], "key": r["app_key"], "proof_id": held["id"], "name": r["name"],
                         "kinds": [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS],
@@ -1688,13 +1770,28 @@ class BadgeBook:
                         "answers": held.get("answers"),
                         "questions": stored_questions(r["questions"]),
                         "checklist": stored_checklist(r["checklist"]) or [],
+                        "place": self.public_place_of(r["ref"], r["app_key"]),
                         "where": stored_where(r["where_list"]) or []})
+        if back:
+            for k in back:
+                self._proofs.pop(k, None)  # never checked against words that aren't where they hold it
+            self._tx(lambda db: [db.execute("UPDATE public_badge_apps SET state='proof', tries=0, failed_at=NULL, "
+                                            "again=NULL, short=NULL, missing=NULL WHERE ref=? AND app_key=? AND "
+                                            "state='checking'", k) for k in back])
         return out
 
     def public_setups_pending(self, now, limit: int = 3) -> list:
         """Made badges whose setup (what to send: proof_check.setup_request) hasn't run yet, that have a severity and
         aren't waiting to go back to Belong's review, due again by CHECK_BACKOFF_MINUTES if one failed, at most limit:
         [{ref, name, kinds, severity, together}]. Nothing about anyone."""
+        # a badge left with none for good is tried again, a fresh SETUP_TRIES, once SETUP_RETRY_HOURS have passed since
+        # (its card keeps what it says meanwhile), so fixed words never stay on its card for long
+        stale = [r["ref"] for r in self._rows("SELECT ref, setup_failed_at FROM public_badges WHERE state='made' AND "
+                                              "setup='failed' AND recheck IS NULL AND setup_failed_at IS NOT NULL")
+                 if _minutes_since(r["setup_failed_at"], now) >= SETUP_RETRY_HOURS * 60]
+        if stale:
+            self._tx(lambda db: [db.execute("UPDATE public_badges SET setup=NULL, setup_tries=0, setup_failed_at=NULL "
+                                            "WHERE ref=? AND setup='failed'", (ref,)) for ref in stale])
         out = []
         for r in self._rows("SELECT ref, name, proof, severity, together, setup_tries, setup_failed_at FROM public_badges WHERE "
                             "state='made' AND setup IS NULL AND recheck IS NULL ORDER BY made_on, ref"):
@@ -1751,6 +1848,244 @@ class BadgeBook:
                                json.dumps(sites) if sites is not None else None, ref)).rowcount
         return bool(self._tx(run))
 
+    # -- where an applicant holds a badge, and what proves it there (SPEC §2, "Public badges"; TRUST.md #159) ----------
+
+    @staticmethod
+    def _place_row(db, ref, country, region):
+        """The research of one badge in one place under SETUP_RULES (region "" for the country itself), or None."""
+        if country is None:
+            return None
+        row = db.execute("SELECT * FROM public_badge_places WHERE ref=? AND country=? AND region=? AND rules=?",
+                         (ref, country, region or "", SETUP_RULES)).fetchone()
+        return dict(row) if row is not None else None
+
+    @staticmethod
+    def _place_view(crow, rrow, region):
+        """What one application's place stands at, from its country's research (crow) and its region's (rrow): (state,
+        regions, done row). state: "looking" (no research yet), "done", "no" (not granted there), "anywhere" (not tied
+        to any country: the badge's own words show), "failed" (research left
+        for good: the badge's own words show), or "region" (the country grants it region by region and no region of its
+        list is picked yet: regions is that list)."""
+        if crow is None or crow["state"] is None:
+            return "looking", None, None
+        if crow["state"] == "regional":
+            regions = stored_list(crow["regions"], REGIONS_MIN, REGIONS_MAX, REGION_MAX)
+            if regions is None:
+                return "failed", None, None
+            if not region_listed(regions, region):
+                return "region", regions, None
+            if rrow is None or rrow["state"] is None:
+                return "looking", None, None
+            crow = rrow
+        if crow["state"] == "done":
+            return "done", None, crow
+        return (crow["state"] if crow["state"] in ("no", "anywhere") else "failed"), None, None
+
+    def public_place_of(self, ref, key) -> dict | None:
+        """Where one application's applicant holds the badge and what its research found there, for that application's
+        own check only (proof_check.examine_place): {"country", "region", "guide", "checklist", "documents", "register"}
+        once that place's research is done, else None."""
+        def run(db):
+            app = db.execute("SELECT place_country, place_region FROM public_badge_apps WHERE ref=? AND app_key=?",
+                             (ref, key)).fetchone()
+            if app is None or place_country(app["place_country"]) is None:
+                return None
+            c, r = app["place_country"], app["place_region"]
+            state, _, done = self._place_view(self._place_row(db, ref, c, None),
+                                              self._place_row(db, ref, c, r) if r else None, r)
+            if state != "done":
+                return None
+            items = stored_checklist(done["checklist"])
+            docs = stored_list(done["documents"], DOCUMENTS_MIN, DOCUMENTS_MAX, DOCUMENT_MAX)
+            guide = done["guide"] if isinstance(done["guide"], str) and 0 < len(done["guide"]) <= GUIDE_MAX else None
+            if items is None or docs is None or guide is None:
+                return None
+            register = done["register"] if isinstance(done["register"], str) and done["register"] else None
+            return {"country": c, "region": r or None, "guide": guide, "checklist": items, "documents": docs,
+                    "register": register}
+        with self.store._lock:
+            return run(self.store._db)
+
+    def _app_place(self, db, ref, country, region, at, now):
+        """One application's place as its applicant may see it and act on it (_place_view): "looking" until
+        PLACE_LOOK_MINUTES after they picked it (at), whatever its research already says, so what they see never shows
+        whether someone else picked that place before them; after that, what its research says."""
+        if at and _minutes_since(at, now if now is not None else _now()) < PLACE_LOOK_MINUTES:
+            return "looking", None, None
+        return self._place_view(self._place_row(db, ref, country, None),
+                                self._place_row(db, ref, country, region) if region else None, region)
+
+    def public_place_gate(self, ref, key, now) -> str:
+        """Whether one application being checked may be checked now: "go" (no place, from before places were asked,
+        or its research done, left or not tied to a country), "wait" (its research not done yet, or the place picked
+        too recently for what it says to be acted on: _app_place) or "back" (it isn't granted there, or a region is to
+        be picked: it goes back to waiting for proof and the card asks)."""
+        with self.store._lock:
+            db = self.store._db
+            app = db.execute("SELECT place_country, place_region, place_at FROM public_badge_apps WHERE ref=? AND "
+                             "app_key=?", (ref, key)).fetchone()
+            c = place_country(app["place_country"]) if app is not None else None
+            if c is None:
+                return "go"
+            r = app["place_region"]
+            state = self._place_view(self._place_row(db, ref, c, None), self._place_row(db, ref, c, r) if r else None,
+                                     r)[0]
+            if state == "looking":
+                return "wait"
+            if state in ("no", "region"):
+                return "wait" if self._app_place(db, ref, c, r, app["place_at"], now)[0] == "looking" else "back"
+            return "go"
+
+    def public_set_place(self, account: str, ref, country, region=None, now=None) -> str:
+        """Where they hold the badge, for their own application waiting for proof of a badge proven by anything but
+        answers: a country the published world list knows (place_country) and, only once that country's own research
+        says it is granted region by region and they have seen its list (their own country's view is "region", or a
+        region of it is picked already), a region from the names it gave (region_problem's shape, and one of them).
+        A new country drops the region. A change of place starts its PLACE_LOOK_MINUTES again (place_at) and drops why
+        the last proof was sent back and what it didn't show (judged against the old place's checklist); at most
+        PLACE_CHANGES_PER_DAY changes a day for one application (PLACE_PROBLEMS["changes"]). The same method the card's
+        tap and their own agent call. "proof", or BadgeError with fixed words. Never a receipt: it is theirs alone,
+        shown to no one else."""
+        if not isinstance(ref, str) or not _REF.fullmatch(ref):
+            raise BadgeError(NO_APPLICATION)
+        code = place_country(country)
+        if code is None:
+            raise BadgeError(PLACE_PROBLEMS["country"])
+        if region is not None and region_problem(region):
+            raise BadgeError(PLACE_PROBLEMS["region"])
+        key = self.asker_key(ref, account)
+        now = now if now is not None else _now()
+
+        def run(db):
+            app = db.execute("SELECT a.state, a.place_country, a.place_region, a.place_at, a.place_moves, b.proof FROM "
+                             "public_badge_apps a JOIN public_badges b USING(ref) WHERE a.ref=? AND a.app_key=? AND "
+                             "b.state='made'", (ref, key)).fetchone()
+            if app is None or app["state"] != "proof":
+                raise BadgeError(NO_APPLICATION)
+            if QUESTIONS in (app["proof"] or "").split(","):
+                raise BadgeError(PLACE_PROBLEMS["none"])
+            if region is not None:
+                crow = self._place_row(db, ref, code, None)
+                regions = stored_list(crow["regions"], REGIONS_MIN, REGIONS_MAX, REGION_MAX) \
+                    if crow is not None and crow["state"] == "regional" else None
+                seen = app["place_country"] == code and (
+                    app["place_region"] is not None
+                    or self._app_place(db, ref, code, None, app["place_at"], now)[0] == "region")
+                if not seen or not region_listed(regions, region):
+                    raise BadgeError(PLACE_PROBLEMS["region"])
+            if (app["place_country"], app["place_region"]) == (code, region):
+                return "proof"  # the same place again: nothing changes
+            day, moves = _day(now), str(app["place_moves"] or "")
+            n = int(moves.split("|")[1]) if moves.startswith(day + "|") and moves.split("|")[1].isdigit() else 0
+            if n >= PLACE_CHANGES_PER_DAY:
+                raise BadgeError(PLACE_PROBLEMS["changes"])
+            db.execute("UPDATE public_badge_apps SET place_country=?, place_region=?, place_at=?, place_moves=?, "
+                       "missing=NULL, again=CASE WHEN again='not_shown' THEN NULL ELSE again END WHERE ref=? AND "
+                       "app_key=?", (code, region, str(now), f"{day}|{n + 1}", ref, key))
+            return "proof"
+        return self._tx(run)
+
+    def public_places_pending(self, now, limit: int = 3) -> list:
+        """Places whose research hasn't run yet under SETUP_RULES, asked for by an application waiting for proof or
+        being checked, due again by CHECK_BACKOFF_MINUTES if one failed, at most limit: [{ref, name, kinds, country,
+        region}], a country first and a region of it only once that country's research says it is granted region by
+        region. Research under older rules is dropped first, and a place left with the badge's own words ("failed") is
+        researched afresh, a new PLACE_TRIES, once PLACE_RETRY_HOURS have passed since its last try. Nothing about
+        anyone: the same place asked by many is one."""
+        if self._rows("SELECT 1 FROM public_badge_places WHERE rules != ? LIMIT 1", (SETUP_RULES,)):
+            self._tx(lambda db: db.execute("DELETE FROM public_badge_places WHERE rules != ?", (SETUP_RULES,)))
+        stale = [(r["ref"], r["country"], r["region"]) for r in self._rows(
+            "SELECT ref, country, region, failed_at FROM public_badge_places WHERE state='failed' AND failed_at IS NOT "
+            "NULL") if _minutes_since(r["failed_at"], now) >= PLACE_RETRY_HOURS * 60]
+        if stale:
+            self._tx(lambda db: [db.execute("UPDATE public_badge_places SET state=NULL, tries=0, failed_at=NULL WHERE "
+                                            "ref=? AND country=? AND region=? AND state='failed'", k) for k in stale])
+        out, seen = [], set()
+        rows = self._rows("SELECT DISTINCT a.ref, a.place_country, a.place_region, b.name, b.proof FROM "
+                          "public_badge_apps a JOIN public_badges b USING(ref) WHERE a.state IN ('proof', 'checking') "
+                          "AND b.state='made' AND a.place_country IS NOT NULL ORDER BY a.started_on, a.ref")
+        with self.store._lock:
+            db = self.store._db
+            for r in rows:
+                kinds = [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS]
+                c = place_country(r["place_country"])
+                if c is None or QUESTIONS in kinds or len(out) >= limit:
+                    continue
+                crow = self._place_row(db, r["ref"], c, None)
+                want = None
+                if crow is None or crow["state"] is None:
+                    want = (c, None, crow)
+                elif crow["state"] == "regional" and r["place_region"]:
+                    regions = stored_list(crow["regions"], REGIONS_MIN, REGIONS_MAX, REGION_MAX) or []
+                    rrow = self._place_row(db, r["ref"], c, r["place_region"])
+                    if region_listed(regions, r["place_region"]) and (rrow is None or rrow["state"] is None):
+                        want = (c, r["place_region"], rrow)
+                if want is None or (r["ref"], want[0], want[1]) in seen:
+                    continue
+                if want[2] is not None and not backoff_due(want[2]["failed_at"], want[2]["tries"], now):
+                    continue
+                seen.add((r["ref"], want[0], want[1]))
+                out.append({"ref": r["ref"], "name": r["name"], "kinds": kinds, "country": want[0], "region": want[1]})
+        return out
+
+    def public_place_done(self, ref, country, region, got) -> bool:
+        """One place's research as the Warden let it through (Warden.exit_place_research): ("no", None), ("anywhere",
+        None), ("regional",
+        region names) for a country alone, or ("done", {"guide", "checklist", "documents", "register"}), written once
+        under SETUP_RULES for everyone in that place, never anything else. Only for a badge still made and a place not
+        yet researched. Whether it was written."""
+        if place_country(country) is None or not (region is None or not region_problem(region)) \
+                or not (isinstance(got, tuple) and len(got) == 2 and got[0] in ("no", "anywhere", "regional", "done")):
+            return False
+        state, body = got
+        regions = guide = items = docs = register = None
+        if state == "regional":
+            if region is not None or stored_list(json.dumps(body), REGIONS_MIN, REGIONS_MAX, REGION_MAX) is None \
+                    or any(region_problem(n) for n in body):
+                return False
+            regions = json.dumps(body, ensure_ascii=False)
+        elif state == "done":
+            if not (isinstance(body, dict) and set(body) == {"guide", "checklist", "documents", "register"}):
+                return False
+            guide, register = body["guide"], body["register"]
+            items = json.dumps(body["checklist"], ensure_ascii=False)
+            docs = json.dumps(body["documents"], ensure_ascii=False)
+            if not (isinstance(guide, str) and 0 < len(guide) <= GUIDE_MAX) or stored_checklist(items) is None \
+                    or stored_list(docs, DOCUMENTS_MIN, DOCUMENTS_MAX, DOCUMENT_MAX) is None \
+                    or not (register is None or (isinstance(register, str) and 0 < len(register) <= REGISTER_MAX)):
+                return False
+        elif body is not None:
+            return False
+
+        def run(db):
+            made = db.execute("SELECT 1 FROM public_badges WHERE ref=? AND state='made'", (ref,)).fetchone()
+            row = self._place_row(db, ref, country, region)
+            if made is None or (row is not None and row["state"] is not None):
+                return 0
+            return db.execute("INSERT OR REPLACE INTO public_badge_places(ref, country, region, rules, state, tries, "
+                              "failed_at, regions, guide, checklist, documents, register) VALUES (?, ?, ?, ?, ?, ?, "
+                              "NULL, ?, ?, ?, ?, ?)",
+                              (ref, country, region or "", SETUP_RULES, state, row["tries"] if row else 0, regions,
+                               guide, items, docs, register)).rowcount
+        return bool(self._tx(run))
+
+    def public_place_failed(self, ref, country, region, now) -> str | None:
+        """One place's research that gave nothing usable: tried again by CHECK_BACKOFF_MINUTES, PLACE_TRIES times in
+        all; the last leaves that place with the badge's own words ("failed") under these rules. Its state, or None."""
+        if place_country(country) is None:
+            return None
+
+        def run(db):
+            row = self._place_row(db, ref, country, region)
+            if row is not None and row["state"] is not None:
+                return None
+            tries = (row["tries"] if row else 0) + 1
+            state = "failed" if tries >= PLACE_TRIES else None
+            db.execute("INSERT OR REPLACE INTO public_badge_places(ref, country, region, rules, state, tries, failed_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (ref, country, region or "", SETUP_RULES, state, tries, str(now)))
+            return state
+        return self._tx(run)
+
     def public_setup_failed(self, ref, now, final: bool = False) -> str | None:
         """A setup that gave nothing usable (nothing readable, or nothing the Warden's check let through): tried again
         by CHECK_BACKOFF_MINUTES, SETUP_TRIES times in all; the last try (or final) leaves the badge with none for good
@@ -1762,9 +2097,9 @@ class BadgeBook:
             if row is None:
                 return None
             tries = int(row["setup_tries"] or 0) + 1
-            if final or tries >= SETUP_TRIES:
-                db.execute("UPDATE public_badges SET setup='failed', setup_rules=?, setup_tries=? WHERE ref=?",
-                           (SETUP_RULES, tries, ref))
+            if final or tries >= SETUP_TRIES:  # when it failed, so it is tried again after SETUP_RETRY_HOURS
+                db.execute("UPDATE public_badges SET setup='failed', setup_rules=?, setup_tries=?, setup_failed_at=? "
+                           "WHERE ref=?", (SETUP_RULES, tries, str(now), ref))
                 return "failed"
             db.execute("UPDATE public_badges SET setup_tries=?, setup_failed_at=? WHERE ref=?", (tries, str(now), ref))
             return None
@@ -2062,13 +2397,49 @@ CHECKLIST_MIN, CHECKLIST_MAX = 2, 5
 # main countries that grant the status (WHERE_MIN to WHERE_MAX, the AI's choice from the research notes): the country as
 # an ISO 3166-1 alpha-2 code and one plain phrase naming that country's proper document or register entry and who
 # issues or keeps it (at most WHERE_ITEM_MAX characters). Empty when no one formally grants it or it is the same
-# everywhere. The card lists it so each applicant finds their own country by eye: Belong never asks anyone for a
-# country and never learns which they read. The examine step is given it too, to know which register a number is in.
+# everywhere. The card lists it until the applicant says where they hold the badge (place_country below), then shows
+# what proves it there instead. The examine step is given it too, to know which register a number is in.
 WHERE_MIN, WHERE_MAX = 0, 8
 WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 8  # 8: proof chosen case by case, kinds needed together or any one, and a code on a public profile
+SETUP_RULES = 9  # 9: research notes without the web search's citations; proof researched for where it is held
+# Where an applicant holds the badge (SPEC §2, "Public badges", "Where you hold it"; TRUST.md #159). An application
+# waiting for proof of a badge proven by anything but answers carries its applicant's own place: a country (an ISO
+# 3166-1 alpha-2 code the published world list knows: place_country) and, only where that country's own research says
+# the status is granted region by region, a region picked from the names that research gave. Belong's AI researches
+# each (badge, country[, region]) once, the same for everyone there (proof_check.place_request: the badge's name, its
+# kinds, the country and the region, nothing else), and its card then shows that place's own line, checklist and
+# documents. The code fixes only these shapes and counts; which documents, which regions and whether a country grants it
+# by region are the AI's, per case. The place is the applicant's own: on their own card only.
+REGIONS_MIN, REGIONS_MAX = 2, 80  # region names one country's research may give
+REGION_MAX = 60  # characters of one region's name
+_REGION = re.compile(r"[^\W\d_]+(?:(?:[ '’.-]|, )+[^\W\d_]+)*\.?")
+DOCUMENTS_MIN, DOCUMENTS_MAX = 1, 4  # documents that prove a badge in one place
+DOCUMENT_MAX = 100  # characters of one document's phrase
+REGISTER_MAX = 120  # characters of the phrase naming the number or entry and the register it is in
+PLACE_TRIES = 3  # place researches that give nothing usable before that place is left with the badge's own words
+# A place left with the badge's own words ("failed") is researched afresh, a new PLACE_TRIES, once this long has passed
+# since its last try, so a short outage never leaves everyone there on the badge's own words for good.
+PLACE_RETRY_HOURS = 6
+# A status that isn't tied to any country (one no country grants or keeps a register of, such as a status on a site or
+# in a community) is "anywhere": the badge's own words show and it is never refused for the place. "no" is only for a
+# status that some places grant and that place doesn't.
+PLACE_STATES = ("done", "no", "regional", "anywhere", "failed")
+# What an applicant sees of their place's research waits PLACE_LOOK_MINUTES from the moment they picked it, whether or
+# not someone else's pick had it researched before ("looking" meanwhile, and what their place would say neither shown
+# nor acted on), so the first applicant from a place and a later one see the same thing (TRUST.md #159).
+PLACE_LOOK_MINUTES = 3
+# How often one application may change where it is held in a day, and how many places Belong's AI researches a day
+# across the whole store (a meter of its own, never charged to CHECKS_PER_DAY, so place research never uses up the
+# proof checks themselves).
+PLACE_CHANGES_PER_DAY = 6
+PLACES_PER_DAY = 100
+PLACE_PROBLEMS = {"country": "Pick a country from the list.", "region": "Pick a region from the list.",
+                  "none": "This badge doesn't ask where you hold it.",
+                  "not_granted": "Belong found that this badge isn't granted there. Pick another place.",
+                  "first": "Say where you hold it before you send proof.",
+                  "changes": "You've changed where you hold it too often today. Try again tomorrow."}
 ANSWER_MAX = 200  # characters of one answer
 # Kinds a photo can show (an upload is offered only for these) and the kind a typed number shows.
 PHOTO_KINDS = ("identity_document", "issuer_confirms")
@@ -2093,6 +2464,7 @@ QUESTIONS_SOON = "Belong is writing this badge's questions. Check back soon."
 QUESTIONS_NONE = "Belong couldn't write questions for this badge."
 SETUP_STATES = ("done", "failed")
 SETUP_TRIES = 3  # setups that give nothing readable before a badge is left with none (its fixed words)
+SETUP_RETRY_HOURS = 6  # a setup left with none for good is tried again, SETUP_TRIES times, after this
 REVIEW_TRIES = 3  # re-reviews of a made badge that fail, or leave it with no severity, before it is kept as it is
 # Proof kinds no review may choose and no agent propose yet: a code sent to an email address needs Belong to send that
 # code, which it doesn't yet (an address alone never shows it is theirs), so a badge proven only by one could never be held.
@@ -2518,6 +2890,42 @@ def stored_checklist(text):
         return None
     if not (isinstance(got, list) and CHECKLIST_MIN <= len(got) <= CHECKLIST_MAX
             and all(isinstance(i, str) and 0 < len(i) <= CHECK_ITEM_MAX for i in got)):
+        return None
+    return got
+
+
+def place_country(code):
+    """An ISO 3166-1 alpha-2 code the published world list knows as a country's own code, or None."""
+    if not (isinstance(code, str) and COUNTRY_CODE.fullmatch(code)):
+        return None
+    known = world_country(code)
+    return code if known is not None and known[0] == code else None
+
+
+def place_countries() -> list:
+    """Every country an applicant may say they hold a badge in: the published world list's codes, sorted."""
+    return sorted(code for code, _ in world_countries())
+
+
+def region_listed(regions, region) -> bool:
+    """Whether a region may be picked: one of the names its country's own research gave (regions)."""
+    return isinstance(regions, list) and isinstance(region, str) and region in regions
+
+
+def region_problem(name) -> bool:
+    """Whether one region's name breaks the fixed rule: 1 to REGION_MAX characters of letters in words joined by a
+    space, a hyphen, an apostrophe, a full stop or a comma and a space, no digits, nothing else."""
+    return not (isinstance(name, str) and 0 < len(name) <= REGION_MAX and _REGION.fullmatch(name))
+
+
+def stored_list(text, lo: int, hi: int, most: int):
+    """A JSON list of lo to hi different short strings (at most most characters each) as the store keeps it, or None."""
+    try:
+        got = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if not (isinstance(got, list) and lo <= len(got) <= hi and all(isinstance(i, str) and 0 < len(i) <= most
+                                                                    for i in got) and len(set(got)) == len(got)):
         return None
     return got
 

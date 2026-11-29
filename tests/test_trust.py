@@ -1473,6 +1473,25 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(leaks, "_profile_proof_problems", lambda pb, quiet, loud: [])]),
             ("Show one applicant's profile code on another applicant's phone", [
                 mock.patch.object(leaks, "_a29_codes_not_theirs", lambda db, rows, account, key: [])]),
+            # Where an applicant holds a badge (TRUST.md #159): each rule taken out wherever it is read.
+            ("A place's research writes a link or contact details into its words", [
+                mock.patch.object(proof_check, "_plain", lambda text, most: isinstance(text, str) and bool(text.strip())),
+                mock.patch.object(warden_module, "place_research_problems", lambda got, kinds, region: []),
+                mock.patch.object(warden_module, "badge_place_problem", lambda r: None)]),
+            ("Ask about a region its country's research didn't name", [
+                mock.patch.object(badges, "region_listed", lambda regions, region: True)]),
+            ("Show one applicant's place on another applicant's phone", [
+                mock.patch.object(leaks, "_a29_places_unlike_store", lambda db, rows, account, key: [])]),
+            ("Write an applicant's place into the presenter's log", [
+                mock.patch.object(leaks, "_place_outputs_problems", lambda outputs: [])]),
+            ("Send the place step more than the badge, its kinds and the place", [
+                mock.patch.object(warden_module, "place_request_problems", lambda request, country, region: [])]),
+            ("Cycle an application through many countries to use up the day's checks", [
+                mock.patch.object(badges, "PLACE_CHANGES_PER_DAY", 10 ** 6)]),
+            ("Tell from a place's card that someone else applied from there", [
+                mock.patch.object(badges, "PLACE_LOOK_MINUTES", 0)]),
+            ("Start a badge's place on a hidden or another person's country", [
+                mock.patch.object(leaks, "_a29_hint_unshown", lambda rows, shown: [])]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

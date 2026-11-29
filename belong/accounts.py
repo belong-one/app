@@ -41,8 +41,14 @@ the files 0600):
              held, closed), a closure's code, its days, how many checks failed, when one last failed, who decided
              ("agent": Belong's proof-check AI, the only one that grants), the day a lapsing badge runs out, and why a
              proof was last sent back (a fixed code, and for answers one fixed code per question), and a random salt
-             its one-time profile code is made from (never the code). Never the proof itself: a photo, text or link
-             sent as proof is held in memory only until the decision.
+             its one-time profile code is made from (never the code), and where the applicant holds the badge (a
+             country code and, where it is granted region by region, a region's name, with when it last changed and
+             how many times it changed that day). Never the proof itself: a
+             photo, text or link sent as proof is held in memory only until the decision.
+  public_badge_places
+             what Belong's AI found proves a made public badge in one place (a country, and a region of it where the
+             status is granted region by region), the same for everyone there: whether it is granted there, the
+             region names, the line of what to send, the checklist, the documents and the register. Never about anyone.
   oauth_clients, oauth_grants, oauth_spent
              the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
              the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
@@ -94,7 +100,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "14"
+SCHEMA_VERSION = "15"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -292,7 +298,26 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   missing      TEXT,
   proven_together INTEGER NOT NULL DEFAULT 0,
   code_salt    TEXT,
+  place_country TEXT,
+  place_region TEXT,
+  place_at     TEXT,
+  place_moves  TEXT,
   PRIMARY KEY (ref, app_key)
+);
+CREATE TABLE IF NOT EXISTS public_badge_places (
+  ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
+  country      TEXT NOT NULL,
+  region       TEXT NOT NULL DEFAULT '',
+  rules        INTEGER NOT NULL,
+  state        TEXT,
+  tries        INTEGER NOT NULL DEFAULT 0,
+  failed_at    TEXT,
+  regions      TEXT,
+  guide        TEXT,
+  checklist    TEXT,
+  documents    TEXT,
+  register     TEXT,
+  PRIMARY KEY (ref, country, region)
 );
 CREATE TABLE IF NOT EXISTS account_notices (
   account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -450,6 +475,12 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
 # a JSON list of bare domain names, badges.stored_sites), and on an application whether a held one was proven by its
 # kinds together (proven_together) and the random salt its one-time profile code is made from (code_salt: the code
 # itself is never kept; badges.profile_code).
+# Version 15: where an applicant holds a public badge, on their own application (place_country: an ISO 3166-1 alpha-2
+# code; place_region: a region's name from that country's research, or none; place_at: when it was last changed, and
+# place_moves: how many times it changed on one day, "day|n", both for badges.PLACE_LOOK_MINUTES and
+# PLACE_CHANGES_PER_DAY; all four dropped by a trigger once the application is held or closed), and what Belong's AI
+# found proves a badge
+# in each place, the same for everyone there (public_badge_places: never about anyone; badges.BadgeBook.public_place_done).
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
@@ -460,7 +491,9 @@ PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER N
                 ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"), ("short", "TEXT"),
                                        ("misfit", "INTEGER NOT NULL DEFAULT 0"), ("proven_kinds", "TEXT"),
                                        ("proven_severity", "TEXT"), ("missing", "TEXT"),
-                                       ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"))))
+                                       ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"),
+                                       ("place_country", "TEXT"), ("place_region", "TEXT"), ("place_at", "TEXT"),
+                                       ("place_moves", "TEXT"))))
 RETIRED_TABLES = ("public_badge_quota",)
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other
@@ -600,6 +633,19 @@ class AccountStore:
             self._db.execute("UPDATE public_badge_apps SET proven_kinds=(SELECT proof FROM public_badges b WHERE "
                              "b.ref=public_badge_apps.ref), proven_severity=(SELECT severity FROM public_badges b WHERE "
                              "b.ref=public_badge_apps.ref) WHERE state='held' AND proven_kinds IS NULL")
+            # version 15: where an applicant holds a badge is kept only while it waits for proof or is being checked
+            self._db.execute("CREATE TRIGGER IF NOT EXISTS public_badge_place_drop AFTER UPDATE OF state ON "
+                             "public_badge_apps WHEN NEW.state NOT IN ('proof', 'checking') AND "
+                             "(NEW.place_country IS NOT NULL OR NEW.place_region IS NOT NULL) BEGIN UPDATE "
+                             "public_badge_apps SET place_country=NULL, place_region=NULL WHERE ref=NEW.ref AND "
+                             "app_key=NEW.app_key; END")
+            self._db.execute("CREATE TRIGGER IF NOT EXISTS public_badge_place_at_drop AFTER UPDATE OF state ON "
+                             "public_badge_apps WHEN NEW.state NOT IN ('proof', 'checking') AND "
+                             "(NEW.place_at IS NOT NULL OR NEW.place_moves IS NOT NULL) BEGIN UPDATE "
+                             "public_badge_apps SET place_at=NULL, place_moves=NULL WHERE ref=NEW.ref AND "
+                             "app_key=NEW.app_key; END")
+            self._db.execute("UPDATE public_badge_apps SET place_country=NULL, place_region=NULL, place_at=NULL, "
+                             "place_moves=NULL WHERE state NOT IN ('proof', 'checking')")
             for table in RETIRED_TABLES:  # tables nothing reads any more: dropped (secure_delete overwrites them)
                 self._db.execute(f"DROP TABLE IF EXISTS {table}")
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")

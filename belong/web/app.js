@@ -1492,6 +1492,34 @@ function regionName(code) {
   try { const n = REGIONS.of(code); return n && n !== code && n !== REGIONS.of("ZZ") ? n : ""; } catch (e) { return ""; }
 }
 const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"]};
+// Where they hold a badge (badges.py, "Where an applicant holds the badge"): asked first on its card, a country and,
+// only where that country grants it region by region, a region from the list Belong's research gave. Theirs alone.
+const PLACE_LOOKING = "Belong is looking up what's needed there.";
+const PLACE_NO = "Belong found that this badge isn't granted there. Pick another place if you hold it somewhere else.";
+function placeHtml(b, id) {
+  const place = b.place && typeof b.place.country === "string" ? b.place : null;
+  const pick = (ui.placePick || {})[b.ref] || {};
+  if (b.place_ask === "country" || ui.placeEdit === b.ref) {
+    const codes = ((P.badges && P.badges.countries) || []).map(c => [c, regionName(c)]).filter(x => x[1])
+      .sort((x, y) => x[1].localeCompare(y[1]));
+    const chosen = pick.country || (place ? place.country : b.place_hint) || "";
+    return `${b.place_state === "no" ? `<p class="body-s text-error" role="alert">${esc(PLACE_NO)}</p>` : ""}
+      <label class="field-label" for="place-country-${id}">Where do you hold it?</label>
+      <select class="select" id="place-country-${id}" data-on-change="place-country" data-ref="${id}"><option value="">Choose a country</option>${codes.map(([c, n]) => `<option value="${esc(c)}"${c === chosen ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bplace-${id}" data-act="set-place" data-ref="${id}">Continue</button></div>`;
+  }
+  if (b.place_ask === "region" && place) {
+    const regions = Array.isArray(b.regions) ? b.regions.filter(r => typeof r === "string") : [];
+    return `<label class="field-label" for="place-region-${id}">Where in ${esc(regionName(place.country) || place.country)} do you hold it?</label>
+      <select class="select" id="place-region-${id}" data-on-change="place-region" data-ref="${id}"><option value="">Choose one</option>${regions.map(r => `<option value="${esc(r)}"${r === pick.region ? " selected" : ""}>${esc(r)}</option>`).join("")}</select>
+      <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bplace-${id}" data-act="set-place" data-ref="${id}">Continue</button>
+      <button class="btn ghost sm" id="bplace-other-${id}" data-act="place-change" data-ref="${id}">Another country</button></div>`;
+  }
+  if (!place) return "";
+  const where = [place.region, regionName(place.country) || place.country].filter(Boolean).join(", ");
+  return `<div class="row"><p class="caption secondary grow" id="bwhere-${id}">You hold it in ${esc(where)}.</p><button class="btn ghost sm" id="bplace-change-${id}" data-act="place-change" data-ref="${id}" aria-describedby="bwhere-${id}">Change</button></div>
+    ${b.place_state === "looking" ? `<p class="caption text-ai" role="status">${esc(PLACE_LOOKING)}</p>` : ""}`;
+}
 function badgeAppCard(b) {
   const id = esc(b.ref), canCheck = !!(P.badges && P.badges.can_check);
   // Without Belong's proof checker, an application waiting for proof can't be sent any: it reads as waiting.
@@ -1528,7 +1556,11 @@ function badgeAppCard(b) {
     const where = (Array.isArray(b.where) ? b.where : []).map(e => e && typeof e.proof === "string" ? [regionName(e.country), e.proof] : null)
       .filter(e => e && e[0]);
     const from = where.length ? `<p class="label tertiary" id="bfrom-${id}">Where it comes from</p><ul class="body-s checklist" aria-labelledby="bfrom-${id}">${where.map(([n, p]) => `<li><span class="where-country">${esc(n)}:</span> ${esc(p)}</li>`).join("")}</ul>` : "";
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}<p class="body-s">${esc(b.guide || "")}</p>${must}${from}`;
+    // What proves it where they hold it (that place's research), in place of the badge's own list.
+    const docs = Array.isArray(b.documents) ? b.documents.filter(x => typeof x === "string") : [];
+    const papers = docs.length ? `<p class="label tertiary" id="bdocs-${id}">Documents that show it there</p><ul class="body-s checklist" aria-labelledby="bdocs-${id}">${docs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${typeof b.register === "string" && b.register ? `<p class="body-s">${esc(b.register)}</p>` : ""}` : "";
+    const held = placeHtml(b, id), asked = b.place_ask === "country" || b.place_ask === "region" || ui.placeEdit === b.ref;
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
     // A code on a public profile: their own one-time code, where such a profile shows the badge, and the link field.
@@ -1555,7 +1587,8 @@ function badgeAppCard(b) {
       <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}${profileSlot}`;
     // A light badge with no questions yet (or none it could keep) has nothing to send: its line says so.
     const send = asking && !qs.length ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">${asking ? "Send answers" : "Send proof"}</button></div>`;
-    body = `${said}${fields}${send}${leave("Withdraw")}`;
+    // Where they hold it comes first: nothing to send until it is said.
+    body = asked ? `${said}${leave("Withdraw")}` : `${said}${fields}${send}${leave("Withdraw")}`;
   }
   return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}</div>`;
 }
@@ -2011,6 +2044,24 @@ const ACTS = {
   "leave-public-ask": el => { ui.leaveAsk = el.dataset.ref; ui.focusNext = "bcancel-" + el.dataset.ref; render(); },
   "leave-public-cancel": () => { const ref = ui.leaveAsk; ui.leaveAsk = null; ui.focusNext = "bleave-" + ref; render(); },
   "leave-public": el => { ui.leaveAsk = null; act("badge_public_leave", { ref: el.dataset.ref }); },
+  // Where they hold a badge: the country picked (or the one the card started on), then a region from its list.
+  "set-place": el => {
+    const ref = el.dataset.ref, b = (((P && P.badges) || {}).applications || []).find(a => a.ref === ref);
+    if (!b) return;
+    const pick = (ui.placePick || {})[ref] || {}, place = b.place || null;
+    if (b.place_ask === "region" && place && ui.placeEdit !== ref) {
+      if (!pick.region) { toast("Choose one first."); return; }
+      act("badge_public_place", { ref, country: place.country, region: pick.region });
+    } else {
+      const country = pick.country || (place ? place.country : b.place_hint);
+      if (!country) { toast("Choose a country first."); return; }
+      act("badge_public_place", { ref, country, region: null });
+    }
+    if (ui.placePick) delete ui.placePick[ref];
+    ui.placeEdit = null;
+  },
+  "place-change": el => { const ref = el.dataset.ref; ui.placeEdit = ref; if (ui.placePick) delete ui.placePick[ref];
+    ui.focusNext = "place-country-" + ref; render(); },
   // A draft being described goes aside while they look at Found, and comes back with the Belong tab.
   "nav": el => { if (el.dataset.to === "belong") unpark(); else park();
     ui.mode = "dashboard"; ui.nav = el.dataset.to; closeAll(); ui.page = null; ui.editing = null; if (layout.collapsed.listings) { layout.collapsed.listings = false; saveLayout(); } ui.focusNext = "h-listings"; ui.focusPane = "listings"; render(); },
@@ -2123,6 +2174,8 @@ const INPUTS = {
   "birthday": el => { ui.birthday = el.value; },
 };
 const CHANGES = {
+  "place-country": el => { ((ui.placePick = ui.placePick || {})[el.dataset.ref] = ui.placePick[el.dataset.ref] || {}).country = el.value; },
+  "place-region": el => { ((ui.placePick = ui.placePick || {})[el.dataset.ref] = ui.placePick[el.dataset.ref] || {}).region = el.value; },
   "proof-photo": async el => {
     const ref = el.dataset.ref, file = el.files && el.files[0];
     const photo = file ? await shrinkPhoto(file) : null;

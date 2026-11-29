@@ -951,6 +951,55 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn('"proof-id-photo"', js)
         self.assertIn("id_photo: idPhoto", js)
 
+    def test_a_badge_card_asks_where_you_hold_it_first_then_shows_that_places_documents(self):
+        """Where they hold it comes first on the card (TRUST.md #159): a country select starting on their own shown
+        country, nothing to send until it is said; a region from its research's list where the country grants it by
+        region; a status while Belong looks it up; then that place's own line, documents and register in place of the
+        badge's own list. Continue sends the place through the same action their agent uses."""
+        base = {"ref": "0123456789ab", "name": "Harbor pilots", "state": "proof",
+                "proof": {"kinds": ["issuer_confirms"], "lapses": True, "together": False},
+                "why": None, "until": None, "guide": "Send a photo of your current card with its number readable.",
+                "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
+                "checklist": None, "where": [{"country": "AU", "proof": "A card from the national board"}],
+                "missing": None, "code": None, "sites": None, "place": None, "place_ask": "country",
+                "place_hint": "NZ", "regions": None, "place_state": None, "documents": None, "register": None}
+        region = {**base, "ref": "ba9876543210", "name": "Kite fliers", "place": {"country": "CA", "region": None},
+                  "place_ask": "region", "place_hint": None, "regions": ["Northshore", "Bayside"]}
+        looking = {**base, "ref": "aaaaaaaaaaaa", "name": "Tower riggers", "place": {"country": "NZ", "region": None},
+                   "place_ask": None, "place_hint": None, "place_state": "looking"}
+        done = {**base, "ref": "bbbbbbbbbbbb", "name": "Reef guides", "place": {"country": "CA", "region": "Bayside"},
+                "place_ask": None, "place_hint": None, "place_state": "done", "where": None,
+                "guide": "Send a photo of your reef guide card from the coastal office.",
+                "checklist": ["The office that issued it", "A date it is valid until"],
+                "documents": ["A reef guide card from the coastal office"],
+                "register": "The card's entry in the coastal office's public list"}
+        view = self.with_reply((main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [base, region, looking, done],
+                          "can_apply": True, "can_check": True, "countries": ["AU", "CA", "NZ"]}
+        out = self.run_page(f"""{TheSidePanel.WHERE} look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.base = card("{base['ref']}"); out.region = card("{region['ref']}"); out.looking = card("{looking['ref']}");
+  out.done = card("{done['ref']}");
+  env.click("bplace-{base['ref']}"); await env.advance(20);
+  const sel = D.getElementById("place-region-{region['ref']}"); sel.value = "Bayside"; env.change(sel.id, false);
+  env.click("bplace-{region['ref']}"); await env.advance(20);
+  out.sent = env.calls.filter(c => c.url === "/me/do/badge_public_place").map(c => c.body);""", view)
+        self.assertIn("Where do you hold it?", out["base"])
+        self.assertIn('<option value="NZ" selected>New Zealand</option>', out["base"])
+        self.assertNotIn('id="bproof-', out["base"])  # nothing to send until it is said
+        self.assertNotIn(f'proof-file-{base["ref"]}', out["base"])
+        self.assertIn("Where in Canada do you hold it?", out["region"])
+        self.assertIn("Bayside", out["region"])
+        self.assertIn("Belong is looking up what&#39;s needed there.", out["looking"].replace("'", "&#39;"))
+        self.assertIn("A card from the national board", out["looking"])  # the badge's own list meanwhile
+        self.assertIn("You hold it in New Zealand.", out["looking"])
+        for words in ("You hold it in Bayside, Canada.", "A reef guide card from the coastal office",
+                      "The card&#39;s entry in the coastal office&#39;s public list", 'id="bproof-'):
+            self.assertIn(words, out["done"].replace("'", "&#39;"))
+        self.assertNotIn("A card from the national board", out["done"])
+        self.assertEqual([{k: b.get(k) for k in ("ref", "country", "region")} for b in out["sent"]],
+                         [{"ref": base["ref"], "country": "NZ", "region": None},
+                          {"ref": region["ref"], "country": "CA", "region": "Bayside"}])
+
     def test_a_badge_proven_by_a_code_on_a_profile_shows_the_code_the_sites_and_the_link_field(self):
         """A code on a public profile (badges.PROFILE_CODE): the card shows the applicant's own one-time code with a copy
         button, the sites where such a profile shows the badge, and one field for the link, which is what is sent."""

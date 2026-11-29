@@ -1508,7 +1508,7 @@ function regionName(code) {
 const APP_PILLS = {waiting: ["", "Waiting"], proof: ["", "Send proof"], checking: ["ai", "Being checked"], held: ["success", "Owned"]};
 // Where they hold a badge (badges.py, "Where an applicant holds the badge"): asked first on its card, a country and,
 // only where that country grants it region by region, a region from the list Belong's research gave. Theirs alone.
-const PLACE_LOOKING = "Belong is looking up what's needed there.";
+const PLACE_LOOKING = "Looking up how it's verified there.";
 const PLACE_NO = "Belong found that this badge isn't granted there. Pick another place if you hold it somewhere else.";
 function placeHtml(b, id) {
   const place = b.place && typeof b.place.country === "string" ? b.place : null;
@@ -1744,11 +1744,16 @@ function phoneCard(l) {
 
 // ---------- render ----------
 const logCounts = {};
+let renderHeld = false;
 function render() {
   const app = $("app");
   if (!app) return;
   if (!P) { app.innerHTML = `<div class="loading" role="status">Loading</div>`; return; }
   const ae = document.activeElement;
+  // A drop-down list in use (its list may be open) is never replaced under the person: the redraw waits until they
+  // pick or leave it (renderHeld, run on focusout), so the list neither closes nor jumps while they scroll it.
+  if (ae && ae.tagName === "SELECT" && app.contains && app.contains(ae) && !ui.focusNext) { renderHeld = true; return; }
+  renderHeld = false;
   const fid = ae && ae.id && app.contains && app.contains(ae) ? ae.id : null;
   // A tap on a card in the chat that takes the card (or its buttons) away hands focus to the chat's composer, never to
   // the page itself.
@@ -2297,6 +2302,9 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("mouseover", e => { if (ui.csShut && !(e.target.closest && e.target.closest(".rail-cs-wrap"))) { ui.csShut = false; const w = document.querySelector(".rail-cs-wrap.shut"); if (w) w.classList.remove("shut"); } });
 document.addEventListener("input", e => { const el = e.target; if (el && el.dataset && INPUTS[el.dataset.onInput] && within(el)) INPUTS[el.dataset.onInput](el, e); });
+// A redraw held while a drop-down list was in use runs once the person leaves it: a moment later, so a tap that left it
+// (Continue) lands on the button it was aimed at before anything is redrawn; that tap's own redraw makes this one moot.
+document.addEventListener("focusout", e => { if (renderHeld && e.target && e.target.tagName === "SELECT") setTimeout(() => { if (renderHeld && !(document.activeElement && document.activeElement.tagName === "SELECT")) render(); }, 300); });
 document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && CHANGES[el.dataset.onChange] && within(el)) CHANGES[el.dataset.onChange](el, e); });
 document.addEventListener("toggle", e => { const el = e.target; if (el && el.tagName === "DETAILS" && el.dataset && el.dataset.lid) ui.openMatches[el.dataset.lid] = el.open; }, true);
 document.addEventListener("pointerdown", e => { const el = e.target && e.target.closest ? e.target.closest("[data-down]") : null; if (el && within(el) && DOWNS[el.dataset.down]) DOWNS[el.dataset.down](el, e); });

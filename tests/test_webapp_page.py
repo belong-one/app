@@ -1042,7 +1042,7 @@ class TheChat(_Page, unittest.TestCase):
         self.assertNotIn(f'proof-file-{base["ref"]}', out["base"])
         self.assertIn("Where in Canada do you hold it?", out["region"])
         self.assertIn("Bayside", out["region"])
-        self.assertIn("Belong is looking up what&#39;s needed there.", out["looking"].replace("'", "&#39;"))
+        self.assertIn("Looking up how it&#39;s verified there.", out["looking"].replace("'", "&#39;"))
         for words in ("A card from the national board", "Send a photo of your current card", 'id="bproof-',
                       f'proof-file-{looking["ref"]}'):  # nothing but that it is looking, meanwhile
             self.assertNotIn(words, out["looking"])

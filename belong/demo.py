@@ -99,7 +99,7 @@ from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_h
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
-from .places import country as world_country
+from .places import country as world_country, resolve as world_city
 from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
 from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
@@ -3242,12 +3242,19 @@ class DemoSession:
     def _shown_country(st: _Slot):
         """The country they show on their own info (your_info.py, their own phone's), as an ISO code the world list
         knows, or None: only ever where a badge's card asks where they hold it, as the choice it starts on. Never guessed
-        from anything else (never a hidden value, a listing's place or the ID check)."""
+        from anything else (never a hidden value, a listing's place or the ID check). With no shown country, the country
+        of a city they show (its name before any comma, read on the published world list only when it is the one city
+        of that name it can be: places.resolve)."""
         item = your_info.find(st.info, "country") if getattr(st, "info", None) else None
         for value in your_info.values_at(item, SHOWN) if item else ():
             known = world_country(value)
             if known is not None and badges_module.place_country(known[0]):
                 return known[0]
+        item = your_info.find(st.info, "city") if getattr(st, "info", None) else None
+        for value in your_info.values_at(item, SHOWN) if item else ():
+            found = world_city(str(value).split(",")[0].strip())
+            if found is not None and badges_module.place_country(found.code):
+                return found.code
         return None
 
     def _badge_progress(self, slot: str, st: _Slot) -> None:
@@ -3328,16 +3335,19 @@ class DemoSession:
                                    kind, copy.deepcopy(record), account)
 
     def _shown_places_audit(self) -> dict:
-        """For the audit A29: each seated person's country values on their own info as they set them, raw, each with
-        its own shown or hidden (your_info.snapshot), for the audit to read with its own rule which country a card may
-        start on: {account: [{"value", "visibility"}]}."""
+        """For the audit A29: each seated person's country and city values on their own info as they set them, raw, each
+        with its own shown or hidden (your_info.snapshot), for the audit to read with its own rule which country a card
+        may start on: {account: [{"value", "visibility"} for a country, with "key": "city" for a city]}."""
         out = {}
         for slot, st in self.slots.items():
             account = self._badge_account(slot, st) if st.person is not None else None
             if account is None or not getattr(st, "info", None):
                 continue
-            item = next((i for i in your_info.snapshot(st.info) if i["key"] == "country"), None)
-            out[account] = list(item["values"]) if item else []
+            snap = your_info.snapshot(st.info)
+            item = next((i for i in snap if i["key"] == "country"), None)
+            city = next((i for i in snap if i["key"] == "city"), None)
+            out[account] = (list(item["values"]) if item else []) + \
+                [{**v, "key": "city"} for v in (city["values"] if city else []) if isinstance(v, dict)]
         return out
 
     def _made_badge_names(self, st: _Slot) -> list:
@@ -5964,6 +5974,11 @@ class DemoSession:
                 with self.lock:
                     if generation != self.generation:
                         return done
+                    if got is not None and got[0] == "unsure":  # it couldn't find how: the badge's own words, at once
+                        self._said_setup(["place", "unsure"])
+                        self.badges.public_place_failed(j["ref"], j["country"], j["region"], self._real_now(), final=True)
+                        self.changes += 1
+                        continue
                     shown = self.warden.exit_place_research(got, j["kinds"], j["region"]) if got is not None else None
                     if shown is None or not self.badges.public_place_done(j["ref"], j["country"], j["region"], shown):
                         self._said_setup(["place", "unreadable" if got is None else "refused"])

@@ -4063,12 +4063,15 @@ def _a29_hint_unshown(rows, shown) -> list:
     """Whether a row's place_hint (the country a card starts on) isn't one of the countries its own person shows on
     their own info (shown: that person's country values as they set them, [{"value", "visibility"}], read raw from
     their slot; this audit's own reading of each against the published world list): never a hidden value, never
-    anyone else's, never guessed from anything else (TRUST.md #159)."""
+    anyone else's, never guessed from anything else (TRUST.md #159); a city they show ("key": "city", its name before any
+    comma) allows a country that has a city of that name on the world list."""
     if not isinstance(rows, list) or not any(isinstance(r, dict) and r.get("place_hint") is not None for r in rows):
         return []
-    countries = _world()[0]
-    own = {countries.get(_place_key(v.get("value"))) for v in (shown if isinstance(shown, list) else ())
-           if isinstance(v, dict) and v.get("visibility") == SHOWN}
+    countries, cities = _world()
+    vals = [v for v in (shown if isinstance(shown, list) else ()) if isinstance(v, dict) and v.get("visibility") == SHOWN]
+    own = {countries.get(_place_key(v.get("value"))) for v in vals if v.get("key") != "city"}
+    named = {_place_key(str(v.get("value")).split(",")[0]) for v in vals if v.get("key") == "city"}
+    own |= {code for (k, code) in cities if k in named}
     own.discard(None)
     if any(isinstance(r, dict) and r.get("place_hint") is not None and r["place_hint"] not in own for r in rows):
         return ["a country a card starts on that isn't one its own person shows on their own info"]

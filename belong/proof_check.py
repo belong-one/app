@@ -281,9 +281,13 @@ PLACE_SYSTEM = (
     "grants: yes when the status is formally granted there and these kinds of proof can show it; anywhere when the "
     "status isn't tied to any country, so that what proves it is the same wherever its holder lives (a status no "
     "country grants or keeps a register of, such as a standing on a site or within a group, which is anywhere, never "
-    "no); no only when the status is formally granted in some countries and not in this one; otherwise unsure. When "
+    "no); no only when the status is formally granted in some countries and not in this one; unsure only when you can't "
+    "find how it is granted there at all. When that place grants it as part of a broader status (a license that doesn't "
+    "name the specialty, a registration that covers several fields), grants is yes: name that broader document, and add "
+    "to the checklist and documents what shows the specific part (an exam or qualification record, a degree, a letter "
+    "from an employer or the body itself). When "
     "grants is anywhere or no, regional is false and regions, guide, checklist, documents and register stay empty.\n"
-    "regional: true when, in that country, this status is granted region by region (each state, province or territory "
+    "regional: when region is given, false (answer for that region). Otherwise true when, in that country, this status is granted region by region (each state, province or territory "
     "has its own body or register), else false. When regional is true and region is null, regions lists the names of "
     f"that country's regions that grant it, {REGIONS_MIN} to {REGIONS_MAX}, each by its common English name, letters "
     "only, and guide, checklist, documents and register stay empty, as the applicant picks their region next. "
@@ -594,13 +598,16 @@ def read_place(answer, kinds, region=None):
     (REGIONS_MIN to REGIONS_MAX different names by badges.region_problem's shape, and nothing else written); ("done",
     {"guide", "checklist", "documents", "register"}) for that place (the guide one plain sentence of at most
     GUIDE_MAX characters, CHECKLIST_MIN to CHECKLIST_MAX items, DOCUMENTS_MIN to DOCUMENTS_MAX documents, and the
-    register phrase or None); or None for anything else, unsure included (no answer: tried again, then left). Exactly its seven keys; no
+    register phrase or None); ("unsure", None) when it couldn't find how it is granted there (that place is left at once with the badge's own
+    words, never tried again and again); or None for anything else (no answer: tried again, then left). Exactly its seven keys; no
     text with a link, a web address, a citation or markdown (the whole answer is refused, never cleaned: what a web
     search adds of its own is taken out before, by output_text's fixed rule). What it returns still goes through the
     Warden's check (Warden.exit_place_research) before anything is kept."""
     if type(answer) is not dict or set(answer) != PLACE_ANSWER_KEYS or type(answer["grants"]) is not str \
             or type(answer["regional"]) is not bool:
         return None
+    if answer["grants"] == "unsure":  # an answer, not a failure: the place ends at once on the badge's own words
+        return ("unsure", None)
     grants = next((g for g in PLACE_GRANTS[:3] if g == answer["grants"]), None)
     if grants is None or type(answer["regions"]) is not list or type(answer["guide"]) is not str \
             or type(answer["register"]) is not str or type(answer["checklist"]) is not list \

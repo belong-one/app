@@ -2069,9 +2069,10 @@ class BadgeBook:
                                guide, items, docs, register)).rowcount
         return bool(self._tx(run))
 
-    def public_place_failed(self, ref, country, region, now) -> str | None:
+    def public_place_failed(self, ref, country, region, now, final: bool = False) -> str | None:
         """One place's research that gave nothing usable: tried again by CHECK_BACKOFF_MINUTES, PLACE_TRIES times in
-        all; the last leaves that place with the badge's own words ("failed") under these rules. Its state, or None."""
+        all; the last (or final: the research answered that it couldn't find how it is granted there) leaves that place
+        with the badge's own words ("failed") under these rules. Its state, or None."""
         if place_country(country) is None:
             return None
 
@@ -2080,7 +2081,7 @@ class BadgeBook:
             if row is not None and row["state"] is not None:
                 return None
             tries = (row["tries"] if row else 0) + 1
-            state = "failed" if tries >= PLACE_TRIES else None
+            state = "failed" if final or tries >= PLACE_TRIES else None
             db.execute("INSERT OR REPLACE INTO public_badge_places(ref, country, region, rules, state, tries, failed_at) "
                        "VALUES (?, ?, ?, ?, ?, ?, ?)", (ref, country, region or "", SETUP_RULES, state, tries, str(now)))
             return state

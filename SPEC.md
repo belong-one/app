@@ -1048,8 +1048,7 @@ a place that is done its own line, 2 to 5 checklist items, 1 to 4 documents in t
 its own script allowed beside the English, and the number or register phrase, read strictly with no link), let through
 only by `Warden.exit_place_research` (the setup's fixed text rules; a failing register phrase or document is taken out
 alone) and kept once for everyone in that place (`public_badge_places`, `public_place_done`), redone when
-`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says only "Belong is looking up what's needed
-there." (none of the badge's own words, list or proof fields), and that application's check waits for it
+`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says only "Looking up how it's verified there." (none of the badge's own words, list or proof fields), and that application's check waits for it
 (`public_place_gate`). What the research says shows the moment it is done (the owner's choice: no wait, so a card may
 show at once a place someone else had looked up before), and a region is accepted only once its list shows to them; a
 check whose place turns out "no" or still asks a region goes back to waiting for proof with its proof dropped

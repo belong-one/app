@@ -1123,6 +1123,22 @@ class ModelProviders(unittest.TestCase):
         self.assertEqual(post.requests[1]["messages"][-1], {"role": "tool", "tool_call_id": "c1", "content": "Changed."})
         self.assertEqual(out, "Close matches are on.")
 
+    def test_words_said_before_and_after_a_tool_call_show_once(self):
+        # A model that asks its question beside a tool call and again in its last answer: one reply, the question once,
+        # and words that differ stay.
+        ok = lambda n, a: (True, "Shown.")
+        use = NS(type="tool_use", id="u1", name="show_cards", input={"kind": "settings", "listing_id": None})
+        client = ScriptedClient(reply(text("Which city is it in?"), use),
+                                reply(text("Which  city is it in?\n\nThere are your settings.")))
+        self.assertEqual(ClaudeAgent(client=client).main_respond([], "x", "Ines", "", ok),
+                         "Which city is it in?\n\nThere are your settings.")
+        call = {"choices": [{"finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": "Which city is it in?", "tool_calls": [{"id": "c1", "type": "function",
+            "function": {"name": "show_cards", "arguments": json.dumps({"kind": "settings", "listing_id": None})}}]}}]}
+        post = ScriptedPost(call, oa_text("which city is it in?"))
+        self.assertEqual(OpenAIAgent(api_key="test", model="gpt-5", post=post).main_respond([], "x", "Ines", "", ok),
+                         "Which city is it in?")
+
     def test_the_server_runs_it_off_the_lock(self):
         self.assertIn(server.ACTIONS["main_message"], server.UNLOCKED)
 

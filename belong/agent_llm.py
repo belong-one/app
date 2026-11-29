@@ -254,6 +254,20 @@ UPDATE_LISTING_TOOL = {
 }
 
 
+def said_once(replies) -> str:
+    """A turn's words, round by round as the model wrote them (text beside a tool call, then its last answer), as one
+    reply in which each paragraph is said once: a paragraph already said earlier in the turn, spaces and case aside, is
+    left out, so a question asked before a tool call and again after it shows once."""
+    seen, kept = set(), []
+    for r in replies:
+        for para in re.split(r"\n\s*\n", str(r).strip()):
+            key = " ".join(para.split()).casefold()
+            if key and key not in seen:
+                seen.add(key)
+                kept.append(para.strip())
+    return "\n\n".join(kept)
+
+
 class AgentUnavailable(Exception):
     """Claude can't be reached (no SDK, no credentials, network, rate limit...)."""
 
@@ -1826,7 +1840,7 @@ class ClaudeAgent:
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
+        reply = said_once(replies) or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
@@ -1858,7 +1872,7 @@ class ClaudeAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
         """The person's chat with their main agent (main_agent.py, SPEC §6.2): append their message, let the model reply
@@ -1895,7 +1909,7 @@ class ClaudeAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON (used for simulated people's chat replies). Claude answers in text

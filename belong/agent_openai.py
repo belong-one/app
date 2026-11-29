@@ -40,7 +40,7 @@ from . import models, usage
 
 from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
-                        request_key, singles_out, turn_drafts, turn_start, who_line, with_list)
+                        request_key, said_once, singles_out, turn_drafts, turn_start, who_line, with_list)
 # A change the person made on their profile themselves reaches this agent as the same turn (agent_llm.EDIT_TURN,
 # written by the demo), with `edit` for build_draft: the same text and the same fixed rule as the Claude agent. So does
 # what the person typed themselves (`said`), with which build_draft keeps a wish they didn't say as ideally.
@@ -195,7 +195,7 @@ class OpenAIAgent:
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
+        reply = said_once(replies) or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def _after_round(self, use: str, model: str, conversation: list, calls: int, refused_rounds: int) -> tuple:
@@ -249,7 +249,7 @@ class OpenAIAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
         """The person's chat with their main agent, as the Claude agent's (agent_llm.ClaudeAgent.main_respond): the
@@ -293,7 +293,7 @@ class OpenAIAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON matching `schema` (used for simulated people's chat replies)."""

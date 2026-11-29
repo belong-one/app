@@ -4601,6 +4601,23 @@ class PlaceBounds(unittest.TestCase):
         self.assertEqual(app(s)["place_state"], "done")
         self.assertIsNone(app(s, "B")["place"])  # never anyone else's
 
+    def test_a_new_place_said_for_a_badge_they_hold_a_place_for_replaces_it_at_once(self):
+        """Asking for the same badge again, naming another region of a country whose list is there already, moves their
+        own application there at once (no lookup to wait for)."""
+        s, ck = self.placed()
+        set_place(s, "CA")
+        s.proof_checks()
+        set_place(s, "CA", "Northshore")
+        s.proof_checks()
+        done, refused, opened = [], [], []
+        s._main_tool("A", s.generation, "apply_for_badge", {"name": "Harbor pilots", "proof": ["issuer_confirms"],
+                     "lapses": True, "country": "CA", "region": "bayside"}, done, refused, opened)
+        self.assertEqual(app(s)["place"], {"country": "CA", "region": "Bayside"})
+        done, refused, opened = [], [], []
+        s._main_tool("A", s.generation, "set_badge_place", {"ref": app(s)["ref"], "country": "CA",
+                     "region": "Northshore"}, done, refused, opened)
+        self.assertEqual(app(s)["place"], {"country": "CA", "region": "Northshore"})
+
     def test_one_ask_to_the_agent_changes_country_and_region(self):
         s, ck = self.placed()
         set_place(s, "NZ")

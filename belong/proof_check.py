@@ -590,11 +590,17 @@ def place_request(name, kinds, country, region=None):
 
 
 def _plain_list(items, lo: int, hi: int, most: int):
-    """A list of lo to hi different plain strings (_plain, at most most characters each), trimmed, or None."""
-    if type(items) is not list or not (lo <= len(items) <= hi) or not all(_plain(i, most) for i in items):
+    """A list of plain strings (_plain, at most most characters each), trimmed: one out of shape (too long, empty, a
+    repeat) is left out on its own and at most hi are kept; None when fewer than lo are left, when it isn't a list of
+    strings, or when any holds a link, a web address, a citation or markdown (that refuses the whole answer)."""
+    if type(items) is not list or not all(type(i) is str for i in items) or any(_LINKISH.search(i) for i in items):
         return None
-    out = [i.strip() for i in items]
-    return out if len({i.casefold() for i in out}) == len(out) else None
+    out, seen = [], set()
+    for i in items:
+        if _plain(i, most) and i.strip().casefold() not in seen:
+            seen.add(i.strip().casefold())
+            out.append(i.strip())
+    return out[:hi] if len(out) >= lo else None
 
 
 def read_place(answer, kinds, region=None):

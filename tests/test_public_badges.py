@@ -4613,6 +4613,15 @@ class PlaceBounds(unittest.TestCase):
             s.proof_checks()
         self.assertEqual(app(s)["place"], {"country": "CA", "region": "Northshore"})  # the region once listed
 
+    def test_one_place_entry_out_of_shape_is_left_out_on_its_own(self):
+        """A document or checklist item too long is left out alone and the rest of the place's research kept; a link in
+        any still refuses the whole answer; too few left refuses it."""
+        got = proof_check.read_place(place_done(documents=[PLACE_DOCS[0], "d" * 200]), ["issuer_confirms"])
+        self.assertEqual(got[1]["documents"], [PLACE_DOCS[0]])
+        self.assertIsNone(proof_check.read_place(place_done(documents=[PLACE_DOCS[0], "See pilots.example.org"]),
+                                                 ["issuer_confirms"]))
+        self.assertIsNone(proof_check.read_place(place_done(checklist=[PLACE_ITEMS[0], "c" * 200]), ["issuer_confirms"]))
+
     def test_a_shown_city_gives_the_country_a_card_starts_on(self):
         """With no country shown, a city they show starts the card on that city's country (the world list, only when the
         name is one city it can be), audited by the audit's own reading; a hidden city never does."""

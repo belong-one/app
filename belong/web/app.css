@@ -470,6 +470,9 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .cs-lined .chat-pane .msg-time, .cs-lined .chat-pane .msg-time.me { margin: -4px 0 var(--space-3); padding-left: var(--lead); font: var(--text-mono-s); font-size: 11px; color: var(--text-tertiary); text-align: left; }
 .cs-lined .topic-break { border-top-style: dashed; }
 .cs-lined .change-line { text-align: left; padding-left: var(--lead); }
+/* Buttons on a reply (narrower badges) line up with the reply's own text, never under its "belong>" label. */
+.reply-choices { margin: var(--space-2) 0; }
+.cs-lined .chat-pane .reply-choices { padding-left: var(--lead); }
 .chat-app .chat-card { margin-left: var(--lead); }
 .cs-lined .chat-card { border: 1px dashed var(--border-default); border-radius: var(--radius-sm); box-shadow: none; }
 /* What waits on the person in the chat (chatItems): each under the line it belongs to, in the same dashed card; a match
@@ -565,6 +568,8 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
    side panel too, while that has the suggestions' place (notesHtml). */
 .chat-notes { display: flex; flex-direction: column; gap: var(--space-2); }
 .chat-notes .label { margin: 0; }
+.notes-head { align-items: center; }
+.notes-head .btn { margin-left: auto; }
 .chat-side > .chat-notes { flex-shrink: 0; padding: var(--space-3) var(--space-4) 0; }
 .note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-subtle); }
 .note-list > li { display: block; width: 100%; border-bottom: 1px solid var(--border-subtle); }

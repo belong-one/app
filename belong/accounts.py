@@ -9,7 +9,10 @@ the files 0600):
              message channel's confirmed address; the phone number or AI client user that opened it, and the identity document
              that verified it, only as keyed hashes (HMAC with the account key, which is kept apart from the database);
              that document's issuing country only as an ISO 3166-1 alpha-2 code (id_country), only while the account is
-             verified by the ID check, read only by id_country() for the country step of the public badge proof check.
+             verified by the ID check, read only by id_country() for the country step of the public badge proof check;
+             and the name printed on that document as the ID check read it (id_name), only while the account is
+             verified by the ID check, read only by id_name() for that account's own public badge proof checks (in
+             place of a photo of its identity document), never shown to anyone and never in what get() returns.
              Dates to the day only. No IP address and no browser details, ever.
   sessions   a signed-in browser: only the SHA-256 of a random 256-bit token (the token itself is only in the
              browser's cookie), when it signed in and when it was last seen. Expiry is worked out when checked: the
@@ -100,7 +103,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "15"
+SCHEMA_VERSION = "16"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -161,7 +164,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   google_key          TEXT,
   staff               INTEGER NOT NULL DEFAULT 0,
   birth_date          TEXT,
-  id_country          TEXT
+  id_country          TEXT,
+  id_name             TEXT
 );
 CREATE TABLE IF NOT EXISTS username_holds (
   name_hash  TEXT PRIMARY KEY,
@@ -267,7 +271,8 @@ CREATE TABLE IF NOT EXISTS public_badges (
   narrower     TEXT,
   where_list   TEXT,
   together     INTEGER NOT NULL DEFAULT 0,
-  sites        TEXT
+  sites        TEXT,
+  by_place     INTEGER
 );
 CREATE TABLE IF NOT EXISTS public_badge_asks (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -376,6 +381,7 @@ CREATE TABLE IF NOT EXISTS payments (
   gender       TEXT,
   id_key       TEXT,
   id_country   TEXT,
+  id_name      TEXT,
   redact_due   INTEGER NOT NULL DEFAULT 0,
   redact_next  TEXT,
   created_on   TEXT NOT NULL,
@@ -405,7 +411,8 @@ PAY_KINDS = ("fee", "monthly", "identity", "signup_fee")
 PAY_STATES = ("creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired",
               "canceled")
 PAY_FINAL = frozenset({"applied", "spent", "ended", "failed", "expired", "canceled"})
-PAY_COLUMNS = frozenset({"stripe_id", "customer_id", "age_band", "birth_date", "gender", "id_key", "id_country", "redact_due", "redact_next",
+PAY_COLUMNS = frozenset({"stripe_id", "customer_id", "age_band", "birth_date", "gender", "id_key", "id_country", "id_name",
+                         "redact_due", "redact_next",
                          "done_on", "account_id", "tries", "counted_vr"})
 DUE_ACTIONS = ("redact", "redact_poll", "cancel", "delete_customer", "expire")
 REF = re.compile(r"[0-9a-f]{32}")
@@ -448,10 +455,11 @@ _STEPS = (
          ("google_key", "TEXT"), ("staff", "INTEGER NOT NULL DEFAULT 0"))),
     (7, (("birth_date", "TEXT"),)),
     (8, (("id_country", "TEXT"),)),
+    (16, (("id_name", "TEXT"),)),
 )
 # Version 7 also gave a payments row its own birth_date (an ID check waiting for its last step keeps the document's
 # date of birth, as it keeps its age band): added in place, like the accounts' columns.
-PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
+PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"), ("id_name", "TEXT"))
 # Version 9: what a made public badge asks applicants to send, written once for everyone (setup, setup_tries,
 # setup_failed_at, guide, questions: badges.BadgeBook.public_setup_done), and on an application why its last proof was
 # sent back and how many were (again, wrong: badges.RESEND), each added in place like the accounts' columns.
@@ -477,17 +485,22 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
 # itself is never kept; badges.profile_code).
 # Version 15: where an applicant holds a public badge, on their own application (place_country: an ISO 3166-1 alpha-2
 # code; place_region: a region's name from that country's research, or none; place_at: when it was last changed, and
-# place_moves: how many times it changed on one day, "day|n", both for badges.PLACE_LOOK_MINUTES and
-# PLACE_CHANGES_PER_DAY; all four dropped by a trigger once the application is held or closed), and what Belong's AI
+# place_moves: how many times it changed on one day, "day|n", for badges.PLACE_CHANGES_PER_DAY; all four dropped by a trigger once the application is held or closed), and what Belong's AI
 # found proves a badge
 # in each place, the same for everyone there (public_badge_places: never about anyone; badges.BadgeBook.public_place_done).
+# Version 16: whether what proves a made public badge depends on where its holder holds it, written once for everyone by
+# its setup (by_place: 1 or 0, badges.BadgeBook.public_setup_done; applicants are asked where only when it is 1), and the
+# name printed on the identity document that verified an account, as the ID check read it (id_name on accounts, and on a
+# payments row only while its other derived facts are), kept only while the account is verified by the ID check and read
+# only through id_name(), for that account's own public badge proof checks.
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
                                    ("rechecked", "INTEGER"), ("review_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("about", "TEXT"), ("checklist", "TEXT"), ("setup_rules", "INTEGER"),
                                    ("narrower", "TEXT"), ("where_list", "TEXT"),
-                                   ("together", "INTEGER NOT NULL DEFAULT 0"), ("sites", "TEXT"))),
+                                   ("together", "INTEGER NOT NULL DEFAULT 0"), ("sites", "TEXT"),
+                                   ("by_place", "INTEGER"))),
                 ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"), ("short", "TEXT"),
                                        ("misfit", "INTEGER NOT NULL DEFAULT 0"), ("proven_kinds", "TEXT"),
                                        ("proven_severity", "TEXT"), ("missing", "TEXT"),
@@ -506,8 +519,18 @@ RENAMED = (("email", "channel_address"), ("email_on", "channel_on"), ("email_upd
 # The sign-in columns (version 5; signin.py has the rules): never in FACTS, so a save from a phone or the account page
 # never writes them, and never in what get() returns. Only the methods under "signing in" read or write them.
 SIGNIN_COLUMNS = ("password_hash", "password_on", "login_email", "login_key", "google_key", "staff")
-# Columns get() never returns: the sign-in columns, and the identity document's country (read only through id_country).
-UNSHOWN_COLUMNS = SIGNIN_COLUMNS + ("id_country",)
+# Columns get() never returns: the sign-in columns, the identity document's country (read only through id_country) and
+# the name on it (read only through id_name).
+UNSHOWN_COLUMNS = SIGNIN_COLUMNS + ("id_country", "id_name")
+# The name on an identity document as the ID check read it (payments.document_name), kept only in this shape: letters
+# and marks, with spaces, apostrophes, dots and hyphens between, at most ID_NAME_MAX characters.
+ID_NAME_MAX = 100
+ID_NAME = re.compile(r"[^\W\d_]+(?:[ '’.\-]+[^\W\d_]+)*\.?")
+
+
+def id_name_ok(name) -> bool:
+    """Whether a name is one the store keeps as an identity document's name (ID_NAME, at most ID_NAME_MAX characters)."""
+    return isinstance(name, str) and 0 < len(name) <= ID_NAME_MAX and bool(ID_NAME.fullmatch(name))
 VERIFIED_BY = ("id_check", "staff")
 
 
@@ -890,10 +913,11 @@ class AccountStore:
         """An account no phone holds, verified by Belong staff (by "staff") or its verification removed (verified False,
         by None). Its age band and gender stay as they are; a gender kept as stated (gender_stated) stays only while the
         account is verified by the ID check, so it goes either way, and so does the identity document's country
-        (id_country: only ever from the ID check). Whether the row was there."""
+        (id_country: only ever from the ID check), and so does the name on it (id_name). Whether the row was there."""
         if verified and by not in VERIFIED_BY:
             raise StoreError("That isn't a way to be verified.")
-        cur = self._write("UPDATE accounts SET verified=?, verified_by=?, gender_stated=0, id_country=NULL WHERE id=?",
+        cur = self._write("UPDATE accounts SET verified=?, verified_by=?, gender_stated=0, id_country=NULL, id_name=NULL "
+                          "WHERE id=?",
                           (int(bool(verified)), by if verified else None, account_id))
         return cur.rowcount == 1
 
@@ -956,15 +980,16 @@ class AccountStore:
     def save(self, account_id: str, facts: dict, now) -> bool:
         """An account's facts as they are now: only ever an UPDATE of a row that is there, so a late save never brings
         a deleted account back. Whether the row was there. StoreError on a held door key, document or address. The
-        identity document's country is never written from facts: it stays only while the account stays verified by the
-        ID check, and goes otherwise."""
+        identity document's country and the name on it are never written from facts: they stay only while the account
+        stays verified by the ID check, and go otherwise."""
         args = self._row_args(facts)
         by_id_check = bool(args[6]) and args[14] == "id_check"
         try:
             cur = self._write("UPDATE accounts SET first_name=?, age_band=?, birth_date=?, gender=?, door=?, door_key=?, verified=?, "
                               "id_key=?, plan=?, settings=?, channel_address=?, channel_on=?, channel_updates=?, front=?, "
-                              "verified_by=?, updated_on=?, id_country=CASE WHEN ? THEN id_country ELSE NULL END WHERE id=?",
-                              (*args, _day(now), int(by_id_check), account_id))
+                              "verified_by=?, updated_on=?, id_country=CASE WHEN ? THEN id_country ELSE NULL END, "
+                              "id_name=CASE WHEN ? THEN id_name ELSE NULL END WHERE id=?",
+                              (*args, _day(now), int(by_id_check), int(by_id_check), account_id))
         except sqlite3.IntegrityError:
             raise StoreError("That change can't be kept.")
         return cur.rowcount == 1
@@ -1118,7 +1143,7 @@ class AccountStore:
             if row is not None and row["kind"] == "identity" and (sets.get("stripe_id") or row["stripe_id"]):
                 sets.setdefault("redact_due", 1)
         if from_state == "verified" and to_state != "verified":
-            sets.update(age_band=None, birth_date=None, gender=None, id_key=None, id_country=None)
+            sets.update(age_band=None, birth_date=None, gender=None, id_key=None, id_country=None, id_name=None)
         names = ", ".join(f"{k}=?" for k in sets)
         cur = self._db.execute(f"UPDATE payments SET state=?{', ' + names if names else ''} WHERE ref=? AND state=?",
                                (to_state, *sets.values(), ref, from_state))
@@ -1194,9 +1219,10 @@ class AccountStore:
         (False, its state)); with facts carrying an id_key, the document checked free (another account's, or held:
         the row fails and is due for redaction: (False, "document")); the account's verified facts or plan written;
         the row advanced (and its covering row to covers_to); event_id recorded. (True, to_state) when this call won.
-        facts: {"age_band", "birth_date", "gender", "gender_stated", "id_key", "id_country"} from payments.facts_from_report
-        and payments.document_country (the birth date the document's; None leaves the account's as it is; the country an
-        ISO code, anything else kept as none)."""
+        facts: {"age_band", "birth_date", "gender", "gender_stated", "id_key", "id_country", "id_name"} from
+        payments.facts_from_report, payments.document_country and payments.document_name (the birth date the document's;
+        None leaves the account's as it is; the country an ISO code and the name by id_name_ok, anything else kept as
+        none)."""
         today = _day(now)
         with self._lock:
             self._today = today
@@ -1216,14 +1242,15 @@ class AccountStore:
                     self._db.execute("COMMIT")
                     return False, "document"
                 if target is not None and facts is not None:
-                    country = facts.get("id_country")
+                    country, name = facts.get("id_country"), facts.get("id_name")
                     cur = self._db.execute(
                         "UPDATE accounts SET verified=1, verified_by='id_check', age_band=?, "
-                        "birth_date=COALESCE(?, birth_date), gender=?, gender_stated=?, id_key=?, id_country=?, updated_on=? "
-                        "WHERE id=?",
+                        "birth_date=COALESCE(?, birth_date), gender=?, gender_stated=?, id_key=?, id_country=?, "
+                        "id_name=?, updated_on=? WHERE id=?",
                         (facts["age_band"], facts.get("birth_date"), facts["gender"],
                          int(bool(facts.get("gender_stated"))), facts["id_key"],
-                         country if isinstance(country, str) and COUNTRY.fullmatch(country) else None, today, target))
+                         country if isinstance(country, str) and COUNTRY.fullmatch(country) else None,
+                         name if id_name_ok(name) else None, today, target))
                     if cur.rowcount != 1:
                         raise StoreError("No such account.")
                 if target is not None and plan is not None:
@@ -1355,6 +1382,33 @@ class AccountStore:
         if isinstance(country, str) and COUNTRY.fullmatch(country):
             self._write("UPDATE accounts SET id_country=? WHERE id=? AND verified=1 AND verified_by='id_check'",
                         (country, account_id))
+
+    def id_name(self, account_id):
+        """The name printed on the identity document that verified this account, as the ID check read it, or None: only
+        for an account verified by the ID check. For that account's own public badge proof checks alone, in place of a
+        photo of its identity document (DemoSession._applicant_name); never shown to anyone."""
+        if not isinstance(account_id, str):
+            return None
+        with self._lock:
+            row = self._db.execute("SELECT id_name, verified, verified_by FROM accounts WHERE id=?",
+                                   (account_id,)).fetchone()
+        if row is None or not row["verified"] or row["verified_by"] != "id_check":
+            return None
+        return row["id_name"] if id_name_ok(row["id_name"]) else None
+
+    def id_name_accounts(self) -> list:
+        """The ids of the accounts verified by the ID check that keep their identity document's name (never the name):
+        the only candidates when Belong's proof check looks up an applicant's name at the moment it runs."""
+        with self._lock:
+            return [r[0] for r in self._db.execute(
+                "SELECT id FROM accounts WHERE id_name IS NOT NULL AND verified=1 AND verified_by='id_check'")]
+
+    def set_id_name(self, account_id: str, name) -> None:
+        """A new account opened straight through the ID check (DemoSession.open_signup): the name on its identity
+        document, from its own payments row, written only on an account verified by the ID check, only by id_name_ok."""
+        if id_name_ok(name):
+            self._write("UPDATE accounts SET id_name=? WHERE id=? AND verified=1 AND verified_by='id_check'",
+                        (name, account_id))
 
     def mark_gender_stated(self, account_id: str) -> None:
         """A gender the person chose themselves because their document gave none (payments.py): kept as stated."""

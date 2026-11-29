@@ -244,7 +244,13 @@ Audits:
                               needs it (a closure that stands, proofs sent back, a misfit mark) with nothing else of
                               it, and every held application was decided by "agent" (Belong's proof check, never
                               staff), with at least as many public_badge_checked receipts as held applications; every
-                              application count Belong staff were shown is one floored count per state
+                              application count Belong staff were shown is one floored count per state; the name an ID
+                              check read from an identity document is kept only for an account verified by it, goes
+                              only into its own applicant's examine request (kept as a keyed digest, only for a badge
+                              taking an identity document, never beside that document's photo, never while the ID check
+                              is off) and is in nothing else that went out, phones included; a badge's by_place only a
+                              yes or no, yes only on a made badge not proven by answers, and no place asked or shown
+                              for a badge whose proof doesn't depend on where it is held
 """
 from __future__ import annotations
 
@@ -1048,6 +1054,12 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         for problem in _profile_proof_problems(public_badges, quiet, quiet):
             find("A30", problem)
         for problem in _place_outputs_problems({k: v for k, v in quiet.items() if k != "proof check request"}):
+            find("A30", problem)
+        # A30 too: the name an ID check read (TRUST.md #165) goes only into its own applicant's check, as a digest when
+        # kept: never in anything that reached anyone, staff or another AI, nor on any phone, the person's own included
+        for problem in _verified_name_outputs_problems(public_badges, {**{k: v for k, v in quiet.items()
+                                                                           if k != "proof check request"},
+                                                                        "phone": received or ()}):
             find("A30", problem)
 
     # A21 and A22: what went to Stripe, and what is kept from it
@@ -2995,7 +3007,7 @@ _S_KINDS = {"fee", "monthly", "identity", "signup_fee"}
 _S_STATES = {"creating", "open", "paid", "live", "verified", "applied", "spent", "ended", "failed", "expired", "canceled"}
 _S_COLUMNS = {"ref", "account_id", "browser_hash", "kind", "stripe_id", "customer_id", "covers", "amount_cents",
               "currency", "state", "tries", "counted_vr", "age_band", "birth_date", "gender", "id_key", "id_country",
-              "redact_due", "redact_next", "created_on", "done_on"}
+              "id_name", "redact_due", "redact_next", "created_on", "done_on"}
 _S_COUNTRY = re.compile(r"[A-Z]{2}")  # an identity document's issuing country: an ISO 3166-1 alpha-2 code, nothing else
 _S_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _S_DUE = {"redact", "redact_poll", "cancel", "delete_customer", "expire"}
@@ -3145,7 +3157,11 @@ def stripe_kept_problems(stripe: dict) -> list:
                     str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \
                     (date.fromisoformat(stripe["today"]) - date.fromisoformat(r["created_on"])).days > _S_UNDER_WAY_DAYS:
                 out.append(f"{label}: an ID check still under way after {_S_UNDER_WAY_DAYS} days")
-            derived = [r.get("age_band"), r.get("birth_date"), r.get("gender"), r.get("id_key"), r.get("id_country")]
+            derived = [r.get("age_band"), r.get("birth_date"), r.get("gender"), r.get("id_key"), r.get("id_country"),
+                       r.get("id_name")]
+            if r.get("id_name") is not None and not (isinstance(r["id_name"], str) and len(r["id_name"]) <= 100
+                                                     and _A30_ID_NAME.fullmatch(r["id_name"])):
+                out.append(f"{label}: a document name that isn't one")
             if r.get("id_country") is not None and not _S_COUNTRY.fullmatch(str(r["id_country"])):
                 out.append(f"{label}: a document country that isn't an ISO code")
             if any(x is not None for x in derived):
@@ -3167,7 +3183,9 @@ def stripe_kept_problems(stripe: dict) -> list:
             if r.get("currency") not in (None, "usd") or not (r.get("amount_cents") is None or
                                                                type(r.get("amount_cents")) is int):
                 out.append(f"{label}: an amount outside its shape")
-            for v in r.values():
+            for k_, v in r.items():
+                if k_ == "id_name" and isinstance(v, str) and _A30_ID_NAME.fullmatch(v):
+                    continue  # the document's name, on its verified identity row only (checked above with the rest)
                 if isinstance(v, str) and (_S_EMAIL.search(v) or _S_PHONE.search(v) or " " in v):
                     out.append(f"{label}: holds text shaped like a name, an email address or a phone number")
                     break
@@ -3552,7 +3570,7 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 
 _A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short", "late",
                        "proven", "about", "checklist", "where", "missing", "code", "sites", "place", "place_ask",
-                       "place_hint", "regions", "place_state", "documents", "register"})
+                       "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
 # Where an applicant holds a badge (TRUST.md #159), its own copy of the shapes and sizes: a real two-letter code by the
 # published world list as this module reads it, a region's name (letters in words, at most 60 characters), 2 to 80
 # region names, 1 to 4 document phrases of at most 100 characters and a register phrase of at most 120.
@@ -3896,6 +3914,9 @@ def _a29_row_problem(r):
         return "how a badge was proven, other than its fixed words, or on a badge not held"
     if r["about"] is not None and not (r["state"] == "held" and not _a29_about_bad(r["about"])):
         return "what a badge means, other than a line by the rules, or on a badge not held"
+    if type(r["id_checked"]) is not bool or (r["id_checked"] and not (r["state"] == "proof"
+                                                                      and "identity_document" in p["kinds"])):
+        return "that the ID check stands in for an identity document, other than a yes or no, or where it can't"
     if r["state"] != "proof":
         if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
                 r["missing"], r["code"], r["sites"]) != (None,) * 9 \
@@ -4006,6 +4027,13 @@ def _a29_places_unlike_store(db, rows, account, key) -> list:
                          (r["ref"], mine)).fetchone()
         own = (got[0], got[1]) if got is not None else (None, None)
         shown = (r["place"]["country"], r["place"]["region"]) if r["place"] else (None, None)
+        b = db.execute("SELECT setup, by_place FROM public_badges WHERE ref=?", (r["ref"],)).fetchone() \
+            if "by_place" in {c[1] for c in db.execute("PRAGMA table_info(public_badges)")} else None
+        asks = b is not None and b[0] == "done" and b[1] == 1  # a place is asked only where its proof depends on it
+        if not asks:
+            if r["place"] is not None or r["place_ask"] is not None or r["place_state"] is not None:
+                out.append("where a badge is held, asked or shown for a badge whose proof doesn't depend on it")
+            continue
         if shown[0] != own[0] or (shown[1] is not None and shown[1] != own[1]):
             out.append("a badge's place shown that isn't its own applicant's own")
             continue
@@ -4482,7 +4510,13 @@ def _public_badge_problems(pb: dict) -> list:
 
 _A30_RESEARCH = frozenset({"badge", "proof"})
 _A30_EXAMINE = frozenset({"badge", "proof", "together", "lapses", "severity", "research", "checklist", "where", "text",
-                          "photo", "id_photo", "link", "page", "search", "place", "digest", "research_digest", "app"})
+                          "photo", "id_photo", "link", "page", "search", "place", "digest", "research_digest", "app",
+                          "verified_name"})
+# The name an applicant's own ID check read (TRUST.md #165), as an examine request is kept: none, or its keyed digest
+# under the session's audit key ("verified_name" and the name), only in that applicant's own check.
+_A30_NAME = re.compile(r"[0-9a-f]{64}")
+_A30_ID_NAME = re.compile(r"[^\W\d_]+(?:[ '’.\-]+[^\W\d_]+)*\.?")  # its own copy of the stored name's shape
+_A30_ID_NAME_MAX = 100
 # A place step's request as kept (TRUST.md #159): exactly the badge, its kinds (never answers), a country and a region of
 # it or none, nothing about anyone; and an examine request's place: exactly a country, a region, documents and register.
 _A30_PLACE = frozenset({"badge", "proof", "country", "region"})
@@ -4594,6 +4628,23 @@ def _a30_examine_place(db, req) -> bool:
         return False
 
 
+def _a30_name_not_theirs(req, app_name, verify) -> list:
+    """An examine request's verified name as kept (TRUST.md #160): none, or a keyed digest that is its own applicant's
+    ID check's name now (app_name: application keyed name -> that digest, by this audit's own keyed hashes), only while
+    the ID check is on, only for a badge taking an identity document and never beside that document's photo."""
+    vn = req.get("verified_name")
+    if vn is None:
+        return []
+    if not (isinstance(vn, str) and _A30_NAME.fullmatch(vn)):
+        return ["kept with a verified name in it"]
+    if not verify or "identity_document" not in (req.get("proof") or ()) or req.get("id_photo") is not False:
+        return ["a verified name while the ID check is off, for a badge that doesn't take an identity document, or "
+                "beside an identity document's photo"]
+    if app_name.get(req.get("app")) != vn:
+        return ["a verified name that isn't its own applicant's ID check's"]
+    return []
+
+
 def _a30_floored(counts) -> bool:
     return isinstance(counts, dict) and set(counts) == set(_A30_STATES) and all(
         not isinstance(v, bool) and ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and _A30_FLOOR.fullmatch(v)))
@@ -4650,6 +4701,30 @@ def _profile_proof_problems(pb: dict, code_outputs: dict, link_outputs: dict) ->
     return out
 
 
+def _verified_name_outputs_problems(pb: dict, outputs: dict) -> list:
+    """An identity document's name as an ID check read it (the store's, by this audit's own SQL, and each seated
+    person's slot's as held raw) in anything that went out (outputs), as a whole name, case aside."""
+    found = {f.get("name") for f in (pb.get("countries") or {}).values() if isinstance(f, dict)}
+    db, lock = pb.get("db"), pb.get("lock")
+    if db is not None and lock is not None:
+        with lock:
+            if "id_name" in {c[1] for c in db.execute("PRAGMA table_info(accounts)")}:
+                found |= {r[0] for r in db.execute("SELECT id_name FROM accounts WHERE id_name IS NOT NULL")}
+    rx = [re.compile(r"(?<!\w)" + re.escape(n.casefold()) + r"(?!\w)") for n in found if isinstance(n, str) and n.strip()]
+    out = []
+    if not rx:
+        return out
+    for where, items in outputs.items():
+        for n, item in enumerate(items or ()):
+            try:
+                text = json.dumps(item, ensure_ascii=False, default=str).casefold()
+            except (TypeError, ValueError):
+                text = str(item).casefold()
+            if any(r.search(text) for r in rx):
+                out.append(f"{where} {n}: an identity document's name outside its own applicant's proof check")
+    return out
+
+
 _A30_PLACE_KEYS = ("place_country", "place_region", "place_hint", "place_ask", "place_state")
 
 
@@ -4703,9 +4778,22 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         stored = {r[0]: r[1] for r in db.execute(
             "SELECT id, id_country FROM accounts WHERE id_country IS NOT NULL AND verified=1 AND verified_by='id_check'")} \
             if "id_country" in acols else {}
+        stored_names = {r[0]: r[1] for r in db.execute(
+            "SELECT id, id_name FROM accounts WHERE id_name IS NOT NULL AND verified=1 AND verified_by='id_check'")} \
+            if "id_name" in acols else {}
+        stray_names = db.execute("SELECT COUNT(*) FROM accounts WHERE id_name IS NOT NULL AND NOT (verified=1 AND "
+                                 "verified_by='id_check')").fetchone()[0] if "id_name" in acols else 0
+        by_place_rows = [tuple(r) for r in db.execute("SELECT ref, state, proof, by_place FROM public_badges")] \
+            if "by_place" in {r[1] for r in db.execute("PRAGMA table_info(public_badges)")} else []
         kept_ids = {r[0] for r in db.execute("SELECT id FROM accounts")}
     if columns != _A30_COLUMNS:
         out.append("the applications table has columns beyond its own (somewhere a proof could be kept)")
+    if stray_names:
+        out.append("an identity document's name kept for an account not verified by the ID check")
+    for ref, state, proof, by_place in by_place_rows:
+        if by_place not in (None, 0, 1) or (by_place == 1 and (state != "made" or "questions" in str(proof).split(","))):
+            out.append(f"public badge {ref}: whether its proof depends on where it is held, other than a yes or no on "
+                       "a made badge not proven by answers")
     if "place_country" in columns:  # where an applicant holds it: only while it waits for proof or is being checked
         with lock:
             placed = db.execute("SELECT ref, state, place_country, place_region FROM public_badge_apps WHERE "
@@ -4824,6 +4912,21 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             countries[a] = c
     if verify:
         countries.update({a: c for a, c in stored.items() if isinstance(a, str)})
+    # Whose identity document gives which name now, by the same rule: the store's own for an account it keeps, else a
+    # seated person's slot as held raw, only while verified and not by staff, and only while the ID check is on.
+    names = {}
+    for a, f in (pb.get("countries") or {}).items():
+        nm = f.get("name") if isinstance(f, dict) else None
+        if not isinstance(a, str) or nm is None:
+            continue
+        if not (isinstance(nm, str) and len(nm) <= _A30_ID_NAME_MAX and _A30_ID_NAME.fullmatch(nm)) \
+                or (a in kept_ids and stored_names.get(a) != nm):
+            out.append("a seated person's document name that isn't one from their own ID check")
+            continue
+        if verify and a not in kept_ids and f.get("verified") is True and f.get("by") in (None, "id_check"):
+            names[a] = nm
+    if verify:
+        names.update({a: nm for a, nm in stored_names.items() if isinstance(a, str) and isinstance(nm, str)})
     audit_key, ask_key = pb.get("audit_key"), pb.get("key")
     # An application's keyed name -> its applicant's document country: worked out for every applicant with a country
     # and every badge, by this audit's own keyed hashes. That an application stood behind each country step is judged
@@ -4838,6 +4941,13 @@ def _proof_check_problems(pb: dict, receipts) -> list:
                 k = hmac.new(ask_key, f"ask|{ref}|{a}".encode(), hashlib.sha256).hexdigest()
                 name = hmac.new(audit_key, "\x1f".join(("app", ref, k)).encode(), hashlib.sha256).hexdigest()
                 app_country[name] = (c, names_of.get(ref))
+    app_name = {}  # an application's keyed name -> the keyed digest of its applicant's document name
+    if isinstance(audit_key, (bytes, bytearray)) and isinstance(ask_key, (bytes, bytearray)):
+        for a, nm in names.items():
+            dg = hmac.new(audit_key, "\x1f".join(("verified_name", nm)).encode(), hashlib.sha256).hexdigest()
+            for ref in refs:
+                k = hmac.new(ask_key, f"ask|{ref}|{a}".encode(), hashlib.sha256).hexdigest()
+                app_name[hmac.new(audit_key, "\x1f".join(("app", ref, k)).encode(), hashlib.sha256).hexdigest()] = dg
     for n, req in enumerate(pb.get("proof_requests") or ()):
         if isinstance(req, dict) and set(req) == _A30_COUNTRY:
             if req["badge"] not in made:
@@ -4920,7 +5030,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             if not all(type(req[k]) is bool for k in ("together", "lapses", "research", "text", "photo", "id_photo",
                                                       "link", "page", "search")):
                 out.append(f"proof check request {n}: kept with the proof, the link, the page or the research in it")
-            elif two and not (req["photo"] is True and req["id_photo"] is True):
+            elif two and not (req["photo"] is True and (req["id_photo"] is True or req.get("verified_name") is not None)):
                 out.append(f"proof check request {n}: a badge whose two documents go together, checked without both the "
                            "document's photo and an identity document's")
             elif req["id_photo"] is True and not two:
@@ -4929,6 +5039,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             elif (req["link"] is True and "profile_code" not in req["proof"]) or req["page"] is not req["link"]:
                 out.append(f"proof check request {n}: a profile's link or page sent for a badge that doesn't take one, "
                            "or one without the other")
+            out += [f"proof check request {n}: {f}" for f in _a30_name_not_theirs(req, app_name, verify)]
             found = _a29_found(pb.get("proof_found"), req)
             if found is None:
                 with lock:
@@ -4949,9 +5060,15 @@ def _proof_check_problems(pb: dict, receipts) -> list:
                     out.append(f"proof check request {n}: a proof that isn't the one its own application sent")
                 if req["research_digest"] not in research:
                     out.append(f"proof check request {n}: research that isn't that badge's own notes")
-        text = json.dumps({k: v for k, v in req.items() if k not in _A30_DIGESTS}, ensure_ascii=False)
+        text = json.dumps({k: v for k, v in req.items() if k not in _A30_DIGESTS + ("verified_name",)},
+                          ensure_ascii=False)
         if _A29_HEX.search(text) or any(a in text for a in accounts) or any(ref in text for ref in refs):
             out.append(f"proof check request {n}: a ref, an account or a keyed hash")
+    # The name itself never in a kept proof check request (only its digest), whoever's it is.
+    for n, req in enumerate(pb.get("proof_requests") or ()):
+        text = json.dumps(req, ensure_ascii=False, default=str).casefold()
+        if any(nm.casefold() in text for nm in set(names.values()) | set(stored_names.values()) if isinstance(nm, str)):
+            out.append(f"proof check request {n}: an identity document's name kept in it")
     for n, reply in enumerate(pb.get("admin") or ()):
         if not (isinstance(reply, dict) and _a30_floored(reply.get("applications"))
                 and isinstance(reply.get("rows"), list) and all(_a30_floored(r) for r in reply["rows"])):

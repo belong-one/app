@@ -705,7 +705,7 @@ class ExitsAndAudit(unittest.TestCase):
                  "proof": {"kinds": REG, "lapses": True, "together": False}, "why": None, "until": None, "guide": None,
                  "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
                  "checklist": None, "where": None, "missing": None, "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None,
-                 "regions": None, "place_state": None, "documents": None, "register": None}]
+                 "regions": None, "place_state": None, "documents": None, "register": None, "id_checked": False}]
         self.assertEqual(badge_applications_problems(good), [])
         self.assertEqual(badge_applications_problems([{**good[0], "state": "held", "until": "2027-11-27"}]), [])
         # One that is over is never shown: deleted from the person's view at once, so never closed, never a reason.
@@ -898,11 +898,13 @@ SITES = ["guides-register.org", "rowing-federation.net"]
 def full_setup(answer, request):
     """A setup answer as the model's strict schema gives it: with what the badge means and, for a badge proven another
     way than questions, its checklist, no list of where its proof comes from, and for a badge proven by a code on a
-    public profile its sites (SITES), unless the answer gives its own."""
+    public profile its sites (SITES), and whether what proves it depends on where it is held (yes for any badge but a
+    questionnaire, so its card asks where), unless the answer gives its own."""
     if not (isinstance(answer, dict) and "fit" in answer):
         return answer
     return {"about": ABOUT, "checklist": [] if request["proof"] == ["questions"] else list(CHECKLIST), "where": [],
-            "sites": list(SITES) if "profile_code" in request["proof"] else [], **answer}
+            "sites": list(SITES) if "profile_code" in request["proof"] else [],
+            "by_place": request["proof"] != ["questions"], **answer}
 QUESTIONS_ASKED = ["Which piece did you make first, and how did it turn out?",
                    "What do you like most about the work, and why?",
                    "Which tool would you never give up?"]
@@ -1082,7 +1084,8 @@ class Applying(unittest.TestCase):
         self.assertEqual((st1, research), ("research", {"badge": "Ridge walkers", "proof": REG}))
         self.assertEqual(st2, "examine")
         self.assertEqual(set(examine), {"badge", "proof", "together", "lapses", "severity", "research", "checklist",
-                                        "where", "text", "photo", "id_photo", "link", "page", "search", "place"})
+                                        "where", "text", "photo", "id_photo", "link", "page", "search", "place",
+                                    "verified_name"})
         self.assertIsNone(examine["place"])  # they never said where they hold it: the badge's own words for everyone
         self.assertIsNone(examine["id_photo"])  # a badge proven by one photo or a number: no ID photo
         self.assertEqual((examine["together"], examine["link"], examine["page"]), (False, None, None))
@@ -1098,7 +1101,8 @@ class Applying(unittest.TestCase):
         self.assertEqual({k: v for k, v in kept.items() if k not in ("digest", "research_digest", "app")},
                          {"badge": "Ridge walkers", "proof": REG, "together": False, "lapses": True,
                           "severity": "standard", "research": True, "checklist": CHECKLIST, "where": [], "text": True,
-                          "photo": True, "id_photo": False, "link": False, "page": False, "search": True, "place": None})
+                          "photo": True, "id_photo": False, "link": False, "page": False, "search": True, "place": None,
+                          "verified_name": None})
         for k in ("digest", "research_digest", "app"):  # keyed digests only, for the audit to match
             self.assertRegex(kept[k], r"^[0-9a-f]{64}$")
         self.assertNotIn("RW-4471", repr(s.proof_requests))
@@ -1180,6 +1184,8 @@ class Applying(unittest.TestCase):
         s.run_inline = False
         with s.lock:
             s._checks_soon()  # nothing held: no check starts, and the card asks for proof again
+        if s._check_thread is not None:
+            s._check_thread.join()  # the badge's setup, which that thread runs first, finished before the card is read
         self.assertEqual(app(s)["state"], "proof")
         s.run_inline = True
         self.assertEqual(send(s), "checking")  # and it can be sent again
@@ -1189,7 +1195,7 @@ class Applying(unittest.TestCase):
         b = BadgeBook(store, key)
         ref = b.public_ask("acct-1", "Ridge walkers", REG, True, NOW, 1)["ref"]
         b.public_decide(ref, ("approve", ("public_register",), True, "standard"), "staff", NOW)
-        b.public_set_place("acct-1", ref, "NZ", now=NOW)
+        # its setup hasn't run: no place is asked yet (BadgeBook._by_place), so the proof goes straight away
         b.public_proof("acct-1", ref, PHOTO, "image/jpeg", None, NOW)
         self.assertEqual(b.public_applications_of("acct-1")[0]["state"], "checking")
         again = BadgeBook(store, key)
@@ -2085,15 +2091,15 @@ class WhatToSend(unittest.TestCase):
 
     def test_the_setup_is_read_strictly(self):
         read = proof_check.read_setup
-        fits = {"fit": "fits", "about": ABOUT}
+        fits = {"fit": "fits", "about": ABOUT, "by_place": False}
         doc = {**fits, "checklist": CHECKLIST, "where": [], "sites": []}
         q = {**fits, "checklist": [], "where": [], "sites": []}
         self.assertEqual(read({"guide": GUIDE, "questions": [], **doc}, REG),
                          ({"guide": GUIDE, "questions": None, "about": ABOUT, "checklist": CHECKLIST, "where": None,
-                           "sites": None}, "fits"))
+                           "sites": None, "by_place": False}, "fits"))
         self.assertEqual(read({"guide": "Answer these.", "questions": QUESTIONS_ASKED, **q}, ["questions"]),
                          ({"guide": "Answer these.", "questions": QUESTIONS_ASKED, "about": ABOUT, "checklist": None,
-                           "where": None, "sites": None}, "fits"))
+                           "where": None, "sites": None, "by_place": False}, "fits"))
         self.assertEqual(read({"guide": GUIDE, "questions": [], **doc, "where": [dict(e) for e in WHERE]}, REG)[0]
                          ["where"], list(WHERE))
         # how many questions is the setup's own choice within the fixed bounds alone: one is enough for a light badge
@@ -2820,7 +2826,7 @@ class OwnWords(unittest.TestCase):
 
     def test_a_setup_with_a_link_a_citation_or_markdown_is_no_answer(self):
         base = {"guide": GUIDE, "questions": [], "about": ABOUT, "checklist": CHECKLIST, "where": list(WHERE),
-                "sites": [], "fit": "fits"}
+                "sites": [], "fit": "fits", "by_place": False}
         self.assertIsNotNone(proof_check.read_setup(base, REG))
         for plant in ({"guide": "Send your rowing coach card ([site](https://example.org/?utm_source=openai))."},
                       {"guide": "Send your coach card, see www.example.org for help."},
@@ -2975,7 +2981,8 @@ class OwnWords(unittest.TestCase):
         s.badges._tx(lambda db: db.execute("UPDATE public_badges SET setup=NULL WHERE ref=?", (ref,)))
         other = ["The guild that granted it", "The grade it was granted at"]
         self.assertTrue(s.badges.public_setup_done(ref, {"guide": GUIDE, "questions": None, "about": ABOUT,
-                                                         "checklist": other, "where": None, "sites": None}))
+                                                         "checklist": other, "where": None, "sites": None,
+                                                         "by_place": False}))
         self.assertIsNone(app(s)["missing"])  # never an item its proof wasn't judged on
 
 
@@ -3049,7 +3056,8 @@ class WhereItComesFrom(unittest.TestCase):
         s = opened(self.with_where(WHERE))
         s.proof_checks()
         ref = app(s)["ref"]
-        base = {"guide": GUIDE, "questions": None, "about": ABOUT, "checklist": CHECKLIST, "sites": None}
+        base = {"guide": GUIDE, "questions": None, "about": ABOUT, "checklist": CHECKLIST, "sites": None,
+                "by_place": False}
         s.badges._tx(lambda db: db.execute("UPDATE public_badges SET setup=NULL WHERE ref=?", (ref,)))
         self.assertFalse(s.badges.public_setup_done(ref, base))  # exactly its keys
         self.assertFalse(s.badges.public_setup_done(ref, {**base, "where": [{"country": "pt", "proof": "A card"}]}))
@@ -3369,7 +3377,7 @@ class ClosedGoes(unittest.TestCase):
                    "why": "not_genuine", "until": None, "guide": None, "questions": None, "again": None, "short": None,
                    "late": False, "proven": None, "about": None, "checklist": None, "where": None, "missing": None,
                    "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None, "regions": None,
-                   "place_state": None, "documents": None, "register": None}
+                   "place_state": None, "documents": None, "register": None, "id_checked": False}
             s.public_badge_replies.append({"person": st.person_id, "rows": [row]})
         self.assertTrue(any("still shown" in f["detail"] for f in a29_a30(s)), a29_a30(s))
 
@@ -3511,7 +3519,7 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
                     self.assertTrue(self._audit_bad(leaks, text, what))
         # the code said on the server's error output is fixed words, never the text
         codes = setup_problem_codes({"guide": self.PERSONAL_ASKS[0][0], "questions": None, "about": None,
-                                     "checklist": None, "where": None, "sites": None}, REG)
+                                     "checklist": None, "where": None, "sites": None, "by_place": False}, REG)
         self.assertEqual(codes, ["guide:sensitive_ask"])
 
     def test_a_setup_naming_sensitive_fields_in_its_documents_is_kept_whole(self):
@@ -4062,7 +4070,8 @@ class ProfileCode(unittest.TestCase):
     def test_the_setup_names_sites_only_by_the_fixed_shape(self):
         from belong import warden as warden_module
         good = {"guide": "Put the code on your profile and send the link.", "questions": [], "about": ABOUT,
-                "checklist": list(CHECKLIST), "where": [], "sites": ["guides-register.org"], "fit": "fits"}
+                "checklist": list(CHECKLIST), "where": [], "sites": ["guides-register.org"], "fit": "fits",
+                "by_place": False}
         self.assertEqual(proof_check.read_setup(good, CODE_KINDS)[0]["sites"], ["guides-register.org"])
         self.assertIsNone(proof_check.read_setup({**good, "sites": []}, CODE_KINDS))  # required for that kind
         self.assertIsNone(proof_check.read_setup(good, REG))  # never on another badge
@@ -4168,9 +4177,6 @@ def set_place(s, country, region=None, slot="A"):
         s.badge_public_place(slot, app(s, slot)["ref"], country, region)
 
 
-def settle(s):
-    """Time enough since they picked their place for what its research says to show (badges.PLACE_LOOK_MINUTES)."""
-    s.wall.advance(minutes=badges_module.PLACE_LOOK_MINUTES + 1)
 
 
 class WhereYouHoldIt(unittest.TestCase):
@@ -4205,7 +4211,6 @@ class WhereYouHoldIt(unittest.TestCase):
         s.proof_checks()
         self.assertEqual(places_asked(ck), [{"badge": "Harbor pilots", "proof": ["issuer_confirms"], "country": "NZ",
                                              "region": None}])  # nothing about either applicant, asked once
-        settle(s)
         for slot in ("A", "B"):
             row = app(s, slot)
             self.assertEqual((row["place"], row["place_state"], row["guide"], row["checklist"], row["documents"],
@@ -4220,7 +4225,6 @@ class WhereYouHoldIt(unittest.TestCase):
             s.badge_public_place("A", app(s)["ref"], "CA", "Northshore")  # no list yet: no region
         set_place(s, "CA")
         s.proof_checks()
-        settle(s)
         row = app(s)
         self.assertEqual((row["place"], row["place_ask"], row["regions"]),
                          ({"country": "CA", "region": None}, "region", ["Northshore", "Bayside"]))
@@ -4230,7 +4234,6 @@ class WhereYouHoldIt(unittest.TestCase):
         set_place(s, "CA", "Bayside")
         s.proof_checks()
         self.assertEqual(places_asked(ck)[-1]["region"], "Bayside")
-        settle(s)
         self.assertEqual((app(s)["place"], app(s)["place_state"], app(s)["documents"]),
                          ({"country": "CA", "region": "Bayside"}, "done", PLACE_DOCS))
         set_place(s, "NZ")  # another country drops the region
@@ -4251,7 +4254,6 @@ class WhereYouHoldIt(unittest.TestCase):
         self.assertEqual(ex["place"], {"country": "NZ", "region": None, "documents": PLACE_DOCS,
                                        "register": PLACE_REGISTER})
         self.assertEqual((ex["checklist"], ex["where"]), (PLACE_ITEMS, []))
-        settle(s)
         self.assertEqual(app(s)["missing"], [PLACE_ITEMS[1]])  # in that place's own words
         self.assertIn("place", proof_check.CHECK_SYSTEM)
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
@@ -4271,7 +4273,6 @@ class WhereYouHoldIt(unittest.TestCase):
         s, _ = self.placed(ck)
         set_place(s, "NZ")
         s.proof_checks()
-        settle(s)
         row = app(s)
         self.assertEqual((row["place_state"], row["place_ask"], row["documents"]), ("no", "country", None))
         with self.assertRaises(DemoError) as e:
@@ -4279,7 +4280,6 @@ class WhereYouHoldIt(unittest.TestCase):
         self.assertEqual(str(e.exception), badges_module.PLACE_PROBLEMS["not_granted"])
         set_place(s, "AU")  # they hold it somewhere else
         s.proof_checks()
-        settle(s)
         self.assertEqual(app(s)["place_state"], "done")
         self.assertEqual(send(s), "checking")
 
@@ -4294,7 +4294,6 @@ class WhereYouHoldIt(unittest.TestCase):
             with mock.patch.object(s, "_real_now", lambda later=later: later):
                 s.proof_checks()
         self.assertEqual(len(places_asked(ck)), badges_module.PLACE_TRIES)
-        settle(s)
         row = app(s)
         self.assertEqual((row["place_state"], row["guide"], row["documents"]), ("failed", own, None))
         self.assertEqual(send(s), "checking")  # the check goes on with the badge's own words
@@ -4321,7 +4320,6 @@ class WhereYouHoldIt(unittest.TestCase):
         s, _ = self.placed(PlaceChecker(lambda r: place_done(register="Your card number in the list")))
         set_place(s, "NZ")
         s.proof_checks()
-        settle(s)
         self.assertEqual((app(s)["place_state"], app(s)["register"]), ("done", None))
 
     def test_the_place_is_theirs_alone_and_dropped_once_decided(self):
@@ -4400,10 +4398,12 @@ class WhereYouHoldIt(unittest.TestCase):
                                                  ["issuer_confirms"]))
         # and why a setup was refused is said in a fixed code (the server's log), never its words
         self.assertEqual(proof_check.setup_problem({"guide": "See x.org", "questions": [], "about": ABOUT,
-                                                    "checklist": CHECKLIST, "where": [], "sites": [], "fit": "fits"},
+                                                    "checklist": CHECKLIST, "where": [], "sites": [], "fit": "fits",
+                                                    "by_place": False},
                                                    REG), "link")
         self.assertEqual(proof_check.setup_problem({"guide": "x" * 200, "questions": [], "about": ABOUT,
-                                                    "checklist": CHECKLIST, "where": [], "sites": [], "fit": "fits"},
+                                                    "checklist": CHECKLIST, "where": [], "sites": [], "fit": "fits",
+                                                    "by_place": False},
                                                    REG), "guide")
 
     def test_a_setup_left_with_none_is_tried_again_after_a_while(self):
@@ -4452,7 +4452,6 @@ class PlaceBounds(unittest.TestCase):
                 for country in ("NZ", "PT", "JP"):
                     set_place(s, country)
                     s.proof_checks()
-                    settle(s)
                     row = app(s)
                     self.assertEqual((row["place_state"], row["place_ask"], row["guide"], row["documents"]),
                                      ("anywhere", None, own, None))  # the badge's own words, never refused
@@ -4468,7 +4467,6 @@ class PlaceBounds(unittest.TestCase):
         self.assertEqual(str(e.exception), badges_module.PLACE_PROBLEMS["first"])
         set_place(s, "CA")  # a country granting it by region: no proof until a region is picked
         s.proof_checks()
-        settle(s)
         self.assertEqual(app(s)["place_ask"], "region")
         with s.lock, self.assertRaises(DemoError) as e:
             s.badge_proof("A", ref, PHOTO, "image/jpeg", None)
@@ -4491,7 +4489,6 @@ class PlaceBounds(unittest.TestCase):
                 self.assertEqual(send(s), "checking")  # sent while still looking
                 s.proof_checks()  # the research says no, or names regions: never examined with other words
                 self.assertEqual([st for st, _ in ck.calls if st == "examine"], [])
-                settle(s)
                 s.proof_checks()
                 row = app(s)
                 self.assertEqual((row["state"], row["place_ask"]), ("proof", ask))
@@ -4508,11 +4505,9 @@ class PlaceBounds(unittest.TestCase):
         s.proof_checks()
         send(s)
         s.proof_checks()
-        settle(s)
         self.assertEqual((app(s)["again"], app(s)["missing"]), ("not_shown", [PLACE_ITEMS[1]]))
         set_place(s, "AU")
         s.proof_checks()
-        settle(s)
         row = app(s)
         self.assertEqual((row["checklist"], row["again"], row["missing"]), (other, None, None))
 
@@ -4546,7 +4541,6 @@ class PlaceBounds(unittest.TestCase):
             later = (now + timedelta(minutes=(max(badges_module.CHECK_BACKOFF_MINUTES) + 1) * n)).isoformat() + "Z"
             with mock.patch.object(s, "_real_now", lambda later=later: later):
                 s.proof_checks()
-        settle(s)
         self.assertEqual(app(s)["place_state"], "failed")
         ck.place = lambda r: place_done()  # it answers now
         later = (now + timedelta(hours=badges_module.PLACE_RETRY_HOURS + 1)).isoformat() + "Z"
@@ -4554,23 +4548,6 @@ class PlaceBounds(unittest.TestCase):
             s.proof_checks()
         self.assertEqual(len(places_asked(ck)), badges_module.PLACE_TRIES + 1)
         self.assertEqual(app(s)["place_state"], "done")
-
-    def test_a_later_applicant_sees_what_the_first_saw(self):
-        s, ck = self.placed()
-        set_place(s, "CA")
-        first = app(s)
-        s.proof_checks()  # CA researched: it grants by region
-        set_place(s, "CA", slot="B")
-        second = app(s, "B")
-        self.assertEqual({k: first[k] for k in ("place_state", "place_ask", "regions", "documents")},
-                         {k: second[k] for k in ("place_state", "place_ask", "regions", "documents")})
-        self.assertEqual(second["place_state"], "looking")
-        with self.assertRaises(DemoError):  # a region guessed before its list shows tells nothing either
-            set_place(s, "CA", "Bayside", slot="B")
-        settle(s)
-        self.assertEqual(app(s, "B")["regions"], ["Northshore", "Bayside"])
-        set_place(s, "CA", "Bayside", slot="B")
-        self.assertEqual(app(s, "B")["place_state"], "looking")
 
     def test_a_card_starts_only_on_a_country_its_own_person_shows(self):
         s, _ = self.placed()
@@ -4601,3 +4578,276 @@ class PlaceBounds(unittest.TestCase):
         with mock.patch.object(s, "_real_now", lambda: later):
             s.badge_setups()
         self.assertEqual(len([st for st, _ in ck.calls if st == "research"]), 2)  # never the notes that kept failing
+
+
+# -- a place asked only where it matters (TRUST.md #159) ------------------------------------------------------------------
+
+class PlaceOnlyWhereItMatters(unittest.TestCase):
+    """Whether what proves a badge depends on where its holder holds it is the setup AI's judgment for that badge
+    (by_place): only when it says yes, and only once its setup is done, does the card ask where. Examples made up,
+    unrelated to any report."""
+
+    def same_everywhere(self, name="Harbor pilots"):
+        ck = PlaceChecker(setup=lambda r: {"guide": GUIDE, "questions": [], "fit": "fits", "by_place": False})
+        s = chosen(ck, proof=["issuer_confirms"], name=name)
+        s.proof_checks()  # its setup
+        return s, ck
+
+    def test_no_place_is_asked_where_its_proof_doesnt_depend_on_it(self):
+        s, ck = self.same_everywhere()
+        row = app(s)
+        self.assertEqual((row["place"], row["place_ask"], row["place_hint"], row["regions"], row["place_state"]),
+                         (None, None, None, None, None))
+        self.assertEqual(row["guide"], GUIDE)  # straight to the badge's own words
+        self.assertNotIn("countries", s.phone_state("A")["badges"])
+        with s.lock, self.assertRaises(DemoError) as e:
+            s.badge_public_place("A", row["ref"], "NZ")
+        self.assertEqual(str(e.exception), badges_module.PLACE_PROBLEMS["none"])
+        ok, _ = s._main_tool("A", s.generation, "set_badge_place", {"ref": row["ref"], "country": "NZ", "region": None},
+                             [], [], [])
+        self.assertFalse(ok)  # their agent can't either
+        with s.lock:
+            self.assertEqual(s.badge_proof("A", row["ref"], PHOTO, "image/jpeg", None), "checking")  # no place first
+        s.proof_checks()
+        self.assertEqual(places_asked(ck), [])  # nothing researched for a place
+        self.assertIsNone([r for st, r in ck.calls if st == "examine"][-1]["place"])
+        self.assertEqual(app(s)["state"], "held")
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_a_badge_whose_name_fixes_its_place_asks_no_place(self):
+        s, ck = self.same_everywhere(name="Otago harbor pilots")
+        self.assertEqual([r["badge"] for r in ck.setups], ["Otago harbor pilots"])  # the AI judges from the name
+        row = app(s)
+        self.assertEqual((row["place"], row["place_ask"], row["place_state"]), (None, None, None))
+        self.assertIn("already fixes where it is granted", proof_check.SETUP_SYSTEM)
+        self.assertIn("already names the place it is granted in", proof_check.RESEARCH_SYSTEM)
+        self.assertEqual(send(s), "checking")
+        self.assertEqual(places_asked(ck), [])
+
+    def test_no_place_is_asked_before_the_setup_is_done(self):
+        ck = PlaceChecker()
+        s = chosen(ck, proof=["issuer_confirms"])  # its setup hasn't run yet
+        row = app(s)
+        self.assertEqual((row["place"], row["place_ask"], row["place_state"]), (None, None, None))
+        s.proof_checks()  # its setup says the place matters: the card asks now
+        self.assertEqual(app(s)["place_ask"], "country")
+
+    def test_a_place_held_is_dropped_once_the_setup_says_it_doesnt_matter(self):
+        ck = PlaceChecker()
+        s = chosen(ck, proof=["issuer_confirms"])
+        s.proof_checks()
+        set_place(s, "NZ")
+        s.proof_checks()
+        self.assertEqual(app(s)["place_state"], "done")
+        ref = app(s)["ref"]
+        ck.setup = lambda r: {"guide": GUIDE, "questions": [], "fit": "fits", "by_place": False}
+        s.badges._tx(lambda db: db.execute("UPDATE public_badges SET setup=NULL WHERE ref=?", (ref,)))
+        s.badge_setups()
+        self.assertEqual(s.badges._rows("SELECT place_country, place_region, place_at FROM public_badge_apps WHERE "
+                                        "ref=?", (ref,)),
+                         [{"place_country": None, "place_region": None, "place_at": None}] * 2)
+        self.assertEqual(s.badges._rows("SELECT ref FROM public_badge_places WHERE ref=?", (ref,)), [])
+        self.assertEqual((app(s)["place"], app(s)["place_ask"]), (None, None))
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_by_place_is_read_strictly(self):
+        from belong import warden as warden_module
+        good = {"guide": GUIDE, "questions": [], "about": ABOUT, "checklist": list(CHECKLIST), "where": [], "sites": [],
+                "fit": "fits", "by_place": True}
+        self.assertIs(proof_check.read_setup(good, REG)[0]["by_place"], True)
+        self.assertIs(proof_check.read_setup({**good, "by_place": False}, REG)[0]["by_place"], False)
+        for bad in ("yes", 1, None, "true"):
+            with self.subTest(by_place=bad):
+                self.assertIsNone(proof_check.read_setup({**good, "by_place": bad}, REG))
+        self.assertIsNone(proof_check.read_setup({k: v for k, v in good.items() if k != "by_place"}, REG))
+        q = {**good, "guide": "Answer these.", "questions": QUESTIONS_ASKED, "checklist": []}
+        self.assertIsNone(proof_check.read_setup(q, ["questions"]))  # never for a questionnaire
+        self.assertIsNotNone(proof_check.read_setup({**q, "by_place": False}, ["questions"]))
+        setup = proof_check.read_setup(good, REG)[0]
+        self.assertEqual(warden_module.badge_setup_problems(setup, REG), [])
+        self.assertTrue(warden_module.badge_setup_problems({**setup, "by_place": "yes"}, REG))
+        self.assertTrue(warden_module.badge_setup_problems(
+            {**setup, "checklist": None, "guide": None, "questions": list(QUESTIONS_ASKED)}, ["questions"]))
+        self.assertIs(DemoSession(seed=5, agent=None, people=0).warden.exit_badge_setup(setup, REG)["by_place"], True)
+        self.assertIn("by_place", proof_check.SETUP_SCHEMA["required"])
+        self.assertEqual(proof_check.setup_problem({**good, "by_place": "yes"}, REG), "by_place")
+
+
+# -- the name from the ID check in place of an ID photo (TRUST.md #160) ---------------------------------------------------
+
+class NamedChecker(Checker):
+    """Checker, whose examine answer says the names match (unless the answer says) whenever it is asked."""
+
+    def __call__(self, stage, request):
+        got = super().__call__(stage, request)
+        if stage == "examine" and proof_check.names_compared(request) and isinstance(got, dict) and "decision" in got:
+            return {"names_match": True, **got}
+        return got
+
+
+class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
+    """For an applicant verified by Belong's ID check, the name it read from their own identity document stands in for
+    a photo of it, in their own check alone; for anyone else (not verified, verified by staff, the ID check off) the ID
+    photo is still asked. Names and badges made up."""
+
+    def session(self, ck=None, proof=("identity_document", "issuer_confirms"), together=True, name="Odile Marsh",
+                by=None):
+        ck = ck or NamedChecker()
+        s = DemoSession(seed=5, agent=None, people=0, proof_checker=ck, proof_fetcher=Pages(), verify=True,
+                        badge_reviewer=Reviewer({**APPROVE, "proof": list(proof), "together": together, "lapses": True,
+                                                 "severity": "serious"}))
+        s.run_inline = True
+        s.plan_numbers["public_badge_interest"] = 1
+        for slot, first in (("A", "Odile"), ("B", "Bea")):
+            s.verify(slot, first, born(33), "woman")
+            s.slots[slot].greeted = False
+            ask(s, slot, "Lighthouse keepers")
+        s.slots["A"].id_name = name
+        if by is not None:
+            s.slots["A"].verified_by = by
+        s.proof_checks()  # its setup
+        return s, ck
+
+    def examined(self, ck):
+        return [r for st, r in ck.calls if st == "examine"]
+
+    def test_the_card_asks_no_id_photo_and_the_check_is_sent_the_name_instead(self):
+        s, ck = self.session()
+        self.assertTrue(app(s)["id_checked"])
+        self.assertFalse(app(s, "B")["id_checked"])
+        with self.assertRaises(DemoError) as e:
+            send_both(s, photo=PHOTO, id_photo=ID)  # never a photo of the ID as well
+        self.assertEqual(str(e.exception), badges_module.PROOF_PROBLEMS["id_known"])
+        self.assertEqual(send_both(s, photo=PHOTO, id_photo=None), "checking")
+        s.proof_checks()
+        ex = self.examined(ck)[-1]
+        self.assertEqual((ex["verified_name"], ex["id_photo"]), ("Odile Marsh", None))
+        self.assertIsNotNone(ex["photo"])
+        self.assertIn("verified_name", proof_check.CHECK_SYSTEM)
+        self.assertEqual(app(s)["state"], "held")
+        kept = [r for r in s.proof_requests if isinstance(r, dict) and "verified_name" in r]
+        self.assertTrue(kept and all(isinstance(r["verified_name"], str) and len(r["verified_name"]) == 64
+                                     for r in kept if r["verified_name"] is not None))
+        everything = json.dumps([s.phone_state("A"), s.phone_state("B"), s.events, s.proof_requests,
+                                 [r.to_dict() for r in s.warden.receipts]], default=str)
+        self.assertNotIn("Marsh", everything)  # never on a phone, the log, a receipt or what is kept
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_names_that_dont_match_send_the_proof_back_saying_only_that(self):
+        s, ck = self.session(NamedChecker({"decision": "approve", "reason": "shown", "lapses": None,
+                                           "names_match": False}))
+        send_both(s, photo=PHOTO, id_photo=None)
+        s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["again"]), ("proof", badges_module.NAMES_DIFFER))
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_a_badge_an_id_alone_proves_needs_nothing_more(self):
+        s, ck = self.session(proof=("identity_document",), together=False)
+        ref = app(s)["ref"]
+        say_place(s, "A")
+        with s.lock, self.assertRaises(DemoError) as e:
+            s.badge_proof("A", ref, PHOTO, "image/jpeg", None)  # that photo could only be of the ID
+        self.assertEqual(str(e.exception), badges_module.PROOF_PROBLEMS["id_known"])
+        with s.lock:
+            self.assertEqual(s.badge_proof("A", ref), "checking")
+        say_place(s, "B")
+        with s.lock, self.assertRaises(DemoError) as e:
+            s.badge_proof("B", app(s, "B")["ref"])  # without the ID check's name, something must be sent
+        self.assertEqual(str(e.exception), badges_module.PROOF_PROBLEMS["none"])
+        s.proof_checks()
+        ex = self.examined(ck)[-1]
+        self.assertEqual((ex["verified_name"], ex["photo"], ex["id_photo"], ex["text"]),
+                         ("Odile Marsh", None, None, None))
+        self.assertEqual(app(s)["state"], "held")
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
+    def test_the_id_photo_is_still_asked_of_anyone_not_verified_by_the_id_check(self):
+        for by, verify in (("staff", True), (None, False)):
+            with self.subTest(by=by, verify=verify):
+                s, ck = self.session(by=by)
+                if not verify:
+                    s.verify_on = False  # the trial: no one is ID-checked
+                for slot in ("A", "B"):
+                    self.assertFalse(app(s, slot)["id_checked"])
+                    with self.assertRaises(DemoError):
+                        send_both(s, slot, photo=PHOTO, id_photo=None)
+                self.assertEqual(send_both(s, photo=PHOTO, id_photo=ID), "checking")
+                s.proof_checks()
+                self.assertTrue(all(r["verified_name"] is None for r in self.examined(ck)))
+
+    def test_a_proof_sent_on_a_name_that_is_gone_goes_back(self):
+        s, ck = self.session()
+        send_both(s, photo=PHOTO, id_photo=None)
+        s.slots["A"].verified_by = "staff"  # their ID check's verification ended before the check ran
+        s.proof_checks()
+        self.assertEqual(self.examined(ck), [])  # never checked without what stood in for the ID
+        self.assertEqual((app(s)["state"], app(s)["id_checked"]), ("proof", False))
+        self.assertEqual(s.badges._proofs, {})
+
+    def test_the_warden_lets_the_name_only_into_its_own_applicants_check(self):
+        w, kinds = DemoSession(seed=5, agent=None, people=0).warden, ["identity_document", "issuer_confirms"]
+        self.assertEqual(w.exit_verified_name("Odile Marsh", kinds, False, "Odile Marsh"), "Odile Marsh")
+        self.assertIsNone(w.exit_verified_name("Odile Marsh", kinds, False, "Bea Lund"))  # not theirs now
+        self.assertIsNone(w.exit_verified_name("Odile Marsh", kinds, False, None))
+        self.assertIsNone(w.exit_verified_name("Odile Marsh", ["issuer_confirms"], False, "Odile Marsh"))
+        self.assertIsNone(w.exit_verified_name("Odile Marsh", kinds, True, "Odile Marsh"))  # never beside the photo
+        self.assertIsNone(w.exit_verified_name("Odile\nMarsh", kinds, False, "Odile\nMarsh"))
+        req = proof_check.examine_request("Lighthouse keepers", ["issuer_confirms"], True, "", None, PHOTO,
+                                          "image/jpeg", verified_name="Odile Marsh")
+        self.assertIsNone(req["verified_name"])  # never for a badge that takes no identity document
+
+    def test_the_name_is_kept_only_while_verified_by_the_id_check(self):
+        import secrets
+
+        from belong import payments, stripe_api, stripe_fake
+        from belong.demo import _Slot
+        from belong.warden import Clock
+        day = "2026-11-18T09:00:00Z"
+        store = AccountStore(":memory:")
+        fake = stripe_fake.FakeStripe()
+        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store,
+                        account_key=secrets.token_bytes(32), wall=Clock(day), verify=True)
+        s.run_inline = True
+        s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
+                                                         clock=lambda: 1_800_000_000), store, s)
+        try:
+            slot = s.new_slot_id()
+            s.slots[slot] = _Slot(slot)
+            code = s.sms_start(slot, "+12025550123", asker="pre:x")["code"]
+            s.sign_up(slot, "sms", "Odile", "1992-01-10", "woman", {"number": "+12025550123", "code": code},
+                      asker="pre:x")
+            acc = s.account_of[slot]
+            self.assertIsNone(store.id_name(acc))
+            s.payments.start_verification(acc, "http://localhost:8000", "/")
+            cs = list(fake.checkouts)[-1]
+            fake.pay(cs)
+            s.payments.confirm(store.payment_for_stripe(cs)["ref"], {acc}, "http://localhost:8000", "/")
+            vs = list(fake.sessions)[-1]
+            fake.verify_identity(vs, sex="female", dob=(1980, 2, 3), country="NZ")
+            ref = store.payment_for_stripe(vs)["ref"]
+            self.assertEqual(s.payments.confirm(ref, {acc}, "http://localhost:8000", "/"), {"done": "verified"})
+            name = fake.reports[fake.sessions[vs]["last_verification_report"]]["document"]
+            name = f"{name['first_name']} {name['last_name']}"
+            self.assertEqual(store.id_name(acc), name)
+            self.assertEqual(s._kyc_name(s.slots[slot], acc), name)
+            self.assertNotIn("id_name", store.get(acc))  # never in what get() returns
+            self.assertIsNone(store.payment(ref)["id_name"])  # gone from the payment once applied
+            self.assertNotIn(name, json.dumps(s.phone_state(slot)))  # never on the person's phone
+            self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A22", "A30")], [])
+            self.assertTrue(store.save(acc, s.account_facts(s.slots[slot]), day))  # a save from the phone keeps it
+            self.assertEqual(store.id_name(acc), name)
+            store.set_verification(acc, True, "staff")  # staff verification has no document: the name goes
+            self.assertIsNone(store.id_name(acc))
+            self.assertIsNone(store._db.execute("SELECT id_name FROM accounts WHERE id=?", (acc,)).fetchone()[0])
+        finally:
+            store.close()
+
+    def test_only_a_plain_name_is_read_from_the_report(self):
+        from belong import payments
+        doc = {"dob": {"year": 1985, "month": 7, "day": 9}, "number": "X1234567", "type": "passport"}
+        self.assertEqual(payments.document_name({"document": {**doc, "first_name": "Ana  María", "last_name": "Pérez"}}),
+                         "Ana María Pérez")
+        for first, last in (("Ana", None), ("Ana", "<b>Pérez</b>"), ("Ana", "x" * 120), ("Ana", "Pérez 12"),
+                            (None, None)):
+            self.assertIsNone(payments.document_name({"document": {**doc, "first_name": first, "last_name": last}}))
+        self.assertIsNone(payments.document_name(None))

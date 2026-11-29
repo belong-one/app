@@ -240,7 +240,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
@@ -976,10 +976,10 @@ function notifications() {
     .sort((a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n);
   for (const l of waiting) {
     const ok = named(l), t = ok ? low(titleOf(l)) : null, q = questionsOf(l).length;
-    if (pendingOf(l)) out.push(ok ? [own(l) + "-matches", `You have new matches on ${titleOf(l)}`, `Any new matches for ${t}?`]
-      : ["matches", "You have new matches", "Any new matches?"]);
-    if (q) out.push(ok ? [own(l) + "-questions", `${titleOf(l)} has ${q === 1 ? "a question" : "questions"} for you`, `Any new questions for ${t}?`]
-      : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?"]);
+    if (pendingOf(l)) out.push(ok ? [own(l) + "-matches", `You have new matches on ${titleOf(l)}`, `Any new matches for ${t}?`, pendingOf(l)]
+      : ["matches", "You have new matches", "Any new matches?", pendingOf(l)]);
+    if (q) out.push(ok ? [own(l) + "-questions", `${titleOf(l)} has ${q === 1 ? "a question" : "questions"} for you`, `Any new questions for ${t}?`, q]
+      : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?", q]);
   }
   const found = foundAll(), first = i => { const n = i.view && i.view.fields && i.view.fields.first_name; return typeof n === "string" ? n.trim() : ""; };
   for (const i of found.filter(foundDot).sort(foundOrder)) {
@@ -989,17 +989,30 @@ function notifications() {
     const k = t.slice(from).filter(m => !m.mine).length;
     const shown = !t.length ? (one ? `You're connected with ${n}` : "You have a new connection")
       : `You have ${k > 1 ? "new messages" : "a new message"}${one ? ` from ${n}` : ""}`;
-    out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`] : ["connections", shown, "Show my connections"]);
+    out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`, t.length] : ["connections", shown, "Show my connections", t.length]);
   }
   const B = P.badges || {}, proof = B.can_check ? (B.applications || []).filter(a => a.state === "proof").length : 0;
-  if (proof) out.push(["badges", `${proof} badge application${proof > 1 ? "s" : ""} waiting on your proof`, "Show my badges"]);
-  if (P.tab && P.tab.opportunities && (P.opportunities || []).some(o => !ui.oppSeen[o.id])) out.push(["opportunities", "New opportunities", "Any opportunities?"]);
+  if (proof) out.push(["badges", `${proof} badge application${proof > 1 ? "s" : ""} waiting on your proof`, "Show my badges", proof]);
+  const newOpps = P.tab && P.tab.opportunities ? (P.opportunities || []).filter(o => !ui.oppSeen[o.id]) : [];
+  if (newOpps.length) out.push(["opportunities", "New opportunities", "Any opportunities?", newOpps.map(o => o.id).join(",")]);
   // Two rows that send the same words are one (two connections sharing a name: one row for all of them).
+  // One marked read stays away until what it counts changes (a new match, message or application): notesRead.
   const keys = new Set(), texts = new Set();
-  return out.filter(([k, , t]) => {
-    if (keys.has(k) || texts.has(t.toLowerCase())) return false;
+  return out.filter(([k, , t, n]) => {
+    if (keys.has(k) || texts.has(t.toLowerCase()) || ui.notesRead[k] === String(n)) return false;
     keys.add(k); texts.add(t.toLowerCase()); return true;
   }).slice(0, NOTE_MAX);
+}
+// Read marks on this browser (keys and counts only, never names or words), a function so the ui can load them early.
+function notesReadKey() { return "belong.notesRead"; }
+function notesReadLoad() {
+  try { const o = JSON.parse(store.get(notesReadKey()) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
+}
+// Every notification shown now is marked read, with what it counts; it shows again only once that changes.
+function markNotesRead() {
+  for (const [k, , , n] of notifications()) ui.notesRead[k] = String(n);
+  store.set(notesReadKey(), JSON.stringify(ui.notesRead));
+  render();
 }
 const promptBtn = (k, text) => `<button type="button" class="prompt-btn" id="pr-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}">${esc(text)}</button>`;
 // The notifications as a list: stacked full-width rows, the red dot first, each a button showing what happened; in its
@@ -1007,7 +1020,7 @@ const promptBtn = (k, text) => `<button type="button" class="prompt-btn" id="pr-
 // the right-hand side shows something: above the suggestions, or above the side panel while that has their place.
 function notesHtml() {
   const notes = notifications();
-  return notes.length ? `<div class="chat-notes" id="chat-notes" role="group" aria-labelledby="h-notes"><p class="label tertiary" id="h-notes">Notifications</p>
+  return notes.length ? `<div class="chat-notes" id="chat-notes" role="group" aria-labelledby="h-notes"><div class="row notes-head"><p class="label tertiary grow" id="h-notes">Notifications</p><button type="button" class="btn ghost sm" id="notes-read" data-act="notes-read">Mark all read</button></div>
     <ul class="note-list">${notes.map(([k, shown]) => `<li><button type="button" class="note-btn" id="nt-${esc(k)}" data-act="prompt-fill" data-key="${esc(k)}"><span class="unread-dot" aria-hidden="true"></span><span class="note-text">${esc(shown)}</span></button></li>`).join("")}</ul></div>` : "";
 }
 function promptsHtml() {
@@ -1038,7 +1051,7 @@ function sayFixed(text, known) {
 // each let through by the Warden): secondary, never coral; a tap asks for that badge (pickBadge).
 function choiceButtons(m, n) {
   const picks = m.from === "agent" && Array.isArray(m.choices) ? m.choices.filter(x => typeof x === "string" && x) : [];
-  return picks.length ? `<div class="row wrap" style="margin: var(--space-2) 0" role="group" aria-label="Narrower badges">${picks.map((x, i) => `<button class="btn secondary sm" id="bpick-${n}-${i}" data-act="badge-choice" data-name="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "";
+  return picks.length ? `<div class="row wrap reply-choices" role="group" aria-label="Narrower badges">${picks.map((x, i) => `<button class="btn secondary sm" id="bpick-${n}-${i}" data-act="badge-choice" data-name="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "";
 }
 // A narrower badge picked on a reply asks for it as usual: their own words to their Concierge, sent at once like a
 // suggestion (fillPrompt), what they had typed held aside.
@@ -1484,6 +1497,7 @@ const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
 const twoPhotos = (kinds, together) => !!together && kinds.includes("identity_document") && kinds.includes("issuer_confirms");
 const joined = (words, together, alone) => together && words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words.join(alone);
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
+const ID_BY_CHECK = "Your ID check covers your ID.";
 // A country's name in English from its ISO 3166-1 alpha-2 code (the browser's own list), or "" when it has none (a
 // code it doesn't know, or one it names only as the unknown region, ZZ's own name).
 const REGIONS = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) { return null; } })();
@@ -1528,7 +1542,9 @@ function badgeAppCard(b) {
   // Under the name: while it waits to open, what they'll send in plain words; once held, what it means and how it was
   // verified (badges.proven_line); while proof is due, nothing generic (the badge's own line and checklist say it).
   // Then, where it lapses, when it is renewed.
-  const both = twoPhotos(kinds, together);
+  // Their own ID check stands in for a photo of their ID (badges.public_proof, TRUST.md #165): no ID slot is asked.
+  const idByCheck = !!b.id_checked && kinds.includes("identity_document");
+  const both = twoPhotos(kinds, together) && !idByCheck, docOnly = twoPhotos(kinds, together) && idByCheck;
   const sends = joined(kinds.map(k => PROOF_WORDS[k] || k), together, ", or ");
   const how = b.state === "waiting" ? `You'll send ${esc(sends)}.`
     : b.state === "held" ? [b.about, b.proven || `Verified by ${joined(kinds.map(k => VERIFIED_WORDS[k] || k), together, " or ")}.`]
@@ -1559,10 +1575,15 @@ function badgeAppCard(b) {
     // What proves it where they hold it (that place's research), in place of the badge's own list.
     const docs = Array.isArray(b.documents) ? b.documents.filter(x => typeof x === "string") : [];
     const papers = docs.length ? `<p class="label tertiary" id="bdocs-${id}">Documents that show it there</p><ul class="body-s checklist" aria-labelledby="bdocs-${id}">${docs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${typeof b.register === "string" && b.register ? `<p class="body-s">${esc(b.register)}</p>` : ""}` : "";
-    const held = placeHtml(b, id), asked = b.place_ask === "country" || b.place_ask === "region" || ui.placeEdit === b.ref;
+    // While the place is asked or still being looked up, the card shows only that: none of the badge's own words or
+    // proof fields, which may not be what that place needs.
+    const held = placeHtml(b, id), asked = b.place_ask === "country" || b.place_ask === "region" || ui.placeEdit === b.ref
+      || b.place_state === "looking";
     const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
-    const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
+    const photo = kinds.some(k => PHOTO_KINDS.includes(k) && !(idByCheck && k === "identity_document")),
+      register = kinds.includes("public_register");
+    const byCheck = idByCheck ? `<p class="caption secondary">${esc(ID_BY_CHECK)}</p>` : "";
     // A code on a public profile: their own one-time code, where such a profile shows the badge, and the link field.
     const profile = kinds.includes("profile_code") && typeof b.code === "string";
     const sites = Array.isArray(b.sites) ? b.sites.filter(x => typeof x === "string") : [];
@@ -1580,7 +1601,7 @@ function badgeAppCard(b) {
     const fields = asking
       ? qs.map((q, n) => `<label class="field-label" for="proof-answer-${id}-${n}"${n ? ` style="margin-top: var(--space-3)"` : ""}>${esc(q)}</label>
       <input class="input" id="proof-answer-${id}-${n}" maxlength="200" value="${esc(typed[n] || "")}" data-on-input="proof-answer" data-ref="${id}" data-n="${n}">`).join("")
-      : `${photo ? `<label class="field-label" for="proof-file-${id}">${both ? "The document that grants it" : "Photo of your proof"}</label>
+      : `${byCheck}${photo ? `<label class="field-label" for="proof-file-${id}">${both || docOnly ? "The document that grants it" : "Photo of your proof"}</label>
       <input class="input" type="file" id="proof-file-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-photo" data-ref="${id}">
       ${added ? `<p class="caption secondary">Photo added.</p>` : ""}${idSlot}` : ""}
       ${register ? `<label class="field-label" for="proof-text-${id}"${photo ? ` style="margin-top: var(--space-3)"` : ""}>Register or license number</label>
@@ -1616,11 +1637,14 @@ async function sendProof(ref) {
   const qs = b && Array.isArray(b.questions) ? b.questions : null;
   const answers = qs ? qs.map((q, n) => (((ui.proofAnswers || {})[ref] || [])[n] || "").trim()) : null;
   const photo = qs ? null : (ui.proofPhoto || {})[ref] || null, text = qs ? null : ((ui.proofText || {})[ref] || "").trim() || null;
-  const both = !qs && !!b && !!b.proof && twoPhotos(b.proof.kinds || [], b.proof.together), idPhoto = both ? (ui.proofIdPhoto || {})[ref] || null : null;
+  const kinds = (b && b.proof && b.proof.kinds) || [], idByCheck = !qs && !!b && !!b.id_checked && kinds.includes("identity_document");
+  const both = !qs && !!b && !!b.proof && twoPhotos(kinds, b.proof.together) && !idByCheck, idPhoto = both ? (ui.proofIdPhoto || {})[ref] || null : null;
+  // With their ID check standing in for their ID, a badge an ID alone proves needs nothing more sent.
+  const byCheckAlone = idByCheck && (!(b.proof && b.proof.together) || kinds.length === 1);
   const link = qs ? null : ((ui.proofLink || {})[ref] || "").trim() || null;
   if (qs && answers.some(a => !a)) { toast("Answer every question first."); return; }
   if (both && !(photo && idPhoto)) { toast("Add both photos first."); return; }
-  if (!qs && !photo && !text && !link) { toast("Add your proof first."); return; }
+  if (!qs && !photo && !text && !link && !byCheckAlone) { toast("Add your proof first."); return; }
   if (!transport.proof) { toast("Proof is sent from your own account."); return; }
   const mine = epoch;
   pending++; lastInput = now();
@@ -1989,7 +2013,7 @@ function toggleTheme() {
 }
 async function logout() {
   ui.dialog = null; render();
-  store.del(LAYOUT_KEY);
+  store.del(LAYOUT_KEY); store.del(notesReadKey());
   try {
     const r = await fetch("/me/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await r.json().catch(() => ({}));
@@ -2131,6 +2155,7 @@ const ACTS = {
   // and hands focus back to the control that opened it, else to the composer.
   "side-open": el => { ui.side.pick = el.dataset.key; ui.side.closed = false; ui.side.held = false; ui.side.from = el.id; ui.focusNext = "h-side"; render(); },
   "prompt-fill": el => fillPrompt(el.dataset.key),
+  "notes-read": () => markNotesRead(),
   "side-close": () => { const from = ui.side.from; ui.side.pick = null; ui.side.closed = true; ui.side.held = false; ui.side.from = null;
     ui.focusNext = from && $(from) ? from : "comp-main"; render(); },
   "page-back": () => { if (ui.page === "receipts") { ui.page = "settings"; ui.focusNext = "set-receipts"; render(); return; } ui.page = null; ui.editing = null; ui.focusNext = chatFirst() ? "comp-main" : "h-listing"; render(); },
@@ -2351,7 +2376,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();

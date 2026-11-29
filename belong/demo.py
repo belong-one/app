@@ -209,6 +209,12 @@ class _NotAllowedThere(Exception):
     (badges.COUNTRY_REFUSAL) without the proof being sent anywhere."""
 
 
+class _NameGone(Exception):
+    """A proof sent while the applicant's own ID check stood in for an identity document's photo, whose ID check gives no
+    name any more (their verification ended, or the ID check is off): it goes back to waiting for proof, its proof
+    dropped, and the card asks for that photo as it does everyone else's (badges.BadgeBook.public_proof_back)."""
+
+
 class _RefusedByCode(Exception):
     """A proof check that code decided before any AI saw the proof (badges.CODE_REFUSALS): a profile page Belong couldn't
     open under proof_fetch's rules, or one without the applicant's own code on it."""
@@ -556,6 +562,11 @@ class _Slot:
         # nothing but the country step of Belong's proof check of public badge applications; never on the board, never
         # on any phone, never sent to an agent or the Matchmaker.
         self.id_country = None
+        # The name printed on their identity document as the ID check read it, for a session without an account store
+        # only (with one, AccountStore.id_name is the only source: _kyc_name). Used for nothing but their own public
+        # badge proof checks, in place of a photo of their identity document; never on the board, never on any phone,
+        # never sent to an agent or the Matchmaker.
+        self.id_name = None
         # Whether their gender is one they chose themselves because their ID document gave none (payments.py): shown
         # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
         self.gender_stated = False
@@ -1732,6 +1743,7 @@ class DemoSession:
         theirs."""
         before = st.person
         self._drop_country_requests(self._badge_account(slot, st))  # a country it gave is theirs no longer as it was
+        self._drop_name_requests(self._badge_account(slot, st))  # and so does the name on it
         band = self._band_now(birth_date, band)  # a check applied on a later day: its birthday's band as of today
         st.person = replace(before, verified=True, age_band=band, gender=gender)
         st.verified_by = by
@@ -1959,6 +1971,7 @@ class DemoSession:
                            birth_date=row.get("birth_date"))
         account_id = self.account_of[slot]
         self.store.set_id_country(account_id, row.get("id_country"))  # the document's country, from its own row only
+        self.store.set_id_name(account_id, row.get("id_name"))  # and the name on it, from its own row only
         if stated:
             self.store.mark_gender_stated(account_id)
             st.gender_stated = True
@@ -2057,6 +2070,7 @@ class DemoSession:
             self.warden.record_verified(self._staff_ref(account_id), "staff")
             receipts = [self.warden.receipts[-1].to_dict()]
             self._drop_country_requests(account_id)  # its document's country goes with the ID check's verification
+            self._drop_name_requests(account_id)  # and so does the name on it
             self.store.set_verification(account_id, True, "staff")
         self._staff_told(account_id, receipts, "Belong staff verified your account")
         return said
@@ -2095,6 +2109,7 @@ class DemoSession:
             raise DemoError(problem)
         start = len(self.warden.receipts)
         self._drop_country_requests(account_id)  # its document's country goes with its verification
+        self._drop_name_requests(account_id)  # and so does the name on it
         if st is not None:
             slot = self.seats[account_id]
             st.person = replace(person, verified=False)
@@ -3205,9 +3220,14 @@ class DemoSession:
         never anyone else's, never the proof they sent. Nothing when the check refuses it."""
         rows = self.badges.public_applications_of(account, self._real_now())
         hint = self._shown_country(st)
+        named = None
         for r in rows:  # where a card asks where they hold it, the country they show on their own info to start on
             if r.get("place_ask") == "country" and r.get("place") is None:
                 r["place_hint"] = hint
+            if r.get("state") == "proof" and badges_module.ID_DOC in (r.get("proof") or {}).get("kinds", ()):
+                if named is None:  # their own ID check stands in for an identity document's photo (TRUST.md #165)
+                    named = self._kyc_name(st, account) is not None
+                r["id_checked"] = named
         rows = self.warden.exit_badge_applications(rows) or []
         if st.badge_said is None:  # first read: what is there now is taken as told, never said again
             st.badge_said = {r["ref"]: main_agent.badge_token(r) for r in rows}
@@ -3523,6 +3543,7 @@ class DemoSession:
         if account is None:
             return
         self._drop_country_requests(account)  # no kept country step stays tied to an account that is gone
+        self._drop_name_requests(account)  # and so does the name on it
         held = self.badges.forget_holder(account)
         # their asks for public badges, at once; a proposal left with too few asks waits again, one with none goes
         self.badges.forget_asker(account, self.plan_numbers["public_badge_interest"])
@@ -5731,9 +5752,10 @@ class DemoSession:
         st, account = self._badge_holder(slot)
         if self.proof_checker is None:
             raise DemoError(proof_check.NEEDS_AI)
+        named = isinstance(ref, str) and self._applicant_name(ref, self.badges.asker_key(ref, account)) is not None
         try:
             state = self.badges.public_proof(account, ref, photo, mime, text, self._real_now(), answers, id_photo, id_mime,
-                                             link)
+                                             link, named)
         except BadgeError as e:
             raise DemoError(str(e))
         key = self.badges.asker_key(ref, account)
@@ -5757,6 +5779,7 @@ class DemoSession:
         (_drop_country_requests), so the audit finds any country step kept while it is off (A30)."""
         if name == "verify_on" and self.__dict__.get("verify_on") is True and value is not True:
             self._drop_country_requests(None)
+            self._drop_name_requests(None)
         object.__setattr__(self, name, value)
 
     def _kyc_country(self, st: _Slot, account):
@@ -5801,6 +5824,67 @@ class DemoSession:
             if hmac.compare_digest(self.badges.asker_key(ref, account), str(key)):
                 return self._country_by_account(account)
         return None
+
+    def _kyc_name(self, st: _Slot, account):
+        """The name printed on the identity document that verified this person, as the ID check read it, or None: only
+        while the ID check is on (switches.verify_on) and they are verified by it, from the account store when there is
+        one (AccountStore.id_name), else their slot's own. Used only in their own public badge proof checks, in place of
+        a photo of their identity document (TRUST.md #165); never shown, never asked for."""
+        if not self.verify_on or st is None or st.person is None or not st.person.verified:
+            return None
+        if self.store is not None and isinstance(account, str) and not account.startswith("s|"):
+            return self.store.id_name(account)
+        name = st.id_name if st.verified_by in (None, "id_check") else None
+        return name if accounts.id_name_ok(name) else None
+
+    def _name_candidates(self) -> list:
+        """Call with the lock held: the accounts that may have an identity document's name now (each seated person's,
+        and each account the store keeps with one: AccountStore.id_name_accounts), never the name."""
+        out = [a for slot, st in self.slots.items() if st.person is not None
+               for a in (self._badge_account(slot, st),) if isinstance(a, str)]
+        if self.store is not None:
+            out += [a for a in self.store.id_name_accounts() if a not in out]
+        return out
+
+    def _name_by_account(self, account):
+        """Call with the lock held: this account's identity document's name as the ID check gives it now (_kyc_name for
+        a seated person, else AccountStore.id_name), or None; always None while the ID check is off."""
+        if not self.verify_on or not isinstance(account, str):
+            return None
+        for slot, st in self.slots.items():
+            if st.person is not None and self._badge_account(slot, st) == account:
+                return self._kyc_name(st, account)
+        if self.store is not None and not account.startswith("s|"):
+            return self.store.id_name(account)
+        return None
+
+    def _applicant_name(self, ref, key):
+        """Call with the lock held: the name the ID check gives, at this moment, to whoever applied as (ref, key), or
+        None: no copy is held with the proof, so a name is never used once the ID check is off or the account is no
+        longer verified by it (TRUST.md #165)."""
+        for account in self._name_candidates():
+            if hmac.compare_digest(self.badges.asker_key(ref, account), str(key)):
+                return self._name_by_account(account)
+        return None
+
+    def _drop_name_requests(self, account=None) -> None:
+        """Call with the lock held, just before an identity document's name stops being an applicant's (as
+        _drop_country_requests, for the name): each kept examine request of their applications that carried that very
+        name (as its keyed digest) goes from memory. A kept request that carried any other name stays, for the audit to
+        find (A30)."""
+        if not self.verify_on or getattr(self, "proof_requests", None) is None or self.badges._store is None:
+            return
+        refs = self.badges.public_refs()
+        gone = set()
+        for a in ([account] if account is not None else self._name_candidates()):
+            name = self._name_by_account(a)
+            if name is not None:
+                gone |= {(proof_check.digest(self._proof_audit_key, "app", ref, self.badges.asker_key(ref, a)),
+                          proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, name)) for ref in refs}
+        if gone:
+            self.proof_requests[:] = [x for x in self.proof_requests if not (
+                isinstance(x, dict) and x.get(proof_check.VERIFIED_NAME) is not None
+                and (x.get("app"), x.get(proof_check.VERIFIED_NAME)) in gone)]
 
     def _drop_country_requests(self, account=None) -> None:
         """Call with the lock held, just before an identity document's country stops being an applicant's (their
@@ -5957,7 +6041,7 @@ class DemoSession:
             while jobs:
                 p = jobs.pop(0)
                 k = (p["ref"], p["key"])
-                answer, failed, allowed, sent, by_code = None, False, None, None, None
+                answer, failed, allowed, sent, by_code, gone = None, False, None, None, None, False
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
                         allowed = self._country_step(checker, p, k)
@@ -5969,6 +6053,8 @@ class DemoSession:
                             answer, sent = self._examine_step(checker, p, k)
                 except _NotAllowedThere:
                     pass
+                except _NameGone:
+                    gone = True
                 except _RefusedByCode as e:  # a profile page that couldn't be opened, or without their code
                     by_code = e.code
                 except Exception as e:
@@ -5983,6 +6069,10 @@ class DemoSession:
                     if generation != self.generation:
                         return decided
                     real_now = self._real_now()
+                    if gone:  # sent on their ID check's name, which it no longer gives: back to waiting for proof
+                        self.badges.public_proof_back(k[0], k[1], proof_id)
+                        self._badge_progress_of(k[0], k[1])
+                        continue
                     if allowed == "not_allowed":
                         verdict = ("refuse", badges_module.COUNTRY_REFUSAL)
                     elif by_code is not None:
@@ -6042,15 +6132,24 @@ class DemoSession:
         notes = self._research_notes(checker, p["name"], p["kinds"])
         with self.lock:  # where they hold it, as the Warden lets it into their own check alone
             place = self.warden.exit_examine_place(proof_check.examine_place(p.get("place")), p["kinds"])
+            # the name their own ID check read, read from it now (never held with the proof), in place of an identity
+            # document's photo, as the Warden lets it into their own check alone (TRUST.md #165)
+            held_name = self._applicant_name(k[0], k[1]) if p.get("named") else None
+            if p.get("named") and held_name is None:
+                raise _NameGone()  # nothing is sent: never checked without what stood in for the identity document
+            verified_name = self.warden.exit_verified_name(held_name, p["kinds"], bool(p.get("id_photo")), held_name) \
+                if held_name is not None else None
         items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
         ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
                                            p.get("severity"), items, [] if place is not None else p.get("where"),
                                            p.get("id_photo"), p.get("id_mime"), p.get("together") is True,
-                                           p.get("link"), page, place)
+                                           p.get("link"), page, place, verified_name)
         page = None
+        verified_name = held_name = None
         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
-                "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"])}
+                "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"]),
+                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None}
         return checker("examine", ereq), sent
 
     def _research_notes(self, checker, name, kinds) -> str:
@@ -7863,8 +7962,9 @@ class DemoSession:
         out = {}
         for slot, st in self.slots.items():
             account = people.get(st.person_id) if st.person is not None else None
-            if account is not None and st.id_country is not None:
-                out[account] = {"country": st.id_country, "verified": st.person.verified, "by": st.verified_by}
+            if account is not None and (st.id_country is not None or st.id_name is not None):
+                out[account] = {"country": st.id_country, "name": st.id_name, "verified": st.person.verified,
+                                "by": st.verified_by}
         return out
 
     def stripe_audit(self, hosts=None):

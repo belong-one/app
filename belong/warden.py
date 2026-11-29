@@ -1630,7 +1630,7 @@ def badge_counts_problems(reply) -> list:
 # over is never shown: it is deleted from the person's view at once, so "closed" is no state a phone may get.
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
                             "late", "proven", "about", "checklist", "where", "missing", "code", "sites", "place",
-                            "place_ask", "place_hint", "regions", "place_state", "documents", "register"})
+                            "place_ask", "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
 BADGE_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
@@ -1805,6 +1805,10 @@ def badge_applications_problems(rows) -> list:
             return ["how a badge was proven, other than its fixed words, or on a badge not held"]
         if r["about"] is not None and not (r["state"] == "held" and not setup_text_problems(r["about"], "about")):
             return ["what a badge means, other than a line that passes the Warden's check, or on a badge not held"]
+        if type(r["id_checked"]) is not bool or (r["id_checked"] and not (
+                r["state"] == "proof" and "identity_document" in r["proof"]["kinds"])):
+            return ["that the ID check stands in for an identity document's photo, other than a yes or no, or on an "
+                    "application not waiting for proof of a badge that takes one"]
         if r["state"] != "proof":
             if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
                     r["missing"], r["code"], r["sites"]) != (None,) * 9 \
@@ -1878,7 +1882,7 @@ PLACE_REGISTER_MAX = 120
 PLACE_REGIONS_MOST = (2, 80)
 PLACE_REGION_MAX = 60
 _PLACE_REGION = re.compile(r"[^\W\d_]+(?:(?:[ '’.-]|, )+[^\W\d_]+)*\.?")
-SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where", "sites"})  # a badge's setup, exactly
+SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where", "sites", "by_place"})  # a setup, exactly
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
 # Plain means no markup and no link of any kind: a scheme, "www.", a bare web address (a name, a dot and a letters-only
@@ -2123,7 +2127,11 @@ def badge_setup_problems(setup, kinds) -> list:
     Belong's, never the AI's)."""
     if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
         return ["a badge's setup is exactly its line, its questions, what it means, its checklist, where its proof "
-                "comes from and its sites"]
+                "comes from, its sites and whether its proof depends on where it is held"]
+    if type(setup["by_place"]) is not bool or (setup["by_place"] and not (
+            isinstance(kinds, (list, tuple)) and kinds and "questions" not in kinds)):
+        return ["whether a badge's proof depends on where it is held, other than a yes or no, or yes on a badge proven "
+                "by answers"]
     if setup["sites"] is not None and not (isinstance(kinds, (list, tuple)) and "profile_code" in kinds
                                            and not badge_sites_problems(setup["sites"])):
         return ["a badge's sites aren't public domain names, or are on a badge not proven by a profile"]
@@ -2187,8 +2195,10 @@ def badge_setup_reduced(setup, kinds):
             if badge_site_ok(x) and x not in kept_sites:
                 kept_sites.append(x)
         kept_sites = kept_sites[:BADGE_SITES_MOST[1]] or None
+    by_place = setup.get("by_place") is True and isinstance(kinds, (list, tuple)) and bool(kinds) \
+        and "questions" not in kinds
     return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items, "where": kept_where,
-            "sites": kept_sites}
+            "sites": kept_sites, "by_place": by_place}
 
 
 # Why a setup's parts were taken out, as fixed codes only (never the text), for the server's error output so a setup
@@ -2429,6 +2439,29 @@ def examine_place_problems(place, kinds) -> list:
     if place["register"] is not None and setup_text_problems(place["register"], "register", kinds):
         out.append("an examine request's register doesn't pass the Warden's check")
     return out
+
+
+# The name Belong's ID check read from an applicant's own identity document, as their own examine request may carry it
+# (TRUST.md #165): the Warden's own copy of its size.
+VERIFIED_NAME_MOST = 100
+
+
+def verified_name_problems(name, kinds, id_photo_sent, held) -> list:
+    """A verified name before it goes into an examine request: a plain string of at most VERIFIED_NAME_MOST characters
+    with no control characters; the badge takes an identity document (kinds); no identity document's photo goes in the
+    same request (id_photo_sent: it stands in for that photo, never beside it); and it is the very name the ID check gives
+    this applicant at this moment (held: read from the ID check as the check runs, DemoSession._applicant_name), so a
+    name never goes into anyone else's check or after their verification ended."""
+    if not (isinstance(name, str) and name.strip() and len(name) <= VERIFIED_NAME_MOST
+            and not any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in name)):
+        return ["a verified name that isn't one plain name"]
+    if not (isinstance(kinds, (list, tuple)) and "identity_document" in kinds):
+        return ["a verified name for a badge that doesn't take an identity document"]
+    if id_photo_sent:
+        return ["a verified name beside an identity document's photo"]
+    if not (isinstance(held, str) and held == name):
+        return ["a verified name that isn't the one the applicant's own ID check gives now"]
+    return []
 
 
 def _badge(person) -> str:
@@ -3615,7 +3648,8 @@ class Warden:
                 "about": setup["about"], "checklist": list(setup["checklist"]) if setup["checklist"] is not None else None,
                 "where": [{"country": e["country"], "proof": e["proof"]} for e in setup["where"]] or None
                 if setup["where"] is not None else None,
-                "sites": [str(x) for x in setup["sites"]] if setup["sites"] is not None else None}
+                "sites": [str(x) for x in setup["sites"]] if setup["sites"] is not None else None,
+                "by_place": setup["by_place"] is True}
 
     def exit_badge_choices(self, names):
         """Narrower names Belong's review suggests for a badge name too broad to check one way (badge_review.read_review's
@@ -3663,6 +3697,16 @@ class Warden:
         elif state == "regional":
             body = list(body)
         return state, body
+
+    def exit_verified_name(self, name, kinds, id_photo_sent, held):
+        """The name Belong's ID check read from an applicant's own identity document, for their own examine request only
+        (proof_check.examine_request's verified_name; TRUST.md #165): the name if verified_name_problems passes it (a
+        badge that takes an identity document, no identity document's photo in that request, and the very name the ID
+        check gives this applicant as the check runs: held), else None and the request goes without it (an applicant
+        whose check gives no name sends an identity document's photo instead, as everyone else does)."""
+        if verified_name_problems(name, kinds, id_photo_sent, held):
+            return None
+        return str(name)
 
     def exit_examine_place(self, place, kinds):
         """Where an applicant holds the badge, for their own examine request only (proof_check.examine_place): a copy

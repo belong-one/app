@@ -1151,8 +1151,11 @@ class BadgeBook:
         picked yet, or Belong found it isn't granted where they picked) or "region" (their country grants it region by
         region: regions, the names its research gave); place_hint, always None here (the caller fills it, only while the
         country is asked and never picked, with the country they show on their own info, for the card to start on);
-        place_state: "looking" (its research not done yet, or picked less than PLACE_LOOK_MINUTES before now: the
-        badge's own words show meanwhile), "done" (that
+        Only for a badge whose setup is done and says what proves it depends on where its holder holds it (by_place);
+        otherwise all of these stay None and the card goes straight to the badge's own words. id_checked: always False
+        here (the caller sets it, only while waiting for proof of a badge that takes an identity document, when the
+        applicant's own ID check gives a verified name: then the card asks no identity document's photo).
+        place_state: "looking" (its research not done yet: the card shows only that it is looking), "done" (that
         place's own line, checklist and documents, and its register phrase or None, in place of the badge's own and of
         where; documents, register), "no", "anywhere" (a status not tied to any country) or "failed" (the badge's own
         words show)."""
@@ -1172,7 +1175,7 @@ class BadgeBook:
             none = {"guide": None, "questions": None, "again": None, "short": None, "late": False, "proven": None,
                     "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None,
                     "place": None, "place_ask": None, "place_hint": None, "regions": None, "place_state": None,
-                    "documents": None, "register": None}
+                    "documents": None, "register": None, "id_checked": False}
             if b["state"] in ("waiting", "reviewing") and mine:
                 row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None,
                        **none}
@@ -1193,8 +1196,8 @@ class BadgeBook:
                     if row["questions"] is None:  # what its proof must show, the badge's own checked words
                         row["checklist"] = stored_checklist(b["checklist"])
                         row["where"] = stored_where(b["where_list"])
-                    if QUESTIONS not in row["proof"]["kinds"]:  # where they hold it, and what proves it there
-                        self._place_fields(row, b["ref"], a, now)
+                    if QUESTIONS not in row["proof"]["kinds"] and b["setup"] == "done" and b["by_place"] == 1:
+                        self._place_fields(row, b["ref"], a, now)  # where they hold it, and what proves it there
                     if row["again"] == "not_shown" and row["checklist"] is not None:
                         row["missing"] = missing_lines(row["checklist"], stored_missing(a["missing"],
                                                                                         len(row["checklist"]))) or None
@@ -1444,7 +1447,8 @@ class BadgeBook:
             db.execute("UPDATE public_badge_apps SET misfit=0 WHERE ref=?", (ref,))
             if redo:
                 db.execute("UPDATE public_badges SET setup=NULL, setup_tries=0, setup_failed_at=NULL, guide=NULL, "
-                           "questions=NULL, about=NULL, checklist=NULL, where_list=NULL, sites=NULL WHERE ref=?", (ref,))
+                           "questions=NULL, about=NULL, checklist=NULL, where_list=NULL, sites=NULL, by_place=NULL "
+                           "WHERE ref=?", (ref,))
                 db.execute("DELETE FROM public_badge_places WHERE ref=?", (ref,))  # researched again for what it is now
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             asks_anew = kinds != old_kinds or together != old_together or (redo and QUESTIONS in kinds + old_kinds)
@@ -1570,7 +1574,7 @@ class BadgeBook:
         return closed
 
     def public_proof(self, account: str, ref, photo, mime, text, now, answers=None, id_photo=None, id_mime=None,
-                     link=None) -> str:
+                     link=None, named: bool = False) -> str:
         """Their proof for their own application: the fixed rule first (proof_problem: an image of an allowed type and
         size, a short plain line of text and/or a link; for a questionnaire badge answers alone instead, answers_problem:
         one plain line for each of its questions), then the badge's own: a second photo (id_photo, an identity
@@ -1580,13 +1584,20 @@ class BadgeBook:
         one being checked whose proof was lost when the server restarted): sending is bounded by the application's own
         tries (RESEND_MOST) and by the proofs held at once (PROOFS_HELD_MAX), never by a count per account or per day.
         The proof is held in memory only (never in the store), with a random id of its own, until Belong's proof check
-        decides; the application is then "checking". BadgeError with fixed words otherwise."""
+        decides; the application is then "checking". BadgeError with fixed words otherwise.
+        named: whether the applicant's own ID check gives a verified name now (the caller reads it from the ID check:
+        DemoSession._applicant_name). For a badge that takes an identity document it stands in for that document's photo
+        (TRUST.md #165): no identity document's photo is taken (PROOF_PROBLEMS["id_known"]), the identity document counts
+        as sent (_covers), and when an identity document alone is enough (its only kind, or any one kind enough) nothing
+        more need be sent: the check then goes on that name alone. Where where its holder holds it matters (by_place),
+        the place is said first, as for everyone."""
         has_answers = answers not in (None, [], ())
         has_id, has_link = id_photo not in (None, b""), link not in (None, "")
         if has_answers and (photo not in (None, b"") or text not in (None, "") or has_id or has_link):
             raise BadgeError(PROOF_PROBLEMS["not_answers"])
         problem = None if has_answers else proof_problem(photo, mime, text, id_photo, id_mime, link)
-        if problem:
+        nothing = problem == "none" and named is True  # the ID check's name alone, if the badge allows it (below)
+        if problem and not nothing:
             raise BadgeError(PROOF_PROBLEMS[problem])
         if not isinstance(ref, str) or not _REF.fullmatch(ref):
             raise BadgeError(NO_APPLICATION)
@@ -1596,13 +1607,18 @@ class BadgeBook:
 
         def run(db):
             app = db.execute("SELECT a.state, a.code_salt, a.place_country, a.place_region, a.place_at, b.proof, "
-                             "b.questions, b.together, b.sites FROM public_badge_apps a JOIN public_badges b USING(ref) "
-                             "WHERE a.ref=? AND a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+                             "b.questions, b.together, b.sites, b.setup, b.by_place FROM public_badge_apps a JOIN "
+                             "public_badges b USING(ref) WHERE a.ref=? AND a.app_key=? AND b.state='made'",
+                             (ref, key)).fetchone()
             if app is None or not (app["state"] == "proof" or (app["state"] == "checking" and
                                                                (ref, key) not in self._proofs)):
                 raise BadgeError(NO_APPLICATION)
             kinds = [k for k in (app["proof"] or "").split(",") if k in PROOF_KINDS]
-            if QUESTIONS not in kinds:  # where they hold it is said first, on the server as on the card
+            by_id_check = named is True and ID_DOC in kinds
+            if nothing and not (by_id_check and (not app["together"] or kinds == [ID_DOC])):
+                raise BadgeError(PROOF_PROBLEMS["none"])
+            if QUESTIONS not in kinds and app["setup"] == "done" and app["by_place"] == 1:
+                # where they hold it is said first, on the server as on the card, only where that matters
                 c = place_country(app["place_country"])
                 if c is None:
                     raise BadgeError(PLACE_PROBLEMS["first"])
@@ -1623,6 +1639,8 @@ class BadgeBook:
             elif has_answers:
                 raise BadgeError(PROOF_PROBLEMS["not_questions"])
             else:
+                if by_id_check and (has_id or (photo not in (None, b"") and ISSUER_DOC not in kinds)):
+                    raise BadgeError(PROOF_PROBLEMS["id_known"])  # their ID check stands in for it: never its photo
                 if has_id and not two_slots(kinds, together):
                     raise BadgeError(PROOF_PROBLEMS["id_photo"])
                 if has_link:
@@ -1636,8 +1654,9 @@ class BadgeBook:
                     if not app["code_salt"]:  # no code shown yet: one is made now, so the card shows it
                         db.execute("UPDATE public_badge_apps SET code_salt=? WHERE ref=? AND app_key=?",
                                    (secrets.token_hex(16), ref, key))
-                if not _covers(kinds, together, {"photo": photo, "id_photo": id_photo, "text": text, "link": link}):
-                    raise BadgeError(PROOF_PROBLEMS["two_photos" if two_slots(kinds, together)
+                if not _covers(kinds, together, {"photo": photo, "id_photo": id_photo, "text": text, "link": link},
+                               by_id_check):
+                    raise BadgeError(PROOF_PROBLEMS["two_photos" if two_slots(kinds, together) and not by_id_check
                                                     and not (photo and has_id) else "together"])
                 if two_slots(kinds, together) and has_id and photo not in (None, b"") and bytes(photo) == bytes(id_photo):
                     raise BadgeError(PROOF_PROBLEMS["two_photos"])
@@ -1651,8 +1670,25 @@ class BadgeBook:
                                     "text": " ".join(text.split()) if isinstance(text, str) and text.strip() else None,
                                     "answers": tuple(" ".join(a.split()) for a in answers) if has_answers else None,
                                     "link": link if has_link else None, "code_seen": False,
-                                    "at": str(now)}
+                                    "named": named is True and not has_answers, "at": str(now)}
         return "checking"
+
+    def public_proof_back(self, ref, key, proof_id) -> bool:
+        """A held proof sent while the applicant's own ID check stood in for an identity document's photo, whose ID check
+        gives no name any more: the application goes back to waiting for proof and that proof is dropped (check_open's
+        rule: only that very proof), so its card asks for the photo as everyone else's does. Whether it went back."""
+        def run(db):
+            row = db.execute("SELECT a.state FROM public_badge_apps a JOIN public_badges b USING(ref) WHERE a.ref=? AND "
+                             "a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+            if not check_open(row, self._proofs.get((ref, key)), proof_id):
+                return False
+            db.execute("UPDATE public_badge_apps SET state='proof', tries=0, failed_at=NULL WHERE ref=? AND app_key=? "
+                       "AND state='checking'", (ref, key))
+            return True
+        back = self._tx(run)
+        if back:
+            self._proofs.pop((ref, key), None)
+        return back
 
     def public_page_checked(self, ref, key, proof_id, page) -> str | None:
         """The page a held proof's link opened (proof_fetch.py, its text): when the application's own one-time code is
@@ -1716,6 +1752,7 @@ class BadgeBook:
                         "photo": held["photo"], "mime": held["mime"],
                         "id_photo": held.get("id_photo"), "id_mime": held.get("id_mime"),
                         "text": held["text"], "link": held.get("link"), "sites": stored_sites(r["sites"]) or [],
+                        "named": held.get("named") is True,
                         "answers": held.get("answers"),
                         "questions": stored_questions(r["questions"]),
                         "checklist": stored_checklist(r["checklist"]) or [],
@@ -1754,7 +1791,9 @@ class BadgeBook:
 
     def public_setup_done(self, ref, setup) -> bool:
         """A made badge's setup as the Warden let it through (Warden.exit_badge_setup: {"guide", "questions", "about",
-        "checklist", "where", "sites"}), written once for everyone under SETUP_RULES: its line (a questionnaire badge's may be None:
+        "checklist", "where", "sites", "by_place"}), written once for everyone under SETUP_RULES: whether what proves it
+        depends on where its holder holds it (by_place: a bool, never on a questionnaire badge; when false, its
+        applications drop any place they held and its places' research goes, as no place is asked for it), its line (a questionnaire badge's may be None:
         proof_line's fixed words show), a questionnaire badge's questions (QUESTIONS_MIN to QUESTIONS_MAX), the line
         saying what it means (or None) and, for any other badge, the checklist of what its proof must show (or None: the
         fixed words of its kinds show) and where its proof comes from in the main countries that grant it (stored_where's
@@ -1762,8 +1801,10 @@ class BadgeBook:
         such a profile shows it (stored_sites' shape: required for that kind, never on another badge), never anything
         else. A badge set up again under newer rules keeps the questions
         it has, so answers on their way still answer them. Only for a badge still made. Whether it was written."""
-        if not (isinstance(setup, dict) and set(setup) == {"guide", "questions", "about", "checklist", "where", "sites"}):
+        if not (isinstance(setup, dict) and set(setup) == {"guide", "questions", "about", "checklist", "where", "sites",
+                                                           "by_place"}) or type(setup["by_place"]) is not bool:
             return False
+        by_place = setup["by_place"]
         guide, qs, about, checklist = setup["guide"], setup["questions"], setup["about"], setup["checklist"]
         where, sites = setup["where"] or None, setup["sites"] or None
         if not (sites is None or stored_sites(json.dumps(sites)) is not None):
@@ -1784,20 +1825,33 @@ class BadgeBook:
             row = db.execute("SELECT proof, questions, checklist FROM public_badges WHERE ref=? AND state='made' AND "
                              "setup IS NULL", (ref,)).fetchone()
             if row is None or (QUESTIONS in (row["proof"] or "").split(",")) != (qs is not None) \
-                    or (PROFILE_CODE in (row["proof"] or "").split(",")) != (sites is not None):
+                    or (PROFILE_CODE in (row["proof"] or "").split(",")) != (sites is not None) \
+                    or (by_place and qs is not None):
                 return 0
+            if not by_place:  # no place is asked for it: its applications drop any place they held, and its research
+                db.execute("UPDATE public_badge_apps SET place_country=NULL, place_region=NULL, place_at=NULL, "
+                           "place_moves=NULL WHERE ref=?", (ref,))
+                db.execute("DELETE FROM public_badge_places WHERE ref=?", (ref,))
             kept = stored_questions(row["questions"]) if qs is not None else None
             if stored_checklist(row["checklist"]) != checklist:  # what a refusal didn't show named the old items
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             return db.execute("UPDATE public_badges SET setup='done', setup_rules=?, guide=?, questions=?, about=?, "
-                              "checklist=?, where_list=?, sites=? WHERE ref=?",
+                              "checklist=?, where_list=?, sites=?, by_place=? WHERE ref=?",
                               (SETUP_RULES, guide, json.dumps(kept or qs) if qs is not None else None, about,
                                json.dumps(checklist) if checklist is not None else None,
                                json.dumps(where, ensure_ascii=False) if where is not None else None,
-                               json.dumps(sites) if sites is not None else None, ref)).rowcount
+                               json.dumps(sites) if sites is not None else None, int(by_place), ref)).rowcount
         return bool(self._tx(run))
 
     # -- where an applicant holds a badge, and what proves it there (SPEC §2, "Public badges"; TRUST.md #159) ----------
+
+    @staticmethod
+    def _by_place(db, ref) -> bool:
+        """Whether applicants of this badge are asked where they hold it: its setup is done under these rules and says
+        what proves it depends on where its holder holds it (by_place, the setup AI's judgment for that badge). A badge
+        not set up yet, or set up to say it doesn't, asks no place: no place is researched, required or used."""
+        row = db.execute("SELECT setup, by_place FROM public_badges WHERE ref=? AND state='made'", (ref,)).fetchone()
+        return row is not None and row["setup"] == "done" and row["by_place"] == 1
 
     @staticmethod
     def _place_row(db, ref, country, region):
@@ -1837,7 +1891,7 @@ class BadgeBook:
         def run(db):
             app = db.execute("SELECT place_country, place_region FROM public_badge_apps WHERE ref=? AND app_key=?",
                              (ref, key)).fetchone()
-            if app is None or place_country(app["place_country"]) is None:
+            if app is None or place_country(app["place_country"]) is None or not self._by_place(db, ref):
                 return None
             c, r = app["place_country"], app["place_region"]
             state, _, done = self._place_view(self._place_row(db, ref, c, None),
@@ -1856,41 +1910,38 @@ class BadgeBook:
             return run(self.store._db)
 
     def _app_place(self, db, ref, country, region, at, now):
-        """One application's place as its applicant may see it and act on it (_place_view): "looking" until
-        PLACE_LOOK_MINUTES after they picked it (at), whatever its research already says, so what they see never shows
-        whether someone else picked that place before them; after that, what its research says."""
-        if at and _minutes_since(at, now if now is not None else _now()) < PLACE_LOOK_MINUTES:
-            return "looking", None, None
+        """One application's place as its applicant may see it and act on it: what its research says now (_place_view),
+        shown the moment it is done (the owner's choice: no wait)."""
         return self._place_view(self._place_row(db, ref, country, None),
                                 self._place_row(db, ref, country, region) if region else None, region)
 
     def public_place_gate(self, ref, key, now) -> str:
         """Whether one application being checked may be checked now: "go" (no place, from before places were asked,
-        or its research done, left or not tied to a country), "wait" (its research not done yet, or the place picked
-        too recently for what it says to be acted on: _app_place) or "back" (it isn't granted there, or a region is to
+        a badge that asks no place (_by_place), or its research done, left or not tied to a country), "wait" (its research not done yet) or "back" (it isn't granted there, or a region is to
         be picked: it goes back to waiting for proof and the card asks)."""
         with self.store._lock:
             db = self.store._db
             app = db.execute("SELECT place_country, place_region, place_at FROM public_badge_apps WHERE ref=? AND "
                              "app_key=?", (ref, key)).fetchone()
             c = place_country(app["place_country"]) if app is not None else None
-            if c is None:
-                return "go"
+            if c is None or not self._by_place(db, ref):
+                return "go"  # no place, or none asked for this badge: checked against the badge's own words
             r = app["place_region"]
             state = self._place_view(self._place_row(db, ref, c, None), self._place_row(db, ref, c, r) if r else None,
                                      r)[0]
             if state == "looking":
                 return "wait"
             if state in ("no", "region"):
-                return "wait" if self._app_place(db, ref, c, r, app["place_at"], now)[0] == "looking" else "back"
+                return "back"
             return "go"
 
     def public_set_place(self, account: str, ref, country, region=None, now=None) -> str:
         """Where they hold the badge, for their own application waiting for proof of a badge proven by anything but
-        answers: a country the published world list knows (place_country) and, only once that country's own research
+        answers whose setup says what proves it depends on where it is held (_by_place; otherwise PLACE_PROBLEMS["none"]):
+        a country the published world list knows (place_country) and, only once that country's own research
         says it is granted region by region and they have seen its list (their own country's view is "region", or a
         region of it is picked already), a region from the names it gave (region_problem's shape, and one of them).
-        A new country drops the region. A change of place starts its PLACE_LOOK_MINUTES again (place_at) and drops why
+        A new country drops the region. A change of place drops why
         the last proof was sent back and what it didn't show (judged against the old place's checklist); at most
         PLACE_CHANGES_PER_DAY changes a day for one application (PLACE_PROBLEMS["changes"]). The same method the card's
         tap and their own agent call. "proof", or BadgeError with fixed words. Never a receipt: it is theirs alone,
@@ -1911,8 +1962,8 @@ class BadgeBook:
                              "b.state='made'", (ref, key)).fetchone()
             if app is None or app["state"] != "proof":
                 raise BadgeError(NO_APPLICATION)
-            if QUESTIONS in (app["proof"] or "").split(","):
-                raise BadgeError(PLACE_PROBLEMS["none"])
+            if QUESTIONS in (app["proof"] or "").split(",") or not self._by_place(db, ref):
+                raise BadgeError(PLACE_PROBLEMS["none"])  # only where what proves it depends on the place
             if region is not None:
                 crow = self._place_row(db, ref, code, None)
                 regions = stored_list(crow["regions"], REGIONS_MIN, REGIONS_MAX, REGION_MAX) \
@@ -1936,7 +1987,7 @@ class BadgeBook:
 
     def public_places_pending(self, now, limit: int = 3) -> list:
         """Places whose research hasn't run yet under SETUP_RULES, asked for by an application waiting for proof or
-        being checked, due again by CHECK_BACKOFF_MINUTES if one failed, at most limit: [{ref, name, kinds, country,
+        being checked of a badge whose setup says what proves it depends on where it is held (_by_place), due again by CHECK_BACKOFF_MINUTES if one failed, at most limit: [{ref, name, kinds, country,
         region}], a country first and a region of it only once that country's research says it is granted region by
         region. Research under older rules is dropped first, and a place left with the badge's own words ("failed") is
         researched afresh, a new PLACE_TRIES, once PLACE_RETRY_HOURS have passed since its last try. Nothing about
@@ -1958,7 +2009,7 @@ class BadgeBook:
             for r in rows:
                 kinds = [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS]
                 c = place_country(r["place_country"])
-                if c is None or QUESTIONS in kinds or len(out) >= limit:
+                if c is None or QUESTIONS in kinds or len(out) >= limit or not self._by_place(db, r["ref"]):
                     continue
                 crow = self._place_row(db, r["ref"], c, None)
                 want = None
@@ -2127,7 +2178,9 @@ class BadgeBook:
             if verdict[0] == "approve":
                 held = self._proofs.get((ref, key)) or {}
                 kinds = [k for k in (row["proof"] or "").split(",") if k in PROOF_KINDS]
-                if not _covers(kinds, bool(row["together"]), held):
+                # an identity document counts only by its photo, or by the ID check's name it was sent on (named: the
+                # check never runs on it without that name, DemoSession._NameGone)
+                if not _covers(kinds, bool(row["together"]), held, held.get("named") is True and ID_DOC in kinds):
                     return refuse("not_shown")  # never granted without every kind it takes together
                 if held.get("link") and held.get("code_seen") is not True:
                     return refuse(CODE_MISSING)  # never granted on a page that didn't show their own code
@@ -2351,7 +2404,8 @@ WHERE_MIN, WHERE_MAX = 0, 8
 WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 9  # 9: research notes without the web search's citations; proof researched for where it is held
+SETUP_RULES = 10  # 9: research notes without the web search's citations; proof researched for where it is held;
+# 10: whether what proves a badge depends on where it is held (by_place), so a place is asked only where it matters
 # Where an applicant holds the badge (SPEC §2, "Public badges", "Where you hold it"; TRUST.md #159). An application
 # waiting for proof of a badge proven by anything but answers carries its applicant's own place: a country (an ISO
 # 3166-1 alpha-2 code the published world list knows: place_country) and, only where that country's own research says
@@ -2374,10 +2428,6 @@ PLACE_RETRY_HOURS = 6
 # in a community) is "anywhere": the badge's own words show and it is never refused for the place. "no" is only for a
 # status that some places grant and that place doesn't.
 PLACE_STATES = ("done", "no", "regional", "anywhere", "failed")
-# What an applicant sees of their place's research waits PLACE_LOOK_MINUTES from the moment they picked it, whether or
-# not someone else's pick had it researched before ("looking" meanwhile, and what their place would say neither shown
-# nor acted on), so the first applicant from a place and a later one see the same thing (TRUST.md #159).
-PLACE_LOOK_MINUTES = 3
 # How often one application may change where it is held in a day: this bounds the place research one application can
 # cause in a day (each new place at most one research). There is no Belong-wide daily cap on that research.
 PLACE_CHANGES_PER_DAY = 6
@@ -2548,6 +2598,7 @@ PROOF_PROBLEMS = {
     "none": "Send the photo, text or link your proof needs.",
     "two_photos": "This badge needs two different photos: the document that grants it, and your ID.",
     "id_photo": "This badge doesn't take a second photo.",
+    "id_known": "Your ID check already shows your ID, so this badge doesn't take a photo of it.",
     "together": "This badge needs everything its card asks for, sent together.",
     "link": "Send the https link to your own profile on one of the sites the card lists.",
     "not_link": "This badge doesn't take a link.",
@@ -2582,18 +2633,19 @@ def two_slots(kinds, together) -> bool:
     return bool(together) and ID_DOC in kinds and ISSUER_DOC in kinds
 
 
-def _covers(kinds, together, sent) -> bool:
+def _covers(kinds, together, sent, by_id_check: bool = False) -> bool:
     """Whether what was sent (a dict with photo, id_photo, text, link: present or not) gives every one of a badge's
     kinds, as a badge proven by its kinds together needs before it is checked: each document photo in its own slot (one
-    slot when only one of them is chosen), a register number as text, a link for a code on a profile. Any badge whose
-    kinds aren't needed together is covered by anything its own rule took."""
+    slot when only one of them is chosen), a register number as text, a link for a code on a profile; an identity
+    document by the applicant's own ID check (by_id_check: its verified name stands in for that document's photo). Any
+    badge whose kinds aren't needed together is covered by anything its own rule took."""
     kinds = [k for k in PROOF_KINDS if k in tuple(kinds or ())]
     if not together or len(kinds) < 2:
         return True
     has = {k: sent.get(k) not in (None, b"", "") for k in ("photo", "id_photo", "text", "link")}
     for k in kinds:
         if k == ID_DOC:
-            ok = has["id_photo"] if two_slots(kinds, together) else has["photo"]
+            ok = by_id_check or (has["id_photo"] if two_slots(kinds, together) else has["photo"])
         elif k == ISSUER_DOC:
             ok = has["photo"]
         elif k in NUMBER_KINDS:

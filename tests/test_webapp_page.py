@@ -951,10 +951,63 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn('"proof-id-photo"', js)
         self.assertIn("id_photo: idPhoto", js)
 
+    def test_a_badge_card_asks_no_id_photo_after_the_id_check(self):
+        """Once Belong's ID check verified them (id_checked, TRUST.md #160), a badge that takes an identity document asks
+        no photo of it: with the document that grants it needed too, only that photo's slot; with an identity document
+        alone, nothing to add, and Send proof goes as it is. Without it, the ID slot stays."""
+        both = {"ref": "0123456789ab", "name": "Lighthouse keepers", "state": "proof",
+                "proof": {"kinds": ["identity_document", "issuer_confirms"], "lapses": True, "together": True},
+                "why": None, "until": None, "guide": "Send a photo of your keeper certificate and your ID.",
+                "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
+                "checklist": None, "where": None, "missing": None, "code": None, "sites": None, "place": None,
+                "place_ask": None, "place_hint": None, "regions": None, "place_state": None, "documents": None,
+                "register": None, "id_checked": True}
+        alone = {**both, "ref": "ba9876543210", "name": "Adult members",
+                 "proof": {"kinds": ["identity_document"], "lapses": False, "together": False},
+                 "guide": "Send a photo of your ID."}
+        plain = {**both, "ref": "aaaaaaaaaaaa", "name": "Bridge wardens", "id_checked": False}
+        view = self.with_reply((main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [both, alone, plain], "can_apply": True,
+                          "can_check": True}
+        out = self.run_page(f"""{TheSidePanel.WHERE} look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.both = card("{both['ref']}"); out.alone = card("{alone['ref']}"); out.plain = card("{plain['ref']}");
+  env.click("bproof-{alone['ref']}"); await env.advance(20);
+  out.sent = env.calls.filter(c => c.url === "/me/proof").map(c => c.body);""", view)
+        self.assertIn("The document that grants it", out["both"])
+        self.assertIn("Your ID check covers your ID.", out["both"])
+        self.assertNotIn(f'proof-id-{both["ref"]}', out["both"])
+        self.assertNotIn(f'proof-file-{alone["ref"]}', out["alone"])  # an ID alone proves it: nothing to add
+        self.assertIn(f'id="bproof-{alone["ref"]}"', out["alone"])
+        self.assertIn(f'proof-id-{plain["ref"]}', out["plain"])  # not ID-checked: the ID slot stays
+        self.assertNotIn("Your ID check covers your ID.", out["plain"])
+        self.assertEqual([(b.get("ref"), b.get("photo"), b.get("id_photo")) for b in out["sent"]],
+                         [(alone["ref"], None, None)])
+
+    def test_a_badge_card_whose_proof_doesnt_depend_on_where_goes_straight_to_its_proof(self):
+        """A badge whose setup says what proves it is the same wherever it is held, or whose name fixes the place
+        (by_place false, TRUST.md #159): no place fields come, and the card asks nothing about location, showing the
+        badge's own line, list and proof fields at once."""
+        row = {"ref": "0123456789ab", "name": "Canal lock keepers", "state": "proof",
+               "proof": {"kinds": ["issuer_confirms"], "lapses": True, "together": False},
+               "why": None, "until": None, "guide": "Send a photo of your lock keeper card from the canal trust.",
+               "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
+               "checklist": ["The trust that issued it", "A date it is valid until"], "where": None, "missing": None,
+               "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None, "regions": None,
+               "place_state": None, "documents": None, "register": None, "id_checked": False}
+        view = self.with_reply((main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [row], "can_apply": True, "can_check": True}
+        out = self.run_page(f"""{TheSidePanel.WHERE} look(); const e = D.querySelector('[data-chat-item="bapp:{row['ref']}"]');
+  out.card = e ? e.innerHTML : "";""", view)
+        self.assertNotIn("Where do you hold it?", out["card"])
+        self.assertNotIn("You hold it in", out["card"])
+        for words in ("Send a photo of your lock keeper card", "The trust that issued it", f'proof-file-{row["ref"]}',
+                      f'id="bproof-{row["ref"]}"'):
+            self.assertIn(words, out["card"])
+
     def test_a_badge_card_asks_where_you_hold_it_first_then_shows_that_places_documents(self):
         """Where they hold it comes first on the card (TRUST.md #159): a country select starting on their own shown
         country, nothing to send until it is said; a region from its research's list where the country grants it by
-        region; a status while Belong looks it up; then that place's own line, documents and register in place of the
+        region; only a status while Belong looks it up; then that place's own line, documents and register in place of the
         badge's own list. Continue sends the place through the same action their agent uses."""
         base = {"ref": "0123456789ab", "name": "Harbor pilots", "state": "proof",
                 "proof": {"kinds": ["issuer_confirms"], "lapses": True, "together": False},
@@ -990,7 +1043,9 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn("Where in Canada do you hold it?", out["region"])
         self.assertIn("Bayside", out["region"])
         self.assertIn("Belong is looking up what&#39;s needed there.", out["looking"].replace("'", "&#39;"))
-        self.assertIn("A card from the national board", out["looking"])  # the badge's own list meanwhile
+        for words in ("A card from the national board", "Send a photo of your current card", 'id="bproof-',
+                      f'proof-file-{looking["ref"]}'):  # nothing but that it is looking, meanwhile
+            self.assertNotIn(words, out["looking"])
         self.assertIn("You hold it in New Zealand.", out["looking"])
         for words in ("You hold it in Bayside, Canada.", "A reef guide card from the coastal office",
                       "The card&#39;s entry in the coastal office&#39;s public list", 'id="bproof-'):
@@ -1883,9 +1938,9 @@ class TheNotifications(_Page, unittest.TestCase):
 
     LOOK = """const D = env.ctx.document;
   const look = () => { const g = env.el("chat-notes"), a = env.el("chat-aside");
-    return { notes: g ? [...g.querySelectorAll("button")].map(b => b.id) : null, words: g ? [...g.querySelectorAll("button")].map(b => b.textContent) : null,
+    return { notes: g ? [...g.querySelectorAll(".note-btn")].map(b => b.id) : null, words: g ? [...g.querySelectorAll(".note-btn")].map(b => b.textContent) : null,
       chips: g ? g.querySelectorAll(".prompt-btn").length + g.querySelectorAll(".prompt-list").length : 0,
-      dots: g ? g.querySelectorAll("button .unread-dot").length : 0, role: g && g.getAttribute("role"), labelled: g && g.getAttribute("aria-labelledby"),
+      dots: g ? g.querySelectorAll(".note-btn .unread-dot").length : 0, role: g && g.getAttribute("role"), labelled: g && g.getAttribute("aria-labelledby"),
       caption: env.el("h-notes") && env.el("h-notes").textContent.trim(), html: g ? g.innerHTML : "", panel: !!env.el("chat-side"),
       above: !!(a && g && a.innerHTML.indexOf('id="chat-notes"') < a.innerHTML.indexOf('id="chat-prompts"')),
       prompts: [...D.querySelectorAll("#chat-prompts button")].map(b => b.textContent) }; };
@@ -1895,9 +1950,10 @@ class TheNotifications(_Page, unittest.TestCase):
     def rows(self, html):
         """How many rows the notifications' list holds, each one button in its own item with the red dot first; and
         nothing else in it."""
+        self.assertIn('<ul class="note-list">', html)
+        html = html[html.index('<ul class="note-list">'):]  # the list itself (Mark all read sits in its header)
         rows = re.findall(r'<li><button type="button" class="note-btn"[^>]*><span class="unread-dot" aria-hidden="true"></span><span class="note-text">[^<]*</span></button></li>', html)
         self.assertEqual(html.count("<button"), len(rows))
-        self.assertIn('<ul class="note-list">', html)
         return len(rows)
 
     def test_nothing_waiting_shows_nothing_not_even_a_heading(self):
@@ -1923,6 +1979,27 @@ class TheNotifications(_Page, unittest.TestCase):
         self.assertIsNone(out["b"]["notes"])  # answered: gone by itself
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("accent-default", css[css.index(".chat-aside {"):css.index(".chat-app .ref-btn {")])  # never coral
+
+    def test_mark_all_read_hides_them_until_something_new_comes(self):
+        """Mark all read, at the top right of the list (the owner's choice): every row shown goes, nothing is sent, and
+        the area goes with them; a row comes back only once what it counts changes (another message). Kept on this
+        browser as keys and counts only, and dropped at log out."""
+        msg = [{"mine": False, "text": "hi", "at": "2026-11-28T10:00:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK} out.a = look(); out.head = env.el("chat-notes").querySelector(".notes-head").innerHTML;
+  env.click("notes-read"); await env.advance(20); out.b = look(); out.sent = msgs();
+  out.kept = env.ctx.window.localStorage.getItem("belong.notesRead");
+  await setView(v => {{ v.listings[0].intros[0].thread.push({{ mine: false, text: "again", at: "2026-11-28T10:09:00+00:00" }}); }});
+  out.c = look();""", self.view([("Bea", "connected", msg), ("Cy", "connected", [])]))
+        self.assertEqual(len(out["a"]["notes"]), 2)
+        self.assertIn('id="notes-read"', out["head"])
+        self.assertIn("Mark all read", out["head"])
+        self.assertLess(out["head"].index("Notifications"), out["head"].index("Mark all read"))  # on the right
+        self.assertIsNone(out["b"]["notes"])  # all gone, the heading too
+        self.assertEqual(out["sent"], [])  # marking read sends nothing
+        self.assertNotIn("Bea", out["kept"] or "")  # keys and counts, never names
+        self.assertEqual(out["c"]["words"], ["You have new messages from Bea"])  # a new message brings its row back
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("store.del(notesReadKey())", js[js.index("async function logout()"):])
 
     def test_the_rows_stack_full_width_apart_from_the_suggestion_chips(self):
         css = (WEB / "app.css").read_text(encoding="utf-8")

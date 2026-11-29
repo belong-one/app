@@ -955,6 +955,16 @@ model the rule-based agent says it needs Belong's AI agent (`BADGE_NO_AGENT`) an
 and A30 (A30 also: keyed digests tie each examination to its own application's proof and the badge's notes; no proof
 held 24 hours; each decision's fixed receipt count). Public badges held don't yet count for holders-only listings.
 
+*The ID check's name in place of the ID photo* (TRUST.md #160). For an applicant verified by Belong's ID check, the
+name printed on their identity document as the check read it (`payments.document_name`, `accounts.id_name`, schema version
+16; kept only while the account is verified by the ID check, never shown) stands in for a photo of that document: the card
+asks no ID photo (`id_checked` on their own application row), `BadgeBook.public_proof` (`named`) takes none and counts
+the identity document as sent, and where an identity document alone is enough nothing more need be sent. Their own
+examine request carries `verified_name` (read from the ID check as the check runs, `DemoSession._applicant_name`, let out
+only by `Warden.exit_verified_name`), compared with the credential document's name (`names_match` whenever a photo and the
+name go); a proof whose name is gone by then goes back to waiting for proof (`public_proof_back`). Staff-verified accounts
+and the trial (ID check off) still send the photo.
+
 *Severity, and a badge's proof set right again* (TRUST.md #151). Belong's review gives each badge it makes one severity
 (`badges.SEVERITIES`: light, standard, serious, critical; `read_review`, `public_decide`, column `severity`), from how
 important it is and the harm a false holder could do. It is the one thing that sets how hard proving the badge is, through
@@ -1007,7 +1017,15 @@ step with web search on reads its answer through `proof_check.output_text(cited=
 `url_citation` annotation's span and any markdown link to an annotation's own address, by that fixed rule on the API's
 own markers, never by reading the model's prose (any other link still refuses the whole answer).
 
-*Where you hold it* (TRUST.md #159). An application waiting for proof of a badge proven by anything but answers carries
+*Where you hold it* (TRUST.md #159). Asked only where it matters: the badge's setup says whether what proves it
+depends on where its holder holds it (`by_place`, the setup AI's judgment per badge, read strictly as a bool, always false
+for a questionnaire; `public_badges.by_place`, schema version 16; `SETUP_RULES` 10 sets every badge up again for it). It is
+false when one body grants it for everyone wherever they live, when no one formally grants it, or when the badge's own
+name already fixes where it is granted (then its research and setup are about that place's own body and documents); no
+list of places or bodies in code decides it. Only for a badge whose setup is done and says true (`BadgeBook._by_place`)
+does anything below happen; otherwise the card asks nothing about location, no place is researched, required or sent
+(`public_set_place` refuses, `public_place_gate` lets the check go), and a setup that says false drops any place its
+applications held. Where it does, an application waiting for proof of a badge proven by anything but answers carries
 its applicant's own place (`public_badge_apps.place_country`, `place_region`; schema version 15): a country, an ISO 3166-1
 alpha-2 code the published world list knows (`badges.place_country`), and, only where that country's own research says
 the status is granted region by region, a region picked from the names that research gave (`region_listed`,
@@ -1030,13 +1048,12 @@ a place that is done its own line, 2 to 5 checklist items, 1 to 4 documents in t
 its own script allowed beside the English, and the number or register phrase, read strictly with no link), let through
 only by `Warden.exit_place_research` (the setup's fixed text rules; a failing register phrase or document is taken out
 alone) and kept once for everyone in that place (`public_badge_places`, `public_place_done`), redone when
-`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says "Belong is looking up what's needed
-there." over the badge's own words and list, and that application's check waits for it (`public_place_gate`). What an
-applicant's card shows of a place's research waits `PLACE_LOOK_MINUTES` (3) from their pick (`place_at`,
-`BadgeBook._app_place`), and a region is accepted only once its list shows to them, so a later applicant from a place
-sees exactly what the first did and never learns that someone applied from there; proof sent meanwhile is taken, and a
-check whose place turns out "no" or still asks a region goes back to waiting for proof with its proof dropped, once that
-wait is over (`public_place_gate` "back"); once done
+`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says only "Belong is looking up what's needed
+there." (none of the badge's own words, list or proof fields), and that application's check waits for it
+(`public_place_gate`). What the research says shows the moment it is done (the owner's choice: no wait, so a card may
+show at once a place someone else had looked up before), and a region is accepted only once its list shows to them; a
+check whose place turns out "no" or still asks a region goes back to waiting for proof with its proof dropped
+(`public_place_gate` "back"); once done
 the card shows that place's line, checklist, documents and register in place of the badge's own and its where list, and
 the check is sent the place, its documents and register, with that place's checklist and no where list
 (`proof_check.examine_place`, `Warden.exit_examine_place`). A place where it isn't granted says so in fixed words

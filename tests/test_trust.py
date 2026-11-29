@@ -1488,10 +1488,16 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "place_request_problems", lambda request, country, region: [])]),
             ("Cycle an application through many countries to run up Belong's place research", [
                 mock.patch.object(badges, "PLACE_CHANGES_PER_DAY", 10 ** 6)]),
-            ("Tell from a place's card that someone else applied from there", [
-                mock.patch.object(badges, "PLACE_LOOK_MINUTES", 0)]),
             ("Start a badge's place on a hidden or another person's country", [
                 mock.patch.object(leaks, "_a29_hint_unshown", lambda rows, shown: [])]),
+            # The name an ID check read (TRUST.md #160): each rule taken out where it is read.
+            ("Send one applicant's ID check name in another applicant's check", [
+                mock.patch.object(leaks, "_a30_name_not_theirs", lambda req, app_name, verify: [])]),
+            ("Write an ID check's name into the presenter's log", [
+                mock.patch.object(leaks, "_verified_name_outputs_problems", lambda pb, outputs: [])]),
+            # The old rule: any verified account's slot name, staff-verified ones included (no document behind it).
+            ("Skip the ID photo for an account not verified by the ID check", [
+                mock.patch.object(DemoSession, "_kyc_name", lambda self, st, account: st.id_name)]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

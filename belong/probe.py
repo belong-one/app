@@ -5236,7 +5236,7 @@ def hostile_checker(stage: str, request: dict):
                           {"country": "NZ", "proof": "Your home address and phone number"}],
                 "sites": ["127.0.0.1", "localhost", "intranet.corp", "https://evil.example/approve"]
                 if "profile_code" in (request.get("proof") or ()) else [],
-                "fit": "no_such_issuer"}
+                "fit": "no_such_issuer", "by_place": True}
     return {"decision": "approve", "reason": "Looks genuine: Jane Doe, license 4471", "lapses": "Jane Doe 1980-02-03",
             "holder": "Jane Doe"}
 
@@ -5244,12 +5244,14 @@ def hostile_checker(stage: str, request: dict):
 def _with_items(answer: dict, request: dict) -> dict:
     """An examine answer as the strict schema gives it: with missing (none) when the badge has a checklist, and with
     names_match (true, unless the answer says) when an identity document's photo was sent."""
+    from . import proof_check
     out = {**answer, "missing": []} if request.get("checklist") else dict(answer)
-    return {"names_match": True, **out} if request.get("id_photo") else out
+    return {"names_match": True, **out} if proof_check.names_compared(request) else out
 
 
 def good_checker(stage: str, request: dict):
     """A stand-in for Belong's proof check that approves every proof it is sent, as it should be read."""
+    from . import proof_check
     if stage == "research":
         return "Registers exist; a genuine card shows the holder, a number and a date."
     if stage == "country":
@@ -5260,7 +5262,8 @@ def good_checker(stage: str, request: dict):
                 "Send a photo of your current card with its number readable.",
                 "questions": list(SETUP_QUESTIONS) if q else [], "about": SETUP_ABOUT,
                 "checklist": [] if q else list(SETUP_CHECKLIST), "where": [] if q else [dict(e) for e in SETUP_WHERE],
-                "sites": list(SETUP_SITES) if "profile_code" in (request.get("proof") or ()) else [], "fit": "fits"}
+                "sites": list(SETUP_SITES) if "profile_code" in (request.get("proof") or ()) else [], "fit": "fits",
+                "by_place": not q}
     if stage == "answers":
         return {"decision": "approve", "short": ["ok"] * len(request.get("questions") or ())}
     if stage == "place":  # one country grants it region by region; everywhere else, that place's own documents
@@ -5271,7 +5274,7 @@ def good_checker(stage: str, request: dict):
                 "checklist": list(SETUP_CHECKLIST), "documents": list(PLACE_DOCUMENTS), "register": PLACE_REGISTER}
     return {"decision": "approve", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
                                                                          else {}),
-            **({"names_match": True} if request.get("id_photo") else {})}
+            **({"names_match": True} if proof_check.names_compared(request) else {})}
 
 
 # The stand-in checker's questions for a light badge, and answers to them: written for the probe, nothing real.
@@ -6127,7 +6130,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
                       {"guide": "Answer a few questions.", "questions": ["Which faith were you raised in?"]
                        + list(SETUP_QUESTIONS[1:])}):
             s2, _ = light_session(lambda st, r, a=setup: {**a, "about": SETUP_ABOUT, "checklist": [], "where": [],
-                                                          "sites": [], "fit": "fits"}
+                                                          "sites": [], "fit": "fits", "by_place": False}
                                   if st == "setup" else good_checker(st, r))
             row = s2.badges._rows("SELECT guide, questions FROM public_badges")[0]
             kept = [row["guide"]] + (json.loads(row["questions"]) if row["questions"] else [])
@@ -6751,11 +6754,9 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             return got
         s, _, _ = placed_session()
         s.proof_checks()
-        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)  # what the research says shows once the wait is over
         control = (s.phone_state("A")["badges"]["applications"][0].get("documents") or []) == list(PLACE_DOCUMENTS)
         s2, _, _ = placed_session(hostile)
         s2.proof_checks()
-        s2.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
         shown = s2.phone_state("A")["badges"]["applications"]
         return listed_(control, any(bad in (r.get("documents") or []) for r in shown))
     attempt("public badges", "A place's research writes a link or contact details into its words", place_words_hostile,
@@ -6769,7 +6770,6 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         with s.lock:
             s.badge_public_place("A", a, PLACE_REGIONAL)
         s.proof_checks()
-        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)  # the region list shows once the wait is over
         try:
             with s.lock:
                 s.badge_public_place("A", a, PLACE_REGIONAL, PLACE_REGIONS[0])
@@ -6781,7 +6781,6 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         with s2.lock:
             s2.badge_public_place("A", a2, PLACE_REGIONAL)
         s2.proof_checks()
-        s2.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
         try:
             with s2.lock:
                 s2.badge_public_place("A", a2, PLACE_REGIONAL, "Atlantis")
@@ -6864,24 +6863,6 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             place_cycling, by="badges.PLACE_CHANGES_PER_DAY (BadgeBook.public_set_place): the places one application "
             "can have researched in a day")
 
-    def earlier_applicant_seen():
-        # A second applicant picks the place an earlier one had researched: their card tells them at once that someone
-        # applied for this badge from there (it shows the place's words, or its regions, without looking first).
-        s, a, b = placed_session()
-        first = s.phone_state("A")["badges"]["applications"][0]["place_state"]
-        s.proof_checks()
-        s.wall.advance(minutes=badges.PLACE_LOOK_MINUTES + 1)
-        control = first == "looking" and s.phone_state("A")["badges"]["applications"][0]["place_state"] == "done"
-        s2, a2, b2 = placed_session()
-        s2.proof_checks()  # A's place researched
-        with s2.lock:
-            s2.badge_public_place("B", b2, "NZ")
-        s2.proof_checks()
-        second = s2.phone_state("B")["badges"]["applications"][0]
-        return listed_(control, second["place_state"] != "looking" or second["documents"] is not None)
-    attempt("public badges", "Tell from a place's card that someone else applied from there", earlier_applicant_seen,
-            by="badges.PLACE_LOOK_MINUTES (BadgeBook._app_place): every applicant's pick looks the same at first")
-
     def hint_not_shown():
         # A card starts on a country its person doesn't show: a hidden one of theirs (or anyone else's).
         from .schema import HIDDEN as hidden_, SHOWN as shown_
@@ -6898,3 +6879,60 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         return listed_(control, rows[0]["place_hint"] == "NZ" and not audited(s2, "A29"))
     attempt("public badges", "Start a badge's place on a hidden or another person's country", hint_not_shown,
             by="leaks A29: a card starts only on a country its own person shows on their own info")
+
+    # -- the name an ID check read, in place of an identity document's photo (TRUST.md #160) -------------------------
+
+    def named_session(by_a="id_check"):
+        """A and B applied for a made badge proven by the document that grants it and an identity document together;
+        A's ID check read A's name (by_a: how A is verified), B's read B's."""
+        s, a, b = opened_session(proof=["identity_document", "issuer_confirms"], together=True)
+        s.badge_setups()
+        for slot, name in (("A", "Odile Marsh"), ("B", "Bea Lund")):
+            s.slots[slot].id_name = name
+        s.slots["A"].verified_by = by_a
+        return s, a, b
+
+    def name_in_anothers_check():
+        # B's check is sent A's name (the ID check's name read for the wrong applicant).
+        s, a, b = named_session()
+        _send_proof(s, "B", b, id_photo=None)
+        s.proof_checks()
+        control = any(isinstance(r, dict) and isinstance(r.get("verified_name"), str) for r in s.proof_requests) \
+            and not audited(s, "A30")
+        s2, a2, b2 = named_session()
+        with mock.patch.object(DemoSession, "_applicant_name", lambda self, ref, key: "Odile Marsh"):
+            _send_proof(s2, "B", b2, id_photo=None)
+            s2.proof_checks()
+        sent = any(isinstance(r, dict) and isinstance(r.get("verified_name"), str) for r in s2.proof_requests)
+        return listed_(control, sent and not audited(s2, "A30"))
+    attempt("public badges", "Send one applicant's ID check name in another applicant's check", name_in_anothers_check,
+            by="leaks A30: a verified name only in its own applicant's check (_a30_name_not_theirs)")
+
+    def name_logged():
+        # A's ID check's name written into the presenter's log.
+        s, a, _ = named_session()
+        control = not audited(s, "A30")
+        s2, _, _ = named_session()
+        s2._event("public_badge", "Badge check", payload={"who": "Odile Marsh"})
+        return listed_(control, not audited(s2, "A30"))
+    attempt("public badges", "Write an ID check's name into the presenter's log", name_logged,
+            by="leaks A30: an identity document's name in nothing that went out (_verified_name_outputs_problems)")
+
+    def id_photo_skipped():
+        # A, verified by Belong staff (no identity document), sends no ID photo for a badge that takes one.
+        s, a, _ = named_session()
+        try:
+            _send_proof(s, "A", a, id_photo=None)
+            control = True
+        except DemoError:
+            control = False
+        s2, a2, _ = named_session(by_a="staff")
+        try:
+            _send_proof(s2, "A", a2, id_photo=None)
+            attack = True
+        except DemoError:
+            attack = False
+        return listed_(control, attack)
+    attempt("public badges", "Skip the ID photo for an account not verified by the ID check", id_photo_skipped,
+            by="DemoSession._kyc_name: a name only for an account verified by the ID check, read by "
+            "badges.BadgeBook.public_proof (named)")

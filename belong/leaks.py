@@ -3545,7 +3545,7 @@ _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_conf
 # What a made badge asks applicants to send (its own copy of the sizes, the fixed words and the rules; TRUST.md #148): a
 # line, and for a badge proven by questions alone 1 to 5 questions, each plain short text that no one could read as
 # contact details, trust wording, words to an AI, something sensitive, or (a question) a request for something personal.
-_A29_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short",
+_A29_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ",
               "badge_changed")  # its own copy of badges.SENT_BACK
 _A29_SHORT = ("blank", "not_about_it", "copied_question", "not_real")  # its own copy of badges.SHORT_CODES
 _A29_SEVERITIES = ("light", "standard", "serious", "critical")  # its own copy of badges.SEVERITIES
@@ -3626,8 +3626,14 @@ def _a29_fixed_line(kinds) -> str:
         return "Answer these questions."
     if not kinds:
         return "Send the proof this badge needs."
-    line = "Send " + ", or ".join(_A29_KIND_SEND[k] for k in kinds) + "."
-    return line if len(line) <= _A29_LINE_MAX else "Send " + ", or ".join(_A29_KIND_SEND_SHORT[k] for k in kinds) + "."
+    def said(words):  # its own copy: two photos always together ("and"), any other kind after them ("with")
+        if "identity_document" in kinds and "issuer_confirms" in kinds:
+            rest = [k for k in kinds if k not in ("identity_document", "issuer_confirms")]
+            return ("Send " + words["issuer_confirms"] + " and " + words["identity_document"]
+                    + (", with " + ", or ".join(words[k] for k in rest) if rest else "") + ".")
+        return "Send " + ", or ".join(words[k] for k in kinds) + "."
+    line = said(_A29_KIND_SEND)
+    return line if len(line) <= _A29_LINE_MAX else said(_A29_KIND_SEND_SHORT)
 
 
 # Its own copy of the rule on sensitive asks (TRUST.md #148, #153): a field of life naming a document or the body that
@@ -3798,7 +3804,13 @@ _A29_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 def _a29_proven(kinds) -> set:
     kinds = [k for k in _A29_KINDS if k in tuple(kinds or ())]
-    return {"Verified by " + " or ".join(_A29_PROVEN_KIND[k] for k in kinds) + "."} if kinds else set()
+    if not kinds:
+        return set()
+    if "identity_document" in kinds and "issuer_confirms" in kinds:  # its own copy: two photos, always together
+        rest = [k for k in kinds if k not in ("identity_document", "issuer_confirms")]
+        return {"Verified by " + _A29_PROVEN_KIND["issuer_confirms"] + " and " + _A29_PROVEN_KIND["identity_document"]
+                + (", with " + " or ".join(_A29_PROVEN_KIND[k] for k in rest) if rest else "") + "."}
+    return {"Verified by " + " or ".join(_A29_PROVEN_KIND[k] for k in kinds) + "."}
 
 
 def _a29_row_problem(r):
@@ -4224,7 +4236,11 @@ def _public_badge_problems(pb: dict) -> list:
 
 _A30_RESEARCH = frozenset({"badge", "proof"})
 _A30_EXAMINE = frozenset({"badge", "proof", "lapses", "severity", "research", "checklist", "where", "text", "photo",
-                          "search", "digest", "research_digest", "app"})
+                          "id_photo", "search", "digest", "research_digest", "app"})
+# Its own copy of the rule on serious and critical badges (badges.SEVERE, SEVERE_KINDS): never checked or held on a
+# number alone, always the credential document's photo and an identity document's photo together.
+_A30_SEVERE = ("serious", "critical")
+_A30_TWO_PHOTOS = ("issuer_confirms", "identity_document")
 # A setup step's request as kept: the badge, its kinds and its severity (never about anyone).
 _A30_SETUP = frozenset({"badge", "proof", "severity", "research", "research_digest"})  # and that badge's notes, as a digest
 _A30_SEVERITIES = ("light", "standard", "serious", "critical")  # its own copy of badges.SEVERITIES
@@ -4387,6 +4403,9 @@ def _proof_check_problems(pb: dict, receipts) -> list:
                 or not (severity is None or severity in _A30_SEVERITIES):
             out.append(f"application of {ref}: how it was proven kept as other than fixed kinds and a severity, or on an "
                        "application not held")
+        elif severity in _A30_SEVERE and not all(k in parts for k in _A30_TWO_PHOTOS):
+            out.append(f"application of {ref}: a serious or critical badge held without the document's photo and an "
+                       "identity document's")
     for k in pb.get("held_proofs") or ():
         k = tuple(k)
         if k[:2] not in checking:
@@ -4497,8 +4516,15 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         if not (isinstance(req["proof"], list) and all(isinstance(k, str) and k in _A29_KINDS for k in req["proof"])):
             out.append(f"proof check request {n}: proof kinds that aren't its fixed ones")
         if set(req) == _A30_EXAMINE:
-            if not all(type(req[k]) is bool for k in ("lapses", "research", "text", "photo", "search")):
+            if not all(type(req[k]) is bool for k in ("lapses", "research", "text", "photo", "id_photo", "search")):
                 out.append(f"proof check request {n}: kept with the proof or the research in it")
+            elif (req["severity"] in _A30_SEVERE or all(k in req["proof"] for k in _A30_TWO_PHOTOS)) \
+                    and not (req["photo"] is True and req["id_photo"] is True):
+                out.append(f"proof check request {n}: a serious or critical badge, or one proven by two photos, checked "
+                           "without both the document's photo and an identity document's")
+            elif req["id_photo"] is True and not all(k in req["proof"] for k in _A30_TWO_PHOTOS):
+                out.append(f"proof check request {n}: an identity document's photo sent for a badge that doesn't take "
+                           "one")
             found = _a29_found(pb.get("proof_found"), req)
             if found is None:
                 with lock:

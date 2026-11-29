@@ -5654,9 +5654,11 @@ class DemoSession:
             return None
         return proof_check.checker_from_env()
 
-    def badge_proof(self, slot: str, ref, photo=None, mime=None, text=None, answers=None) -> str:
+    def badge_proof(self, slot: str, ref, photo=None, mime=None, text=None, answers=None, id_photo=None,
+                    id_mime=None) -> str:
         """Call with the lock held: the person's proof for their own application (the chat card): a photo (bytes and its
-        type) and/or a short line of text, or for a questionnaire badge their answers to its questions (one line each),
+        type) and/or a short line of text, with an identity document's photo too (id_photo, id_mime) for a badge proven by
+        two photos (every serious or critical one: badges.SEVERE, never a number alone), or for a questionnaire badge their answers to its questions (one line each),
         held in memory only until Belong's proof check decides (badges.BadgeBook
         .public_proof: the fixed rule, and only an application waiting for proof). Their own agent says in their main
         chat that it was sent and is being checked (_badge_progress). Without a proof
@@ -5666,17 +5668,18 @@ class DemoSession:
         if self.proof_checker is None:
             raise DemoError(proof_check.NEEDS_AI)
         try:
-            state = self.badges.public_proof(account, ref, photo, mime, text, self._real_now(), answers)
+            state = self.badges.public_proof(account, ref, photo, mime, text, self._real_now(), answers, id_photo, id_mime)
         except BadgeError as e:
             raise DemoError(str(e))
         key = self.badges.asker_key(ref, account)
         held = self.badges._proofs.get((ref, key)) or {}
         name = proof_check.digest(self._proof_audit_key, "app", ref, key)
         b64 = base64.b64encode(held["photo"]).decode() if held.get("photo") else None
+        id_b64 = base64.b64encode(held["id_photo"]).decode() if held.get("id_photo") else None
         got = self.proof_accepted.pop(name, [])[-4:]
         self.proof_accepted[name] = got + [
             proof_check.answers_digest(self._proof_audit_key, held["answers"]) if held.get("answers")
-            else proof_check.proof_digest(self._proof_audit_key, held.get("text"), b64)]
+            else proof_check.proof_digest(self._proof_audit_key, held.get("text"), b64, id_b64)]
         while len(self.proof_accepted) > 1000:
             self.proof_accepted.pop(next(iter(self.proof_accepted)))
         self._badge_progress(slot, st)
@@ -5820,7 +5823,7 @@ class DemoSession:
             while jobs:
                 p = jobs.pop(0)
                 k = (p["ref"], p["key"])
-                answer, failed, allowed = None, False, None
+                answer, failed, allowed, sent = None, False, None, None
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
                         allowed = self._country_step(checker, p, k)
@@ -5829,7 +5832,7 @@ class DemoSession:
                         if badges_module.QUESTIONS in p["kinds"]:  # a questionnaire: the answers step alone
                             answer = self._answers_step(checker, p, k)
                         else:
-                            answer = self._examine_step(checker, p, k)
+                            answer, sent = self._examine_step(checker, p, k)
                 except _NotAllowedThere:
                     pass
                 except Exception as e:
@@ -5851,7 +5854,7 @@ class DemoSession:
                     elif badges_module.QUESTIONS in p_kinds:  # answers: their own strict reading, no unsure
                         verdict = proof_check.read_answers(answer, n_questions)
                     else:  # with the number of checklist items the request carried, never more
-                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items)
+                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items, sent)
                     if verdict is None:
                         if not failed:
                             self._said_error("proof check", None)
@@ -5882,12 +5885,16 @@ class DemoSession:
         its name and proof kinds only; the notes kept in memory for that badge, asked once), then the examination
         (proof_check.examine_request: the badge, the notes, its checklist and where its proof comes from as the store
         keeps them, and the person's proof, nothing else), each request kept for the audit without the proof (A30). The
-        examination's answer, unread (proof_checks reads it strictly)."""
+        examination's answer, unread (proof_checks reads it strictly), and what read_verdict needs of the request it
+        answers: its severity and whether each photo went (never a photo)."""
         notes = self._research_notes(checker, p["name"], p["kinds"])
         ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"), p.get("checklist"), p.get("where"))
+                                           p.get("severity"), p.get("checklist"), p.get("where"), p.get("id_photo"),
+                                           p.get("id_mime"))
         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
-        return checker("examine", ereq)
+        sent = {"severity": ereq["severity"], "photo": True if ereq["photo"] else None,
+                "id_photo": True if ereq["id_photo"] else None}
+        return checker("examine", ereq), sent
 
     def _research_notes(self, checker, name, kinds) -> str:
         """Call WITHOUT the lock, inside a meter: the research notes for one badge (proof_check.research_request: its name
@@ -6236,8 +6243,8 @@ class DemoSession:
     def public_badge_admin(self, body: dict) -> dict:
         """Call with the lock held: Belong staff's actions on public badges (the admin panel). {"public": "approve",
         "ref", "proof": [kinds], "lapses": bool, "severity": one of badges.SEVERITIES} and {"public": "refuse", "ref", "reason": code} go through the same
-        public_decide as the review agent (an approval meets the fixed rule again; no identity document while the ID
-        check is off); {"public": "remove", "ref", "confirm": true} takes a made badge away; {"public": "clear", "ref"}
+        public_decide as the review agent (an approval meets the fixed rule again, and a serious or critical one gets the
+        document's photo and an ID's photo added: badges.severe_kinds); {"public": "remove", "ref", "confirm": true} takes a made badge away; {"public": "clear", "ref"}
         deletes a refused or removed one so its name can be asked for again. Each writes an admin_public_badge
         receipt."""
         action, ref = body.get("public"), body.get("ref")
@@ -6255,6 +6262,9 @@ class DemoSession:
                 raise DemoError("Say whether it lapses.")
             if body.get("severity") not in badges_module.SEVERITIES:
                 raise DemoError("Say how serious it is.")
+            if body["severity"] in badges_module.SEVERE and badges_module.QUESTIONS in kinds:
+                raise DemoError("A serious or critical badge is proven by a photo of its document and of an ID, never "
+                                "by answers.")
             state = self.badges.public_decide(ref, ("approve", tuple(k for k in allowed if k in kinds),
                                                     body["lapses"], body["severity"]), "staff", now,
                                               badge_review.RULES_VERSION)

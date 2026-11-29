@@ -49,7 +49,8 @@ badge Belong has made, it starts at once; for one not made yet, it waits, and wh
 that asked gets an application started (public_decide, under the same keyed hash as its ask), never a holding. An
 application waits for its own proof (APP_START), which the person sends through the chat card: a photo (proof_problem:
 an image of PROOF_TYPES, at most PROOF_MAX_BYTES) and/or a short line of text (a register or license number; never an
-email address). The proof is held in memory only (BadgeBook._proofs), never in the store, until Belong's proof-check AI
+email address). A serious or critical badge (SEVERE) is never proven by a number alone: it takes a photo of the credential
+document and a photo of an identity document together, which the check compares (severe_kinds, two_photos). The proof is held in memory only (BadgeBook._proofs), never in the store, until Belong's proof-check AI
 (proof_check.py) decides, and never PROOF_HOLD_HOURS or more (public_expire_proofs), at most PROOFS_HELD_MAX at once; a
 new book on a store sends applications left being checked back to waiting for proof (_proofs_lost); nobody else decides an application, Belong staff included. When the
 ID check gave the applicant's identity document a country (an ISO code, read from the ID check at the moment of the
@@ -294,8 +295,9 @@ class BadgeBook:
         self._store, self._own = store, store is None  # without a store, one in memory, made when first needed
         self._key = key if isinstance(key, bytes) and len(key) >= 32 else secrets.token_bytes(32)
         self.attempts = Attempts()
-        # Proof sent for a public badge application (photo bytes, its type, text), in memory only, never in the store:
-        # {(ref, app_key): {"id", "photo", "mime", "text", "at"}}, dropped at the decision (public_check_decide), or once
+        # Proof sent for a public badge application (photo bytes, its type, an identity document's photo and its type,
+        # text), in memory only, never in the store: {(ref, app_key): {"id", "photo", "mime", "id_photo", "id_mime",
+        # "text", "answers", "at"}}, dropped at the decision (public_check_decide), or once
         # held PROOF_HOLD_HOURS (public_expire_proofs).
         self._proofs = {}
         # Why an application of theirs closed, in memory only, for its applicant's own agent to say once in their chat
@@ -308,6 +310,7 @@ class BadgeBook:
             self._refusals_retired()
             self._closed_trimmed()
             self._setups_renewed()
+            self._severe_renewed()
 
     def _proofs_lost(self) -> None:
         """A new book on a store: no proof is held yet (they live in memory only), so an application the store still
@@ -329,6 +332,44 @@ class BadgeBook:
             self._tx(lambda db: db.execute(
                 "UPDATE public_badges SET setup=NULL, setup_tries=0, setup_failed_at=NULL, setup_rules=? WHERE "
                 "state='made' AND COALESCE(setup_rules, 1) < ?", (SETUP_RULES, SETUP_RULES)))
+        except Exception:
+            pass
+
+    def _severe_renewed(self) -> None:
+        """A new book on a store: the rule on serious and critical badges (SEVERE, SEVERE_RULE) holds for what the store
+        already keeps. Each made one whose kinds lack the two photos gets them (severe_kinds; one proven by questions, from
+        before the rule, gets the two photos in their place, so no application is ever asked for answers that can't grant
+        it; Belong's review, which RULES_VERSION sends it back to, may still choose afresh) and is set up again, its applications waiting for
+        proof asked afresh; holdings proven without both photos wait for proof again (_severe_reopened), and once per
+        SEVERE_RULE, every holding of such a badge granted before it. A versioned rule that runs by itself, never a
+        hand edit."""
+        def run(db):
+            row = db.execute("SELECT value FROM meta WHERE key='severe_rule'").fetchone()
+            try:
+                done = int(row[0]) if row else 0
+            except (TypeError, ValueError):
+                done = 0
+            marks = ",".join("?" * len(SEVERE))
+            for b in db.execute(f"SELECT ref, proof, severity FROM public_badges WHERE state='made' AND severity IN "
+                                f"({marks})", SEVERE).fetchall():
+                old = tuple(k for k in PROOF_KINDS if k in (b["proof"] or "").split(","))
+                kinds = severe_kinds(old, b["severity"])
+                if kinds is None:  # questions from before the rule: never proof for one, so the two photos instead
+                    kinds = tuple(k for k in PROOF_KINDS if k in SEVERE_KINDS)
+                if kinds == old:
+                    continue
+                db.execute("UPDATE public_badges SET proof=?, setup=NULL, setup_tries=0, setup_failed_at=NULL, "
+                           "guide=NULL, questions=NULL, about=NULL, checklist=NULL, where_list=NULL WHERE ref=?",
+                           (",".join(kinds), b["ref"]))
+                db.execute("UPDATE public_badge_apps SET again=NULL, short=NULL, missing=NULL WHERE ref=? AND "
+                           "state='proof'", (b["ref"],))
+                db.execute("UPDATE public_badge_apps SET state='proof', again=?, short=NULL, missing=NULL, tries=0, "
+                           "failed_at=NULL WHERE ref=? AND state='checking'", (BADGE_CHANGED, b["ref"]))
+            _severe_reopened(db, every=done < SEVERE_RULE)
+            if done < SEVERE_RULE:
+                db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('severe_rule', ?)", (str(SEVERE_RULE),))
+        try:
+            self._tx(run)
         except Exception:
             pass
 
@@ -1233,12 +1274,14 @@ class BadgeBook:
         an approval meets the fixed rule again first (a word added to the list since it was asked refuses it, by
         "rules"), then the badge is made with its proof kinds, its expiry rule and a new number. Returns the state it
         ends in ("made" or "refused"), or None if nothing changed. Made, every account that asked has an application
-        started (APP_START: waiting for its proof), never a holding."""
+        started (APP_START: waiting for its proof), never a holding. An approval of a serious or critical badge is held
+        to the rule on those (severe_kinds: the two photos added; questions make it no approval)."""
         if by not in ("agent", "staff") or not isinstance(verdict, tuple) or not verdict:
             return None
         day = _day(now)
         narrower = None
         if verdict[0] == "approve":
+            verdict = _severe_corrected(verdict)  # a serious or critical badge is never proven by a number alone
             if not _approval_ok(verdict):
                 return None
         elif verdict[0] == "narrow":  # too broad: refused, offering the narrower names that pass the fixed name rule
@@ -1347,6 +1390,7 @@ class BadgeBook:
         that would come out with no severity (one made before severities, whose review didn't give it one) keeps its
         setup and counts as a failed re-review (public_rereview_failed). Returns "changed", "kept", or None when it wasn't
         due or was left to be tried again."""
+        verdict = _severe_corrected(verdict)  # held to the rule on serious and critical badges, like a new one
         approve = _approval_ok(verdict)
 
         def run(db):
@@ -1493,18 +1537,21 @@ class BadgeBook:
             self._proofs.pop(k, None)
         return closed
 
-    def public_proof(self, account: str, ref, photo, mime, text, now, answers=None) -> str:
+    def public_proof(self, account: str, ref, photo, mime, text, now, answers=None, id_photo=None, id_mime=None) -> str:
         """Their proof for their own application: the fixed rule first (proof_problem: an image of an allowed type and
         size, and/or a short plain line of text; for a questionnaire badge answers alone instead, answers_problem: one
-        plain line for each of its questions), and only for an application waiting for proof (or one being checked whose
+        plain line for each of its questions; for a badge proven by two photos, two_photos, or a serious or critical
+        one, SEVERE, two different photos together, the credential document's (photo) and an identity document's
+        (id_photo), which no other badge takes), and only for an application waiting for proof (or one being checked whose
         proof was lost when the server restarted): sending is bounded by the application's own tries (RESEND_MOST) and
         Belong-wide (CHECKS_PER_DAY, PROOFS_HELD_MAX), never by a count per account. The proof is held in memory only (never in
         the store), with a random id of its own, until Belong's proof check decides; the application is then "checking".
         BadgeError with fixed words otherwise."""
         has_answers = answers not in (None, [], ())
-        if has_answers and (photo not in (None, b"") or text not in (None, "")):
+        has_id = id_photo not in (None, b"")
+        if has_answers and (photo not in (None, b"") or text not in (None, "") or has_id):
             raise BadgeError(PROOF_PROBLEMS["not_answers"])
-        problem = None if has_answers else proof_problem(photo, mime, text)
+        problem = None if has_answers else proof_problem(photo, mime, text, id_photo, id_mime)
         if problem:
             raise BadgeError(PROOF_PROBLEMS[problem])
         if not isinstance(ref, str) or not _REF.fullmatch(ref):
@@ -1514,12 +1561,19 @@ class BadgeBook:
             raise BadgeError(PROOF_BUSY)
 
         def run(db):
-            app = db.execute("SELECT a.state, b.proof, b.questions FROM public_badge_apps a JOIN public_badges b "
-                             "USING(ref) WHERE a.ref=? AND a.app_key=? AND b.state='made'", (ref, key)).fetchone()
+            app = db.execute("SELECT a.state, b.proof, b.questions, b.severity FROM public_badge_apps a JOIN "
+                             "public_badges b USING(ref) WHERE a.ref=? AND a.app_key=? AND b.state='made'",
+                             (ref, key)).fetchone()
             if app is None or not (app["state"] == "proof" or (app["state"] == "checking" and
                                                                (ref, key) not in self._proofs)):
                 raise BadgeError(NO_APPLICATION)
-            if QUESTIONS in (app["proof"] or "").split(","):
+            kinds = (app["proof"] or "").split(",")
+            if two_photos(kinds) or app["severity"] in SEVERE:
+                # never a number alone, nor answers: the credential document's photo and an identity document's, two
+                # different ones (a serious or critical badge stored with questions from before the rule included)
+                if has_answers or photo in (None, b"") or not has_id or bytes(photo) == bytes(id_photo):
+                    raise BadgeError(PROOF_PROBLEMS["two_photos"])
+            elif QUESTIONS in kinds:
                 qs = stored_questions(app["questions"])
                 if qs is None:
                     raise BadgeError(QUESTIONS_NONE)
@@ -1529,11 +1583,15 @@ class BadgeBook:
                     raise BadgeError(PROOF_PROBLEMS["answers"])
             elif has_answers:
                 raise BadgeError(PROOF_PROBLEMS["not_questions"])
+            elif has_id:
+                raise BadgeError(PROOF_PROBLEMS["id_photo"])
             db.execute("UPDATE public_badge_apps SET state='checking', tries=0, failed_at=NULL, again=NULL, short=NULL, "
                        "missing=NULL WHERE ref=? AND app_key=?", (ref, key))
         self._tx(run)
         self._proofs[(ref, key)] = {"id": secrets.token_hex(8), "photo": bytes(photo) if photo else None,
                                     "mime": mime if photo else None,
+                                    "id_photo": bytes(id_photo) if has_id else None,
+                                    "id_mime": id_mime if has_id else None,
                                     "text": " ".join(text.split()) if isinstance(text, str) and text.strip() else None,
                                     "answers": tuple(" ".join(a.split()) for a in answers) if has_answers else None,
                                     "at": str(now)}
@@ -1561,7 +1619,7 @@ class BadgeBook:
     def public_checks_pending(self, now, limit: int = 3) -> list:
         """Applications being checked whose proof is held, due again by CHECK_BACKOFF_MINUTES if a check failed, at most
         limit and what is left of today's CHECKS_PER_DAY: [{ref, key, proof_id, name, kinds, lapses, severity, photo,
-        mime, text, answers, questions, checklist, where}] (never
+        mime, id_photo, id_mime, text, answers, questions, checklist, where}] (never
         a country: the check reads it from the ID check when it runs, DemoSession._applicant_country). One being
         checked whose proof is no longer held (the server restarted) goes back to waiting for proof; a proof held for an
         application no longer being checked is dropped."""
@@ -1589,6 +1647,7 @@ class BadgeBook:
                         "kinds": [k for k in (r["proof"] or "").split(",") if k in PROOF_KINDS],
                         "lapses": bool(r["lapses"]), "severity": r["severity"] if r["severity"] in SEVERITIES else None,
                         "photo": held["photo"], "mime": held["mime"],
+                        "id_photo": held.get("id_photo"), "id_mime": held.get("id_mime"),
                         "text": held["text"], "answers": held.get("answers"),
                         "questions": stored_questions(r["questions"]),
                         "checklist": stored_checklist(r["checklist"]) or [],
@@ -1672,7 +1731,8 @@ class BadgeBook:
         """Belong's proof check decided one application (its verdict as proof_check.read_verdict read it): ("approve",
         the day the proof runs out or None) or ("refuse", a CHECK_REFUSALS code), answers sent back ("refuse",
         ANSWERS_SHORT, one SHORT_CODES code or None per question: proof_check.read_answers), or its country step closed
-        it ("refuse", COUNTRY_REFUSAL: proof_check.read_country). Taken only for an application still
+        it ("refuse", COUNTRY_REFUSAL: proof_check.read_country), or two photos' names didn't match ("refuse",
+        NAMES_DIFFER). Taken only for an application still
         being checked with that very proof held (check_open): a verdict for another application, or for a proof since
         replaced, changes nothing. Approved, they hold the badge, until min(the proof's day, a year) when the badge
         lapses; a proof whose day has passed is refused as expired. A refusal for a RESEND code sends the application
@@ -1680,7 +1740,8 @@ class BadgeBook:
         any other refusal closes it. A refusal for a MISFIT code marks the application (misfit), so proofs that keep not
         fitting the badge across applicants send it back to Belong's review (public_misfits). The proof is dropped every
         time. A holding records how it was proven (proven_kinds, proven_severity: the badge's kinds and severity now).
-        A proof that didn't show it may come with which items of the badge's checklist it failed ("refuse", "not_shown",
+        A serious or critical badge, or one proven by two photos, is never granted for a proof held without both photos
+        (refused as not_shown, sent back for them). A proof that didn't show it may come with which items of the badge's checklist it failed ("refuse", "not_shown",
         their numbers: proof_check.read_verdict), kept on the application (missing) while it waits for proof again, so
         its card says them in the badge's own checked words (missing_lines).
         Returns "held", "proof", "closed", or None if nothing changed."""
@@ -1700,7 +1761,7 @@ class BadgeBook:
         if verdict[0] == "approve":
             if not (verdict[1] is None or (isinstance(verdict[1], str) and _DAY.fullmatch(verdict[1]))):
                 return None
-        elif not (verdict[0] == "refuse" and (verdict[1] in CHECK_REFUSALS or verdict[1] == COUNTRY_REFUSAL
+        elif not (verdict[0] == "refuse" and (verdict[1] in CHECK_REFUSALS or verdict[1] in (COUNTRY_REFUSAL, NAMES_DIFFER)
                                               or (verdict[1] == ANSWERS_SHORT and short is not None))):
             return None
         day = _day(now)
@@ -1732,6 +1793,10 @@ class BadgeBook:
                 self._app_closed(db, ref, key, code, day, "agent")
                 return "closed"
             if verdict[0] == "approve":
+                held = self._proofs.get((ref, key)) or {}
+                if (row["severity"] in SEVERE or two_photos((row["proof"] or "").split(","))) \
+                        and not (held.get("photo") and held.get("id_photo")):
+                    return refuse("not_shown")  # never granted without both photos, whatever the check said
                 expires = verdict[1]
                 if expires is not None and expires <= day:
                     return refuse("expired")
@@ -1897,6 +1962,22 @@ QUESTIONS_MIN, QUESTIONS_MAX = 1, 5
 # fixes only these four values. It is Belong's own: shown to no one but Belong's admin panel (the owner's choice); a held
 # badge says only how it was verified (proven_line).
 SEVERITIES = ("light", "standard", "serious", "critical")
+# The severities at which proof is never a number alone (a bound on the severity level only, never a list of badges, roles
+# or activities: Belong's review and staff still choose everything else). A badge at one of these is always proven by a
+# photo of the credential document itself (ISSUER_DOC: the license, registration certificate or card that grants it) and
+# a photo of an official identity document (ID_DOC: a passport, national identity card or driving license), which
+# Belong's proof check compares, passing only when the name on both is the same (proof_check.read_verdict's names_match).
+# A register number may come with them and be looked up, never instead of them, and answers to questions never prove one
+# (severe_kinds corrects a review's or staff's choice; public_proof requires both photos; public_check_decide grants
+# nothing without them). Either photo goes to Belong's proof check alone and is dropped at the decision, like any proof.
+SEVERE = ("serious", "critical")
+ID_DOC, ISSUER_DOC = "identity_document", "issuer_confirms"
+SEVERE_KINDS = (ISSUER_DOC, ID_DOC)
+# The version of that rule (kept in the store's meta table as "severe_rule"): a new book on a store whose rule is older
+# reopens, once, every holding of a serious or critical badge granted before it (none was checked with both photos), and
+# on every start corrects made serious or critical badges' kinds and reopens holdings proven without both photos
+# (BadgeBook._severe_renewed). Reopened means waiting for proof again with BADGE_CHANGED: never shown as taken away.
+SEVERE_RULE = 1
 PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
                "public_register": "a public register", "issuer_confirms": "a letter, certificate or card from whoever "
                "grants it", "questions": "answers to a few questions"}
@@ -1922,7 +2003,7 @@ WHERE_MIN, WHERE_MAX = 0, 8
 WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 6
+SETUP_RULES = 7  # 7: serious and critical badges are proven by two photos (SEVERE)
 ANSWER_MAX = 200  # characters of one answer
 # Kinds a photo can show (an upload is offered only for these) and the kind a typed number shows.
 PHOTO_KINDS = ("identity_document", "issuer_confirms")
@@ -2006,7 +2087,10 @@ ANSWERS_SHORT = "answers_short"
 SHORT_CODES = ("blank", "not_about_it", "copied_question", "not_real")
 SHORT_WORDS = {"blank": "was left blank", "not_about_it": "isn't about its question",
                "copied_question": "repeats its question", "not_real": "doesn't read as a real answer"}
-RESEND = ("not_shown", "unreadable", "wrong_kind", "expired", ANSWERS_SHORT)
+# Two photos whose names aren't plainly the same person's (proof_check.read_verdict's names_match false): said as that,
+# never either name, so the applicant knows what to fix; never a mark that the proof didn't fit the badge (MISFIT).
+NAMES_DIFFER = "names_differ"
+RESEND = ("not_shown", "unreadable", "wrong_kind", "expired", ANSWERS_SHORT, NAMES_DIFFER)
 # A re-review that changed what a badge asks for sends applications being checked back to waiting for proof with this
 # code (public_redecide), never counted as a proof sent back: the card and the chat say so in AGAIN's words.
 BADGE_CHANGED = "badge_changed"
@@ -2025,6 +2109,8 @@ AGAIN = {"not_shown": "That proof didn't clearly show you hold this badge. Pleas
          "wrong_kind": "That isn't a kind of proof this badge accepts. Please send one that is.",
          "expired": "That proof has expired. Please send one that's still current.",
          ANSWERS_SHORT: "Some answers fell short. Please send new answers to those.",
+         NAMES_DIFFER: "The name on your ID doesn't match the name on your other document. Please send photos where "
+                       "they match.",
          BADGE_CHANGED: "Belong changed what this badge asks for. Please send what its card asks for."}
 # A badge's proof that doesn't fit what it stands for goes back to Belong's review, which may give it other proof kinds,
 # another severity, or keep it (DemoSession.public_rereviews): when the review rules change (badge_review.RULES_VERSION,
@@ -2065,6 +2151,8 @@ LEAVE_NONE = "There's no application or badge of yours to leave."
 PROOF_BUSY = "Belong is checking a lot of proof right now. Try again later."
 PROOF_PROBLEMS = {
     "none": "Send a photo or the text your proof needs.",
+    "two_photos": "This badge needs two different photos: your license or registration, and your ID.",
+    "id_photo": "This badge doesn't take a photo of your ID.",
     "answers": f"Answer every question, each in one line of at most {ANSWER_MAX} characters.",
     "not_answers": "This badge takes answers to its questions, not a photo or a number.",
     "not_questions": "This badge takes a photo or a number, not answers.",
@@ -2076,23 +2164,51 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MAGIC = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",)}
 
 
-def proof_problem(photo, mime, text):
-    """The fixed rule on proof sent for an application: a PROOF_PROBLEMS code, or None. A photo is bytes of at most
-    PROOF_MAX_BYTES whose type is one of PROOF_TYPES and whose first bytes say so; text is one plain line of at most
-    PROOF_TEXT_MAX characters (a register or license number: an email address is refused, as Belong sends no code to
-    one yet and an address alone never shows it is theirs); at least one of the two."""
+def _photo_problem(photo, mime) -> bool:
+    """Whether a photo breaks the fixed rule: bytes of at most PROOF_MAX_BYTES whose type is one of PROOF_TYPES and
+    whose first bytes say so."""
+    if not isinstance(photo, (bytes, bytearray)) or not 0 < len(photo) <= PROOF_MAX_BYTES or mime not in PROOF_TYPES:
+        return True
+    head = bytes(photo[:12])
+    if mime == "image/webp":
+        return not (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+    return not any(head.startswith(m) for m in _MAGIC[mime])
+
+
+def two_photos(kinds) -> bool:
+    """Whether a badge's proof is two photos sent together: the credential document's (ISSUER_DOC) and an identity
+    document's (ID_DOC). Always so for a serious or critical badge (severe_kinds); otherwise Belong's review's choice."""
+    kinds = tuple(kinds or ())
+    return ID_DOC in kinds and ISSUER_DOC in kinds
+
+
+def severe_kinds(kinds, severity):
+    """A badge's proof kinds held to the rule on serious and critical badges (SEVERE), as a tuple in PROOF_KINDS order:
+    for one of those, the kinds given with the credential document's photo and an identity document's photo added
+    (SEVERE_KINDS), and None when they are questions (answers never prove one: no correction fits); for any other
+    severity, the kinds given, unchanged."""
+    kinds = tuple(k for k in PROOF_KINDS if k in tuple(kinds or ()))
+    if severity not in SEVERE:
+        return kinds
+    if QUESTIONS in kinds:
+        return None
+    return tuple(k for k in PROOF_KINDS if k in kinds or k in SEVERE_KINDS)
+
+
+def proof_problem(photo, mime, text, id_photo=None, id_mime=None):
+    """The fixed rule on proof sent for an application: a PROOF_PROBLEMS code, or None. A photo (and an identity
+    document's photo, id_photo) is bytes of at most PROOF_MAX_BYTES whose type is one of PROOF_TYPES and whose first
+    bytes say so; text is one plain line of at most PROOF_TEXT_MAX characters (a register or license number: an email
+    address is refused, as Belong sends no code to one yet and an address alone never shows it is theirs); at least one
+    of them. Whether a badge takes or needs the identity document's photo is the badge's own rule (public_proof)."""
     has_photo, has_text = photo not in (None, b""), text not in (None, "")
-    if not (has_photo or has_text):
+    has_id = id_photo not in (None, b"")
+    if not (has_photo or has_text or has_id):
         return "none"
-    if has_photo:
-        if not isinstance(photo, (bytes, bytearray)) or not 0 < len(photo) <= PROOF_MAX_BYTES or mime not in PROOF_TYPES:
-            return "photo"
-        head = bytes(photo[:12])
-        if mime == "image/webp":
-            if not (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
-                return "photo"
-        elif not any(head.startswith(m) for m in _MAGIC[mime]):
-            return "photo"
+    if has_photo and _photo_problem(photo, mime):
+        return "photo"
+    if has_id and _photo_problem(id_photo, id_mime):
+        return "photo"
     if has_text:
         if not isinstance(text, str) or not text.strip() or len(text) > PROOF_TEXT_MAX \
                 or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
@@ -2100,6 +2216,28 @@ def proof_problem(photo, mime, text):
         if any(c in text for c in "@\uff20\ufe6b"):
             return "email"
     return None
+
+
+def _severe_reopened(db, ref=None, every=False) -> int:
+    """Inside a transaction: holdings granted as serious or critical (SEVERE: the severity the holding was granted at,
+    or, for one from before that was recorded, its badge's now) that weren't proven with both photos (proven_kinds
+    without SEVERE_KINDS), or with every all of them, of one badge (ref) or of all, wait for proof again with
+    BADGE_CHANGED: their card asks for what the badge asks now, and nobody else is told anything (a holding not held
+    shows nowhere, never as taken away). A holding granted at a lighter severity keeps how it was proven. How many."""
+    marks = ",".join("?" * len(SEVERE))
+    rows = db.execute(f"SELECT a.ref, a.app_key, a.proven_kinds FROM public_badge_apps a JOIN public_badges b USING(ref) "
+                      f"WHERE a.state='held' AND b.state='made' AND (a.proven_severity IN ({marks}) OR "
+                      f"(a.proven_severity IS NULL AND b.severity IN ({marks})))" + (" AND a.ref=?" if ref is not None else ""),
+                      SEVERE + SEVERE + ((ref,) if ref is not None else ())).fetchall()
+    n = 0
+    for r in rows:
+        if not every and all(k in (r["proven_kinds"] or "").split(",") for k in SEVERE_KINDS):
+            continue
+        db.execute("UPDATE public_badge_apps SET state='proof', again=?, short=NULL, missing=NULL, until=NULL, "
+                   "proven_kinds=NULL, proven_severity=NULL, tries=0, failed_at=NULL WHERE ref=? AND app_key=? AND "
+                   "state='held'", (BADGE_CHANGED, r["ref"], r["app_key"]))
+        n += 1
+    return n
 
 
 def _rereview_failed(db, row, now, version: int) -> bool:
@@ -2122,6 +2260,10 @@ def proven_line(severity, kinds):
     kinds = [k for k in PROOF_KINDS if k in tuple(kinds or ())]
     if severity not in SEVERITIES or not kinds:
         return None
+    if two_photos(kinds):  # both photos were always sent together: "and", any other kind after them "with"
+        rest = [k for k in kinds if k not in SEVERE_KINDS]
+        return ("Verified by " + PROVEN_KIND[ISSUER_DOC] + " and " + PROVEN_KIND[ID_DOC]
+                + (", with " + " or ".join(PROVEN_KIND[k] for k in rest) if rest else "") + ".")
     return "Verified by " + " or ".join(PROVEN_KIND[k] for k in kinds) + "."
 
 
@@ -2176,8 +2318,14 @@ def proof_line(kinds) -> str:
         return "Answer these questions."
     if not kinds:
         return "Send the proof this badge needs."
-    line = "Send " + ", or ".join(KIND_SEND[k] for k in kinds) + "."
-    return line if len(line) <= GUIDE_MAX else "Send " + ", or ".join(KIND_SEND_SHORT[k] for k in kinds) + "."
+    def said(words):  # two photos are always sent together (two_photos): "and", any other kind after them "with"
+        if two_photos(kinds):
+            rest = [k for k in kinds if k not in SEVERE_KINDS]
+            return ("Send " + words[ISSUER_DOC] + " and " + words[ID_DOC]
+                    + (", with " + ", or ".join(words[k] for k in rest) if rest else "") + ".")
+        return "Send " + ", or ".join(words[k] for k in kinds) + "."
+    line = said(KIND_SEND)
+    return line if len(line) <= GUIDE_MAX else said(KIND_SEND_SHORT)
 
 
 def stored_checklist(text):
@@ -2278,7 +2426,21 @@ def _approval_ok(verdict) -> bool:
     _, kinds, lapses, severity = verdict
     return (isinstance(kinds, tuple) and 1 <= len(kinds) <= len(PROOF_KINDS) and len(set(kinds)) == len(kinds)
             and all(k in PROOF_KINDS for k in kinds) and isinstance(lapses, bool) and severity in SEVERITIES
-            and not (QUESTIONS in kinds and len(kinds) != 1))
+            and not (QUESTIONS in kinds and len(kinds) != 1)
+            and (severity not in SEVERE or (QUESTIONS not in kinds and all(k in kinds for k in SEVERE_KINDS))))
+
+
+def _severe_corrected(verdict):
+    """An approval with its kinds held to the rule on serious and critical badges (severe_kinds): the same approval with
+    the two photos added for one of those, or None when no correction fits (questions). Anything else as it is."""
+    if not (isinstance(verdict, tuple) and len(verdict) == 4 and verdict[0] == "approve"
+            and isinstance(verdict[1], (tuple, list)) and all(isinstance(k, str) for k in verdict[1])):
+        return verdict
+    if verdict[3] not in SEVERE or not all(k in PROOF_KINDS for k in verdict[1]) \
+            or len(set(verdict[1])) != len(verdict[1]):
+        return verdict  # another severity, or not an approval _approval_ok takes (left for it to refuse)
+    kinds = severe_kinds(verdict[1], verdict[3])
+    return None if kinds is None else ("approve", kinds, verdict[2], verdict[3])
 
 
 def check_open(row, held, proof_id) -> bool:

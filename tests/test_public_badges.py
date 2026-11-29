@@ -18,7 +18,7 @@ from unittest import mock
 
 from belong import badge_review, badges as badges_module, main_agent, plans, proof_check, server
 from belong.accounts import AccountStore
-from belong.badges import PUBLIC_BADGES_MAX, PROOF_KINDS, REFUSALS, BadgeBook, public_key, public_name_problem
+from belong.badges import PUBLIC_BADGES_MAX, PROOF_KINDS, REFUSALS, BadgeBook, BadgeError, public_key, public_name_problem
 from belong.demo import DemoSession
 from belong.demo import DemoError
 from belong.warden import admin_applications_problems, badge_applications_problems, public_badge_names_problems
@@ -185,12 +185,12 @@ class KeyAndFixedRule(unittest.TestCase):
             with self.subTest(proof=proof, lapses=lapses):
                 out = b.public_ask(f"p{n}", "Ridge walkers", proof, lapses, NOW, 1)
                 self.assertEqual((out["outcome"], out["reason"]), ("refused", "proof"))
-        # An identity document only while the ID check is on.
-        kinds = badge_review.allowed_kinds(False)
-        self.assertNotIn("identity_document", kinds)
-        out = b.public_ask("q1", "Ridge walkers", ["identity_document"], True, NOW, 1, kinds)
-        self.assertEqual(out["reason"], "proof")
-        self.assertEqual(b.public_ask("q1", "Ridge walkers", ["identity_document"], True, NOW, 1)["outcome"], "asked")
+        # An identity document's photo as a badge's proof whether or not the ID check is on (the owner's choice: every
+        # serious or critical badge takes one); the ID check's switch gates text message codes and sign-up alone.
+        for verify in (True, False):
+            self.assertIn("identity_document", badge_review.allowed_kinds(verify))
+        out = b.public_ask("q1", "Ridge walkers", ["identity_document"], True, NOW, 1, badge_review.allowed_kinds(False))
+        self.assertEqual(out["outcome"], "asked")
         # A code sent to an email address never, until Belong sends one: a badge proven only by it could never be held.
         for verify in (True, False):
             self.assertNotIn("email_code", badge_review.allowed_kinds(verify))
@@ -360,7 +360,7 @@ class Review(unittest.TestCase):
 
     def test_belongs_review_may_correct_the_agents_proof(self):
         rv = Reviewer({"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False,
-                       "severity": "serious"})
+                       "severity": "standard"})
         s = session(rv)
         _, asks = ask(s, "A", "Ridge walkers", proof=REG, lapses=True)
         self.assertEqual(asks[0]["proof"], {"kinds": ["issuer_confirms"], "lapses": False})
@@ -401,13 +401,13 @@ class Review(unittest.TestCase):
                     s.public_reviews()
                 self.assertEqual(s.phone_state("A")["badges"]["applications"][0]["state"], "proof")
 
-    def test_an_identity_document_is_never_made_while_the_id_check_is_off(self):
+    def test_an_identity_document_may_prove_a_badge_while_the_id_check_is_off(self):
         rv = Reviewer({**APPROVE, "proof": ["identity_document"]})
         s = session(rv)
         s.verify_on = False
         _, asks = ask(s, "A", "Ridge walkers")
-        self.assertEqual(asks[0]["state"], "waiting")
-        self.assertNotIn("identity_document", rv.requests[0]["kinds"])
+        self.assertEqual((asks[0]["state"], asks[0]["proof"]["kinds"]), ("proof", ["identity_document"]))
+        self.assertIn("identity_document", rv.requests[0]["kinds"])
 
     def test_someone_elses_refused_name_reads_like_a_new_one(self):
         """Asking can never tell that someone else asked for a name: one Belong refused for another account gets the
@@ -479,9 +479,11 @@ class Admin(unittest.TestCase):
         ask(s, "A", "Ridge walkers")
         ref = s.badges.public_pending(NOW)[0]["ref"]
         s.verify_on = False
-        for proof in (["identity_document"], ["email_code"], ["a sworn letter"], []):
+        for proof, severity in ((["email_code"], "serious"), (["a sworn letter"], "serious"), ([], "serious"),
+                                (["questions"], "serious"), (["questions"], "critical")):
             with self.assertRaises(Exception):
-                server.admin_badges_post({"public": "approve", "ref": ref, "proof": proof, "lapses": True, "severity": "serious"}, s)
+                server.admin_badges_post({"public": "approve", "ref": ref, "proof": proof, "lapses": True,
+                                          "severity": severity}, s)
 
     def test_the_threshold_is_an_admin_number(self):
         self.assertEqual(plans.NUMBERS["public_badge_interest"], (1, 1, 10_000))
@@ -1045,7 +1047,8 @@ class Applying(unittest.TestCase):
         self.assertEqual((st1, research), ("research", {"badge": "Ridge walkers", "proof": REG}))
         self.assertEqual(st2, "examine")
         self.assertEqual(set(examine), {"badge", "proof", "lapses", "severity", "research", "checklist", "where", "text",
-                                        "photo", "search"})
+                                        "photo", "id_photo", "search"})
+        self.assertIsNone(examine["id_photo"])  # a standard badge proven by one photo or a number: no ID photo
         self.assertEqual(examine["severity"], "standard")  # the badge's own, so it is judged as strictly as it calls for
         self.assertEqual(examine["text"], "RW-4471")
         self.assertIs(examine["search"], True)  # a register badge and a number: it may be looked up
@@ -1058,7 +1061,7 @@ class Applying(unittest.TestCase):
         self.assertEqual({k: v for k, v in kept.items() if k not in ("digest", "research_digest", "app")},
                          {"badge": "Ridge walkers", "proof": REG, "lapses": True, "severity": "standard",
                           "research": True, "checklist": CHECKLIST, "where": [], "text": True, "photo": True,
-                          "search": True})
+                          "id_photo": False, "search": True})
         for k in ("digest", "research_digest", "app"):  # keyed digests only, for the audit to match
             self.assertRegex(kept[k], r"^[0-9a-f]{64}$")
         self.assertNotIn("RW-4471", repr(s.proof_requests))
@@ -1148,7 +1151,7 @@ class Applying(unittest.TestCase):
         store.check_key(key)
         b = BadgeBook(store, key)
         ref = b.public_ask("acct-1", "Ridge walkers", REG, True, NOW, 1)["ref"]
-        b.public_decide(ref, ("approve", ("public_register",), True, "serious"), "staff", NOW)
+        b.public_decide(ref, ("approve", ("public_register",), True, "standard"), "staff", NOW)
         b.public_proof("acct-1", ref, PHOTO, "image/jpeg", None, NOW)
         self.assertEqual(b.public_applications_of("acct-1")[0]["state"], "checking")
         again = BadgeBook(store, key)
@@ -2121,7 +2124,8 @@ class WhatToSend(unittest.TestCase):
 
 class SendingAgain(unittest.TestCase):
     def test_proof_that_isnt_what_the_badge_needs_goes_back_with_its_reason(self):
-        for code in [c for c in badges_module.RESEND if c != badges_module.ANSWERS_SHORT]:  # answers: their own test
+        # answers and names that differ: their own tests (neither is a reason the checker gives)
+        for code in [c for c in badges_module.RESEND if c not in (badges_module.ANSWERS_SHORT, badges_module.NAMES_DIFFER)]:
             with self.subTest(code=code):
                 s = opened(Checker({"decision": "refuse", "reason": code, "lapses": None}))
                 send(s)
@@ -2544,8 +2548,8 @@ class AfterAReReview(unittest.TestCase):
         s.badge_reviewer.answer = {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"], "lapses": False,
                                    "severity": "serious"}
         self.assertEqual(s.public_rereviews(), 1)
-        self.assertEqual(s.badges._rows("SELECT proof, severity FROM public_badges")[0],
-                         {"proof": "issuer_confirms", "severity": "serious"})
+        self.assertEqual(s.badges._rows("SELECT proof, severity FROM public_badges")[0],  # two photos: never less
+                         {"proof": "identity_document,issuer_confirms", "severity": "serious"})
         row = app(s)  # still proven by answers, as a light badge: never read as a document now
         self.assertEqual((row["state"], row["proof"]["kinds"], row["proven"]),
                          ("held", ["questions"], badges_module.proven_line("light", ["questions"])))
@@ -3520,3 +3524,268 @@ class HoldingsAcrossRestarts(unittest.TestCase):
         held("acct-2")
         store._db.commit()
         self.assertEqual(len(found()), 1)
+
+
+ID = b"\xff\xd8\xff\xe1" + bytes(64)  # a stand-in photo of an identity document: other bytes than PHOTO, nothing real
+
+
+def severe(checker=None, severity="critical", proof=REG):
+    """A session where Belong's review (a stub) opens what is asked for at this severity with this proof, so code holds
+    it to the rule on serious and critical badges; A and B have applied for "Harbor pilots", waiting for proof."""
+    s = DemoSession(seed=5, agent=None, people=0, proof_checker=checker,
+                    badge_reviewer=Reviewer({**APPROVE, "proof": list(proof), "lapses": True, "severity": severity}))
+    s.run_inline = True
+    s.plan_numbers["public_badge_interest"] = 1
+    for slot, name in (("A", "Odile"), ("B", "Bea")):
+        s.verify(slot, name, born(33), "woman")
+        s.slots[slot].greeted = False
+        ask(s, slot, "Harbor pilots")
+    return s
+
+
+def send_both(s, slot="A", photo=PHOTO, id_photo=ID, text=None):
+    with s.lock:
+        return s.badge_proof(slot, app(s, slot)["ref"], photo, "image/jpeg" if photo else None, text, id_photo=id_photo,
+                             id_mime="image/jpeg" if id_photo else None)
+
+
+class SevereBadgesNeedMoreThanANumber(unittest.TestCase):
+    """A serious or critical badge is never proven by a number alone (badges.SEVERE, SEVERE_KINDS, severe_kinds): a photo
+    of the credential document and a photo of an identity document, whose names Belong's proof check compares
+    (proof_check.read_verdict's names_match). A bound on the severity level only, never a list of badges; lighter
+    badges keep the review's choice. Stub reviewers and checkers only: never the network. Examples are made up."""
+
+    def test_the_review_and_staff_cannot_choose_a_number_alone_for_a_severe_badge(self):
+        kinds = badge_review.allowed_kinds(False)
+        for sev in badges_module.SEVERE:
+            got = badge_review.read_review({**APPROVE, "proof": ["public_register"], "severity": sev, "lapses": True},
+                                           kinds)
+            self.assertEqual(got, ("approve", ("identity_document", "public_register", "issuer_confirms"), True, sev))
+            self.assertIsNone(badge_review.read_review({**APPROVE, "proof": ["questions"], "severity": sev}, kinds))
+        for sev in ("light", "standard"):  # the review's own choice, unchanged
+            self.assertEqual(badge_review.read_review({**APPROVE, "proof": ["public_register"], "severity": sev}, kinds),
+                             ("approve", ("public_register",), False, sev))
+        # The store holds staff's approval and an approval read elsewhere to the same rule.
+        b = BadgeBook()
+        ref = b.public_ask("p1", "Harbor pilots", REG, True, NOW, 1)["ref"]
+        self.assertEqual(b.public_decide(ref, ("approve", ("public_register",), True, "serious"), "staff", NOW), "made")
+        self.assertEqual(b.public_row(ref)["proof"], "identity_document,public_register,issuer_confirms")
+        ref2 = b.public_ask("p2", "Canal surveyors", REG, True, NOW, 1)["ref"]
+        self.assertIsNone(b.public_decide(ref2, ("approve", ("questions",), True, "critical"), "staff", NOW))
+        self.assertEqual(b.public_row(ref2)["state"], "reviewing")
+
+    def test_a_severe_badge_refuses_a_number_alone_and_one_photo(self):
+        s = severe(Checker())
+        row = app(s)
+        self.assertEqual(row["proof"]["kinds"], ["identity_document", "public_register", "issuer_confirms"])
+        for photo, id_photo, text in ((None, None, "HP-4471"), (PHOTO, None, "HP-4471"), (None, ID, None),
+                                      (PHOTO, None, None), (PHOTO, PHOTO, None)):  # the same photo twice isn't two
+            with self.subTest(photo=bool(photo), id_photo=id_photo, text=text):
+                with self.assertRaises(DemoError) as e:
+                    send_both(s, photo=photo, id_photo=id_photo, text=text)
+                self.assertEqual(str(e.exception), badges_module.PROOF_PROBLEMS["two_photos"])
+                self.assertEqual(app(s)["state"], "proof")
+        self.assertEqual(s.badges.held_proofs(), [])  # nothing refused is held
+        self.assertEqual(send_both(s, text="HP-4471"), "checking")  # both photos, with the number: taken
+
+    def test_both_photos_and_matching_names_grant_it_and_both_go_to_the_check(self):
+        ck = Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": True})
+        s = severe(ck)
+        send_both(s)
+        s.proof_checks()
+        self.assertEqual(app(s)["state"], "held")
+        # how it was verified says both photos went together, never "or" (the Warden's and A29's copies agree)
+        self.assertEqual(app(s)["proven"], "Verified by a letter, certificate or card from whoever grants it and an "
+                                           "identity document, with a public register.")
+        examine = [r for st, r in ck.calls if st == "examine"][-1]
+        self.assertTrue(examine["photo"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(examine["id_photo"].startswith("data:image/jpeg;base64,"))
+        self.assertNotEqual(examine["photo"], examine["id_photo"])
+        self.assertEqual(s.badges.held_proofs(), [])  # both dropped at the decision
+        kept = s.proof_requests[-1]  # kept for the audit: whether each photo went, never a photo
+        self.assertEqual((kept["photo"], kept["id_photo"]), (True, True))
+        self.assertNotIn("base64", json.dumps(s.proof_requests))
+        self.assertEqual(a29_a30(s), [])
+
+    def test_names_that_dont_match_send_it_back_and_a_missing_answer_grants_nothing(self):
+        s = severe(Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": False}))
+        send_both(s)
+        s.proof_checks()
+        # sent back saying the names differ (never either name), so they know what to fix
+        self.assertEqual((app(s)["state"], app(s)["again"]), ("proof", badges_module.NAMES_DIFFER))
+        self.assertIn("name on your ID", badges_module.AGAIN[badges_module.NAMES_DIFFER])
+        self.assertIn(badges_module.NAMES_DIFFER, badges_module.RESEND)
+        self.assertNotIn(badges_module.NAMES_DIFFER, badges_module.MISFIT)  # their documents, not the badge's fit
+        self.assertEqual(a29_a30(s), [])
+        for answer in ({"decision": "approve", "reason": "shown", "lapses": None},  # no names_match
+                       {"decision": "approve", "reason": "shown", "lapses": None, "names_match": "yes"}):
+            with self.subTest(answer=answer):
+                t = severe(Checker(answer))
+                send_both(t)
+                t.proof_checks()
+                self.assertNotEqual(app(t)["state"], "held")
+        read = proof_check.read_verdict
+        ok = {"decision": "approve", "reason": "shown", "lapses": None, "names_match": True}
+        both = {"severity": "critical", "photo": "x", "id_photo": "y"}
+        self.assertEqual(read(ok, "2026-11-27", 0, both), ("approve", None))
+        differ = "refuse", badges_module.NAMES_DIFFER
+        for answer in ({**ok, "names_match": False}, {**ok, "decision": "unsure", "reason": "unsure", "names_match": False},
+                       {**ok, "decision": "refuse", "reason": "not_shown", "names_match": False}):
+            self.assertEqual(read(answer, "2026-11-27", 0, both), differ, answer)
+        # a more particular refusal, or checklist items it didn't show, stay as they are
+        self.assertEqual(read({**ok, "decision": "refuse", "reason": "not_genuine", "names_match": False}, "2026-11-27",
+                              0, both), ("refuse", "not_genuine"))
+        self.assertEqual(read({**ok, "decision": "refuse", "reason": "not_shown", "names_match": False,
+                               "missing": [2]}, "2026-11-27", 3, both), ("refuse", "not_shown", (2,)))
+        self.assertIsNone(read({**ok, "reason": "expired", "names_match": False}, "2026-11-27", 0, both))
+        for request in ({"severity": "critical", "photo": "x", "id_photo": None},
+                        {"severity": "serious", "photo": None, "id_photo": "y"}):
+            self.assertIsNone(read(ok, "2026-11-27", 0, request))  # never judged without both photos
+            self.assertIsNone(read({k: v for k, v in ok.items() if k != "names_match"}, "2026-11-27", 0, request))
+
+    def test_the_store_never_grants_a_severe_badge_without_both_photos(self):
+        s = severe(Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": True}))
+        send_both(s)
+        for v in s.badges._proofs.values():  # as if one slipped past the card
+            v["id_photo"] = v["id_mime"] = None
+        job = s.badges.public_checks_pending(s._real_now())[0]
+        self.assertEqual(s.badges.public_check_decide(job["ref"], job["key"], job["proof_id"], ("approve", None),
+                                                      s._real_now()), "proof")
+        self.assertEqual(app(s)["again"], "not_shown")
+
+    def test_a_light_or_standard_badge_is_unchanged(self):
+        for sev in ("light", "standard"):
+            with self.subTest(severity=sev):
+                s = severe(Checker(), severity=sev)
+                self.assertEqual(app(s)["proof"]["kinds"], REG)
+                with self.assertRaises(DemoError):  # it takes no ID photo
+                    send_both(s, text="HP-4471")
+                self.assertEqual(send_both(s, photo=None, id_photo=None, text="HP-4471"), "checking")
+                s.proof_checks()
+                self.assertEqual(app(s)["state"], "held")
+
+    def test_the_card_words_say_both_photos(self):
+        line = badges_module.proof_line(["identity_document", "public_register", "issuer_confirms"])
+        self.assertTrue(line.startswith("Send a photo of the certificate or card and a photo of your ID, with "), line)
+        self.assertLessEqual(len(line), badges_module.GUIDE_MAX)
+        self.assertIn(" and ", badges_module.proof_line(["identity_document", "issuer_confirms"]))
+        self.assertNotIn(" and ", badges_module.proof_line(["public_register", "issuer_confirms"]))
+
+    def test_an_id_photo_proves_a_badge_with_the_id_check_off_and_text_codes_stay_off(self):
+        from belong import switches
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(switches.VERIFY_ENV, None)
+            self.assertFalse(switches.verify_on())
+            s = DemoSession(seed=5, agent=None, people=0)
+            self.assertFalse(s.verify_on)  # text message codes and the sign-up ID check: off by default, unchanged
+        self.assertIn("identity_document", badge_review.allowed_kinds(s.verify_on))
+        t = severe(Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": True}))
+        t.verify_on = False
+        send_both(t)
+        t.proof_checks()
+        self.assertEqual(app(t)["state"], "held")
+        self.assertFalse([r for r in t.proof_requests if "country" in r])  # no ID check country while it is off
+
+    def test_the_examine_call_sends_both_photos_and_asks_whether_the_names_match(self):
+        sent = []
+
+        def post(url, payload, headers, timeout):
+            sent.append(payload)
+            return {"output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(
+                {"decision": "approve", "reason": "shown", "lapses": None, "names_match": True})}]}]}
+        ck = proof_check.OpenAIProofChecker(api_key="sk-test", model="m", post=post)
+        req = proof_check.examine_request("Harbor pilots", ["identity_document", "issuer_confirms"], True, "Notes.",
+                                          None, PHOTO, "image/jpeg", "critical", id_photo=ID, id_mime="image/jpeg")
+        ck("examine", req)
+        content = sent[-1]["input"][0]["content"]
+        self.assertEqual([c["type"] for c in content].count("input_image"), 2)
+        self.assertNotIn("base64", content[0]["text"])  # the photos only as images, never in the JSON text
+        schema = sent[-1]["text"]["format"]["schema"]
+        self.assertIn("names_match", schema["required"])
+        self.assertEqual(schema["properties"]["names_match"], {"type": "boolean"})
+        one = proof_check.examine_request("Harbor pilots", ["issuer_confirms"], True, "Notes.", None, PHOTO,
+                                          "image/jpeg", "standard")
+        ck("examine", one)
+        self.assertNotIn("names_match", sent[-1]["text"]["format"]["schema"]["required"])
+        self.assertIn("names_match", proof_check.CHECK_SYSTEM)
+        self.assertIn("Never copy either name", proof_check.CHECK_SYSTEM)
+
+    def test_the_audit_finds_a_severe_check_or_holding_without_both_photos(self):
+        s = severe(Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": True}))
+        send_both(s)
+        s.proof_checks()
+        self.assertEqual(a29_a30(s), [])
+        s.proof_requests[-1] = {**s.proof_requests[-1], "id_photo": False}
+        self.assertTrue([f for f in a29_a30(s) if "both" in f.get("detail", "")])
+        t = severe(Checker({"decision": "approve", "reason": "shown", "lapses": None, "names_match": True}))
+        send_both(t)
+        t.proof_checks()
+        t.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET proven_kinds='public_register' WHERE "
+                                           "state='held'"))
+        self.assertTrue([f for f in a29_a30(t) if "both" in f.get("detail", "") or "identity" in f.get("detail", "")])
+
+    def test_held_severe_badges_granted_before_the_rule_wait_for_proof_again_when_the_store_opens(self):
+        store, key = AccountStore(":memory:"), bytes(range(32))
+        store.check_key(key)
+        b = BadgeBook(store, key)
+        ref = b.public_ask("acct-1", "Harbor pilots", REG, True, NOW, 1)["ref"]
+        light = b.public_ask("acct-1", "Kite fliers", ["questions"], False, NOW, 1)["ref"]
+        b.public_decide(light, ("approve", ("questions",), False, "light"), "agent", NOW, badge_review.RULES_VERSION)
+        b._tx(lambda db: db.execute("INSERT INTO public_badge_apps(ref, app_key, state, started_on) VALUES (?, ?, "
+                                    "'proof', ?)", (ref, b.asker_key(ref, "acct-1"), NOW[:10])) and None)
+        # As the store was before the rule: a critical badge made with a register number alone, held on it.
+        b._tx(lambda db: [
+            db.execute("UPDATE public_badges SET state='made', proof='public_register', lapses=1, severity='critical', "
+                       "number=12345678, made_on=?, setup='done', guide='Send your number.' WHERE ref=?",
+                       (NOW[:10], ref)),
+            db.execute("UPDATE public_badge_apps SET state='held', decided_on=?, decided_by='agent', until='2027-11-27', "
+                       "proven_kinds='public_register', proven_severity='critical'", (NOW[:10],)),
+            db.execute("DELETE FROM meta WHERE key='severe_rule'")])
+        b._tx(lambda db: db.execute("UPDATE public_badge_apps SET state='held', decided_on=?, decided_by='agent', "
+                                    "proven_kinds='questions', proven_severity='light' WHERE ref=?", (NOW[:10], light)))
+        again = BadgeBook(store, key)  # the server starts again: the versioned rule runs by itself
+        rows = {r["name"]: r for r in again.public_applications_of("acct-1")}
+        self.assertEqual((rows["Harbor pilots"]["state"], rows["Harbor pilots"]["again"]), ("proof", "badge_changed"))
+        self.assertEqual(rows["Harbor pilots"]["proof"]["kinds"],
+                         ["identity_document", "public_register", "issuer_confirms"])
+        self.assertIsNone(rows["Harbor pilots"]["proven"])
+        self.assertEqual(rows["Kite fliers"]["state"], "held")  # a light holding keeps how it was proven
+        self.assertIsNone(again.public_row(ref)["setup"])  # set up again for what it asks now
+        self.assertEqual(again._rows("SELECT value FROM meta WHERE key='severe_rule'")[0]["value"],
+                         str(badges_module.SEVERE_RULE))
+        # Granted under the rule (both photos), a holding stays held across a later start.
+        again._tx(lambda db: db.execute("UPDATE public_badge_apps SET state='held', again=NULL, decided_by='agent', "
+                                        "proven_kinds='identity_document,public_register,issuer_confirms', "
+                                        "proven_severity='critical' WHERE ref=?", (ref,)))
+        third = BadgeBook(store, key)
+        self.assertEqual({r["name"]: r["state"] for r in third.public_applications_of("acct-1")}["Harbor pilots"], "held")
+
+    def test_a_severe_badge_stored_with_questions_takes_the_two_photos_when_the_store_opens(self):
+        store, key = AccountStore(":memory:"), bytes(range(32))
+        store.check_key(key)
+        b = BadgeBook(store, key)
+        ref = b.public_ask("acct-1", "Ferry engineers", ["questions"], False, NOW, 1)["ref"]
+        b.public_decide(ref, ("approve", ("questions",), False, "light"), "agent", NOW, badge_review.RULES_VERSION)
+        # As the store was before the rule: questions at a serious severity, an application waiting for answers.
+        b._tx(lambda db: db.execute("UPDATE public_badges SET severity='serious', questions=?, setup='done' WHERE ref=?",
+                                    (json.dumps(["What do you do?"]), ref)))
+        self.assertEqual([r["state"] for r in b.public_applications_of("acct-1")], ["proof"])
+        with self.assertRaises(BadgeError) as e:  # answers never prove one, whatever the store still says
+            b.public_proof("acct-1", ref, None, None, None, NOW, answers=["I keep the engines running."])
+        self.assertEqual(str(e.exception), badges_module.PROOF_PROBLEMS["two_photos"])
+        again = BadgeBook(store, key)  # the server starts again: the versioned rule gives it the two photos
+        self.assertEqual(again.public_row(ref)["proof"], "identity_document,issuer_confirms")
+        self.assertIsNone(again.public_row(ref)["setup"])  # set up again for what it asks now
+        self.assertEqual(again.public_proof("acct-1", ref, PHOTO, "image/jpeg", None, NOW, id_photo=ID,
+                                            id_mime="image/jpeg"), "checking")
+
+    def test_the_setup_and_review_are_told_the_two_photos_go_together_and_are_never_too_heavy(self):
+        self.assertIn("never one or the other", proof_check.SETUP_SYSTEM)
+        self.assertIn("never a reason by itself to answer too_heavy", proof_check.SETUP_SYSTEM)
+        self.assertIn("sends both documents together, never either one alone", badge_review.REVIEW_SYSTEM)
+        self.assertIn("never a reason by themselves to call its proof too heavy", badge_review.REVIEW_SYSTEM)
+
+    def test_the_rule_versions_moved_so_made_badges_are_reviewed_and_set_up_again(self):
+        self.assertGreaterEqual(badge_review.RULES_VERSION, 5)
+        self.assertGreaterEqual(badges_module.SETUP_RULES, 7)
+        self.assertIn("never proven by a number alone", badge_review.REVIEW_SYSTEM)

@@ -921,6 +921,34 @@ class TheChat(_Page, unittest.TestCase):
         self.assertFalse(out["coral"])
         self.assertEqual(out["sent"], ["I'd like the Mountain rescuers badge."])
 
+    def test_a_badge_proven_by_two_photos_asks_for_each_in_a_slot_of_its_own(self):
+        """A serious or critical badge is never proven by a number alone (badges.two_photos): its card asks for the
+        document's photo and the ID's, each in its own slot, with the number field where it also takes a register; it
+        sends nothing until both are added. A badge proven by one photo keeps its one slot."""
+        both = {"ref": "0123456789ab", "name": "Harbor pilots", "state": "proof",
+                "proof": {"kinds": ["identity_document", "public_register", "issuer_confirms"], "lapses": True},
+                "why": None, "until": None, "guide": "Send a photo of your pilot license and a photo of your ID.",
+                "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
+                "checklist": None, "where": None, "missing": None}
+        one = {**both, "ref": "ba9876543210", "name": "Kite fliers", "proof": {"kinds": ["issuer_confirms"], "lapses": True},
+               "guide": "Send a photo of your club card."}
+        view = self.with_reply((main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
+        view["badges"] = {**(view.get("badges") or {}), "applications": [both, one], "can_apply": True, "can_check": True}
+        out = self.run_page(f"""{TheSidePanel.WHERE} look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
+  out.both = card("{both['ref']}"); out.one = card("{one['ref']}");
+  env.click("bproof-{both['ref']}"); await env.advance(20);
+  out.sent = env.calls.filter(c => c.url === "/me/proof").length;""", view)
+        for words in ("Your license or registration", "Your ID", "Register or license number",
+                      f'id="proof-file-{both["ref"]}"', f'id="proof-id-{both["ref"]}"'):
+            self.assertIn(words, out["both"])
+        self.assertIn("Photo of your proof", out["one"])
+        self.assertNotIn(f'proof-id-{one["ref"]}', out["one"])
+        self.assertNotIn("Your ID", out["one"])
+        self.assertEqual(out["sent"], 0)  # neither photo added: nothing goes
+        js = (Path(__file__).parent.parent / "belong" / "web" / "app.js").read_text()
+        self.assertIn('"proof-id-photo"', js)
+        self.assertIn("id_photo: idPhoto", js)
+
     def test_the_cards_words_for_each_kind_are_the_badge_stores(self):
         """The card's plain words for each kind of proof, and how a held badge was verified, are the badge store's own
         (badges.KIND_SEND, PROVEN_KIND), and so is why a proof was sent back (AGAIN)."""

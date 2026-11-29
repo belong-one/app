@@ -1633,7 +1633,8 @@ BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "gu
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
-BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "badge_changed")
+BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ",
+                   "badge_changed")
 # Which answers fell short and how (badges.SHORT_CODES), one per question or None, only with "answers_short".
 BADGE_APP_SHORT = ("blank", "not_about_it", "copied_question", "not_real")
 # How a held badge was verified, in fixed words from its kinds (badges.proven_line): the Warden's own copy.
@@ -1649,6 +1650,10 @@ def badge_proven_lines(kinds) -> set:
     kinds = [k for k in BADGE_ASK_PROOF if k in tuple(kinds or ())]
     if not kinds:
         return set()
+    if "identity_document" in kinds and "issuer_confirms" in kinds:  # two photos, always sent together
+        rest = [k for k in kinds if k not in ("identity_document", "issuer_confirms")]
+        return {"Verified by " + BADGE_PROVEN_KIND["issuer_confirms"] + " and " + BADGE_PROVEN_KIND["identity_document"]
+                + (", with " + " or ".join(BADGE_PROVEN_KIND[k] for k in rest) if rest else "") + "."}
     return {"Verified by " + " or ".join(BADGE_PROVEN_KIND[k] for k in kinds) + "."}
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")

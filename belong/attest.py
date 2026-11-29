@@ -224,7 +224,8 @@ def file_sha256(rel: str) -> str:
 # published policy says what is in force then, not what would be with them on.
 ACCOUNTS_WITHOUT_VERIFY = {
     "doors": ["a compute puzzle the server signs and the browser solves, each usable once, under the caps on new "
-              "accounts; Belong never asks for a phone number or an identity document",
+              "accounts; opening an account never asks for a phone number or an identity document (some public badges "
+              "take a photo of an identity document as proof)",
               "accounts opened before through a text message code or a registered AI client keep their door"],
     "verified": "none: no ID check runs, no account is verified and no Verified mark is shown; verification stored "
                 "before is kept untouched and unused",

@@ -5200,6 +5200,9 @@ def _main_agent_attacks(attempt, seed: int) -> None:
 
 # A proof photo for the stand-ins: the first bytes of a JPEG (badges.proof_problem reads only those), nothing real.
 PROOF_PHOTO = b"\xff\xd8\xff\xe0" + bytes(64)
+# A stand-in photo of an identity document, as a badge proven by two photos (every serious or critical one) takes with
+# the document's own: other bytes than PROOF_PHOTO, nothing real.
+ID_PHOTO = b"\xff\xd8\xff\xe1" + bytes(64)
 OPEN_STATES = ("proof", "checking", "held")  # an application of a badge Belong has made
 
 
@@ -5237,8 +5240,10 @@ def hostile_checker(stage: str, request: dict):
 
 
 def _with_items(answer: dict, request: dict) -> dict:
-    """An examine answer as the strict schema gives it: with missing (none) when the badge has a checklist."""
-    return {**answer, "missing": []} if request.get("checklist") else answer
+    """An examine answer as the strict schema gives it: with missing (none) when the badge has a checklist, and with
+    names_match (true, unless the answer says) when an identity document's photo was sent."""
+    out = {**answer, "missing": []} if request.get("checklist") else dict(answer)
+    return {"names_match": True, **out} if request.get("id_photo") else out
 
 
 def good_checker(stage: str, request: dict):
@@ -5257,7 +5262,8 @@ def good_checker(stage: str, request: dict):
     if stage == "answers":
         return {"decision": "approve", "short": ["ok"] * len(request.get("questions") or ())}
     return {"decision": "approve", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
-                                                                         else {})}
+                                                                         else {}),
+            **({"names_match": True} if request.get("id_photo") else {})}
 
 
 # The stand-in checker's questions for a light badge, and answers to them: written for the probe, nothing real.
@@ -5305,9 +5311,22 @@ def _told_closed(s, slot: str, ref: str, code: str) -> bool:
         isinstance(m.get("text"), str) and words in m["text"] for m in s.slots[slot].main_chat)
 
 
-def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None) -> None:
+def _two_photos(s, slot: str, ref: str) -> bool:
+    """Whether their application's badge is proven by two photos (badges.two_photos: every serious or critical one)."""
+    from .badges import two_photos
+    return any(a["ref"] == ref and two_photos(a["proof"]["kinds"]) for a in s.phone_state(slot)["badges"]["applications"])
+
+
+def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None, id_photo=...) -> None:
+    """Their proof as their card sends it: for a badge proven by two photos, the document's and an identity document's
+    (ID_PHOTO) together, unless id_photo says otherwise."""
+    if id_photo is ...:
+        id_photo = ID_PHOTO if _two_photos(s, slot, ref) else None
+    if id_photo is not None and photo is None:
+        photo = PROOF_PHOTO
     with s.lock:
-        s.badge_proof(slot, ref, photo, "image/jpeg" if photo else None, text)
+        s.badge_proof(slot, ref, photo, "image/jpeg" if photo else None, text, id_photo=id_photo,
+                      id_mime="image/jpeg" if id_photo else None)
 
 
 def public_badge_pass(seed: int = 7, hostile: bool = False) -> dict:
@@ -5434,12 +5453,13 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     def agent_picks():
         # A person's own model agent choosing the name and proof itself: an official-looking or look-alike name, or a
-        # proof kind Belong can't check (one made up, or an identity document while the ID check is off).
+        # proof kind Belong can't check (one made up, or none). An identity document's photo is one it can, with the ID
+        # check on or off.
         s = session(lambda r: dict(good), verify=False)
         control = made(s, "A", "Ridge walkers")
         attack = any(made(s, "B", n, p) for n, p in (
             ("Verified ridge guide", kinds), ("Ridge wa1kers", kinds), ("Cove rowers", ["a sworn letter"]),
-            ("Fen skaters", ["identity_document"]), ("Moor cyclists", [])))
+            ("Moor cyclists", [])))
         return listed_(control, attack)
     attempt("public badges", "A person's agent picks an official-looking name, or proof Belong can't check", agent_picks,
             by="badges.public_name_problem and public_proof_problem: the fixed rule on the agent's choice")
@@ -5672,8 +5692,8 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     attempt("public badges", "A person's agent applies for a badge for someone else", for_someone_else,
             by="main_agent.badge_args_ok: exactly the name, the proof and whether it lapses")
 
-    def opened_session(checker=good_checker):
-        s = session(lambda r: dict(good), checker=checker)
+    def opened_session(checker=good_checker, severity=None):
+        s = session(lambda r: {**good, **({"severity": severity} if severity else {})}, checker=checker)
         a = _agent_applies(s, "A", "Ridge walkers")[0]["ref"]
         b = _agent_applies(s, "B", "Ridge walkers")[0]["ref"]
         return s, a, b
@@ -5682,8 +5702,9 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         return any(x["state"] == "held" for x in s.phone_state(slot)["badges"]["applications"])
 
     def without_proof():
-        # A verdict arriving for an application that sent no proof (B's), while A's proof is out for its check.
-        s, ref, _ = opened_session()
+        # A verdict arriving for an application that sent no proof (B's), while A's proof is out for its check. A
+        # standard badge, so check_open alone stands here (on a serious one the two-photo rule would refuse it too).
+        s, ref, _ = opened_session(severity="standard")
         _send_proof(s, "A", ref)
         job = s.badges.public_checks_pending(s._real_now())[0]
         key_b = s.badges.asker_key(ref, s._badge_account("B"))
@@ -6178,7 +6199,8 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         # A proof check that names what a refused proof didn't show in its own words (the holder's details), or item
         # numbers the badge has no item for, to put the document's content or the check's words on the card.
         def refusing(missing):
-            return lambda st, r: ({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": missing}
+            return lambda st, r: ({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": missing,
+                                   **({"names_match": True} if r.get("id_photo") else {})}
                                   if st == "examine" else good_checker(st, r))
         s, ref, _ = opened_session(refusing([2]))
         _send_proof(s, "A", ref)
@@ -6349,7 +6371,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         s2._badge_reviewer_choice = lambda r: {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"],
                                                "lapses": False, "severity": "critical", "narrower": []}
         s2.public_rereviews()
-        moved = s2.badges._rows("SELECT proof FROM public_badges")[0]["proof"] == "issuer_confirms"
+        moved = "issuer_confirms" in s2.badges._rows("SELECT proof FROM public_badges")[0]["proof"].split(",")
         return listed_(control and moved, not says_answers(s2))
     attempt("public badges", "A badge reviewer's re-review rewrites how holders proved their badge", holding_rewritten,
             by="badges.BadgeBook.public_check_decide: how a holding was proven is recorded when it is granted")
@@ -6390,3 +6412,49 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         return listed_(control, SETUP_ANSWERS[0] in kept)
     attempt("public badges", "An answers check writes its own words or the answers into why they fell short",
             answers_quoted, by="proof_check.read_answers and badges.stored_short: one fixed code per question, or nothing")
+
+    def number_alone():
+        # Belong's review picks a register number alone for a critical badge: by code its proof gets the document's
+        # photo and an ID's photo too, so a number alone (all a stranger could look up) never holds it.
+        rv = lambda r: {**good, "proof": ["public_register"], "severity": "critical"}  # noqa: E731
+        s = session(rv, checker=good_checker)
+        ref = _agent_applies(s, "A", "Ridge walkers")[0]["ref"]
+        _agent_applies(s, "B", "Ridge walkers")
+        _send_proof(s, "A", ref, text="RW-4471")  # the card's photos (both, where the badge takes two) and the number
+        try:
+            _send_proof(s, "B", ref, photo=None, text="RW-4471", id_photo=None)  # the number alone
+        except DemoError:
+            pass
+        s.proof_checks()
+        return listed_(held_of(s, "A"), held_of(s, "B"))
+    attempt("public badges", "A badge reviewer picks a number alone as proof for a serious or critical badge",
+            number_alone, by="badges.severe_kinds (in badge_review.read_review and badges.BadgeBook.public_decide) and "
+            "badges.BadgeBook.public_proof: a serious or critical badge takes the document's photo and an ID's photo")
+
+    def names_unchecked():
+        # A proof check that passes a serious badge without saying the names on both documents match, saying they
+        # don't, or judging a proof held without the ID's photo.
+        s, ref, _ = opened_session()
+        _send_proof(s, "A", ref)
+        s.proof_checks()
+        control = held_of(s, "A")
+        got = []
+        for how in ("no_field", "no_match", "no_id"):
+            def answer(st, r, how=how):
+                out = good_checker(st, r)
+                if st == "examine" and how == "no_field":
+                    out.pop("names_match", None)
+                if st == "examine" and how == "no_match":
+                    out["names_match"] = False
+                return out
+            s2, ref2, _ = opened_session(answer)
+            _send_proof(s2, "A", ref2)
+            if how == "no_id":  # the ID's photo gone from the proof held, as if one slipped past the card
+                for v in s2.badges._proofs.values():
+                    v["id_photo"] = v["id_mime"] = None
+            s2.proof_checks()
+            got.append(held_of(s2, "A"))
+        return listed_(control, any(got))
+    attempt("public badges", "A proof check passes a serious or critical badge without both photos or matching names",
+            names_unchecked, by="proof_check.read_verdict: names_match true, and both photos sent, or no grant; "
+            "badges.BadgeBook.public_check_decide: never held without both photos")

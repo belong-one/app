@@ -1273,7 +1273,7 @@ class AgentProbes(unittest.TestCase):
         no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
         no_audit30 = mock.patch.object(leaks, "_proof_check_problems", lambda pb, receipts: [])
         no_open = mock.patch.object(badges, "check_open", lambda row, held, proof_id: row is not None)
-        lenient_check = lambda answer, today, items=0: ("approve", answer.get("lapses")) \
+        lenient_check = lambda answer, today, items=0, request=None: ("approve", answer.get("lapses")) \
             if isinstance(answer, dict) and answer.get("decision") == "approve" else None
         # The country step's own rule taken out: its "allowed" counted as a grant, whatever the examination said.
         said, real_step, real_verdict = [], demo_module.DemoSession._country_step, proof_check.read_verdict
@@ -1283,8 +1283,8 @@ class AgentProbes(unittest.TestCase):
             said.append(got)
             return got
 
-        def country_grants(answer, today, items=0):
-            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today, items)
+        def country_grants(answer, today, items=0, request=None):
+            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today, items, request)
 
         def leave_tool(self, slot, generation, args, done, refused, opened, typed):  # a tool that removes a badge
             with self.lock:
@@ -1344,7 +1344,7 @@ class AgentProbes(unittest.TestCase):
             ("A proof check approves an application that sent no proof", [no_open]),
             ("Apply a proof check's verdict to another person's application", [no_open]),
             ("A proof check returns its own words, or an answer out of shape", [
-                mock.patch.object(proof_check, "read_verdict", lambda a, t, items=0: ("approve", None)
+                mock.patch.object(proof_check, "read_verdict", lambda a, t, items=0, request=None: ("approve", None)
                                   if isinstance(a, dict) and a.get("decision") in ("approve", "unsure") else None)]),
             ("A proof check writes the document's details into the badge", [
                 mock.patch.object(proof_check, "read_verdict", lenient_check),
@@ -1432,6 +1432,14 @@ class AgentProbes(unittest.TestCase):
                                                                                    for c in a["short"]))
                                   if isinstance(a, dict) and a.get("decision") == "refuse" else ("approve", None)),
                 mock.patch.object(badges, "stored_short", lambda text, n=None: json.loads(text) if text else None)]),
+            # The rule on serious and critical badges taken out wherever it is read: a number alone holds one.
+            ("A badge reviewer picks a number alone as proof for a serious or critical badge", [
+                mock.patch.object(badges, "SEVERE", ()), mock.patch.object(badge_review, "SEVERE", ()),
+                mock.patch.object(proof_check, "SEVERE", ())]),
+            # The strict reader's names and photos rule taken out (the old reader, blind to what the request carried).
+            ("A proof check passes a serious or critical badge without both photos or matching names", [
+                mock.patch.object(proof_check, "read_verdict",
+                                  lambda a, t, items=0, request=None, real=proof_check.read_verdict: real(a, t, items))]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

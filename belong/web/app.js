@@ -247,7 +247,7 @@ const ui = {
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
   // A public badge application's proof before it is sent (a photo made smaller, a line of text, or a light badge's
   // answers), in memory only.
-  proofPhoto: {}, proofText: {}, proofAnswers: {}, leaveAsk: null,
+  proofPhoto: {}, proofIdPhoto: {}, proofText: {}, proofAnswers: {}, leaveAsk: null,
   // On wide screens what the agent shows opens beside the chat (sideOn): the entry the person opened there (pick), whether
   // they closed it, every entry that has had something to open (known: only one new to it, last in the log, ends their
   // choice), whether a newer one waits while they work in the panel (held), and the control that opened it.
@@ -1468,6 +1468,7 @@ const AGAIN_WORDS = {not_shown: "That proof didn't clearly show you hold this ba
   wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
   expired: "That proof has expired. Please send one that's still current.",
   answers_short: "Some answers fell short. Please send new answers to those.",
+  names_differ: "The name on your ID doesn't match the name on your other document. Please send photos where they match.",
   badge_changed: "Belong changed what this badge asks for. Please send what its card asks for."};
 // Which answers fell short and how (badges.SHORT_WORDS), one line each: "Answer 2 was left blank."
 const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its question",
@@ -1475,6 +1476,9 @@ const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its que
 // A check that gave no verdict yet is tried again soon (badges.CHECK_LATE).
 const CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying.";
 const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
+// A badge proven by two photos sent together (badges.two_photos: every serious or critical one, never a number alone):
+// the credential document's and an identity document's, each in a slot of its own.
+const twoPhotos = kinds => kinds.includes("identity_document") && kinds.includes("issuer_confirms");
 const NEEDS_AI = "Checking proof needs Belong's AI, which isn't on here.";
 // A country's name in English from its ISO 3166-1 alpha-2 code (the browser's own list), or "" when it has none (a
 // code it doesn't know, or one it names only as the unknown region, ZZ's own name).
@@ -1492,8 +1496,11 @@ function badgeAppCard(b) {
   // Under the name: while it waits to open, what they'll send in plain words; once held, what it means and how it was
   // verified (badges.proven_line); while proof is due, nothing generic (the badge's own line and checklist say it).
   // Then, where it lapses, when it is renewed.
-  const how = b.state === "waiting" ? `You'll send ${esc(kinds.map(k => PROOF_WORDS[k] || k).join(", or "))}.`
-    : b.state === "held" ? [b.about, b.proven || `Verified by ${kinds.map(k => VERIFIED_WORDS[k] || k).join(" or ")}.`]
+  const both = twoPhotos(kinds), rest = kinds.filter(k => !both || !PHOTO_KINDS.includes(k));
+  const sends = both ? `${PROOF_WORDS.issuer_confirms} and ${PROOF_WORDS.identity_document}${rest.length ? `, with ${rest.map(k => PROOF_WORDS[k] || k).join(", or ")}` : ""}`
+    : kinds.map(k => PROOF_WORDS[k] || k).join(", or ");
+  const how = b.state === "waiting" ? `You'll send ${esc(sends)}.`
+    : b.state === "held" ? [b.about, b.proven || `Verified by ${both ? `${VERIFIED_WORDS.issuer_confirms} and ${VERIFIED_WORDS.identity_document}${rest.length ? `, with ${rest.map(k => VERIFIED_WORDS[k] || k).join(" or ")}` : ""}` : kinds.map(k => VERIFIED_WORDS[k] || k).join(" or ")}.`]
       .filter(Boolean).map(esc).join(" ") : "";
   const lapse = b.proof && b.proof.lapses ? LAPSE_LINE : "";
   const proof = how || lapse ? `<p class="caption secondary">${[how, esc(lapse)].filter(Boolean).join(" ")}</p>` : "";
@@ -1522,12 +1529,17 @@ function badgeAppCard(b) {
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k)), register = kinds.includes("public_register");
     const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
+    const idAdded = !!(ui.proofIdPhoto || {})[b.ref];
+    // Two photos: the document's own, then the ID's (held on this page only until sent, never shown back).
+    const idSlot = both ? `<label class="field-label" for="proof-id-${id}" style="margin-top: var(--space-3)">Your ID</label>
+      <input class="input" type="file" id="proof-id-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-id-photo" data-ref="${id}">
+      ${idAdded ? `<p class="caption secondary">Photo added.</p>` : ""}` : "";
     const fields = asking
       ? qs.map((q, n) => `<label class="field-label" for="proof-answer-${id}-${n}"${n ? ` style="margin-top: var(--space-3)"` : ""}>${esc(q)}</label>
       <input class="input" id="proof-answer-${id}-${n}" maxlength="200" value="${esc(typed[n] || "")}" data-on-input="proof-answer" data-ref="${id}" data-n="${n}">`).join("")
-      : `${photo ? `<label class="field-label" for="proof-file-${id}">Photo of your proof</label>
+      : `${photo ? `<label class="field-label" for="proof-file-${id}">${both ? "Your license or registration" : "Photo of your proof"}</label>
       <input class="input" type="file" id="proof-file-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-photo" data-ref="${id}">
-      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}` : ""}
+      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}${idSlot}` : ""}
       ${register ? `<label class="field-label" for="proof-text-${id}"${photo ? ` style="margin-top: var(--space-3)"` : ""}>Register or license number</label>
       <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}`;
     // A light badge with no questions yet (or none it could keep) has nothing to send: its line says so.
@@ -1560,16 +1572,18 @@ async function sendProof(ref) {
   const qs = b && Array.isArray(b.questions) ? b.questions : null;
   const answers = qs ? qs.map((q, n) => (((ui.proofAnswers || {})[ref] || [])[n] || "").trim()) : null;
   const photo = qs ? null : (ui.proofPhoto || {})[ref] || null, text = qs ? null : ((ui.proofText || {})[ref] || "").trim() || null;
+  const both = !qs && !!b && !!b.proof && twoPhotos(b.proof.kinds || []), idPhoto = both ? (ui.proofIdPhoto || {})[ref] || null : null;
   if (qs && answers.some(a => !a)) { toast("Answer every question first."); return; }
+  if (both && !(photo && idPhoto)) { toast("Add both photos first."); return; }
   if (!qs && !photo && !text) { toast("Add your proof first."); return; }
   if (!transport.proof) { toast("Proof is sent from your own account."); return; }
   const mine = epoch;
   pending++; lastInput = now();
   try {
-    const out = await transport.proof(qs ? { ref, answers } : { ref, photo, text });
+    const out = await transport.proof(qs ? { ref, answers } : both ? { ref, photo, id_photo: idPhoto, text } : { ref, photo, text });
     if (mine !== epoch) return;
     if (out && out.error && !out.held) { toast(out.error); return; }
-    if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
+    if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofIdPhoto) delete ui.proofIdPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
     if (out && out.held) { heldView(); return; }  // the proof went; the next read brings the view
     take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
@@ -2094,6 +2108,13 @@ const CHANGES = {
     const photo = file ? await shrinkPhoto(file) : null;
     if (file && !photo) { toast("That photo couldn't be read."); return; }
     (ui.proofPhoto = ui.proofPhoto || {})[ref] = photo;
+    render();
+  },
+  "proof-id-photo": async el => {
+    const ref = el.dataset.ref, file = el.files && el.files[0];
+    const photo = file ? await shrinkPhoto(file) : null;
+    if (file && !photo) { toast("That photo couldn't be read."); return; }
+    (ui.proofIdPhoto = ui.proofIdPhoto || {})[ref] = photo;
     render();
   },
   "filter": el => { ui.filter = el.value; render(); },

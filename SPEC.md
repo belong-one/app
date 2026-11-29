@@ -898,7 +898,18 @@ ask alone, so it stops counting as interest, a proposal with no ask left goes, a
 waits again. The person sends proof on the application's card in the web app (`badgeAppCard`): a photo, shrunk and saved
 again as a JPEG on their own device, and, for a badge a public register shows, a register or license number, through
 POST /me/proof (`_proof_upload`, its own body cap; `badges.proof_problem`: JPEG, PNG or WebP of at most 4 MB, text of at
-most 120 characters, never an email address; no count per account or day, only each application's own tries),
+most 120 characters, never an email address; no count per account or day, only each application's own tries). A badge
+rated serious or critical (`badges.SEVERE`, a bound on severity alone, never a list of badges) is never proven by a number
+alone: code adds a photo of the credential document and a photo of an identity document to its proof (`severe_kinds`, in
+`badge_review.read_review` and `public_decide`; questions for one are no answer), its card asks for each in its own slot
+("Your license or registration", "Your ID"; `two_photos`), `public_proof` takes them only together and different, the
+examination gets both and answers `names_match` (`proof_check.verdict_schema`), and only a strict approve with the names
+matching grants (`read_verdict`; `public_check_decide` never holds one without both photos); names that don't match send
+it back as `badges.NAMES_DIFFER`, never naming either, and a held one says it was verified by both together (`proven_line`). An ID photo as badge proof
+needs no ID check (`badge_review.allowed_kinds` ignores the switch; text codes and the sign-up ID check stay off). Holdings
+granted as serious or critical without both photos wait for proof again by a versioned rule on start
+(`BadgeBook._severe_renewed`, `SEVERE_RULE`; TRUST.md #157), which also gives one stored with questions the two photos
+in their place. The proof is
 held in memory only (`BadgeBook._proofs`) until the decision,
 never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed as unchecked), at most 200 at once
 (`PROOFS_HELD_MAX`); a new book on a store sends applications left being checked back to waiting for proof

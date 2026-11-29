@@ -314,8 +314,8 @@ OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, 
 
 **Text messages and the ID check** are off unless the server's environment has `BELONG_VERIFY=on`
 (exactly "on"; in `.env` locally, or `/etc/belong/env` on the VM, then `sudo systemctl restart belong`). Off is the
-default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
-text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
+default, so a deploy never turns them on by accident: nothing asks for a phone number, opening an account never asks
+for an identity document (a public badge's proof may still be a photo of one), no text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
 every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
 with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new

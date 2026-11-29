@@ -39,7 +39,7 @@ from __future__ import annotations
 import json
 
 from .badges import (NAME_MAX, NARROWER_MAX, NARROWER_MIN, PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS,
-                     REFUSALS, SEVERITIES, TOO_BROAD)
+                     REFUSALS, SEVERE, SEVERITIES, TOO_BROAD, severe_kinds)
 from .badges import RECHECKS as RECHECK_CODES
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
@@ -52,7 +52,7 @@ REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "lapses", "severity", "na
 # every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews),
 # and every refusal this review judged under an older version is retired, so asking again reviews it afresh
 # (badges.BadgeBook.public_refusals_retired).
-RULES_VERSION = 4
+RULES_VERSION = 5  # 5: a serious or critical badge is never proven by a number alone (badges.SEVERE)
 # Why a made badge is back for review, told to the reviewer as data (badges.RECHECKS), in plain words in REVIEW_SYSTEM.
 RECHECKS = RECHECK_CODES
 
@@ -89,6 +89,12 @@ REVIEW_SYSTEM = (
     "- proof: the proof kinds from the kinds given that genuinely show it, fitting that severity (keep the proposed ones "
     "if they fit, correct them if not);\n"
     "- lapses: true if the status ends (the proof expires, or after a year at most), false if it never ends.\n"
+    "A serious or critical badge is never proven by a number alone: its proof always includes issuer_confirms (the "
+    "license, registration certificate or card itself) and identity_document (the person's passport, national identity "
+    "card or driving license, so the name on both can be compared), with public_register as well when a register "
+    "exists; never questions. Belong adds those two to any serious or critical badge's proof. At any severity, choosing "
+    "both identity_document and issuer_confirms means the applicant sends both documents together, never either one "
+    "alone, so choose both for a lighter badge only when it needs both.\n"
     "When refusing, proof is an empty list, lapses false and severity light.\n"
     "Too broad (verdict narrow) is only for a name that can't be given one sensible proof at all, never because "
     "narrower, professional or specialist kinds of it exist. A plain name most people use for an interest, a pastime or "
@@ -111,9 +117,10 @@ REVIEW_SYSTEM = (
     "(recheck): null (Belong's review rules changed), no_such_issuer (no one issues the proof it asks for), too_heavy "
     "(its proof is heavier than the badge's stakes), too_light (its proof is too light for them) or sent_back_often "
     "(proof keeps being sent back as not fitting it). Decide its severity, proof and lapses afresh by the rules above; "
-    "keep them if they already fit.\n"
-    "For example, a name for people licensed in a regulated profession can be approved as serious with a public "
-    "register; a name for people who enjoy birdwatching is light, proven by questions; a name made of a famous brand's "
+    "keep them if they already fit. The two documents a serious or critical badge always takes are Belong's fixed "
+    "rule, never a reason by themselves to call its proof too heavy or to lower its severity.\n"
+    "For example, a name for people licensed in a regulated profession can be approved as serious with issuer_confirms, "
+    "identity_document and a public register; a name for people who enjoy birdwatching is light, proven by questions; a name made of a famous brand's "
     "name is impersonation; a name for people who sail is light, proven by questions, though licensed skippers also "
     "exist; a name for anyone who holds some professional license is too broad, with narrower names such as licensed "
     "electricians, licensed plumbers and licensed surveyors; a name for the members of one choir is small_group; a name "
@@ -141,10 +148,11 @@ class ReviewUnavailable(Exception):
 NOT_YET = PROOF_NOT_YET  # badges.PROOF_NOT_YET: a code sent to an email address, until Belong sends one
 
 
-def allowed_kinds(verify_on: bool) -> tuple:
-    """The proof kinds a review may choose, and an agent propose: an identity document only while the ID check is on
-    (switches.py), and never one in NOT_YET."""
-    return tuple(k for k in PROOF_KINDS if (verify_on or k != "identity_document") and k not in NOT_YET)
+def allowed_kinds(verify_on: bool = None) -> tuple:
+    """The proof kinds a review may choose, and an agent propose: every kind but those in NOT_YET. An identity
+    document's photo as a badge's proof is allowed whether or not the ID check is on (verify_on is unused: switches.py
+    still gates text message codes and the sign-up ID check alone), as a serious or critical badge always takes one."""
+    return tuple(k for k in PROOF_KINDS if k not in NOT_YET)
 
 
 def request(name: str, similar, kinds, proof=(), lapses=False, severity=None, recheck=None) -> dict:
@@ -162,7 +170,9 @@ def read_review(answer, kinds):
     """The review agent's answer read strictly: ("approve", proof kinds, lapses, severity), ("refuse", code), ("narrow",
     names), or None for anything else (which leaves the proposal in review, never made). Exactly the six keys, each of
     its plain type; an approval with no reason, one or more different proof kinds all among those allowed (kinds),
-    questions only alone, lapses a bool, a severity from SEVERITIES and no narrower names; a refusal with a known reason,
+    questions only alone, lapses a bool, a severity from SEVERITIES and no narrower names, its kinds then held to the rule
+    on serious and critical badges by code (badges.severe_kinds: the credential document's photo and an identity
+    document's photo added, so a number alone never proves one; questions for one is no answer); a refusal with a known reason,
     no proof and no narrower names (its severity unused, so any of them never voids it); narrow with no reason, no proof
     and NARROWER_MIN to NARROWER_MAX different names, each a string of 1 to NAME_MAX characters on one line, returned
     trimmed (they still meet the fixed name rule and the Warden's check: badges.BadgeBook.public_decide,
@@ -194,7 +204,10 @@ def read_review(answer, kinds):
         severity = next((v for v in SEVERITIES if v == answer["severity"]), None)
         if severity is None:
             return None
-        return "approve", tuple(k for k in allowed if k in proof), lapses is True, severity
+        kinds = severe_kinds(tuple(k for k in allowed if k in proof), severity)
+        if kinds is None or (severity in SEVERE and not all(k in allowed for k in kinds)):
+            return None  # answers for a serious or critical badge, or the two photos not among the kinds allowed
+        return "approve", kinds, lapses is True, severity
     if verdict == "refuse":
         if type(reason) is not str or proof:
             return None

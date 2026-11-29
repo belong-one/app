@@ -1595,15 +1595,13 @@ function badgeAppCard(b) {
     const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
     const idAdded = !!(ui.proofIdPhoto || {})[b.ref];
     // Two photos: the document's own, then the ID's (held on this page only until sent, never shown back).
-    const idSlot = both ? `<label class="field-label" for="proof-id-${id}" style="margin-top: var(--space-3)">Your ID</label>
-      <input class="input" type="file" id="proof-id-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-id-photo" data-ref="${id}">
-      ${idAdded ? `<p class="caption secondary">Photo added.</p>` : ""}` : "";
+    const idSlot = both ? `<p class="field-label" id="proof-id-l-${id}" style="margin-top: var(--space-3)">Your ID</p>
+      ${filePick(`proof-id-${id}`, "proof-id-photo", id, idAdded)}` : "";
     const fields = asking
       ? qs.map((q, n) => `<label class="field-label" for="proof-answer-${id}-${n}"${n ? ` style="margin-top: var(--space-3)"` : ""}>${esc(q)}</label>
       <input class="input" id="proof-answer-${id}-${n}" maxlength="200" value="${esc(typed[n] || "")}" data-on-input="proof-answer" data-ref="${id}" data-n="${n}">`).join("")
-      : `${byCheck}${photo ? `<label class="field-label" for="proof-file-${id}">${both || docOnly ? "The document that grants it" : "Photo of your proof"}</label>
-      <input class="input" type="file" id="proof-file-${id}" accept="image/jpeg,image/png,image/webp" data-on-change="proof-photo" data-ref="${id}">
-      ${added ? `<p class="caption secondary">Photo added.</p>` : ""}${idSlot}` : ""}
+      : `${byCheck}${photo ? `<p class="field-label" id="proof-file-l-${id}">${both || docOnly ? "The document that grants it" : "Photo of your proof"}</p>
+      ${filePick(`proof-file-${id}`, "proof-photo", id, added)}${idSlot}` : ""}
       ${register ? `<label class="field-label" for="proof-text-${id}"${photo ? ` style="margin-top: var(--space-3)"` : ""}>Register or license number</label>
       <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}${profileSlot}`;
     // A light badge with no questions yet (or none it could keep) has nothing to send: its line says so.
@@ -1612,6 +1610,12 @@ function badgeAppCard(b) {
     body = asked ? `${said}${leave("Withdraw")}` : `${said}${fields}${send}${leave("Withdraw")}`;
   }
   return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}</div>`;
+}
+// A photo field in the page's own words: the browser's own file field is kept out of sight (it would say no file is
+// chosen again after every redraw), a button that opens it, and "Photo added." once one is held on this page.
+function filePick(fid, act, ref, added) {
+  return `<div class="row file-pick"><input class="sr-only" type="file" id="${fid}" accept="image/jpeg,image/png,image/webp" data-on-change="${act}" data-ref="${ref}" aria-labelledby="${fid.replace(/-(?=[^-]*$)/, "-l-")} ${fid}-b">
+    <label class="btn secondary sm" id="${fid}-b" for="${fid}">${added ? "Change photo" : "Choose photo"}</label>${added ? `<span class="caption secondary" role="status">Photo added.</span>` : ""}</div>`;
 }
 // A proof photo, made smaller and saved again as a JPEG on this page before it is sent (so it is never more than it
 // needs to be, and carries none of the file's own data, such as where it was taken). In this page's memory only.
@@ -1744,7 +1748,10 @@ function phoneCard(l) {
 
 // ---------- render ----------
 const logCounts = {};
-let renderHeld = false;
+let renderHeld = false, filePicking = false;
+// A file field's picker opened (a tap on it): redraws wait until a file is picked (its change), it is cancelled, or the
+// page has its focus back without one, so the field the picked photo lands on is still the one on the page.
+function filePickDone() { if (!filePicking) return; filePicking = false; if (renderHeld) render(); }
 function render() {
   const app = $("app");
   if (!app) return;
@@ -1753,6 +1760,8 @@ function render() {
   // A drop-down list in use (its list may be open) is never replaced under the person: the redraw waits until they
   // pick or leave it (renderHeld, run on focusout), so the list neither closes nor jumps while they scroll it.
   if (ae && ae.tagName === "SELECT" && app.contains && app.contains(ae) && !ui.focusNext) { renderHeld = true; return; }
+  // Nor is a file field whose picker is open: the photo they pick must land on the field still on the page.
+  if (filePicking) { renderHeld = true; return; }
   renderHeld = false;
   const fid = ae && ae.id && app.contains && app.contains(ae) ? ae.id : null;
   // A tap on a card in the chat that takes the card (or its buttons) away hands focus to the chat's composer, never to
@@ -2305,6 +2314,10 @@ document.addEventListener("input", e => { const el = e.target; if (el && el.data
 // A redraw held while a drop-down list was in use runs once the person leaves it: a moment later, so a tap that left it
 // (Continue) lands on the button it was aimed at before anything is redrawn; that tap's own redraw makes this one moot.
 document.addEventListener("focusout", e => { if (renderHeld && e.target && e.target.tagName === "SELECT") setTimeout(() => { if (renderHeld && !(document.activeElement && document.activeElement.tagName === "SELECT")) render(); }, 300); });
+document.addEventListener("click", e => { const el = e.target; if (el && el.tagName === "INPUT" && el.type === "file") filePicking = true; }, true);
+document.addEventListener("cancel", e => { if (e.target && e.target.type === "file") filePickDone(); }, true);
+window.addEventListener("focus", () => { if (filePicking) setTimeout(filePickDone, 1500); });
+document.addEventListener("change", e => { if (e.target && e.target.type === "file") filePicking = false; }, true);
 document.addEventListener("change", e => { const el = e.target; if (el && el.dataset && CHANGES[el.dataset.onChange] && within(el)) CHANGES[el.dataset.onChange](el, e); });
 document.addEventListener("toggle", e => { const el = e.target; if (el && el.tagName === "DETAILS" && el.dataset && el.dataset.lid) ui.openMatches[el.dataset.lid] = el.open; }, true);
 document.addEventListener("pointerdown", e => { const el = e.target && e.target.closest ? e.target.closest("[data-down]") : null; if (el && within(el) && DOWNS[el.dataset.down]) DOWNS[el.dataset.down](el, e); });

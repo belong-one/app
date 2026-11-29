@@ -2128,20 +2128,28 @@ class WhatToSend(unittest.TestCase):
                            ({"guide": GUIDE, "questions": [], **doc, "about": "a" * 121}, REG),
                            ({"guide": GUIDE, "questions": [], **{k: v for k, v in doc.items() if k != "where"}}, REG),
                            ({"guide": GUIDE, "questions": [], **doc, "where": None}, REG),
-                           ({"guide": GUIDE, "questions": [], **doc, "where": [WHERE[0]] * 2}, REG),  # a country twice
-                           ({"guide": GUIDE, "questions": [], **doc, "where": [{"country": c, "proof": "A card"} for c
-                                                                              in ("PT", "NO", "FI", "CL", "PE", "KE",
-                                                                                  "GH", "IS", "MT")]}, REG),  # nine
-                           ({"guide": GUIDE, "questions": [], **doc, "where": [{"country": "pt", "proof": "A card"}]},
-                            REG),
-                           ({"guide": GUIDE, "questions": [], **doc, "where": [{"country": "PT", "proof": "a" * 101}]},
-                            REG),
-                           ({"guide": GUIDE, "questions": [], **doc, "where": [{"country": "PT", "proof": "A card",
-                                                                               "url": "x"}]}, REG),
+                           ({"guide": GUIDE, "questions": [], **doc, "where": [{"country": "PT",
+                                                                               "proof": "A card, see rowing.pt/list"}]},
+                            REG),  # a link in one entry refuses the whole answer
                            ({"guide": "Answer these.", "questions": QUESTIONS_ASKED, **q, "where": list(WHERE)},
                             ["questions"]),  # a where list on a questionnaire badge
                            ("Send a photo.", REG), (None, REG)):
             self.assertIsNone(read(bad, kinds), bad)
+
+    def test_a_where_entry_out_of_shape_is_left_out_on_its_own(self):
+        """One country's entry out of shape (a country twice, not a code, too long, an extra key) is left out alone and
+        the rest of the setup kept, at most WHERE_MAX entries; never the whole setup refused for it."""
+        read = proof_check.read_setup
+        doc = {"about": ABOUT, "checklist": CHECKLIST, "where": list(WHERE), "sites": [], "by_place": False, "fit": "fits"}
+        good = WHERE[0]
+        for bad in ([good, good], [good, {"country": "pt", "proof": "A card"}], [good, {"country": "NO", "proof": "a" * 101}],
+                    [good, {"country": "NO", "proof": "A card", "url": "x"}]):
+            got = read({"guide": GUIDE, "questions": [], **doc, "where": bad}, REG)
+            self.assertIsNotNone(got, bad)
+            self.assertEqual(got[0]["where"], [good])
+        nine = [{"country": c, "proof": "A card"} for c in ("PT", "NO", "FI", "CL", "PE", "KE", "GH", "IS", "MT")]
+        got = read({"guide": GUIDE, "questions": [], **doc, "where": nine}, REG)
+        self.assertEqual(len(got[0]["where"]), badges_module.WHERE_MAX)
 
     def test_a_document_badge_says_what_to_send_its_own_line_or_fixed_words(self):
         s = opened(Checker())
@@ -4569,6 +4577,41 @@ class PlaceBounds(unittest.TestCase):
             s2.edit_info("A", "country", SHOWN, ["New Zealand"])
         self.assertEqual(app(s2)["place_hint"], "NZ")
         self.assertEqual([f for f in s2._leak_report()["findings"] if f.get("audit") == "A29"], [])
+
+    def test_where_they_said_as_they_asked_starts_their_card_there(self):
+        """A place they named as they asked their agent for the badge (apply_for_badge's country and region, from their
+        own words) goes on their own application through the card's own method once the card can take it: the country
+        once the badge is set up, the region once that country's list has it (case aside). Never anyone else's."""
+        ck = PlaceChecker()
+        s = DemoSession(seed=5, agent=None, people=0, proof_checker=ck, proof_fetcher=Pages(),
+                        badge_reviewer=Reviewer({**APPROVE, "proof": ["issuer_confirms"], "together": False,
+                                                 "lapses": True, "severity": "standard"}))
+        s.run_inline = True
+        s.plan_numbers["public_badge_interest"] = 1
+        for slot, first in (("A", "Odile"), ("B", "Bea")):
+            s.verify(slot, first, born(33), "woman")
+            s.slots[slot].greeted = False
+        done, refused, opened = [], [], []
+        s._main_tool("A", s.generation, "apply_for_badge", {"name": "Harbor pilots", "proof": ["issuer_confirms"],
+                     "lapses": True, "country": "CA", "region": "bayside"}, done, refused, opened)
+        ask(s, "B", "Harbor pilots")
+        for _ in range(3):  # its setup, Canada's list, then Bayside's own research
+            s.proof_checks()
+        self.assertEqual(app(s)["place"], {"country": "CA", "region": "Bayside"})
+        self.assertEqual(app(s)["place_state"], "done")
+        self.assertIsNone(app(s, "B")["place"])  # never anyone else's
+
+    def test_one_ask_to_the_agent_changes_country_and_region(self):
+        s, ck = self.placed()
+        set_place(s, "NZ")
+        done, refused, opened = [], [], []
+        ok, _ = s._main_tool("A", s.generation, "set_badge_place", {"ref": app(s)["ref"], "country": "CA",
+                                                                    "region": "Northshore"}, done, refused, opened)
+        self.assertTrue(ok)
+        self.assertEqual(app(s)["place"], {"country": "CA", "region": None})  # the country at once
+        for _ in range(2):
+            s.proof_checks()
+        self.assertEqual(app(s)["place"], {"country": "CA", "region": "Northshore"})  # the region once listed
 
     def test_a_shown_city_gives_the_country_a_card_starts_on(self):
         """With no country shown, a city they show starts the card on that city's country (the world list, only when the

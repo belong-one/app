@@ -5587,7 +5587,15 @@ class DemoSession:
         mine = {r["ref"] for r in self._public_applications(st, account)}
         if args.get("ref") not in mine:
             raise DemoError(badges_module.NO_APPLICATION)
-        self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+        try:
+            self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+        except DemoError:
+            if not args.get("region"):
+                raise
+            # A region its card can't take yet (its country's list not looked up or shown): the country now, and the
+            # region they said once the list is there (_apply_place_wishes), so one ask is enough.
+            self.badge_public_place(slot, args["ref"], args.get("country"), None)
+            self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
         done.append("I noted where you hold that badge; its card shows what proves it there once Belong has looked it "
                     "up.")
         return "Done: its card now shows what proves it there once Belong has looked it up."
@@ -5680,6 +5688,8 @@ class DemoSession:
             asker = st
             if out["ref"] is not None:
                 asker.badge_replying.add(out["ref"])  # this reply alone says where it stands
+                self._keep_place_wish(st, out["ref"], args.get("country"), args.get("region"))
+                self._apply_place_wishes()
         choices = []
         try:
             if out["outcome"] == "asked" and out["state"] == "reviewing":
@@ -5916,6 +5926,55 @@ class DemoSession:
                 isinstance(x, dict) and set(x) == proof_check.COUNTRY_KEYS | {"app"}
                 and (x.get("app"), x.get("country")) in gone)]
 
+    @staticmethod
+    def _keep_place_wish(st, ref, country, region) -> None:
+        """Where they said they hold a badge as they asked for it (their own words to their own agent): a country the
+        world list knows and a region in a region's shape, kept in memory on their own slot only until their card can
+        take it (_apply_place_wishes), never shown to anyone else, never a receipt, gone at a restart."""
+        code = badges_module.place_country(country) if isinstance(country, str) else None
+        if code is None:
+            return
+        reg = region.strip() if isinstance(region, str) and region.strip() else None
+        if reg is not None and badges_module.region_problem(reg):
+            reg = None
+        if not hasattr(st, "badge_place_wish") or st.badge_place_wish is None:
+            st.badge_place_wish = {}
+        st.badge_place_wish[ref] = (code, reg)
+
+    def _apply_place_wishes(self) -> None:
+        """Call with the lock held: each place a person said as they asked for a badge, put on their own application
+        through the very method the card's tap calls (badge_public_place), once their card asks for it: the country when
+        it asks a country, then the region when it asks one and the region they said is one of its list (case aside).
+        Dropped once used, once the card asks nothing of it, or once it is refused; never guessed further."""
+        for slot, st in list(self.slots.items()):
+            wishes = getattr(st, "badge_place_wish", None)
+            if not wishes or st.person is None:
+                continue
+            account = self._badge_account(slot, st)
+            if account is None:
+                continue
+            rows = {r["ref"]: r for r in self._public_applications(st, account)}
+            for ref, (country, region) in list(wishes.items()):
+                row = rows.get(ref)
+                if row is None or row.get("state") != "proof":
+                    if row is None or row.get("state") in ("held",):
+                        wishes.pop(ref, None)
+                    continue
+                try:
+                    if row.get("place_ask") == "country":
+                        self.badge_public_place(slot, ref, country, None)
+                        if region is None:
+                            wishes.pop(ref, None)
+                    elif row.get("place_ask") == "region":
+                        listed = {str(r).casefold(): r for r in (row.get("regions") or ())}
+                        if region is not None and region.casefold() in listed and (row.get("place") or {}).get("country") == country:
+                            self.badge_public_place(slot, ref, country, listed[region.casefold()])
+                        wishes.pop(ref, None)
+                    elif row.get("place") is not None or row.get("place_state") is not None:
+                        wishes.pop(ref, None)  # a place is on it already, or none is asked of this badge
+                except DemoError:
+                    wishes.pop(ref, None)
+
     def badge_public_place(self, slot: str, ref, country, region=None) -> None:
         """Call with the lock held: where they hold the badge, for their own application waiting for proof
         (badges.BadgeBook.public_set_place: a country the world list knows and, only once that country's research says
@@ -5986,6 +6045,7 @@ class DemoSession:
                         continue
                     done += 1
                     self.changes += 1
+                    self._apply_place_wishes()  # a place they said as they asked: now their card can take it
         finally:
             with self.lock:
                 self._placing.difference_update((j["ref"], j["country"], j["region"]) for j in jobs)
@@ -6259,6 +6319,7 @@ class DemoSession:
                     if codes:  # kept with parts taken out (fixed words show for them)
                         self._said_setup(["reduced", *codes])
                     done += 1
+                    self._apply_place_wishes()  # a place they said as they asked: now their card can take it
         finally:
             with self.lock:
                 self._setting_up.difference_update(b["ref"] for b in jobs)

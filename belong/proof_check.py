@@ -483,18 +483,24 @@ def _plain(text, most: int) -> bool:
 
 
 def _read_where(where):
-    """Where a badge's proof comes from, read strictly: a list of WHERE_MIN to WHERE_MAX entries, each exactly
+    """Where a badge's proof comes from, read strictly entry by entry: a list whose entries are each exactly
     {"country": two capital letters (badges.COUNTRY_CODE), "proof": a plain phrase of at most WHERE_ITEM_MAX
-    characters}, no country twice, returned trimmed in this module's own dicts; None for anything else."""
-    if type(where) is not list or not (WHERE_MIN <= len(where) <= WHERE_MAX):
+    characters}; an entry out of that shape (too long, a country twice, not a code) is left out on its own, never the
+    whole setup, and at most WHERE_MAX are kept, returned trimmed in this module's own dicts. None when it isn't a list
+    or any entry holds a link, a web address, a citation or markdown (that refuses the whole answer, never cleaned)."""
+    if type(where) is not list:
         return None
-    out = []
+    if any(type(e) is dict and type(e.get("proof")) is str and _LINKISH.search(e["proof"]) for e in where):
+        return None
+    out, seen = [], set()
     for e in where:
         if type(e) is not dict or set(e) != WHERE_KEYS or type(e["country"]) is not str \
-                or not COUNTRY_CODE.fullmatch(e["country"]) or not _plain(e["proof"], WHERE_ITEM_MAX):
-            return None
+                or not COUNTRY_CODE.fullmatch(e["country"]) or not _plain(e["proof"], WHERE_ITEM_MAX) \
+                or e["country"] in seen:
+            continue
+        seen.add(e["country"])
         out.append({"country": e["country"], "proof": e["proof"].strip()})
-    return out if len({e["country"] for e in out}) == len(out) else None
+    return out[:WHERE_MAX]
 
 
 def read_setup(answer, kinds):

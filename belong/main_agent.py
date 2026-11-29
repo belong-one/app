@@ -146,7 +146,9 @@ MAIN_SYSTEM = (
     "role or status itself, as such a badge is usually called (a few plain words, not their phrasing, never naming a "
     "person, a company or Belong), the proof kinds that could show it from those Belong can check now (questions "
     "alone for a light interest or pastime, a document or register for a regulated or high-stakes status), and "
-    "whether it lapses. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
+    "whether it lapses. When they say where they hold it (a country, a state or province, a city), keep the name "
+    "for the status itself and give that place as country and region: their card then starts there. Never take it "
+    "from their info or anything else. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
     "pick the proof. Belong checks their proof, never you: never say they hold a badge, or that their proof passed, "
     "unless the data below says so. They send proof on the application's card, never in this chat. apply_for_badge's "
     "result is the whole answer about their badges that turn: don't also show their badges. A badge for their own "
@@ -290,7 +292,8 @@ MAIN_TOOLS = [
                                              "them, for what they said they want one for, with the name and proof you "
                                              "chose. Their application starts at once if the badge is open; otherwise "
                                              "it waits until Belong opens it. They then send their proof on its card.",
-     "input_schema": {"type": "object", "additionalProperties": False, "required": ["name", "proof", "lapses"],
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "required": ["name", "proof", "lapses", "country", "region"],
                       "properties": {
                           "name": {"type": "string", "description": "A short neutral name for the role or status, "
                                                                     "chosen by you."},
@@ -298,16 +301,22 @@ MAIN_TOOLS = [
                                     "description": "The proof kinds that could show it, from those Belong can check "
                                                    "now."},
                           "lapses": {"type": "boolean", "description": "Whether it ends: the proof expires, or a "
-                                                                       "year passes."}}}},
-    {"name": "set_badge_place", "description": "Say where they hold a badge they applied for, as they told you: the "
-                                             "country, and the region only when its application asks which region, "
-                                             "from the regions it lists. The same as choosing it on its card.",
+                                                                       "year passes."},
+                          "country": {"type": ["string", "null"], "description": "Where they said they hold it, as an "
+                                      "ISO 3166-1 alpha-2 code, only from their own words this turn; else null."},
+                          "region": {"type": ["string", "null"], "description": "The state, province or region they "
+                                     "said they hold it in, in plain English words, only from their own words; else "
+                                     "null."}}}},
+    {"name": "set_badge_place", "description": "Say or change where they hold a badge they applied for, as they told "
+                                             "you: the country, and the state, province or region they named (or "
+                                             "null). The same as choosing it on its card; a region is put on once "
+                                             "that country's list has it.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["ref", "country", "region"],
                       "properties": {
                           "ref": {"type": "string", "description": "The badge application's id, from their list."},
                           "country": {"type": "string", "description": "The country as its ISO 3166-1 alpha-2 code."},
-                          "region": {"type": ["string", "null"], "description": "One of the regions its application "
-                                                                                 "lists, or null."}}}},
+                          "region": {"type": ["string", "null"], "description": "The region they named, in plain "
+                                                                                 "English words, or null."}}}},
     {"name": "set_view", "description": "How their own phone lays things out, from these choices only. null keeps a "
                                         "choice as it is; reset true restores the usual layout first.",
      "input_schema": {"type": "object", "additionalProperties": False,
@@ -505,13 +514,15 @@ def _badge_place(a: dict) -> str:
 BADGE_PLACE_ARGS = frozenset({"ref", "country", "region"})
 
 
-BADGE_ARGS = frozenset({"name", "proof", "lapses"})
+BADGE_ARGS = frozenset({"name", "proof", "lapses", "country", "region"})
+BADGE_ARGS_BASE = frozenset({"name", "proof", "lapses"})  # a provider that sends only the fields it was asked for
 
 
 def badge_args_ok(args) -> bool:
-    """Whether an apply_for_badge call is exactly its three fields (the name, the proof kinds and whether it lapses):
-    one carrying anything else (a person, an account, a slot) is refused, so an agent applies only for its own person."""
-    return isinstance(args, dict) and set(args) == BADGE_ARGS
+    """Whether an apply_for_badge call is exactly its fields (the name, the proof kinds, whether it lapses, and where
+    they said they hold it: a country and a region, each or both null; or the first three alone): one carrying anything
+    else (a person, an account, a slot) is refused, so an agent applies only for its own person."""
+    return isinstance(args, dict) and set(args) in (BADGE_ARGS, BADGE_ARGS_BASE)
 
 
 def openai_tools() -> list:

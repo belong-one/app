@@ -706,6 +706,86 @@ class RulesShowCards(unittest.TestCase):
                 self.assertNotEqual(last(s)["text"], main_agent.START_WHAT)
 
 
+class BareAskMakesNothing(unittest.TestCase):
+    """A turn whose own typed message only asks for something to be made, saying nothing of what it is for
+    (main_agent.bare_ask), makes nothing whatever the model calls: create_listing and apply_for_badge are refused in
+    code, the reply is one fixed question (main_agent.WHAT_FOR), never the model's words, and the model is told to ask,
+    never to take it from their info or listings. TRUST.md #156."""
+
+    def test_the_reader_takes_only_asks_that_say_nothing_of_what_for(self):
+        for text in ("Make me a badge", "I'd like a new public badge please", "can you create a badge for me?",
+                     "I want to apply for a public badge", "another badge", "ok, get me a new badge now",
+                     "Please suggest a public badge", "let's create a badge", "Let’s make a badge",
+                     "help me create a badge", "give me a badge", "I'd love a badge", "badge please", "a badge please",
+                     "one badge please", "create badges", "can u make a badge", "I'm wanting a badge",
+                     "Add a badge to my profile", "I want a badge on my profile", "Make a badge for my profile"):
+            with self.subTest(text=text):
+                self.assertEqual(main_agent.bare_ask(text), "badge")
+        for text in ("Add one more listing please", "Make a new listing", "create another listing",
+                     "let's make a new listing", "I want a listing", "start a listing for me", "Make a listing for me",
+                     "Create a new listing for me"):
+            with self.subTest(text=text):
+                self.assertEqual(main_agent.bare_ask(text), "listing")
+        for text in ("make a nurse badge", "a badge for climbing", "I want a badge that shows I'm a pilot",
+                     "I'd like a public badge for beekeepers", "make me a badge saying I translate Finnish",
+                     "Apply for a sommelier badge", "badge", "show my badges", "I want to hide my badge",
+                     "a new listing for a pottery class", "I'd like to find a chess partner in Lyon", "", None,
+                     "let's make a badge for glassblowers", "give me a listing for tango in Rosario",
+                     "add a badge to my profile saying I'm a ferry pilot", "badges", "remove my badge",
+                     "pause my listing"):
+            with self.subTest(text=text):
+                self.assertIsNone(main_agent.bare_ask(text))
+        self.assertNotIn("cycl", main_agent.MAIN_SYSTEM.casefold())  # no prompt example mirrors the reported case
+
+    def test_a_model_that_creates_a_listing_from_a_bare_ask_makes_nothing_and_the_question_is_said(self):
+        stub = MainStub(words="I've started a kayaking listing for you.")
+        s = two_people(stub)
+        answer_greeting(s)
+        stub.calls = [("create_listing", {"request": "Someone to go kayaking with, from their info"})]
+        s.main_message("A", "Make a new listing")
+        self.assertEqual(s.slots["A"].listings, [])
+        self.assertEqual(stub.listing_texts, [])  # nothing reached a listing's agent
+        self.assertEqual(stub.results, [(False, main_agent.ASK_WHAT)])
+        self.assertEqual(last(s)["text"], main_agent.START_WHAT)  # the question, never the model's claim
+        self.assertNotIn("listings", last(s))
+        # Their next message says what for: the model's call goes on as usual.
+        stub.calls = [("create_listing", {"request": "A partner for sea kayaking near Leuven"})]
+        stub.words = "Started it."
+        s.main_message("A", "Someone to go sea kayaking with near Leuven")
+        self.assertEqual(len(s.slots["A"].listings), 1)
+        self.assertTrue(stub.results[0][0])
+        self.assertEqual(last(s)["text"], "Started it.")
+
+    def test_a_listing_from_a_bare_badge_ask_is_refused_too_with_the_badges_question(self):
+        stub = MainStub(words="Done.")
+        s = two_people(stub)
+        answer_greeting(s)
+        stub.calls = [("create_listing", {"request": "Someone to play chess with"})] * 2
+        s.main_message("A", "make me a badge")
+        self.assertEqual(s.slots["A"].listings, [])
+        self.assertEqual(last(s)["text"], main_agent.BADGE_WHAT)  # once, however often the model tries
+        self.assertEqual([ok for ok, _ in stub.results], [False, False])
+
+    def test_a_yes_to_the_agents_question_after_saying_what_for_creates_the_listing(self):
+        stub = MainStub(words="Shall I make a new listing for that?")
+        s = two_people(stub)
+        answer_greeting(s)
+        s.main_message("A", "I'd like someone to restore old clocks with, near Leuven")
+        stub.calls, stub.words = [("create_listing", {"request": "Someone to restore old clocks with near Leuven"})], "Started."
+        s.main_message("A", "Yes, make a new listing")
+        self.assertEqual(len(s.slots["A"].listings), 1)
+        self.assertEqual(last(s)["text"], "Started.")
+
+    def test_without_a_model_the_rules_are_unchanged(self):
+        s = two_people(None)
+        answer_greeting(s)
+        s.main_message("A", "Make a new listing")
+        self.assertEqual(last(s)["text"], main_agent.START_WHAT)
+        s.main_message("A", "Make me a badge")
+        self.assertEqual(last(s)["text"], main_agent.BADGE_NO_AGENT)
+        self.assertEqual(s.slots["A"].listings, [])
+
+
 class RulesNamedByTitle(unittest.TestCase):
     """Without a model, a message that names one of the person's own listings by its title, or an item of their info
     by its label, shows that card (main_agent.named_asked): read only against their own phone's titles and labels,

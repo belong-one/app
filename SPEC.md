@@ -1032,6 +1032,15 @@ badge's name, kinds and a fixed severity; answers requests kept as badge, severi
   listing is passed to its agent the same way. The main agent never writes a listing itself. What it passes on shows
   in the listing's chat as passed on by the person's agent, and only what the person typed to the main agent counts as
   their own words there (`DemoSession._typed`), so its model's words never make a wish a must.
+- **Made only from what the person said it is for.** A message of the plain shape that only asks for a listing or a
+  public badge to be made, saying nothing of what for (`main_agent.bare_ask`: a fixed rule on their own typed words that
+  turn, no list of activities: words for asking, helping or making, words like "a", "new", "public" or "another", the
+  noun, and at most "please", "for me" or "to my profile" after it), makes nothing whatever the model calls:
+  `create_listing` and `apply_for_badge` are refused in code (`DemoSession._main_ask_what`), the reply is one fixed
+  question (`main_agent.WHAT_FOR`), and the model is told to ask, never to take it from their info or listings. A yes
+  to the agent's own question after a message of theirs that did say what for isn't bare (`main_agent.bare_turn`). For
+  any other wording the model is only instructed to ask (`MAIN_SYSTEM`). Their next message that says what for goes on
+  as usual (TRUST.md #156).
 - **Through the same methods as the person's taps**, so every Warden check applies unchanged: pause, resume
   (`set_active`) and delete (`delete_listing`) a listing; add to and take out of their info by Your info's own rules
   (`your_info.items_from_model`, `removals_from_model`); their settings and Opportunities on or off (`set_settings`,

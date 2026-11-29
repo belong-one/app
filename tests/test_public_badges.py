@@ -510,6 +510,58 @@ class MainAgent(unittest.TestCase):
         self.assertEqual(said["cards"], [{"kind": "badge_application", "id": ref}])
         self.assertTrue(agent.results[0][0])
 
+    def test_a_bare_ask_applies_for_nothing_and_asks_what_for_then_their_answer_applies(self):
+        # The model guesses a badge from their info on a message that only asks for one: refused in code, nothing
+        # applied, no receipt, and the reply is the fixed question, never a claim (main_agent.bare_ask, TRUST.md #156).
+        call = [("apply_for_badge", {"name": "Ridge walkers", "proof": REG, "lapses": True})]
+        for text in ("Create a badge", "I'd like a new public badge please", "make me a badge"):
+            with self.subTest(text=text):
+                agent = Agent(call, words="I've applied for Ridge walkers for you.")
+                s = session(Reviewer(), agent=agent, checker=Checker())
+                receipts = len(s.warden.receipts)
+                s.main_message("A", text, cards=True)
+                said = s.phone_state("A")["main_chat"][-1]
+                self.assertEqual(said["text"], main_agent.BADGE_WHAT)
+                self.assertNotIn("cards", said)
+                self.assertEqual(s.phone_state("A")["badges"]["applications"], [])
+                self.assertEqual(len(s.warden.receipts), receipts)
+                self.assertEqual(agent.results, [(False, main_agent.ASK_WHAT)])
+                # They say what for next: that turn applies as usual.
+                s.main_message("A", "I lead hill walks most weekends", cards=True)
+                self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"],
+                                 main_agent.BADGE_APPLIED.format(name="Ridge walkers"))
+                self.assertEqual(len(s.phone_state("A")["badges"]["applications"]), 1)
+
+    def test_a_bare_ask_gets_the_question_even_when_the_models_call_is_malformed(self):
+        # The bare-ask rule comes before the call's shape: a malformed call on a bare turn still gives the one question.
+        agent = Agent([("apply_for_badge", {"name": "Ridge walkers"})], words="Applied.")
+        s = session(Reviewer(), agent=agent, checker=Checker())
+        s.main_message("A", "Let's create a badge", cards=True)
+        self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.BADGE_WHAT)
+        self.assertEqual(agent.results, [(False, main_agent.ASK_WHAT)])
+        self.assertEqual(s.phone_state("A")["badges"]["applications"], [])
+
+    def test_a_yes_to_the_agents_question_after_saying_what_for_applies(self):
+        # They said what for, the agent asked whether to apply, and their yes repeats the ask: that applies; a yes after
+        # a bare ask, or a bare ask as their first message, still doesn't (main_agent.bare_turn).
+        call = [("apply_for_badge", {"name": "Ridge walkers", "proof": REG, "lapses": True})]
+        agent = Agent([], words="Would you like me to apply for a badge for that?")
+        s = session(Reviewer(), agent=agent, checker=Checker())
+        s.main_message("A", "I lead hill walks most weekends", cards=True)
+        agent.calls, agent.words = call, "Applied."
+        s.main_message("A", "Yes, create a badge", cards=True)
+        self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"],
+                         main_agent.BADGE_APPLIED.format(name="Ridge walkers"))
+        self.assertEqual(len(s.phone_state("A")["badges"]["applications"]), 1)
+        agent = Agent(call, words="Applied.")
+        s = session(Reviewer(), agent=agent, checker=Checker())
+        s.main_message("A", "Yes, create a badge", cards=True)  # first message: nothing said what for
+        self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.BADGE_WHAT)
+        s.main_message("A", "Make a badge", cards=True)
+        s.main_message("A", "yes please, make me a badge", cards=True)  # a yes to the question after a bare ask
+        self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.BADGE_WHAT)
+        self.assertEqual(s.phone_state("A")["badges"]["applications"], [])
+
     def test_the_reply_never_points_at_a_card_that_isnt_there_or_proof_nothing_can_check(self):
         call = [("apply_for_badge", {"name": "Ridge walkers", "proof": REG, "lapses": True})]
         for checker, cards, words in ((Checker(), False, main_agent.BADGE_APPLIED_IN_APP),

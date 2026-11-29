@@ -572,6 +572,7 @@ class _Slot:
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
         self.main_conversation, self.main_busy = [], False
         self.main_cards = True  # whether this turn's surface draws the chat's cards (main_message's `cards`)
+        self.main_bare = None  # what this turn's own message only asks to be made, saying nothing of what for
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
         self.greeted = False
         # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
@@ -5248,6 +5249,11 @@ class DemoSession:
             # answers) and when, so their phone can set subjects apart and show one subject's history on its own.
             about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
             at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            # Whether their message only asks for a badge or a listing to be made, saying nothing of what for: read
+            # with their last typed message and the agent's last words, so a yes to its own question after they said
+            # what for isn't (main_agent.bare_turn).
+            earlier = next((m.get("text") for m in reversed(st.main_chat) if m.get("from") == "me"), None)
+            st.main_bare = main_agent.bare_turn(text, earlier, last_agent.get("text") if last_agent else None)
             st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
             st.main_busy, st.main_cards = True, bool(cards)
             generation, llm = self.generation, self.llm
@@ -5528,6 +5534,8 @@ class DemoSession:
         whether anyone else asked or not, never a count, and never that they hold a badge unless they do. It reaches no
         person; where the chat draws cards, their application's card is put under the reply. Nothing about it goes to the
         presenter's log."""
+        if self._main_bare(slot):  # first: a bare turn gets the one question whatever the call carries
+            return self._main_ask_what(self._main_bare(slot), done, refused)
         if not main_agent.badge_args_ok(args):
             raise DemoError("That isn't how to apply for a badge.")
         with self.lock:
@@ -6310,7 +6318,27 @@ class DemoSession:
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
 
+    def _main_bare(self, slot: str):
+        """What this turn's own typed message only asks to be made, saying nothing of what for (main_agent.bare_turn,
+        read when the turn began): "badge", "listing" or None."""
+        return getattr(self.slots.get(slot), "main_bare", None)
+
+    @staticmethod
+    def _main_ask_what(kind: str, done: list, refused: list) -> str:
+        """What create_listing and apply_for_badge do on a turn whose own typed message only asks for one to be made,
+        saying nothing of what it is for (main_agent.bare_turn, `kind`): nothing. The reply is one fixed question about what they
+        asked for (main_agent.WHAT_FOR, said once however often the model tries), main_agent.ASKED keeps the model's
+        own words off, so it can't claim something made or guessed from their info or listings, and the model is told
+        to ask (main_agent.ASK_WHAT). Their next message that says what for goes on as usual."""
+        question = main_agent.WHAT_FOR[kind]
+        if question not in done:
+            done.append(question)
+        refused.append(main_agent.ASKED)  # each time: the call did nothing it asked
+        return main_agent.ASK_WHAT
+
     def _main_create_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
+        if self._main_bare(slot):
+            return self._main_ask_what(self._main_bare(slot), done, refused)
         request = self._main_text(args, "request", "Say what the listing is for.")
         lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)

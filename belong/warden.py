@@ -1629,32 +1629,59 @@ def badge_counts_problems(reply) -> list:
 # #145, #155): the Warden's own copy of the shape, the states and the proof kinds (badges.py has its own). One that is
 # over is never shown: it is deleted from the person's view at once, so "closed" is no state a phone may get.
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
-                            "late", "proven", "about", "checklist", "where", "missing"})
+                            "late", "proven", "about", "checklist", "where", "missing", "code", "sites"})
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
-BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions")
+BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
 BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ",
-                   "badge_changed")
+                   "page_unreachable", "code_missing", "badge_changed")
+# An application's own one-time code for a public profile (badges.profile_code), the Warden's own copy of its shape: only
+# on its own applicant's row, only while it waits for proof on a badge proven by a code on a profile.
+BADGE_PROFILE_CODE = re.compile(r"belong-[a-z2-7]{10}")
+# The sites where a public profile shows a badge (badges.site_problem, SITES_MIN to SITES_MAX), the Warden's own copy of
+# the rule: a bare lowercase domain name, never a scheme, a path, a port, an IP address, an internationalized name or a
+# name no public site has.
+BADGE_SITES_MOST = (1, 5)
+_BADGE_SITE = re.compile(r"(?=.{4,100}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+_BADGE_SITE_NOT_PUBLIC = frozenset({"localhost", "local", "internal", "intranet", "private", "corp", "home", "lan",
+                                    "test", "example", "invalid", "onion", "arpa", "alt"})
+
+
+def badge_site_ok(site) -> bool:
+    """One site where a public profile shows a badge, by the Warden's own copy of the rule."""
+    if not isinstance(site, str) or not _BADGE_SITE.fullmatch(site):
+        return False
+    labels = site.split(".")
+    return not (any(x.startswith("xn--") for x in labels) or labels[-1] in _BADGE_SITE_NOT_PUBLIC
+                or "localhost" in labels or labels[-2] == "example")
+
+
+def badge_sites_problems(sites) -> list:
+    """The sites a badge's setup names: SITES_MIN to SITES_MAX different ones, each by badge_site_ok."""
+    lo, hi = BADGE_SITES_MOST
+    if not (isinstance(sites, list) and lo <= len(sites) <= hi and len(set(map(str, sites))) == len(sites)
+            and all(badge_site_ok(x) for x in sites)):
+        return [f"a badge's sites are {lo} to {hi} public domain names"]
+    return []
 # Which answers fell short and how (badges.SHORT_CODES), one per question or None, only with "answers_short".
 BADGE_APP_SHORT = ("blank", "not_about_it", "copied_question", "not_real")
 # How a held badge was verified, in fixed words from its kinds (badges.proven_line): the Warden's own copy.
 BADGE_PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
                      "public_register": "a public register",
                      "issuer_confirms": "a letter, certificate or card from whoever grants it",
-                     "questions": "answers to a few questions"}
+                     "questions": "answers to a few questions", "profile_code": "a code on a public profile"}
 
 
-def badge_proven_lines(kinds) -> set:
+def badge_proven_lines(kinds, together=False) -> set:
     """The line badges.proven_line gives a held badge with these kinds (the Warden's own copy): how it was verified,
-    never its severity."""
+    joined by "and" when they were sent together and by "or" when any one was enough, never its severity."""
     kinds = [k for k in BADGE_ASK_PROOF if k in tuple(kinds or ())]
     if not kinds:
         return set()
-    if "identity_document" in kinds and "issuer_confirms" in kinds:  # two photos, always sent together
-        rest = [k for k in kinds if k not in ("identity_document", "issuer_confirms")]
-        return {"Verified by " + BADGE_PROVEN_KIND["issuer_confirms"] + " and " + BADGE_PROVEN_KIND["identity_document"]
-                + (", with " + " or ".join(BADGE_PROVEN_KIND[k] for k in rest) if rest else "") + "."}
-    return {"Verified by " + " or ".join(BADGE_PROVEN_KIND[k] for k in kinds) + "."}
+    words = [BADGE_PROVEN_KIND[k] for k in kinds]
+    if together and len(words) >= 2:
+        return {"Verified by " + ", ".join(words[:-1]) + " and " + words[-1] + "."}
+    return {"Verified by " + " or ".join(words) + "."}
 BADGE_ASKS_MAX = 200
 _ASK_REF = re.compile(r"[0-9a-f]{12}")
 _APP_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1679,9 +1706,11 @@ def badge_applications_problems(rows) -> list:
         if r["state"] not in BADGE_APP_STATES:
             return ["a badge application's state isn't one of its four (one that is over is never shown)"]
         p = r["proof"]
-        if not (isinstance(p, dict) and set(p) == {"kinds", "lapses"} and type(p["lapses"]) is bool
-                and isinstance(p["kinds"], list) and p["kinds"] and len(p["kinds"]) <= len(BADGE_ASK_PROOF)
-                and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in p["kinds"])):
+        if not (isinstance(p, dict) and set(p) == {"kinds", "lapses", "together"} and type(p["lapses"]) is bool
+                and type(p["together"]) is bool and isinstance(p["kinds"], list) and p["kinds"]
+                and len(p["kinds"]) <= len(BADGE_ASK_PROOF)
+                and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in p["kinds"])
+                and not (p["together"] and (len(p["kinds"]) < 2 or r["state"] == "waiting"))):
             return ["a badge application's proof isn't its fixed kinds"]
         if r["why"] is not None:
             return ["a badge application with a closure's reason (one that is over is never shown)"]
@@ -1691,15 +1720,21 @@ def badge_applications_problems(rows) -> list:
         if type(r["late"]) is not bool or (r["late"] and r["state"] != "checking"):
             return ["a badge application said to take longer when it isn't being checked"]
         if r["proven"] is not None and not (r["state"] == "held" and r["proven"] in badge_proven_lines(
-                r["proof"]["kinds"])):
+                r["proof"]["kinds"], r["proof"]["together"])):
             return ["how a badge was proven, other than its fixed words, or on a badge not held"]
         if r["about"] is not None and not (r["state"] == "held" and not setup_text_problems(r["about"], "about")):
             return ["what a badge means, other than a line that passes the Warden's check, or on a badge not held"]
         if r["state"] != "proof":
             if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
-                    r["missing"]) != (None,) * 7:
+                    r["missing"], r["code"], r["sites"]) != (None,) * 9:
                 return ["what to send, or why proof was sent back, on an application not waiting for proof"]
             continue
+        profile = "profile_code" in r["proof"]["kinds"]
+        if r["code"] is not None and not (profile and isinstance(r["code"], str)
+                                          and BADGE_PROFILE_CODE.fullmatch(r["code"])):
+            return ["a profile code other than its fixed shape, or on a badge not proven by one"]
+        if r["sites"] is not None and not (profile and not badge_sites_problems(r["sites"])):
+            return ["a badge's sites other than public domain names, or on a badge not proven by a profile"]
         items = r["checklist"]
         if items is not None and (setup_checklist_problems(items, r["proof"]["kinds"]) or r["questions"] is not None):
             return ["a badge application's checklist isn't one that passes the Warden's check"]
@@ -1748,7 +1783,7 @@ SETUP_CHECKLIST_MOST = (2, 5)
 # places.country) and a phrase by the checklist items' rule; no country twice, never on a badge proven by answers.
 SETUP_WHERE_MOST = (0, 8)
 SETUP_WHERE_MAX = 100
-SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where"})  # a badge's setup, exactly
+SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where", "sites"})  # a badge's setup, exactly
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
 # Plain means no markup and no link of any kind: a scheme, "www.", a bare web address (a name, a dot and a letters-only
@@ -1982,7 +2017,8 @@ def setup_where_problems(where, kinds) -> list:
 
 def badge_setup_problems(setup, kinds) -> list:
     """A made badge's setup before the badge store keeps it: exactly {"guide", "questions", "about", "checklist",
-    "where"}; the
+    "where", "sites"}; sites None or, only for a badge proven by a code on a public profile, a list that passes
+    badge_sites_problems; the
     guide one line by setup_text_problems (by its badge's kinds), or None on a questionnaire badge only (its card then
     shows fixed words with its questions); questions for a badge whose only proof kind is questions
     (setup_questions_problems), None for any other; about None or one line by setup_text_problems ("about"); a checklist
@@ -1990,8 +2026,11 @@ def badge_setup_problems(setup, kinds) -> list:
     or, for a badge proven another way, one that passes setup_where_problems. Never the setup's fixed words (those are
     Belong's, never the AI's)."""
     if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
-        return ["a badge's setup is exactly its line, its questions, what it means, its checklist and where its proof "
-                "comes from"]
+        return ["a badge's setup is exactly its line, its questions, what it means, its checklist, where its proof "
+                "comes from and its sites"]
+    if setup["sites"] is not None and not (isinstance(kinds, (list, tuple)) and "profile_code" in kinds
+                                           and not badge_sites_problems(setup["sites"])):
+        return ["a badge's sites aren't public domain names, or are on a badge not proven by a profile"]
     if setup["about"] is not None and setup_text_problems(setup["about"], "about"):
         return ["what a badge means doesn't pass the Warden's check"]
     questionnaire_ = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
@@ -2045,7 +2084,15 @@ def badge_setup_reduced(setup, kinds):
                 seen.add(q.casefold())
                 kept.append(q)
         qs = kept
-    return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items, "where": kept_where}
+    sites, kept_sites = setup["sites"], None
+    if isinstance(sites, list) and isinstance(kinds, (list, tuple)) and "profile_code" in kinds:
+        kept_sites = []
+        for x in sites:
+            if badge_site_ok(x) and x not in kept_sites:
+                kept_sites.append(x)
+        kept_sites = kept_sites[:BADGE_SITES_MOST[1]] or None
+    return {"guide": guide, "questions": qs, "about": about, "checklist": kept_items, "where": kept_where,
+            "sites": kept_sites}
 
 
 # Why a setup's parts were taken out, as fixed codes only (never the text), for the server's error output so a setup
@@ -3381,7 +3428,8 @@ class Warden:
         return {"guide": setup["guide"], "questions": list(setup["questions"]) if setup["questions"] is not None else None,
                 "about": setup["about"], "checklist": list(setup["checklist"]) if setup["checklist"] is not None else None,
                 "where": [{"country": e["country"], "proof": e["proof"]} for e in setup["where"]] or None
-                if setup["where"] is not None else None}
+                if setup["where"] is not None else None,
+                "sites": [str(x) for x in setup["sites"]] if setup["sites"] is not None else None}
 
     def exit_badge_choices(self, names):
         """Narrower names Belong's review suggests for a badge name too broad to check one way (badge_review.read_review's

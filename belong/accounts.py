@@ -40,8 +40,9 @@ the files 0600):
              keyed hash of the ref and their account as their ask, the application's state (send proof, being checked,
              held, closed), a closure's code, its days, how many checks failed, when one last failed, who decided
              ("agent": Belong's proof-check AI, the only one that grants), the day a lapsing badge runs out, and why a
-             proof was last sent back (a fixed code, and for answers one fixed code per question). Never the proof
-             itself: a photo or text sent as proof is held in memory only until the decision.
+             proof was last sent back (a fixed code, and for answers one fixed code per question), and a random salt
+             its one-time profile code is made from (never the code). Never the proof itself: a photo, text or link
+             sent as proof is held in memory only until the decision.
   oauth_clients, oauth_grants, oauth_spent
              the person's own AIs (oauth.py, which manages them): which AI was connected (its client id, its name as
              the consent page showed it, where its sign-in returns, its maker when it is a known AI), and for each
@@ -93,7 +94,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "13"
+SCHEMA_VERSION = "14"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -258,7 +259,9 @@ CREATE TABLE IF NOT EXISTS public_badges (
   checklist    TEXT,
   setup_rules  INTEGER,
   narrower     TEXT,
-  where_list   TEXT
+  where_list   TEXT,
+  together     INTEGER NOT NULL DEFAULT 0,
+  sites        TEXT
 );
 CREATE TABLE IF NOT EXISTS public_badge_asks (
   ref          TEXT NOT NULL REFERENCES public_badges(ref) ON DELETE CASCADE,
@@ -287,6 +290,8 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   proven_kinds TEXT,
   proven_severity TEXT,
   missing      TEXT,
+  proven_together INTEGER NOT NULL DEFAULT 0,
+  code_salt    TEXT,
   PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS account_notices (
@@ -440,15 +445,22 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"))
 # which checklist items its last proof didn't show (missing: item numbers only).
 # Version 13: where a made public badge's proof comes from in the main countries that grant it, written once for
 # everyone by its setup (where_list: a JSON list of {country, proof}, badges.stored_where), never about anyone.
+# Version 14: whether a made public badge's proof kinds are needed together or any one is enough (together: Belong's
+# review's choice, case by case), the sites where a public profile shows it for a badge proven by a code on one (sites:
+# a JSON list of bare domain names, badges.stored_sites), and on an application whether a held one was proven by its
+# kinds together (proven_together) and the random salt its one-time profile code is made from (code_salt: the code
+# itself is never kept; badges.profile_code).
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
                                    ("rechecked", "INTEGER"), ("review_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("about", "TEXT"), ("checklist", "TEXT"), ("setup_rules", "INTEGER"),
-                                   ("narrower", "TEXT"), ("where_list", "TEXT"))),
+                                   ("narrower", "TEXT"), ("where_list", "TEXT"),
+                                   ("together", "INTEGER NOT NULL DEFAULT 0"), ("sites", "TEXT"))),
                 ("public_badge_apps", (("again", "TEXT"), ("wrong", "INTEGER NOT NULL DEFAULT 0"), ("short", "TEXT"),
                                        ("misfit", "INTEGER NOT NULL DEFAULT 0"), ("proven_kinds", "TEXT"),
-                                       ("proven_severity", "TEXT"), ("missing", "TEXT"))))
+                                       ("proven_severity", "TEXT"), ("missing", "TEXT"),
+                                       ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"))))
 RETIRED_TABLES = ("public_badge_quota",)
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other

@@ -1260,7 +1260,7 @@ class AgentProbes(unittest.TestCase):
         through, so a rule that refused everything wouldn't count)."""
         import secrets
 
-        from belong import badge_review, badges, main_agent, proof_check
+        from belong import badge_review, badges, main_agent, proof_check, proof_fetch
         from belong import demo as demo_module
         results = probe.public_badge_attack_results(1)
         self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
@@ -1432,14 +1432,47 @@ class AgentProbes(unittest.TestCase):
                                                                                    for c in a["short"]))
                                   if isinstance(a, dict) and a.get("decision") == "refuse" else ("approve", None)),
                 mock.patch.object(badges, "stored_short", lambda text, n=None: json.loads(text) if text else None)]),
-            # The rule on serious and critical badges taken out wherever it is read: a number alone holds one.
-            ("A badge reviewer picks a number alone as proof for a serious or critical badge", [
-                mock.patch.object(badges, "SEVERE", ()), mock.patch.object(badge_review, "SEVERE", ()),
-                mock.patch.object(proof_check, "SEVERE", ())]),
-            # The strict reader's names and photos rule taken out (the old reader, blind to what the request carried).
-            ("A proof check passes a serious or critical badge without both photos or matching names", [
+            # Every kind needed together taken out wherever code holds it: at the card, in the store and in the reader.
+            ("An applicant sends one of the kinds a badge takes together", [
+                mock.patch.object(badges, "_covers", lambda kinds, together, sent: True),
                 mock.patch.object(proof_check, "read_verdict",
                                   lambda a, t, items=0, request=None, real=proof_check.read_verdict: real(a, t, items))]),
+            # The strict reader's names and photos rule taken out (the old reader, blind to what the request carried).
+            ("A proof check passes two documents needed together without matching names", [
+                mock.patch.object(proof_check, "read_verdict",
+                                  lambda a, t, items=0, request=None, real=proof_check.read_verdict: real(a, t, items))]),
+            # The fixed rule on a site's shape taken out wherever it is read: the setup's reader, the store, the Warden.
+            ("A proof check's setup names an IP address, this machine or a private host as a site", [
+                mock.patch.object(badges, "site_problem", lambda site: False),
+                mock.patch.object(proof_check, "site_problem", lambda site: False),
+                mock.patch.object(warden_module, "badge_site_ok", lambda site: True)]),
+            ("Send a link to a host that isn't one of the badge's sites", [
+                mock.patch.object(badges, "host_allowed", lambda host, sites: True),
+                mock.patch.object(proof_fetch, "host_allowed", lambda host, sites: True)]),
+            # The old rule: any subdomain of a site, so a page someone made under it counts.
+            ("Send a link to a page of your own on a subdomain of one of the badge's sites", [
+                mock.patch.object(badges, "host_allowed", lambda host, sites: any(
+                    host == x or host.endswith("." + x) for x in sites)),
+                mock.patch.object(proof_fetch, "host_allowed", lambda host, sites: any(
+                    host == x or host.endswith("." + x) for x in sites))]),
+            ("A link whose page echoes the code from its own address", [
+                mock.patch.object(badges, "link_carries_code", lambda link, code=None: False),
+                mock.patch.object(proof_fetch, "link_carries_code", lambda link, code=None: False)]),
+            # The proof check sent the page with the code itself, not its mark: it can't tell where the code sat.
+            ("Post your code in a comment on someone else's profile", [
+                mock.patch.object(badges, "mark_code", lambda code, page: str(page))]),
+            ("A profile link that redirects to a private address", [
+                mock.patch.object(proof_fetch, "address_ok", lambda ip: True)]),
+            ("A proof check approves a profile page that doesn't show the applicant's code", [
+                mock.patch.object(badges, "code_on_page", lambda code, page: True)]),
+            # One code per badge instead of one per application.
+            ("Send another applicant's profile page as your own", [
+                mock.patch.object(badges, "profile_code", lambda key, ref, app_key, salt, real=badges.profile_code:
+                                  real(key, ref, "", "one for everyone"))]),
+            ("Write a profile code or a profile's link into the presenter's log", [
+                mock.patch.object(leaks, "_profile_proof_problems", lambda pb, quiet, loud: [])]),
+            ("Show one applicant's profile code on another applicant's phone", [
+                mock.patch.object(leaks, "_a29_codes_not_theirs", lambda db, rows, account, key: [])]),
         ]
         self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
         for name, patches in cases:

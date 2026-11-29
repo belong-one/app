@@ -215,7 +215,8 @@ async function revokeBadge() {
 const PUBLIC_STATES = {waiting: "Waiting for interest", reviewing: "In review", made: "Made", refused: "Refused", removed: "Removed"};
 const SEVERITY_LABELS = {light: "Light", standard: "Standard", serious: "Serious", critical: "High stakes"};
 const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email code", public_register: "Public register",
-                      issuer_confirms: "The issuer confirms", questions: "A few questions"};
+                      issuer_confirms: "The issuer confirms", questions: "A few questions",
+                      profile_code: "A code on a public profile"};
 const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
                        impersonation: "Impersonation", singles_out: "Singles out one person",
                        small_group: "One group: a private badge", unchecked: "Can't be checked",
@@ -290,7 +291,12 @@ function publicSheet(r, kind) {
     severity.setAttribute("aria-label", "How serious it is");
     for (const [v, label] of Object.entries(SEVERITY_LABELS)) { const o = el("option", "", label); o.value = v; severity.append(o); }
     severity.value = "standard";
-    form.append(set, lapse, severity);
+    // Whether every kind picked is needed together as one proof, or any one is enough (badges.py: Belong's choice).
+    const both = el("label", "body-s");
+    const tg = el("input", "");
+    tg.type = "checkbox"; tg.name = "together"; tg.checked = false;
+    both.append(tg, " All of these together");
+    form.append(set, both, el("br"), lapse, severity);
   } else {
     const select = el("select", "select");
     select.name = "reason";
@@ -330,7 +336,8 @@ $("public-list").addEventListener("submit", ev => {
   if (form.dataset.kind === "approve") {
     const proof = [...form.querySelectorAll('input[name="proof"]:checked')].map(i => i.value);
     if (!proof.length) return publicSay("Pick the proof that shows it.", true);
-    publicCall({public: "approve", ref, proof, lapses: form.querySelector('input[name="lapses"]').checked,
+    publicCall({public: "approve", ref, proof, together: form.querySelector('input[name="together"]').checked,
+      lapses: form.querySelector('input[name="lapses"]').checked,
       severity: form.querySelector('select[name="severity"]').value}, "Approved.");
   } else {
     publicCall({public: "refuse", ref, reason: form.querySelector("select").value}, "Refused.");

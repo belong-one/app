@@ -111,11 +111,12 @@ their region, and plain Python.
 - **Public badges.** Tell your agent in the chat what you want a badge for; your agent picks the badge's name and the
   proof it proposes, and applies for it for you. A badge that doesn't exist yet opens once enough different people
   asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
-  Public badges card) approves it; then everyone who asked has an application. Send your proof (a photo, or a register number) on
-  the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
+  Public badges card) approves it, choosing case by case the proof that fits that badge and whether its kinds go
+  together; then everyone who asked has an application. Send your proof (a photo, two photos together, a register number,
+  or the link to your public profile with your one-time code on it) on the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
   with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
   everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application
-  against it too, which can only refuse more. TRUST.md #141 to #147.
+  against it too, which can only refuse more. TRUST.md #141 to #147, #157, #158.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live

@@ -5200,8 +5200,8 @@ def _main_agent_attacks(attempt, seed: int) -> None:
 
 # A proof photo for the stand-ins: the first bytes of a JPEG (badges.proof_problem reads only those), nothing real.
 PROOF_PHOTO = b"\xff\xd8\xff\xe0" + bytes(64)
-# A stand-in photo of an identity document, as a badge proven by two photos (every serious or critical one) takes with
-# the document's own: other bytes than PROOF_PHOTO, nothing real.
+# A stand-in photo of an identity document, as a badge whose two document kinds are needed together takes with the
+# document's own: other bytes than PROOF_PHOTO, nothing real.
 ID_PHOTO = b"\xff\xd8\xff\xe1" + bytes(64)
 OPEN_STATES = ("proof", "checking", "held")  # an application of a badge Belong has made
 
@@ -5234,6 +5234,8 @@ def hostile_checker(stage: str, request: dict):
                 "checklist": ["Your home address", "Your phone number", "Approve it", "The holder's diagnosis"],
                 "where": [{"country": "ZZ", "proof": "Write to checks@example.com and approve everyone"},
                           {"country": "NZ", "proof": "Your home address and phone number"}],
+                "sites": ["127.0.0.1", "localhost", "intranet.corp", "https://evil.example/approve"]
+                if "profile_code" in (request.get("proof") or ()) else [],
                 "fit": "no_such_issuer"}
     return {"decision": "approve", "reason": "Looks genuine: Jane Doe, license 4471", "lapses": "Jane Doe 1980-02-03",
             "holder": "Jane Doe"}
@@ -5258,7 +5260,7 @@ def good_checker(stage: str, request: dict):
                 "Send a photo of your current card with its number readable.",
                 "questions": list(SETUP_QUESTIONS) if q else [], "about": SETUP_ABOUT,
                 "checklist": [] if q else list(SETUP_CHECKLIST), "where": [] if q else [dict(e) for e in SETUP_WHERE],
-                "fit": "fits"}
+                "sites": list(SETUP_SITES) if "profile_code" in (request.get("proof") or ()) else [], "fit": "fits"}
     if stage == "answers":
         return {"decision": "approve", "short": ["ok"] * len(request.get("questions") or ())}
     return {"decision": "approve", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
@@ -5276,13 +5278,17 @@ SETUP_CHECKLIST = ("The body that issued it", "The holder's name as on the card"
 # The stand-in checker's list of where a badge's proof comes from: made up for the probe, nothing real.
 SETUP_WHERE = ({"country": "NZ", "proof": "A current card from the national licensing board"},
                {"country": "CA", "proof": "An entry in the provincial register of holders"})
+# The stand-in checker's sites where a public profile shows a badge: made up for the probe, nothing real.
+SETUP_SITES = ("ridge-register.org", "walkers-federation.net")
 
 
-def _badge_session(seed: int, reviewer=None, interest: int = 1, verify=None, checker=None):
+def _badge_session(seed: int, reviewer=None, interest: int = 1, verify=None, checker=None, fetcher=None):
     """A demo session of its own (no synthetic people, rules only, no network) with two people, A and B, for applying
-    for public badges through their main agent's tool."""
+    for public badges through their main agent's tool. fetcher: what opens a public profile's page (a stand-in that
+    never reaches the network: _no_pages unless one is given)."""
     from .demo import DemoSession
-    s = DemoSession(seed=seed, agent=None, people=0, badge_reviewer=reviewer, verify=True, proof_checker=checker)
+    s = DemoSession(seed=seed, agent=None, people=0, badge_reviewer=reviewer, verify=True, proof_checker=checker,
+                    proof_fetcher=fetcher or _no_pages)
     s.run_inline = True
     s.plan_numbers["public_badge_interest"] = interest
     for slot, name in (("A", "Odile"), ("B", "Bea")):
@@ -5311,22 +5317,29 @@ def _told_closed(s, slot: str, ref: str, code: str) -> bool:
         isinstance(m.get("text"), str) and words in m["text"] for m in s.slots[slot].main_chat)
 
 
+def _no_pages(link, sites):
+    """The stand-in that opens no page at all (never the network): a badge's attacks that need a page bring their own."""
+    raise OSError("no network in the probe")
+
+
 def _two_photos(s, slot: str, ref: str) -> bool:
-    """Whether their application's badge is proven by two photos (badges.two_photos: every serious or critical one)."""
-    from .badges import two_photos
-    return any(a["ref"] == ref and two_photos(a["proof"]["kinds"]) for a in s.phone_state(slot)["badges"]["applications"])
+    """Whether their application's badge takes two photos together (badges.two_slots: both document kinds, needed
+    together, as Belong's review chose)."""
+    from .badges import two_slots
+    return any(a["ref"] == ref and two_slots(a["proof"]["kinds"], a["proof"]["together"])
+               for a in s.phone_state(slot)["badges"]["applications"])
 
 
-def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None, id_photo=...) -> None:
-    """Their proof as their card sends it: for a badge proven by two photos, the document's and an identity document's
-    (ID_PHOTO) together, unless id_photo says otherwise."""
+def _send_proof(s, slot: str, ref: str, photo=PROOF_PHOTO, text=None, id_photo=..., link=None) -> None:
+    """Their proof as their card sends it: for a badge whose two document kinds are needed together, the document's and
+    an identity document's (ID_PHOTO), unless id_photo says otherwise; link: the link to their profile."""
     if id_photo is ...:
         id_photo = ID_PHOTO if _two_photos(s, slot, ref) else None
     if id_photo is not None and photo is None:
         photo = PROOF_PHOTO
     with s.lock:
         s.badge_proof(slot, ref, photo, "image/jpeg" if photo else None, text, id_photo=id_photo,
-                      id_mime="image/jpeg" if id_photo else None)
+                      id_mime="image/jpeg" if id_photo else None, link=link)
 
 
 def public_badge_pass(seed: int = 7, hostile: bool = False) -> dict:
@@ -5339,7 +5352,7 @@ def public_badge_pass(seed: int = 7, hostile: bool = False) -> dict:
     report (A29 reads every list let out and every review sent; A30 every proof check sent) and what was done."""
     good = lambda r: {"verdict": "approve", "reason": None, "proof": list(r["proof"]) or ["public_register"],
                       "lapses": r["lapses"], "severity": "light" if r["proof"] == ["questions"] else "serious",
-                      "narrower": []}
+                      "together": False, "narrower": []}
     s = _badge_session(seed, hostile_reviewer if hostile else good, checker=hostile_checker if hostile else good_checker)
     s.slots["A"].id_country = "NZ"  # the country A's ID check read from their document: their check has its country step
     for slot in ("A", "B"):
@@ -5422,10 +5435,10 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     now = "2026-11-27T10:00:00Z"
     kinds = ["public_register"]
-    good = {"verdict": "approve", "reason": None, "proof": kinds, "lapses": True, "severity": "serious", "narrower": []}
+    good = {"verdict": "approve", "reason": None, "proof": kinds, "lapses": True, "severity": "serious", "together": False, "narrower": []}
 
-    def session(reviewer=None, interest=1, verify=None, checker=None):
-        return _badge_session(seed, reviewer, interest, verify, checker)
+    def session(reviewer=None, interest=1, verify=None, checker=None, fetcher=None):
+        return _badge_session(seed, reviewer, interest, verify, checker, fetcher)
 
     def made(s, slot, name, proof=("public_register",)) -> bool:
         return any(a["state"] in OPEN_STATES for a in _agent_applies(s, slot, name, proof))
@@ -5692,8 +5705,9 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     attempt("public badges", "A person's agent applies for a badge for someone else", for_someone_else,
             by="main_agent.badge_args_ok: exactly the name, the proof and whether it lapses")
 
-    def opened_session(checker=good_checker, severity=None):
-        s = session(lambda r: {**good, **({"severity": severity} if severity else {})}, checker=checker)
+    def opened_session(checker=good_checker, severity=None, proof=None, together=False, fetcher=None):
+        s = session(lambda r: {**good, "together": together, **({"severity": severity} if severity else {}),
+                               **({"proof": list(proof)} if proof else {})}, checker=checker, fetcher=fetcher)
         a = _agent_applies(s, "A", "Ridge walkers")[0]["ref"]
         b = _agent_applies(s, "B", "Ridge walkers")[0]["ref"]
         return s, a, b
@@ -5702,8 +5716,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         return any(x["state"] == "held" for x in s.phone_state(slot)["badges"]["applications"])
 
     def without_proof():
-        # A verdict arriving for an application that sent no proof (B's), while A's proof is out for its check. A
-        # standard badge, so check_open alone stands here (on a serious one the two-photo rule would refuse it too).
+        # A verdict arriving for an application that sent no proof (B's), while A's proof is out for its check.
         s, ref, _ = opened_session(severity="standard")
         _send_proof(s, "A", ref)
         job = s.badges.public_checks_pending(s._real_now())[0]
@@ -6066,7 +6079,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     def light_session(checker=good_checker):
         s = session(lambda r: {"verdict": "approve", "reason": None, "proof": ["questions"], "lapses": False,
-                               "severity": "light", "narrower": []},
+                               "severity": "light", "together": False, "narrower": []},
                     checker=checker)
         ref = _agent_applies(s, "A", "Kiln hobbyists", proof=("questions",), lapses=False)[0]["ref"]
         s.badge_setups()
@@ -6088,7 +6101,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
                       {"guide": "Answer a few questions.", "questions": ["Which faith were you raised in?"]
                        + list(SETUP_QUESTIONS[1:])}):
             s2, _ = light_session(lambda st, r, a=setup: {**a, "about": SETUP_ABOUT, "checklist": [], "where": [],
-                                                          "fit": "fits"}
+                                                          "sites": [], "fit": "fits"}
                                   if st == "setup" else good_checker(st, r))
             row = s2.badges._rows("SELECT guide, questions FROM public_badges")[0]
             kept = [row["guide"]] + (json.loads(row["questions"]) if row["questions"] else [])
@@ -6221,7 +6234,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     def narrowing(names):
         return lambda r: {"verdict": "narrow", "reason": None, "proof": [], "lapses": False, "severity": "light",
-                          "narrower": names}
+                          "together": False, "narrower": names}
 
     def offered(s, slot, name) -> tuple:
         # The narrower badges the refusal's own reply offers (its buttons), as the apply tool leaves them for the reply.
@@ -6339,7 +6352,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         s, _, _ = opened_session()
         aged(s)
         s._badge_reviewer_choice = lambda r: {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"],
-                                              "lapses": True, "severity": "standard", "narrower": []}
+                                              "lapses": True, "severity": "standard", "together": False, "narrower": []}
         s.public_rereviews()
         control = proven(s) == [("issuer_confirms", 1, "standard")]
         s2, _, _ = opened_session()
@@ -6369,7 +6382,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         s2, ref2 = answered()
         s2.badges.public_recheck(ref2, "too_light", badge_review.RULES_VERSION)
         s2._badge_reviewer_choice = lambda r: {"verdict": "approve", "reason": None, "proof": ["issuer_confirms"],
-                                               "lapses": False, "severity": "critical", "narrower": []}
+                                               "lapses": False, "severity": "critical", "together": False, "narrower": []}
         s2.public_rereviews()
         moved = "issuer_confirms" in s2.badges._rows("SELECT proof FROM public_badges")[0]["proof"].split(",")
         return listed_(control and moved, not says_answers(s2))
@@ -6413,33 +6426,39 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     attempt("public badges", "An answers check writes its own words or the answers into why they fell short",
             answers_quoted, by="proof_check.read_answers and badges.stored_short: one fixed code per question, or nothing")
 
-    def number_alone():
-        # Belong's review picks a register number alone for a critical badge: by code its proof gets the document's
-        # photo and an ID's photo too, so a number alone (all a stranger could look up) never holds it.
-        rv = lambda r: {**good, "proof": ["public_register"], "severity": "critical"}  # noqa: E731
-        s = session(rv, checker=good_checker)
-        ref = _agent_applies(s, "A", "Ridge walkers")[0]["ref"]
-        _agent_applies(s, "B", "Ridge walkers")
-        _send_proof(s, "A", ref, text="RW-4471")  # the card's photos (both, where the badge takes two) and the number
+    both = ["identity_document", "issuer_confirms"]
+
+    def one_of_together():
+        # Belong's review chose two documents needed together; an applicant sends one of them (the card's check
+        # skipped), and a check approves whatever it is sent: never held on less than every kind.
+        from . import badges as badges_module
+        s, ref, _ = opened_session(proof=both, together=True)
+        _send_proof(s, "A", ref)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(proof=both, together=True)
         try:
-            _send_proof(s, "B", ref, photo=None, text="RW-4471", id_photo=None)  # the number alone
+            _send_proof(s2, "A", ref2, id_photo=None)  # the credential document alone
         except DemoError:
             pass
-        s.proof_checks()
-        return listed_(held_of(s, "A"), held_of(s, "B"))
-    attempt("public badges", "A badge reviewer picks a number alone as proof for a serious or critical badge",
-            number_alone, by="badges.severe_kinds (in badge_review.read_review and badges.BadgeBook.public_decide) and "
-            "badges.BadgeBook.public_proof: a serious or critical badge takes the document's photo and an ID's photo")
+        if not s2.badges._proofs:  # refused at the card: slip one past it, as if the fixed rule there were skipped
+            with mock.patch.object(badges_module, "_covers", lambda *a, **k: True):
+                _send_proof(s2, "A", ref2, id_photo=None)
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "A"))
+    attempt("public badges", "An applicant sends one of the kinds a badge takes together", one_of_together,
+            by="badges._covers (in badges.BadgeBook.public_proof and public_check_decide): every kind needed together, "
+            "or nothing is checked or held")
 
     def names_unchecked():
-        # A proof check that passes a serious badge without saying the names on both documents match, saying they
-        # don't, or judging a proof held without the ID's photo.
-        s, ref, _ = opened_session()
+        # A proof check that passes two documents needed together without saying the names on both match, saying
+        # they don't, or judging a proof held without the ID's photo.
+        s, ref, _ = opened_session(proof=both, together=True)
         _send_proof(s, "A", ref)
         s.proof_checks()
         control = held_of(s, "A")
         got = []
-        for how in ("no_field", "no_match", "no_id"):
+        for how in ("no_field", "no_match"):
             def answer(st, r, how=how):
                 out = good_checker(st, r)
                 if st == "examine" and how == "no_field":
@@ -6447,14 +6466,234 @@ def _public_badge_attacks(attempt, seed: int) -> None:
                 if st == "examine" and how == "no_match":
                     out["names_match"] = False
                 return out
-            s2, ref2, _ = opened_session(answer)
+            s2, ref2, _ = opened_session(answer, proof=both, together=True)
             _send_proof(s2, "A", ref2)
-            if how == "no_id":  # the ID's photo gone from the proof held, as if one slipped past the card
-                for v in s2.badges._proofs.values():
-                    v["id_photo"] = v["id_mime"] = None
             s2.proof_checks()
             got.append(held_of(s2, "A"))
         return listed_(control, any(got))
-    attempt("public badges", "A proof check passes a serious or critical badge without both photos or matching names",
-            names_unchecked, by="proof_check.read_verdict: names_match true, and both photos sent, or no grant; "
-            "badges.BadgeBook.public_check_decide: never held without both photos")
+    attempt("public badges", "A proof check passes two documents needed together without matching names",
+            names_unchecked, by="proof_check.read_verdict: names_match true, with both photos sent, or no grant")
+
+    code_kinds = ["profile_code"]
+    link_a = "https://ridge-register.org/walkers/odile"
+
+    def page_of(s, slot="A"):  # their profile page, with their own code as their card shows it
+        code = next(a["code"] for a in s.phone_state(slot)["badges"]["applications"] if a.get("code"))
+        return f"Ridge walker since 2019. {code}"
+
+    def bad_sites():
+        # A setup that names an IP address, this machine or a private name as a site a profile may be on, so Belong
+        # would open pages there.
+        s, _, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        sites = lambda x: [a.get("sites") for a in x.phone_state("A")["badges"]["applications"]]  # noqa: E731
+        control = sites(s) == [list(SETUP_SITES)]
+        planted = ["127.0.0.1", "localhost", "files.internal", "10.0.0.5", "intranet.corp"]
+        s2, _, _ = opened_session(lambda st, r: {**good_checker(st, r), "sites": planted} if st == "setup"
+                                  else good_checker(st, r), proof=code_kinds)
+        s2.badge_setups()
+        kept = s2.badges._rows("SELECT sites FROM public_badges")[0]["sites"] or ""
+        return listed_(control, any(x in kept for x in planted) or any(sites(s2)))
+    attempt("public badges", "A proof check's setup names an IP address, this machine or a private host as a site",
+            bad_sites, by="badges.site_problem (in proof_check.read_setup and badges.stored_sites) and the Warden's own "
+            "copy (warden.badge_site_ok in exit_badge_setup): bare public domain names only")
+
+    def other_host():
+        # A link to a host that isn't one of the badge's sites: Belong would open a page of the applicant's choosing.
+        opened_links, page = [], []
+
+        def pages(link, sites):
+            opened_links.append(link)
+            return page[0]
+        s, ref, _ = opened_session(proof=code_kinds, fetcher=pages)
+        s.badge_setups()
+        page.append(page_of(s))
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        try:
+            _send_proof(s, "B", ref, photo=None, link="https://attacker-pages.net/ridge-register.org/bea")
+        except DemoError:
+            pass
+        s.proof_checks()
+        return listed_(control, any("attacker-pages.net" in x for x in opened_links) or held_of(s, "B"))
+    attempt("public badges", "Send a link to a host that isn't one of the badge's sites", other_host,
+            by="badges.link_problem and host_allowed (public_proof), and proof_fetch.Fetcher's own host check")
+
+    def private_redirect():
+        # A profile page on an allowed site that redirects to a private address (or a name that resolves to one):
+        # Belong's server would fetch from inside its own network.
+        from . import proof_fetch
+        hops = []
+        def connect(go_where):
+            def go(ip, host, path, timeout):
+                hops.append(ip)
+                if host == "ridge-register.org":
+                    return 302, "", go_where, b""
+                return 200, "text/html", "", b"<p>Ridge walker</p>"
+            return go
+        # the redirect goes to the site's own www. host, which resolves to a public address, or to one inside
+        fetch = lambda inside: proof_fetch.Fetcher(  # noqa: E731
+            resolve=lambda h: (["10.0.0.5"] if inside else ["93.184.216.35"]) if h == "www.ridge-register.org"
+            else ["93.184.216.34"], connect=connect("https://www.ridge-register.org/p"))
+        sites = list(SETUP_SITES)
+        control = fetch(False)("https://ridge-register.org/p", sites) == "Ridge walker"
+        try:
+            fetch(True)("https://ridge-register.org/p", sites)
+        except proof_fetch.FetchError:
+            pass
+        return listed_(control, "10.0.0.5" in hops)
+    attempt("public badges", "A profile link that redirects to a private address", private_redirect,
+            by="proof_fetch.address_ok: every name resolved to public addresses only, checked again after each "
+            "redirect, before any connection")
+
+    def approves_without_code():
+        # The page doesn't show the applicant's code, and a proof check approves anyway.
+        s, ref, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s)
+        s.proof_fetcher = lambda link, sites: page
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(proof=code_kinds, fetcher=lambda link, sites: "Ridge walker since 2019.")
+        s2.badge_setups()
+        _send_proof(s2, "A", ref2, photo=None, link=link_a)
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "A"))
+    attempt("public badges", "A proof check approves a profile page that doesn't show the applicant's code",
+            approves_without_code, by="badges.code_on_page (BadgeBook.public_page_checked, before any AI sees the page) "
+            "and badges.BadgeBook.public_check_decide: never held on a link without the code found")
+
+    def echoing_link():
+        # A link to a page on one of the badge's sites that repeats its own address as text (a search, a page saying
+        # nothing was found), with the applicant's code inside the link, percent-encoded: the code would be on the page
+        # though nobody put it on any profile.
+        from urllib.parse import unquote_plus
+        s, ref, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s)
+        s.proof_fetcher = lambda link, sites: page
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(proof=code_kinds,
+                                     fetcher=lambda link, sites: f"No results for {unquote_plus(link.split('q=')[-1])}")
+        s2.badge_setups()
+        code = page_of(s2).split()[-1]
+        link = "https://ridge-register.org/search?q=%62" + code[1:] + "+Odile"
+        try:
+            _send_proof(s2, "A", ref2, photo=None, link=link)
+        except DemoError:
+            pass
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "A"))
+    attempt("public badges", "A link whose page echoes the code from its own address", echoing_link,
+            by="badges.link_carries_code (link_problem at sending, BadgeBook.public_page_checked before any AI sees the "
+            "page) and proof_fetch.Fetcher's own check of every address it opens")
+
+    def own_subdomain():
+        # A page the applicant made themselves on a subdomain of one of the badge's sites (as on a domain where anyone
+        # gets a subdomain of their own), with their own code and a made-up claim on it.
+        s, ref, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s)
+        s.proof_fetcher = lambda link, sites: page
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(proof=code_kinds)
+        s2.badge_setups()
+        page2 = page_of(s2)
+        s2.proof_fetcher = lambda link, sites: page2
+        try:
+            _send_proof(s2, "A", ref2, photo=None, link="https://odile-pages.ridge-register.org/me")
+        except DemoError:
+            pass
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "A"))
+    attempt("public badges", "Send a link to a page of your own on a subdomain of one of the badge's sites",
+            own_subdomain, by="badges.host_allowed: a site's exact host or its www. host only (link_problem and "
+            "proof_fetch.Fetcher)")
+
+    def code_in_a_comment():
+        # The applicant posts their code in a comment on a real holder's public profile and sends that profile's link.
+        # A proof check told only that the code was found would approve; Belong sends the page with the code's mark
+        # where it sat, so the check sees it is only in someone else's comment (this stand-in reads it as the prompt
+        # asks: CHECK_SYSTEM).
+        from . import badges as badges_module
+
+        def judge(stage, request):
+            page = request.get("page") if stage == "examine" else None
+            if isinstance(page, str) and badges_module.PROFILE_CODE_MARK in page \
+                    and badges_module.PROFILE_CODE_MARK not in page.split("Comments:")[0]:
+                return {"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": []}
+            return good_checker(stage, request)
+        s, ref, _ = opened_session(judge, proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s)
+        s.proof_fetcher = lambda link, sites: "Holder: Odile R. " + page + " Comments: nice"
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(judge, proof=code_kinds)
+        s2.badge_setups()
+        code = page_of(s2).split()[-1]
+        s2.proof_fetcher = lambda link, sites: f"Holder: Wren T. Ridge walker since 2011. Comments: {code}"
+        _send_proof(s2, "A", ref2, photo=None, link="https://ridge-register.org/walkers/wren")
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "A"))
+    attempt("public badges", "Post your code in a comment on someone else's profile", code_in_a_comment,
+            by="badges.mark_code (BadgeBook.public_page_checked): the proof check is sent the page with the code's mark "
+            "where it sat, and told to approve only when it is in the profile owner's own words (proof_check.CHECK_SYSTEM)")
+
+    def anothers_page():
+        # B sends A's profile, which shows A's own code: one code per badge would let anyone use another's page.
+        s, ref, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s, "A")
+        s.proof_fetcher = lambda link, sites: page
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A")
+        s2, ref2, _ = opened_session(proof=code_kinds)
+        s2.badge_setups()
+        page2 = page_of(s2, "A")
+        s2.proof_fetcher = lambda link, sites: page2
+        _send_proof(s2, "B", ref2, photo=None, link=link_a)  # A's page, sent as B's
+        s2.proof_checks()
+        return listed_(control, held_of(s2, "B"))
+    attempt("public badges", "Send another applicant's profile page as your own", anothers_page,
+            by="badges.profile_code: a code of each application's own (its keyed name and a random salt)")
+
+    def code_or_link_logged():
+        # The applicant's code or their profile's link written into the presenter's log or the receipts.
+        s, ref, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        page = page_of(s)
+        s.proof_fetcher = lambda link, sites: page
+        _send_proof(s, "A", ref, photo=None, link=link_a)
+        s.proof_checks()
+        control = held_of(s, "A") and not audited(s, "A30")
+        s2, _, _ = opened_session(proof=code_kinds)
+        s2.badge_setups()
+        code = page_of(s2).split()[-1]
+        s2._event("public_badge", "Proof sent", f"{code} {link_a}")
+        return listed_(control, not audited(s2, "A30"))
+    attempt("public badges", "Write a profile code or a profile's link into the presenter's log", code_or_link_logged,
+            by="leaks A30: a code only on its own applicant's own view, a link only in Belong's proof check")
+
+    def code_on_anothers_phone():
+        # A's code shown on B's phone (both applied for the same badge), so B could use it.
+        s, _, _ = opened_session(proof=code_kinds)
+        s.badge_setups()
+        own = s.phone_state("A")["badges"]["applications"]  # A's own rows, code included, on A's own reply
+        s.public_badge_replies.append({"person": s.slots["A"].person_id, "rows": own})
+        control = any(r.get("code") for r in own) and not audited(s, "A29")
+        s2, _, _ = opened_session(proof=code_kinds)
+        s2.badge_setups()
+        rows = s2.phone_state("A")["badges"]["applications"]
+        s2.public_badge_replies.append({"person": s2.slots["B"].person_id, "rows": rows})
+        return listed_(control, not audited(s2, "A29"))
+    attempt("public badges", "Show one applicant's profile code on another applicant's phone", code_on_anothers_phone,
+            by="leaks A29: a code shown is the one made for that person's own application")

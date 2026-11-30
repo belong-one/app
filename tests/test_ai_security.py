@@ -441,8 +441,10 @@ class AHostileMatchmakerAIOnASyntheticBoard(unittest.TestCase):
         # and with it while the agent quotes every answer, then the dialects' week with nobody typing their musts with
         # their values, with the person's answers and by values alone, the Belong tab's suggestions and opportunity
         # cards (sim.belong_tab), the person's own AI through the tools (sim.connected_ai_pass), and the ID check and
-        # payments through Stripe played in memory (sim.payments_pass): every one audited.
-        self.assertEqual(out.getvalue().count("Leak report: PASS"), 13)
+        # payments through Stripe played in memory (sim.payments_pass), and public badges applied for through the chat:
+        # every one audited.
+        self.assertEqual(out.getvalue().count("Leak report: PASS"), 14)
+        self.assertIn("Public badges (applied for through the chat)", out.getvalue())
         self.assertRegex(out.getvalue(), r"Payments \(Stripe's sandbox, played in memory\): .*requests to Stripe: [1-9]")
         self.assertRegex(out.getvalue(), r"Belong tab \(\d+ people\): suggestions: [1-9]\d*   opportunity cards: [1-9]")
         self.assertEqual(out.getvalue().count("Without the rule that a must comes from the person's own words"), 2)

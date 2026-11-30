@@ -708,8 +708,8 @@ class RulesShowCards(unittest.TestCase):
 
 class BareAskMakesNothing(unittest.TestCase):
     """A turn whose own typed message only asks for something to be made, saying nothing of what it is for
-    (main_agent.bare_ask), makes nothing whatever the model calls: create_listing and apply_for_badge are refused in
-    code, the reply is one fixed question (main_agent.WHAT_FOR), never the model's words, and the model is told to ask,
+    (main_agent.bare_ask), makes nothing: the model isn't asked at all (and create_listing and apply_for_badge refuse such
+    a turn in code as well), the reply is one fixed question (main_agent.WHAT_FOR), never the model's words, and the model is told to ask,
     never to take it from their info or listings. TRUST.md #156."""
 
     def test_the_reader_takes_only_asks_that_say_nothing_of_what_for(self):
@@ -745,7 +745,7 @@ class BareAskMakesNothing(unittest.TestCase):
         s.main_message("A", "Make a new listing")
         self.assertEqual(s.slots["A"].listings, [])
         self.assertEqual(stub.listing_texts, [])  # nothing reached a listing's agent
-        self.assertEqual(stub.results, [(False, main_agent.ASK_WHAT)])
+        self.assertEqual(stub.results, [])  # the model isn't asked at all on a bare ask
         self.assertEqual(last(s)["text"], main_agent.START_WHAT)  # the question, never the model's claim
         self.assertNotIn("listings", last(s))
         # Their next message says what for: the model's call goes on as usual.
@@ -764,7 +764,7 @@ class BareAskMakesNothing(unittest.TestCase):
         s.main_message("A", "make me a badge")
         self.assertEqual(s.slots["A"].listings, [])
         self.assertEqual(last(s)["text"], main_agent.BADGE_WHAT)  # once, however often the model tries
-        self.assertEqual([ok for ok, _ in stub.results], [False, False])
+        self.assertEqual(stub.results, [])  # the model isn't asked: the one fixed question, once
 
     def test_a_yes_to_the_agents_question_after_saying_what_for_creates_the_listing(self):
         stub = MainStub(words="Shall I make a new listing for that?")

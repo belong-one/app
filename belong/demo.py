@@ -5333,7 +5333,7 @@ class DemoSession:
             # with their last typed message and the agent's last words, so a yes to its own question after they said
             # what for isn't (main_agent.bare_turn).
             earlier = next((m.get("text") for m in reversed(st.main_chat) if m.get("from") == "me"), None)
-            st.main_bare = main_agent.bare_turn(text, earlier, last_agent.get("text") if last_agent else None)
+            st.main_bare = bare = main_agent.bare_turn(text, earlier, last_agent.get("text") if last_agent else None)
             st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
             st.main_busy, st.main_cards = True, bool(cards)
             generation, llm = self.generation, self.llm
@@ -5354,7 +5354,14 @@ class DemoSession:
 
         reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")
         try:
-            if modeled:
+            if modeled and bare:
+                # A message that only asks for a badge or a listing to be made, saying nothing of what for
+                # (main_agent.bare_turn): the one fixed question (main_agent.WHAT_FOR), never the model's own words, so
+                # it is asked once, the same way every time. The model's record of the chat keeps the turn, so their
+                # answer next turn is read as the answer to it.
+                reply = main_agent.WHAT_FOR[bare]
+                conversation.extend([{"role": "user", "content": text}, {"role": "assistant", "content": reply}])
+            elif modeled:
                 # What the model's own calls use, for their plan's allowance; a listing's turn it starts counts on its
                 # own (agent_message opens a meter of its own).
                 with usage.metering() as meter:

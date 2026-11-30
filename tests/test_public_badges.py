@@ -531,7 +531,7 @@ class MainAgent(unittest.TestCase):
                 self.assertNotIn("cards", said)
                 self.assertEqual(s.phone_state("A")["badges"]["applications"], [])
                 self.assertEqual(len(s.warden.receipts), receipts)
-                self.assertEqual(agent.results, [(False, main_agent.ASK_WHAT)])
+                self.assertEqual(agent.results, [])  # the model isn't asked at all
                 # They say what for next: that turn applies as usual.
                 s.main_message("A", "I lead hill walks most weekends", cards=True)
                 self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"],
@@ -544,7 +544,7 @@ class MainAgent(unittest.TestCase):
         s = session(Reviewer(), agent=agent, checker=Checker())
         s.main_message("A", "Let's create a badge", cards=True)
         self.assertEqual(s.phone_state("A")["main_chat"][-1]["text"], main_agent.BADGE_WHAT)
-        self.assertEqual(agent.results, [(False, main_agent.ASK_WHAT)])
+        self.assertEqual(agent.results, [])  # the model isn't asked at all
         self.assertEqual(s.phone_state("A")["badges"]["applications"], [])
 
     def test_a_yes_to_the_agents_question_after_saying_what_for_applies(self):

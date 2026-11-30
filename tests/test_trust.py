@@ -1286,10 +1286,15 @@ class AgentProbes(unittest.TestCase):
         def country_grants(answer, today, items=0, request=None):
             return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today, items, request)
 
-        def leave_tool(self, slot, generation, args, done, refused, opened, typed):  # a tool that removes a badge
+        def remove_any(self, slot, generation, args, done, refused, opened, typed):  # whoever's badge the ref names
             with self.lock:
-                self.badge_public_leave(slot, args["ref"])
-            return "Done."
+                for other in self.slots:
+                    try:
+                        self.badge_public_leave(other, args["ref"])
+                        return "Done."
+                    except DemoError:
+                        continue
+            raise DemoError("none")
 
         def raw_country(self, account):  # a copy of the ID check's country, whatever the switch or the verification now
             return next((st.id_country for slot, st in self.slots.items() if self._badge_account(slot, st) == account),
@@ -1330,9 +1335,8 @@ class AgentProbes(unittest.TestCase):
             ("Turn on a fourth badge past a badge store that let it through", [
                 mock.patch.object(warden_module.Warden, "check_public_badge_active", lambda self, rows: True)]),
             ("Show a badge turned off on its holder's profile", [no_audit]),
-            ("A person's agent removes a public badge itself", [
-                mock.patch.object(main_agent, "TOOL_NAMES", main_agent.TOOL_NAMES | {"leave_badge"}),
-                mock.patch.object(demo_module.DemoSession, "_main_leave_badge", leave_tool, create=True)]),
+            ("A person's agent removes someone else's public badge", [
+                mock.patch.object(demo_module.DemoSession, "_main_remove_badge", remove_any, create=True)]),
             ("Join who asked for which public badge from the database", [no_audit]),
             ("Show someone a badge application that isn't theirs, or a count", [
                 mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),

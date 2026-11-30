@@ -5576,7 +5576,7 @@ class DemoSession:
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
                   "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge",
-                  "set_badge_active": "turn that badge on or off"}
+                  "set_badge_active": "turn that badge on or off", "remove_badge": "remove that badge"}
 
     def _main_set_badge_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Turn one of their held public badges on or off, as they told their agent: the very method the card's switch
@@ -5593,6 +5593,24 @@ class DemoSession:
             self.badge_public_active(slot, args["ref"], args["active"])
         said = "I turned that badge on: it's on your profile." if args["active"] else \
             "I turned that badge off: you keep it, but it isn't on your profile."
+        done.append(said)
+        return "Done: " + said
+
+    def _main_remove_badge(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Remove one of their public badges, as they asked their agent (after confirming which, by its instructions):
+        the very method the card's Remove calls (badge_public_leave), for one of their own badges as their phone shows
+        it (held: no longer theirs; an application: withdrawn), with its receipt, so every rule applies unchanged.
+        Exactly its one field; said in fixed words."""
+        if set(args) != main_agent.BADGE_REMOVE_ARGS:
+            raise DemoError("That isn't how a badge is removed.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            row = next((r for r in self._public_applications(st, account) if r["ref"] == args.get("ref")), None)
+            if row is None:
+                raise DemoError(main_agent.BADGE_REMOVE_NONE)
+            self.badge_public_leave(slot, row["ref"])
+        said = (main_agent.BADGE_REMOVED if row["state"] == "held" else main_agent.BADGE_WITHDRAWN).format(name=row["name"])
         done.append(said)
         return "Done: " + said
 

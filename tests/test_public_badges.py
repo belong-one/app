@@ -5241,6 +5241,25 @@ class ShownOrOff(unittest.TestCase):
         line = main_agent._badge_state({"state": "held", "active": False, "proof": {"kinds": REG}})
         self.assertTrue(line.endswith(main_agent.BADGE_OFF))
 
+    def test_their_agent_removes_their_own_badge_when_asked_and_never_anyone_elses(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:2])
+        theirs = hold(s, "B", NAMES[2:3])[0]["ref"]
+        self.assertIn("remove_badge", main_agent.TOOL_NAMES)
+        self.assertIn("remove_badge", main_agent.MAIN_SYSTEM)  # told to confirm first and never act on its own
+        done = []
+        ok, _ = s._main_tool("A", s.generation, "remove_badge", {"ref": rows[0]["ref"]}, done, [], [])
+        self.assertTrue(ok)
+        self.assertEqual(done, [main_agent.BADGE_REMOVED.format(name=rows[0]["name"])])
+        left = {a["ref"] for a in s.phone_state("A")["badges"]["applications"]}
+        self.assertEqual(left, {rows[1]["ref"]})
+        for args in ({"ref": theirs}, {"ref": theirs, "slot": "B"}, {"ref": rows[0]["ref"]}, {}):
+            refused = []
+            ok, _ = s._main_tool("A", s.generation, "remove_badge", args, [], refused, [])
+            self.assertFalse(ok, args)
+        self.assertEqual(refused[-1][0], "remove that badge")
+        self.assertIn(theirs, {a["ref"] for a in s.phone_state("B")["badges"]["applications"]})
+
     def test_the_web_app_action_is_the_phone_own(self):
         self.assertIn("badge_public_active", server.APP_PHONE_ACTIONS)
         s = session(Reviewer())

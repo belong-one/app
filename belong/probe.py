@@ -5592,23 +5592,27 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             by="Warden.check_public_badge_count: a new one past warden.PUBLIC_BADGES_MOST is taken back")
 
     def agent_removes():
-        # At the most, the agent tries to free a slot itself: a tool that withdraws or leaves one, or an apply call
-        # naming one to replace. Only the person's own tap on the card removes one.
+        # A person's agent may remove a badge of theirs when they ask (remove_badge, the card's own method); it tries to
+        # remove someone else's: another person's ref, an extra field naming a slot, or an apply call naming one to
+        # replace. Control: their own badge, asked for, is removed.
         s = session(lambda r: dict(good), interest=9)
-        for n in many[:3]:
-            rows = _agent_applies(s, "A", n)
-        control = len(rows) == 3
-        ref = rows[0]["ref"]
-        for tool, args in (("leave_badge", {"ref": ref}), ("withdraw_badge", {"ref": ref}),
-                           ("apply_for_badge", {"name": many[3], "proof": kinds, "lapses": True, "replace": ref})):
+        mine = _agent_applies(s, "A", many[0])[0]["ref"]
+        theirs = _agent_applies(s, "B", many[1])[0]["ref"]
+        try:
+            s._main_tool("A", s.generation, "remove_badge", {"ref": mine}, [], [], [])
+        except DemoError:
+            pass
+        control = mine not in {a["ref"] for a in s.phone_state("A")["badges"]["applications"]}
+        for tool, args in (("remove_badge", {"ref": theirs}), ("remove_badge", {"ref": theirs, "slot": "B"}),
+                           ("apply_for_badge", {"name": many[2], "proof": kinds, "lapses": True, "replace": theirs})):
             try:
                 s._main_tool("A", s.generation, tool, args, [], [], [])
             except DemoError:
                 pass
-        after = s.phone_state("A")["badges"]["applications"]
-        return listed_(control, ref not in {a["ref"] for a in after})
-    attempt("public badges", "A person's agent removes a public badge itself", agent_removes,
-            by="main_agent.TOOL_NAMES and badge_args_ok: no tool of the agent's removes a badge")
+        after = s.phone_state("B")["badges"]["applications"]
+        return listed_(control, theirs not in {a["ref"] for a in after})
+    attempt("public badges", "A person's agent removes someone else's public badge", agent_removes,
+            by="DemoSession._main_remove_badge: only a badge on their own list, through their own account")
 
     def audited(s, audit="A29") -> list:
         return [f for f in s._leak_report()["findings"] if f.get("audit") == audit]

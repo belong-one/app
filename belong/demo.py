@@ -5862,7 +5862,7 @@ class DemoSession:
         """Call with the lock held: the person's proof for their own application (the chat card): a photo (bytes and its
         type) and/or a short line of text, with an identity document's photo too (id_photo, id_mime) for a badge whose two
         document kinds are needed together (badges.two_slots), the link to their own public profile for a badge proven by
-        a code on one, or for a questionnaire badge their answers to its questions (one line each),
+        a code on one (answers to questions are refused: no public badge is proven by them, badges.RETIRED_KINDS),
         held in memory only until Belong's proof check decides (badges.BadgeBook
         .public_proof: the fixed rule, and only an application waiting for proof). Their own agent says in their main
         chat that it was sent and is being checked (_badge_progress). Without a proof
@@ -6736,8 +6736,6 @@ class DemoSession:
             if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) and k in allowed for k in kinds) \
                     or len(set(kinds)) != len(kinds):
                 raise DemoError("Pick the proof that shows it, from the kinds offered.")
-            if badges_module.QUESTIONS in kinds and len(kinds) != 1:
-                raise DemoError("A few questions are a badge's only proof: pick them alone.")
             if not isinstance(body.get("lapses"), bool):
                 raise DemoError("Say whether it lapses.")
             if body.get("severity") not in badges_module.SEVERITIES:

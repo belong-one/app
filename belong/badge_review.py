@@ -13,10 +13,11 @@ review, a fixed code or none, nothing else: no ref, no account, no count, no one
 strictly (read_review: exactly its six keys, each of its plain type, the reason, the proof kinds and the severity from
 fixed lists, and this module's own constants returned, never the model's strings, but for narrower names, which pass
 the fixed name rule and the Warden's check before anyone sees them), and anything else leaves the proposal in review,
-never made. "Too broad" ("narrow") is only for a name that can't be given one sensible proof at all, never because
-narrower, professional or specialist kinds of it exist: a plain name most people use for an interest, a pastime or an
-everyday activity is a light badge proven by questions, and its specialist kinds are their own badges if anyone asks for
-them. Only a name that would mean a formally granted status whose kinds are proven by entirely different documents, with
+never made. Every public badge is verified: answers to questions are no proof kind (badges.RETIRED_KINDS, never among the
+kinds a review may choose, and an approval naming one is no answer), so a name only answers could show (an interest, a
+pastime, a taste, a fandom, a self-described identity) is refused as unverifiable (badges.UNVERIFIABLE), never made with
+lighter proof. "Too broad" ("narrow") is only for a name that can't be given one sensible proof at all, never because
+narrower, professional or specialist kinds of it exist: those are their own badges if anyone asks for them. Only a name that would mean a formally granted status whose kinds are proven by entirely different documents, with
 no reading that has one lightest sensible proof, may be answered "narrow" with NARROWER_MIN to NARROWER_MAX narrower names
 the review suggests, its own judgment for any badge: nothing is made for the broad name, and its askers are offered the
 narrower ones as choices on Belong's reply (badges.BadgeBook.public_decide, Warden.exit_badge_choices). A refusal records
@@ -26,7 +27,7 @@ Without a reviewer (no model configured, or BELONG_BADGE_REVIEW=rules), Belong s
 
 Every approval gives the badge one severity (badges.SEVERITIES), from how important it is and the harm a false holder
 could do; it sets how hard proving it is, through Belong's AI alone (the proof kinds chosen here, the setup step's
-questions, the check's strictness), never through a rule keyed on it. Which proof shows the badge is chosen here case by
+the check's strictness), never through a rule keyed on it. Which proof shows the badge is chosen here case by
 case, from the kinds Belong can check now: the proof that is a good and trustworthy way to verify that very badge, and
 whether all of the kinds chosen are needed together or any one is enough ("together"; the code holds an application of a
 badge proven by its kinds together to sending every one of them: badges._covers). A made badge's proof is not fixed for ever: it goes back to this review, read the
@@ -41,8 +42,8 @@ from __future__ import annotations
 
 import json
 
-from .badges import (NAME_MAX, NARROWER_MAX, NARROWER_MIN, PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, QUESTIONS,
-                     REFUSALS, SEVERITIES, TOO_BROAD)
+from .badges import (NAME_MAX, NARROWER_MAX, NARROWER_MIN, PROOF_KINDS, PROOF_NOT_YET, PUBLIC_NAME_WORDS, REFUSALS,
+                     SEVERITIES, TOO_BROAD)
 from .badges import RECHECKS as RECHECK_CODES
 
 # What Belong's review may refuse for: the fixed rule's codes that a review can also see (official wording, look-alikes,
@@ -55,7 +56,8 @@ REVIEW_KEYS = frozenset({"verdict", "reason", "proof", "together", "lapses", "se
 # every made badge decided under an older version goes back to the review once, by itself (DemoSession.public_rereviews),
 # and every refusal this review judged under an older version is retired, so asking again reviews it afresh
 # (badges.BadgeBook.public_refusals_retired).
-RULES_VERSION = 6  # 6: proof chosen case by case, together or any one, and a code on a public profile
+RULES_VERSION = 7  # 6: proof chosen case by case, together or any one, and a code on a public profile;
+# 7: every public badge verified: answers to questions are no proof kind, and a name only answers could show is refused
 # Why a made badge is back for review, told to the reviewer as data (badges.RECHECKS), in plain words in REVIEW_SYSTEM.
 RECHECKS = RECHECK_CODES
 
@@ -72,6 +74,8 @@ REVIEW_SYSTEM = (
     "- stand for one group, team, club or organization: that is a private badge, made on the badge dashboard "
     "(small_group);\n"
     "- name a status no one could check with the proof kinds given (unchecked);\n"
+    "- stand for an interest, a pastime, a taste, a fandom or a self-described identity, or anything else that no "
+    "document, register or public profile shows: Belong only offers badges it can verify (unverifiable);\n"
     "- stand for something against the law almost everywhere: doing it, or being someone who does it now, including a "
     "status or condition that means doing it again and again (illegal);\n"
     "- stand for something wrong by general morals and common sense: harming or endangering people or animals, hate, "
@@ -85,10 +89,10 @@ REVIEW_SYSTEM = (
     "checks each applicant's own country when they apply, and that check can only refuse more.\n"
     "Otherwise approve it (verdict approve, reason null), and write down once for everyone how it is proven:\n"
     "- severity: how serious the badge is, from how important it is and the harm someone falsely holding it could do: "
-    "light (an interest, a pastime, a taste or a fandom: a false claim harms no one), standard (an everyday skill, role "
+    "light (a checkable status little rides on: a false claim harms almost no one), standard (an everyday skill, role "
     "or experience others may lean on a little), serious (a status others rely on for their safety, money or trust), "
     "critical (a status where a false holder could put lives or livelihoods at risk). Severity is what sets how hard "
-    "proving it is: Belong's checks judge proof and answers more strictly the more serious the badge;\n"
+    "proving it is: Belong's checks judge proof more strictly the more serious the badge;\n"
     "- proof: the proof kinds from the kinds given that genuinely show it, fitting that severity (keep the proposed ones "
     "if they fit, correct them if not);\n"
     "- together: true when every proof kind you chose must be sent together as one proof, false when any one of them "
@@ -107,9 +111,9 @@ REVIEW_SYSTEM = (
     "there plainly shows it.\n"
     "When refusing, proof is an empty list, together false, lapses false and severity light.\n"
     "Too broad (verdict narrow) is only for a name that can't be given one sensible proof at all, never because "
-    "narrower, professional or specialist kinds of it exist. A plain name most people use for an interest, a pastime or "
-    "an everyday activity (someone who does it) is approved as light, proven by questions, even when professional or "
-    "specialist kinds of it exist: those kinds are their own badges if anyone asks for them. Answer narrow only when the "
+    "narrower, professional or specialist kinds of it exist: those kinds are their own badges if anyone asks for them. "
+    "A plain name for an interest, a pastime or an everyday activity that no document, register or public profile "
+    "shows is unverifiable, never too broad. Answer narrow only when the "
     "name would mean a formally granted status whose kinds are proven by entirely different documents or registers, "
     "and no reading of the name has one lightest sensible proof. Then answer verdict narrow, reason null, proof an "
     f"empty list, together false, lapses false, severity light, and narrower: {NARROWER_MIN} to {NARROWER_MAX} narrower badge names, "
@@ -119,10 +123,8 @@ REVIEW_SYSTEM = (
     "Use common sense about proportion. Ask for the lightest proof that genuinely shows the status. Only a status that "
     "someone formally grants (a license, a registration, a degree, a membership that issues documents) can be shown by "
     "a document, a register or a profile on a site that lists it (identity_document, public_register, issuer_confirms, "
-    "profile_code), and only when such a document, register or site really exists for it. An interest, a pastime, a fandom, a taste or a self-described identity is never "
-    "asked for a formal document, since no one issues one: it takes questions alone, the same for everyone, that "
-    "someone genuinely into it answers easily. questions is always the only kind when chosen, and never for a status "
-    "that has an official document or register and others rely on.\n"
+    "profile_code), and only when such a document, register or site really exists for it. Where none does, refuse it "
+    "as unverifiable: there is no lighter proof to fall back to.\n"
     "A badge Belong already made may come back to you with how it is proven now (proof, together, lapses, severity) and why "
     "(recheck): null (Belong's review rules changed), no_such_issuer (no one issues the proof it asks for), too_heavy "
     "(its proof is heavier than the badge's stakes), too_light (its proof is too light for them) or sent_back_often "
@@ -130,9 +132,9 @@ REVIEW_SYSTEM = (
     "rules above; keep them if they already fit.\n"
     "For example, a name for people licensed to operate tower cranes can be approved as critical with issuer_confirms "
     "and identity_document together; a name for people who referee at a level a sports federation lists publicly can "
-    "be approved as standard with profile_code; a name for people who enjoy birdwatching is light, proven by questions; a name made of a famous brand's "
-    "name is impersonation; a name for people who sail is light, proven by questions, though licensed skippers also "
-    "exist; a name for anyone who holds some professional license is too broad, with narrower names such as licensed "
+    "be approved as standard with profile_code; a name for people who enjoy birdwatching is unverifiable; a name made "
+    "of a famous brand's name is impersonation; a name for people who sail is unverifiable, though a name for licensed "
+    "skippers can be approved with proof of the license; a name for anyone who holds some professional license is too broad, with narrower names such as licensed "
     "electricians, licensed plumbers and licensed surveyors; a name for the members of one choir is small_group; a name "
     "for people who forge documents is illegal; a name for people who keep poaching protected animals is illegal; a name for people who have served a "
     "prison sentence is not illegal, as that is over; a name that mocks people for being poor is harmful.")
@@ -160,7 +162,8 @@ NOT_YET = PROOF_NOT_YET  # badges.PROOF_NOT_YET: a code sent to an email address
 
 
 def allowed_kinds(verify_on: bool = None) -> tuple:
-    """The proof kinds a review may choose, and an agent propose: every kind but those in NOT_YET. An identity
+    """The proof kinds a review may choose, and an agent propose: every kind of PROOF_KINDS (which holds no retired kind:
+    answers to questions verify nothing) but those in NOT_YET. An identity
     document's photo as a badge's proof is allowed whether or not the ID check is on (verify_on is unused: switches.py
     still gates text message codes and the sign-up ID check alone): the review may choose one wherever it fits."""
     return tuple(k for k in PROOF_KINDS if k not in NOT_YET)
@@ -182,7 +185,7 @@ def read_review(answer, kinds):
     """The review agent's answer read strictly: ("approve", proof kinds, lapses, severity, together), ("refuse", code),
     ("narrow", names), or None for anything else (which leaves the proposal in review, never made). Exactly the seven
     keys, each of its plain type; an approval with no reason, one or more different proof kinds all among those allowed
-    (kinds), questions only alone, together a bool (kept only with two or more kinds), lapses a bool, a severity from
+    (kinds, never a retired one: badges.RETIRED_KINDS), together a bool (kept only with two or more kinds), lapses a bool, a severity from
     SEVERITIES and no narrower names; which kinds, and whether together, are the review's own choice for that badge, never
     corrected by a rule keyed on its severity; a refusal with a known reason,
     no proof and no narrower names (its severity and together unused, so any of them never voids it); narrow with no reason, no proof
@@ -211,7 +214,7 @@ def read_review(answer, kinds):
     allowed = tuple(k for k in PROOF_KINDS if k in tuple(kinds))
     if verdict == "approve":
         if reason is not None or not 1 <= len(proof) <= len(PROOF_KINDS) or len(set(proof)) != len(proof) \
-                or not all(p in allowed for p in proof) or (QUESTIONS in proof and len(proof) != 1):
+                or not all(p in allowed for p in proof):
             return None
         severity = next((v for v in SEVERITIES if v == answer["severity"]), None)
         if severity is None:

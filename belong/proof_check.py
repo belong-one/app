@@ -56,7 +56,8 @@ by that fixed rule on the API's own markers, never by reading the model's prose,
 refuses a whole answer for any other link. Research notes so carry no citation links into the setup step, which used to
 copy them and be refused whole.
 
-Two more steps are about the badge or a questionnaire:
+Two more steps are about the badge or a questionnaire (the second unused now: every public badge is verified, and answers
+to questions are no proof kind, badges.RETIRED_KINDS, so no badge is set up with questions and none takes answers):
 
   setup, once for each made badge (again once per setup rules version: badges.SETUP_RULES), before anyone sends
      anything (setup_request: the badge's name, its proof kinds, whether they are needed together, its severity and its
@@ -187,7 +188,6 @@ KIND_WORDS = (
     "never shows it is theirs); "
     "public_register: an official public register of people licensed or registered for this; "
     "issuer_confirms: the body that grants this status confirms it (a letter, a certificate or a card it issued); "
-    "questions: a few questions, the same for everyone, that someone genuinely into it answers in their own words; "
     "profile_code: a one-time code Belong gives the applicant, which they put on their own public profile on a site "
     "that shows this status (a register's, an issuing body's or a ranking's public listing where holders keep a "
     "profile); Belong opens the page and checks the code is there")
@@ -196,7 +196,7 @@ KIND_WORDS = (
 # write what to send and judge what was sent are told the badge's severity and scale to it. No table in code does.
 SEVERITY_TEXT = (
     "Severity says how serious the badge is, from how important it is and the harm someone falsely holding it could "
-    "do: light (an interest, a pastime, a taste or a fandom: a false claim harms no one), standard (an everyday skill, "
+    "do: light (a checkable status little rides on: a false claim harms almost no one), standard (an everyday skill, "
     "role or experience others may lean on a little), serious (a status others rely on for their safety, money or "
     "trust), critical (a status where a false holder could put lives or livelihoods at risk). The more serious the "
     "badge, the more it takes to prove it; the lighter, the less.")
@@ -350,21 +350,20 @@ SETUP_SYSTEM = (
     "register they ask for; too_heavy when they ask for more than the badge's severity calls for; too_light when they "
     "are too light for it. Judge from the research notes whether such a document or register exists.\n"
     f"guide: one plain sentence of at most {GUIDE_MAX} characters that tells an applicant exactly what to send for "
-    "these kinds of proof and nothing more: which document, card, letter or register entry, by its proper name. For "
-    "questions, say briefly that they answer a few questions.\n"
+    "these kinds of proof and nothing more: which document, card, letter or register entry, by its proper name.\n"
     f"about: one plain sentence of at most {ABOUT_MAX} characters saying what holding this badge means, the same for "
     "everyone who holds it, nothing about anyone in particular.\n"
-    f"checklist: unless the kinds are questions, {CHECKLIST_MIN} to {CHECKLIST_MAX} short items, each at most "
+    f"checklist: {CHECKLIST_MIN} to {CHECKLIST_MAX} short items, each at most "
     f"{CHECK_ITEM_MAX} characters, of what this badge's proof must plainly show for it, specific to it (for a trade "
     "certificate, say: who issued it, the trade it is for, that it is still current). Each a plain phrase, no "
-    "sentence punctuation. For questions, an empty list.\n"
-    "where: unless the kinds are questions, when the status is formally granted and its proper document or register "
+    "sentence punctuation.\n"
+    "where: when the status is formally granted and its proper document or register "
     "differs between countries, one entry for each of the main countries that grant it, from the notes, at most "
     f"{WHERE_MAX}: country, that country's ISO 3166-1 alpha-2 code (two capital letters), and proof, one plain phrase "
     f"of at most {WHERE_ITEM_MAX} characters naming that country's proper document or register entry by what people "
     "there call it and who issues or keeps it (for a commercial pilot, say: a commercial pilot license from the civil "
     "aviation authority), no sentence punctuation, never anything else. An empty list when no one formally grants it, "
-    "when it is the same everywhere (the guide alone names it then), and for questions. Applicants read the list and "
+    "when it is the same everywhere (the guide alone names it then). Applicants read the list and "
     "find their own country; nothing about them is ever known.\n"
     "by_place: whether what proves this badge depends on where its holder holds it: true when different bodies grant, "
     "issue or register it in different countries or regions, so what to send differs by place; false when one body, "
@@ -372,14 +371,8 @@ SETUP_SYSTEM = (
     "the badge's name already fixes where it is granted (it names a country, a state, a province, a city or a body of "
     "one place, such as a licensed land surveyor in one named province or a ferry captain licensed by one named state): then "
     "the guide, checklist and where name that place's own granting body and documents directly, and where lists only "
-    "that place's country or is empty. Always false for questions. Applicants are asked where they hold it only when it "
-    "is true.\n"
-    "questions: only when the kinds are questions, as few short questions as the severity calls for, from "
-    f"{QUESTIONS_MIN} to {QUESTIONS_MAX}: one or two for a light badge, more only for a more serious one. Each is one "
-    "someone genuinely into what the badge stands for answers easily in their own words: about their own experience, "
-    "tastes and knowledge of it, never one with a single right answer that could be looked up. Keep them light and "
-    f"friendly. Each one plain question of at most {QUESTION_MAX} characters, ending with a question mark. Otherwise "
-    "an empty list.\n"
+    "that place's country or is empty. Applicants are asked where they hold it only when it is true.\n"
+    "questions: always an empty list.\n"
     "Never say official, verified, authorized or certified, and never name Belong: your words say what to send, never "
     "vouch for anything. "
     "Never ask for a name, an address, contact details, an age or birthday, money, health, beliefs, where they live "

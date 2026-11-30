@@ -27,8 +27,7 @@ import json
 import re
 
 from . import preferences
-from .badges import (AGAIN, ANSWERS_SHORT, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, again_words,
-                     short_lines)
+from .badges import AGAIN, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, again_words
 from .schema import AGE_BANDS, GENDERS
 
 MAIN_ROUNDS = 6  # the main chat's rounds of tool calls in one turn
@@ -152,9 +151,11 @@ MAIN_SYSTEM = (
     "saying what it's for, ask what it's for and call nothing yet: never take it from their info, their listings or "
     "anything else in the data below. Choose a short neutral name for the "
     "role or status itself, as such a badge is usually called (a few plain words, not their phrasing, never naming a "
-    "person, a company or Belong), the proof kinds that could show it from those Belong can check now (questions "
-    "alone for a light interest or pastime, a document or register for a regulated or high-stakes status), and "
-    "whether it lapses. When they say where they hold it (a country, a state or province, a city), keep the name "
+    "person, a company or Belong), the proof kinds that could show it from those Belong can check now (a document, a "
+    "register or a profile on a site that shows it; never answers to questions, which Belong doesn't accept as proof), "
+    "and whether it lapses. Belong only offers badges it can verify: when nothing Belong can check would show it "
+    "(an interest, a pastime or a taste), still call apply_for_badge, with proof an empty list, and its result says "
+    "Belong's answer. When they say where they hold it (a country, a state or province, a city), keep the name "
     "for the status itself and give that place as country and region: their card then starts there. Never take it "
     "from their info or anything else. Reuse a name from the list of public badges Belong has made when one fits. Never ask them to name it or "
     "pick the proof. Belong checks their proof, never you: never say they hold a badge, or that their proof passed, "
@@ -307,7 +308,7 @@ MAIN_TOOLS = [
                                                                     "chosen by you."},
                           "proof": {"type": "array", "items": {"type": "string", "enum": [k for k in PROOF_KINDS if k not in PROOF_NOT_YET]},
                                     "description": "The proof kinds that could show it, from those Belong can check "
-                                                   "now."},
+                                                   "now; an empty list when none could."},
                           "lapses": {"type": "boolean", "description": "Whether it ends: the proof expires, or a "
                                                                        "year passes."},
                           "country": {"type": ["string", "null"], "description": "Where they said they hold it, as an "
@@ -430,9 +431,7 @@ BADGE_STATES = {"waiting": "applied; waiting for the badge to open",
 # Said after a held one's state, in fixed words: whether it is turned on (shown on their profile) or off.
 BADGE_ON = "; turned on: shown on their profile"
 BADGE_OFF = "; turned off: kept, but not shown or used"
-# Said instead, in fixed words: a held badge proven by questions (never to be taken for a checked document), and an
-# application whose last proof was sent back for another (badges.RESEND).
-BADGE_HELD_BY_QUESTIONS = "they hold it, proven by answering a few questions, not by a document"
+# Said instead, in fixed words: an application whose last proof was sent back for another (badges.RESEND).
 BADGE_SEND_AGAIN = "applied; their last proof was sent back, and they can send another on its card"
 BADGE_ASKS_ANEW = "applied; the badge now asks for something different, which they send on its card"
 
@@ -451,17 +450,14 @@ def badge_already(row: dict, cards: bool, can_check: bool) -> str:
 # What the person's own agent says in their main chat when one of their own applications moves on
 # (DemoSession._badge_progress; TRUST.md #150): fixed words only, built from their own rows as the Warden let them out,
 # at most once for each change of state; never a count, never anyone else. A sent-back proof says the card's own words
-# (badges.again_words: AGAIN, or with which part of what was sent it was about AGAIN_PART; and for answers which fell
-# short: badges.short_lines); one that closed, gone from their view at once,
+# (badges.again_words: AGAIN, or with which part of what was sent it was about AGAIN_PART); one that closed, gone from their view at once,
 # its fixed reason (badge_closed), with no card.
 BADGE_PROOF_SENT = "Thanks, I've sent your proof for {name}. Belong is checking it now."
-BADGE_ANSWERS_SENT = "Thanks, I've sent your answers for {name}. Belong is checking them now."
 BADGE_NOW_HELD = "Belong checked it: you now hold {name}."
 # A new holding that starts turned off (badges.ACTIVE_MAX already on): said with it, in fixed words.
 BADGE_NOW_HELD_OFF = ("Belong checked it: you now hold {name}. You can show 3 badges at a time, so it starts turned off; "
                       "turn one off to show it.")
 BADGE_SENT_BACK = "Belong sent back your proof for {name}. {again}"
-BADGE_ANSWERS_BACK = "Belong sent back your answers for {name}. {again}"
 BADGE_CLOSED_NOW = "Your application for {name} closed: {why}."
 BADGE_ASKS_CHANGED = "Your application for {name}: {again}"
 BADGE_OPENED = "{name} is open: send your proof on its card."
@@ -483,18 +479,16 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
     if before is None or not isinstance(row, dict) or badge_token(row) == tuple(before):
         return None
     was, state, name = before[0], row.get("state"), row.get("name")
-    answers = ((row.get("proof") or {}).get("kinds") if isinstance(row.get("proof"), dict) else None) == ["questions"]
     if state == "checking" and was in ("proof", "waiting"):
-        return (BADGE_ANSWERS_SENT if answers else BADGE_PROOF_SENT).format(name=name)
+        return BADGE_PROOF_SENT.format(name=name)
     if state == "held" and was != "held":
         return (BADGE_NOW_HELD_OFF if row.get("active") is False else BADGE_NOW_HELD).format(name=name)
     if state == "proof" and row.get("again") == BADGE_CHANGED and was == "checking":  # not a proof refused
         return BADGE_ASKS_CHANGED.format(name=name, again=AGAIN[BADGE_CHANGED])
     if state == "proof" and row.get("again") in AGAIN and was == "checking":
         again = " ".join([again_words(row["again"], row.get("again_part")),
-                          *(short_lines(row.get("short")) if row["again"] == ANSWERS_SHORT
-                            else [badge_missing(row.get("missing"))] if row.get("missing") else [])])
-        return (BADGE_ANSWERS_BACK if answers else BADGE_SENT_BACK).format(name=name, again=again)
+                          *([badge_missing(row.get("missing"))] if row.get("missing") else [])])
+        return BADGE_SENT_BACK.format(name=name, again=again)
     if state == "proof" and was == "waiting":
         return (BADGE_OPENED_NO_CHECK if not can_check else BADGE_OPENED if cards else BADGE_OPENED_IN_APP).format(
             name=name)
@@ -512,12 +506,9 @@ def badge_closed(name, why, choices=None, cards: bool = True):
 
 
 def _badge_state(a: dict) -> str:
-    """One application's state in fixed words for the person's own context (BADGE_STATES and the three above). A held
-    one's proof kinds are how it was proven when granted (badges.BadgeBook.public_applications_of)."""
-    kinds = (a.get("proof") or {}).get("kinds") if isinstance(a.get("proof"), dict) else None
+    """One application's state in fixed words for the person's own context (BADGE_STATES and the two above)."""
     if a.get("state") == "held":
-        return (BADGE_HELD_BY_QUESTIONS if kinds == ["questions"] else BADGE_STATES["held"]) \
-            + (BADGE_OFF if a.get("active") is False else BADGE_ON)
+        return BADGE_STATES["held"] + (BADGE_OFF if a.get("active") is False else BADGE_ON)
     if a.get("state") == "proof" and a.get("again") == BADGE_CHANGED:
         return BADGE_ASKS_ANEW
     if a.get("state") == "proof" and a.get("again"):

@@ -30,7 +30,7 @@ main agent (DemoSession._main_apply_for_badge): the person says what they want a
 agent chooses the badge's name and the proof it proposes (fixed PROOF_KINDS, and whether it lapses). Every ask first meets
 a fixed rule (public_name_problem: Belong's trust words, official wording, contact details, a slur, more than
 PUBLIC_NAME_WORDS words, a word with digits or another script's letters passing for its letters; and
-public_proof_problem: proof only of the kinds Belong can check now), and asks with the same key
+public_proof_problem: proof only of the kinds Belong can check now, never answers to questions: UNVERIFIABLE), and asks with the same key
 (public_key: case, widths, accents, other scripts' look-alikes and a plural read as one) are one proposal. Interest is
 the number of different accounts that asked, each kept only as a keyed hash of the proposal's ref and the account
 (asker_key), so a copy of the database can't tell who asked, or join one person's asks. Saying something personal
@@ -74,8 +74,10 @@ badge (until a year at most, or the proof's own day, when the badge lapses); a r
 waiting for proof with that code, until RESEND_MOST of them, and any other refusal closes it with a fixed reason
 (APP_CLOSED); anything else is tried again, CHECK_TRIES times, then closes. Every made badge says what to send before
 anything is sent (send_words: a line written once for everyone by Belong's proof-check AI and let through by the Warden,
-or fixed words from its kinds), and a light badge proven by QUESTIONS alone takes answers to its own few questions instead
-of a photo or a number (answers_problem), held and dropped like any proof. The proof is dropped at the decision. A person
+or fixed words from its kinds). Every public badge is verified: answers to a few questions (QUESTIONS) are no proof
+kind any more (RETIRED_KINDS: never proposed, approved, set up or applied with), so a name whose only proof would be
+answers is refused (UNVERIFIABLE), and a made badge whose proof let answers pass is closed when a book opens on its store
+(_unverified_removed). The proof is dropped at the decision. A person
 sees only their own applications, in four states (waiting for the badge, send proof, being checked, held), never a
 count, and can leave a badge or withdraw an application at any time, one still waiting for its badge included (their
 ask then no longer counts: public_leave). One that is over (Belong refused the badge, or the application closed for any
@@ -92,8 +94,8 @@ match, an introduction or the Matchmaker.
                       needed together: together) with its severity (SEVERITIES)
                       and the review rules' version they were decided under (rules), its number once made, when a review
                       last failed, a RECHECKS code while it waits to go back to review and the version that last sent it
-                      back (recheck, rechecked), and its setup once made: what to send (guide, and a questionnaire
-                      badge's questions as a JSON list), what it means and the checklist of what its proof must
+                      back (recheck, rechecked), and its setup once made: what to send (guide; questions, a JSON list
+                      kept only from when answers were a proof kind, always NULL now), what it means and the checklist of what its proof must
                       show (about, checklist as a JSON list), where it comes from in the main countries that grant
                       it (where_list, a JSON list of {country, proof}), for a badge proven by a code on a public
                       profile the sites where such a profile shows it (sites, a JSON list of bare domain names: SITES_MAX
@@ -335,6 +337,7 @@ class BadgeBook:
         self._closed = {}
         if store is not None:
             self._proofs_lost()
+            self._unverified_removed()
             self._refusals_retired()
             self._closed_trimmed()
             self._setups_renewed()
@@ -348,6 +351,44 @@ class BadgeBook:
                                            "state='checking'"))
         except Exception:
             pass
+
+    def _unverified_removed(self, now=None) -> int:
+        """A new book on a store: every public badge is verified, so nothing stays proven by a retired kind (RETIRED_KINDS:
+        answers to questions). A made badge whose proof holds one (alone, or as one of "any one of these") is taken away
+        the way Belong removes a badge (state removed, its name refused with UNVERIFIABLE until Belong clears it), its
+        setup and place research dropped, and every application of it closes with UNVERIFIABLE (_app_closed: gone from
+        its applicant's view at once, their own agent saying why once). A holding of any other badge that was proven by a
+        retired kind (proven_kinds, recorded when it was granted) closes the same way, the badge itself staying as it
+        is. Any proof held for them is dropped. Runs by itself, by code, never a hand edit: how many applications
+        closed."""
+        day = _day(now) if now else datetime.utcnow().date().isoformat()
+        retired = lambda text: any(k in RETIRED_KINDS for k in str(text or "").split(","))
+
+        def run(db):
+            closed, refs = 0, []
+            for r in db.execute("SELECT ref, proof FROM public_badges WHERE state='made'").fetchall():
+                if not retired(r["proof"]):
+                    continue
+                refs.append(r["ref"])
+                db.execute("UPDATE public_badges SET state='removed', why=?, recheck=NULL, setup=NULL, guide=NULL, "
+                           "questions=NULL, about=NULL, checklist=NULL, where_list=NULL, sites=NULL, by_place=NULL "
+                           "WHERE ref=?", (UNVERIFIABLE, r["ref"]))
+                db.execute("DELETE FROM public_badge_places WHERE ref=?", (r["ref"],))
+                for (key,) in db.execute("SELECT app_key FROM public_badge_apps WHERE ref=? AND state!='closed'",
+                                         (r["ref"],)).fetchall():
+                    closed += self._app_closed(db, r["ref"], key, UNVERIFIABLE, day)
+            for a in db.execute("SELECT ref, app_key, proven_kinds FROM public_badge_apps WHERE state='held'").fetchall():
+                if retired(a["proven_kinds"]):
+                    refs.append(a["ref"])
+                    closed += self._app_closed(db, a["ref"], a["app_key"], UNVERIFIABLE, day)
+            return closed, refs
+        try:
+            closed, refs = self._tx(run, delete=True)
+        except Exception:
+            return 0
+        for ref in set(refs):
+            self._drop_proofs(ref)
+        return closed
 
     def _setups_renewed(self) -> None:
         """A new book on a store: every made badge set up, or left with fixed words, under older setup rules than
@@ -385,7 +426,7 @@ class BadgeBook:
         try:
             self._tx(lambda db: [
                 db.execute(f"DELETE FROM public_badge_apps WHERE state='closed' AND COALESCE(why, '') NOT IN ({marks}) "
-                           "AND ((wrong=0 AND misfit=0) OR COALESCE(why, '')='removed')", APP_FINAL),
+                           "AND ((wrong=0 AND misfit=0) OR COALESCE(why, '') IN ('removed', 'unverifiable'))", APP_FINAL),
                 db.execute("UPDATE public_badge_apps SET tries=0, failed_at=NULL, until=NULL, again=NULL, again_part=NULL, short=NULL, "
                            "missing=NULL, proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL "
                            "WHERE state='closed'"),
@@ -455,8 +496,9 @@ class BadgeBook:
         if row is None or row["state"] == "closed":
             return False
         # A badge Belong removed takes no new application (until staff clear it, which deletes its rows), so how many
-        # proofs were sent back and whether one didn't fit serve no rule there.
-        if why in APP_FINAL or (why != "removed" and (int(row["wrong"] or 0) > 0 or int(row["misfit"] or 0) == 1)):
+        # proofs were sent back and whether one didn't fit serve no rule there; nor for a holding closed because what
+        # proved it is no proof any more (UNVERIFIABLE).
+        if why in APP_FINAL or (why not in APP_REMOVED and (int(row["wrong"] or 0) > 0 or int(row["misfit"] or 0) == 1)):
             db.execute("UPDATE public_badge_apps SET state='closed', why=?, decided_on=?, decided_by=COALESCE(?, "
                        "decided_by), tries=0, failed_at=NULL, until=NULL, again=NULL, again_part=NULL, short=NULL, missing=NULL, "
                        "proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL, active=NULL WHERE ref=? AND "
@@ -497,7 +539,7 @@ class BadgeBook:
             return None
         key = self.asker_key(ref, account)
         if b["state"] == "removed":
-            return {"why": "removed", "choices": None}
+            return {"why": UNVERIFIABLE if b["why"] == UNVERIFIABLE else "removed", "choices": None}
         if b["state"] == "refused":
             if not self._rows("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key)):
                 return None
@@ -2433,12 +2475,17 @@ PUBLIC_WAITING_DAYS = 180  # a proposal still waiting for interest is dropped af
 ASKS_KEPT_DAYS = NOTICE_DAYS  # asks of a made or refused badge are deleted after this
 MADE_NAMES_MAX = 200  # made badges' names a person's agent is given at most
 PUBLIC_STATES = ("waiting", "reviewing", "made", "refused", "removed")
-PROOF_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
-# A short questionnaire, the same for everyone (QUESTIONS_MIN to QUESTIONS_MAX questions Belong's proof-check AI writes
-# once for the badge, proof_check.setup_request, choosing how many by the badge's severity within these bounds alone).
-# Belong's review chooses it, like every kind, by how serious the badge is. It is always the badge's only kind
-# (public_proof_problem, public_decide), so a badge proven by answers can never pass for one proven by a document.
+PROOF_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "profile_code")
+# Every public badge is verified (the owner's choice, 2026-12-01): answers to a few questions verify nothing, so they are
+# no proof kind of a public badge, not alone and not as one of "any one of these". RETIRED_KINDS are kinds a public badge
+# was once proven by: never in PROOF_KINDS, so no agent proposes one (public_proof_problem refuses it as UNVERIFIABLE), no
+# review or staff approval gives one (_approval, badge_review.read_review), no setup writes questions, and a made badge
+# still proven by one is closed when a book opens on its store (_unverified_removed), its applications and holdings
+# closed with UNVERIFIABLE, said once to each. The questionnaire code that remains (stored_questions, answers_problem,
+# ANSWERS_SHORT) is never reached by a badge's own kinds; anything ever offered again for a light interest will be
+# something other than a badge.
 QUESTIONS = "questions"
+RETIRED_KINDS = (QUESTIONS,)
 QUESTIONS_MIN, QUESTIONS_MAX = 1, 5
 # How serious a badge is: one level Belong's review gives each badge when it makes it (badge_review.read_review), from how
 # important the badge is and the harm someone falsely holding it could do. It is the only thing that sets how hard
@@ -2451,7 +2498,7 @@ SEVERITIES = ("light", "standard", "serious", "critical")
 # table here and never a floor keyed on its severity: the review chooses, from the kinds Belong can check now, the proof
 # that is a good and trustworthy way to verify that very badge, alone or together, and whether all the kinds it chose
 # are needed together (together: one proof made of all of them) or any one of them is enough. Code fixes only shapes:
-# questions only alone, together only with two or more kinds, and an application of a badge proven by its kinds together
+# kinds only from PROOF_KINDS (never a retired one), together only with two or more kinds, and an application of a badge proven by its kinds together
 # sends every one of them before it is checked (_covers) and is never granted without them.
 ID_DOC, ISSUER_DOC = "identity_document", "issuer_confirms"
 # A code on a public profile: Belong gives each application its own one-time code (profile_code: "belong-" and
@@ -2479,7 +2526,7 @@ SITE_NOT_PUBLIC = ("localhost", "local", "internal", "intranet", "private", "cor
 _SITE = re.compile(r"(?=.{4,100}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
                "public_register": "a public register", "issuer_confirms": "a letter, certificate or card from whoever "
-               "grants it", "questions": "answers to a few questions", "profile_code": "a code on a public profile"}
+               "grants it", "profile_code": "a code on a public profile"}
 QUESTION_MAX = 160  # characters of one question
 GUIDE_MAX = 160  # characters of the one line that says what proof to send
 # What Belong's proof-check AI also writes once for each made badge at its setup, the same for everyone and nothing about
@@ -2502,8 +2549,9 @@ WHERE_MIN, WHERE_MAX = 0, 8
 WHERE_ITEM_MAX = 100  # characters of one country's phrase
 # The setup rules' version: bumped whenever the setup step's prompt or what it writes changes, so every made badge set up
 # (or left with fixed words) under an older one is set up again, once, by itself (BadgeBook._setups_renewed).
-SETUP_RULES = 10  # 9: research notes without the web search's citations; proof researched for where it is held;
+SETUP_RULES = 11  # 9: research notes without the web search's citations; proof researched for where it is held;
 # 10: whether what proves a badge depends on where it is held (by_place), so a place is asked only where it matters
+# 11: no questionnaire: every public badge is verified, so the setup never writes questions
 # Where an applicant holds the badge (SPEC §2, "Public badges", "Where you hold it"; TRUST.md #159). An application
 # waiting for proof of a badge proven by anything but answers carries its applicant's own place: a country (an ISO
 # 3166-1 alpha-2 code the published world list knows: place_country) and, only where that country's own research says
@@ -2540,12 +2588,11 @@ PHOTO_KINDS = ("identity_document", "issuer_confirms")
 NUMBER_KINDS = ("public_register",)
 LINK_KINDS = (PROFILE_CODE,)  # the kind a link to a public profile shows
 # What to send, in fixed words built from the badge's proof kinds, when its own line isn't there (no setup yet, or its
-# line failed the Warden's check), and what a questionnaire badge says while it has no questions.
+# line failed the Warden's check).
 KIND_SEND = {"identity_document": "a clear photo of your passport, national identity card or driving license",
              "email_code": "a code sent to your organization's mail",
              "public_register": "your registration or license number as it appears on your license, so it can be checked with whoever issued it",
              "issuer_confirms": "a photo of the certificate, card or letter that grants it",
-             "questions": "answers to a few short questions",
              "profile_code": "a code on your profile at a site that shows it"}
 # The same words, short, for a badge with more kinds than KIND_SEND's words fit in one line (GUIDE_MAX): the fixed line
 # names every kind's proof, never a generic "the proof this badge needs".
@@ -2583,7 +2630,12 @@ REFUSALS = {
     "proof": "Belong can't check it with that proof",
     "not_opened": "not enough people asked for it in time",
     "too_broad": "its name is too broad to check one way",
+    "unverifiable": "Belong only offers badges it can verify",
 }
+# A badge nothing but answers to questions could show (an interest, a pastime, a taste, a fandom): refused by the fixed
+# rule when its proof proposes a retired kind (public_proof_problem), and by Belong's review when no kind it can check
+# shows it; and why a made badge still proven by answers was closed for its applicants and holders (_unverified_removed).
+UNVERIFIABLE = "unverifiable"
 # A name too broad to check one way: Belong's review may answer so (badge_review.read_review's "narrow") with narrower
 # names it suggests, its own judgment for any badge. Each must pass the fixed name rule (public_name_problem) and the
 # Warden's check (Warden.exit_badge_choices) and can't be the broad name again; at most NARROWER_MAX are kept on the
@@ -2605,6 +2657,7 @@ APP_CLOSED = {
     "not_allowed_where_you_are": "it isn't allowed in your country",
     "unchecked_proof": "Belong couldn't check the proof",
     "removed": "Belong removed the badge",
+    "unverifiable": "Belong only offers badges it can verify",
     "lapsed": "it ran out",
     "tries": "the proof was sent back too many times",
 }
@@ -2644,13 +2697,15 @@ RESEND_SPENT = "tries"  # the RESEND_MOST-th proof sent back closes the applicat
 # look genuine nor tries run out are undone by asking again. Any other closed application starts again on a new ask,
 # carrying over how many proofs were sent back.
 APP_FINAL = ("not_genuine", RESEND_SPENT)
+# Closures that keep nothing of the application, whatever was sent back before: the badge was removed, or what proved it
+# is no proof any more (UNVERIFIABLE).
+APP_REMOVED = ("removed", "unverifiable")
 # Why a proof was sent back, said plainly as a refusal, then what would be accepted instead (the card shows it in the
 # error color, above what to send).
 AGAIN = {"not_shown": "That proof didn't clearly show you hold this badge. Please send one that does.",
          "unreadable": "That proof couldn't be read. Please send a clearer one.",
          "wrong_kind": "That isn't a kind of proof this badge accepts. Please send one that is.",
          "expired": "That proof has expired. Please send one that's still current.",
-         ANSWERS_SHORT: "Some answers fell short. Please send new answers to those.",
          NAMES_DIFFER: "The name on your ID doesn't match the name on your other document. Please send photos where "
                        "they match.",
          PAGE_UNREACHABLE: "Belong couldn't open that page. Please check it's public and send the link again.",
@@ -3149,7 +3204,7 @@ def send_words(kinds, guide, questions, setup, together=False) -> tuple:
 
 def _approval(verdict):
     """An approval as Belong's review gives it (badge_review.read_review) or Belong staff do, read by its fixed shape:
-    ("approve", one or more different proof kinds, questions only alone, whether it lapses, a severity) and, as a fifth
+    ("approve", one or more different proof kinds of PROOF_KINDS, never a retired one, whether it lapses, a severity) and, as a fifth
     part, whether its kinds are needed together (a bool; missing reads as any one being enough). Returns it as
     ("approve", kinds in PROOF_KINDS order, lapses, severity, together), together only with two or more kinds, or None.
     Which kinds, and whether together, are the review's choice for that badge: no rule here ties them to its severity."""
@@ -3159,7 +3214,7 @@ def _approval(verdict):
     together = verdict[4] if len(verdict) == 5 else False
     if not (isinstance(kinds, tuple) and 1 <= len(kinds) <= len(PROOF_KINDS) and len(set(kinds)) == len(kinds)
             and all(k in PROOF_KINDS for k in kinds) and isinstance(lapses, bool) and severity in SEVERITIES
-            and isinstance(together, bool) and not (QUESTIONS in kinds and len(kinds) != 1)):
+            and isinstance(together, bool) and not any(k in RETIRED_KINDS for k in kinds)):
         return None
     kinds = tuple(k for k in PROOF_KINDS if k in kinds)
     return "approve", kinds, lapses, severity, together and len(kinds) >= 2
@@ -3401,12 +3456,14 @@ def public_name_problem(name):
 
 def public_proof_problem(proof, lapses, kinds=PROOF_KINDS):
     """The fixed rule on the proof a person's agent proposes for a public badge: one to len(PROOF_KINDS) different kinds,
-    each one Belong can check now (kinds: PROOF_KINDS, less an identity document while the ID check is off), and
-    lapses true or false; questions only alone (QUESTIONS). "proof", or None."""
+    each one Belong can check now (kinds: those of PROOF_KINDS badge_review.allowed_kinds gives), and lapses true or
+    false. No kind at all (the agent found nothing Belong can check that shows it), or a retired kind anywhere in it
+    (answers to questions, alone or among others), is UNVERIFIABLE: Belong offers only badges it can verify, and never
+    falls back to answers. "unverifiable", "proof", or None."""
+    if type(proof) in (list, tuple) and (not proof or any(type(k) is str and k in RETIRED_KINDS for k in proof)):
+        return UNVERIFIABLE
     if not (type(proof) in (list, tuple) and 1 <= len(proof) <= len(PROOF_KINDS) and len(set(map(str, proof))) == len(proof)
             and all(type(k) is str and k in PROOF_KINDS and k in tuple(kinds) for k in proof) and type(lapses) is bool):
-        return "proof"
-    if QUESTIONS in proof and len(proof) != 1:  # a questionnaire is a badge's only proof
         return "proof"
     return None
 

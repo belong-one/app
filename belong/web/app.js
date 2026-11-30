@@ -245,9 +245,8 @@ const ui = {
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
-  // A public badge application's proof before it is sent (a photo made smaller, a line of text, or a light badge's
-  // answers), in memory only.
-  proofPhoto: {}, proofIdPhoto: {}, proofText: {}, proofLink: {}, proofAnswers: {}, leaveAsk: null,
+  // A public badge application's proof before it is sent (a photo made smaller, a line of text, a link), in memory only.
+  proofPhoto: {}, proofIdPhoto: {}, proofText: {}, proofLink: {}, leaveAsk: null,
   // On wide screens what the agent shows opens beside the chat (sideOn): the entry the person opened there (pick), whether
   // they closed it, every entry that has had something to open (known: only one new to it, last in the log, ends their
   // choice), whether a newer one waits while they work in the panel (held), and the control that opened it.
@@ -1463,10 +1462,10 @@ function oppAsks(o) {
 }
 // A public badge application of theirs (badges.py, "Applying"): the badge's name, its proof in fixed words, and its state:
 // waiting for the badge to open, send your proof (what to send said first, the same for everyone: a photo only where a
-// document shows it, a register or license number only where a register does, a light badge's questions where it takes
-// answers; held only until Belong's proof check decides, and when it was sent back, why, before sending again), being
-// checked, or held (with Leave, and how it was proven, so answers never pass for a document). One that is over has no
-// card: it is deleted from their view at once.
+// document shows it, a register or license number only where a register does, a link where a profile does; never answer
+// fields, as every public badge is verified and answers to questions are no proof; held only until Belong's proof check
+// decides, and when it was sent back, why, before sending again), being checked, or held (with Leave, and how it was
+// proven). One that is over has no card: it is deleted from their view at once.
 // Withdraw and Leave ask first, then a destructive button does it. Never a count, never who else asked. A badge with its
 // own words (its line of what to send, its checklist of what the proof must show) shows those, never generic ones; what a
 // refused proof didn't show is said in its checklist's own words.
@@ -1475,11 +1474,11 @@ const PROOF_WORDS = {identity_document: "a clear photo of your passport, nationa
   email_code: "a code sent to your organization's mail",
   public_register: "your registration or license number as it appears on your license, so it can be checked with whoever issued it",
   issuer_confirms: "a photo of the certificate, card or letter that grants it",
-  questions: "answers to a few short questions", profile_code: "a code on your profile at a site that shows it"};
+  profile_code: "a code on your profile at a site that shows it"};
 // How a held badge was verified, by kind (badges.PROVEN_KIND, the same words): only where its row has no line of its own.
 const VERIFIED_WORDS = {identity_document: "an identity document", email_code: "a code sent to an organization's mail",
   public_register: "a public register", issuer_confirms: "a letter, certificate or card from whoever grants it",
-  questions: "answers to a few questions", profile_code: "a code on a public profile"};
+  profile_code: "a code on a public profile"};
 // How long a held badge lasts, when it lapses: plain and short, nothing when it never does.
 const LAPSE_LINE = "You'll renew it when your proof expires, or after a year.";
 // Why it waits for proof again (badges.AGAIN), each followed by what to send.
@@ -1487,7 +1486,6 @@ const AGAIN_WORDS = {not_shown: "That proof didn't clearly show you hold this ba
   unreadable: "That proof couldn't be read. Please send a clearer one.",
   wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
   expired: "That proof has expired. Please send one that's still current.",
-  answers_short: "Some answers fell short. Please send new answers to those.",
   names_differ: "The name on your ID doesn't match the name on your other document. Please send photos where they match.",
   page_unreachable: "Belong couldn't open that page. Please check it's public and send the link again.",
   code_missing: "Your code wasn't on that page. Please put it on your profile and send the link again.",
@@ -1510,9 +1508,6 @@ const AGAIN_PART_WORDS = {"not_shown:document": "The document you sent didn't cl
   "expired:id": "Your ID has expired. Please send one that's still current.",
   "expired:number": "The registration for that number has expired. Please send one that's still current.",
   "expired:profile": "Your profile shows it has expired. Please send one that shows it's still current."};
-// Which answers fell short and how (badges.SHORT_WORDS), one line each: "Answer 2 was left blank."
-const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its question",
-  copied_question: "repeats its question", not_real: "doesn't read as a real answer"};
 // A check that gave no verdict yet is tried again soon (badges.CHECK_LATE).
 const CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying.";
 const BADGE_OFF = "Turned off: you keep it, but it isn't on your profile.";  // badges.ACTIVE_OFF
@@ -1593,7 +1588,6 @@ function badgeAppCard(b) {
   else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${b.active === false ? `<p class="caption secondary">${esc(BADGE_OFF)}</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
-    const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
     // What it didn't show, in the badge's own checklist words (badges.missing_lines), never the check's own words.
     const missed = Array.isArray(b.missing) && b.missing.length ? [`It didn't show: ${b.missing.join("; ")}.`] : [];
     const items = Array.isArray(b.checklist) ? b.checklist : [];
@@ -1610,8 +1604,7 @@ function badgeAppCard(b) {
     // proof fields, which may not be what that place needs.
     const held = placeHtml(b, id), asked = b.place_ask === "country" || b.place_ask === "region" || ui.placeEdit === b.ref
       || b.place_state === "looking";
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([(b.again_part && AGAIN_PART_WORDS[`${b.again}:${b.again_part}`]) || AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
-    const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([(b.again_part && AGAIN_PART_WORDS[`${b.again}:${b.again_part}`]) || AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
     const photo = kinds.some(k => PHOTO_KINDS.includes(k) && !(idByCheck && k === "identity_document")),
       register = kinds.includes("public_register");
     const byCheck = idByCheck ? `<p class="caption secondary">${esc(ID_BY_CHECK)}</p>` : "";
@@ -1623,20 +1616,16 @@ function badgeAppCard(b) {
       ${sites.length ? `<p class="label tertiary" id="bsites-${id}">Put it on your profile at</p><ul class="body-s checklist" aria-labelledby="bsites-${id}">${sites.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
       <label class="field-label" for="proof-link-${id}">Link to your profile</label>
       <input class="input" id="proof-link-${id}" type="url" inputmode="url" maxlength="300" placeholder="https://" value="${esc((ui.proofLink || {})[b.ref] || "")}" data-on-input="proof-link" data-ref="${id}">` : "";
-    const added = !!(ui.proofPhoto || {})[b.ref], typed = (ui.proofAnswers || {})[b.ref] || [];
+    const added = !!(ui.proofPhoto || {})[b.ref];
     const idAdded = !!(ui.proofIdPhoto || {})[b.ref];
     // Two photos: the document's own, then the ID's (held on this page only until sent, never shown back).
     const idSlot = both ? `<p class="field-label" id="proof-id-l-${id}" style="margin-top: var(--space-3)">Your ID</p>
       ${filePick(`proof-id-${id}`, "proof-id-photo", id, idAdded)}` : "";
-    const fields = asking
-      ? qs.map((q, n) => `<label class="field-label" for="proof-answer-${id}-${n}"${n ? ` style="margin-top: var(--space-3)"` : ""}>${esc(q)}</label>
-      <input class="input" id="proof-answer-${id}-${n}" maxlength="200" value="${esc(typed[n] || "")}" data-on-input="proof-answer" data-ref="${id}" data-n="${n}">`).join("")
-      : `${byCheck}${photo ? `<p class="field-label" id="proof-file-l-${id}">${both || docOnly ? "The document that grants it" : "Photo of your proof"}</p>
+    const fields = `${byCheck}${photo ? `<p class="field-label" id="proof-file-l-${id}">${both || docOnly ? "The document that grants it" : "Photo of your proof"}</p>
       ${filePick(`proof-file-${id}`, "proof-photo", id, added)}${idSlot}` : ""}
       ${register ? `<label class="field-label" for="proof-text-${id}"${photo ? ` style="margin-top: var(--space-3)"` : ""}>Register or license number</label>
       <input class="input" id="proof-text-${id}" maxlength="40" value="${esc((ui.proofText || {})[b.ref] || "")}" data-on-input="proof-text" data-ref="${id}">` : ""}${profileSlot}`;
-    // A light badge with no questions yet (or none it could keep) has nothing to send: its line says so.
-    const send = asking && !qs.length ? "" : `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">${asking ? "Send answers" : "Send proof"}</button></div>`;
+    const send = `<div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="bproof-${id}" data-act="send-proof" data-ref="${id}">Send proof</button></div>`;
     // Where they hold it comes first: nothing to send until it is said.
     body = asked ? `${said}${leave("Withdraw")}` : `${said}${fields}${send}${leave("Withdraw")}`;
   }
@@ -1671,25 +1660,22 @@ function shrinkPhoto(file) {
 }
 async function sendProof(ref) {
   const b = (((P && P.badges) || {}).applications || []).find(a => a.ref === ref);
-  const qs = b && Array.isArray(b.questions) ? b.questions : null;
-  const answers = qs ? qs.map((q, n) => (((ui.proofAnswers || {})[ref] || [])[n] || "").trim()) : null;
-  const photo = qs ? null : (ui.proofPhoto || {})[ref] || null, text = qs ? null : ((ui.proofText || {})[ref] || "").trim() || null;
-  const kinds = (b && b.proof && b.proof.kinds) || [], idByCheck = !qs && !!b && !!b.id_checked && kinds.includes("identity_document");
-  const both = !qs && !!b && !!b.proof && twoPhotos(kinds, b.proof.together) && !idByCheck, idPhoto = both ? (ui.proofIdPhoto || {})[ref] || null : null;
+  const photo = (ui.proofPhoto || {})[ref] || null, text = ((ui.proofText || {})[ref] || "").trim() || null;
+  const kinds = (b && b.proof && b.proof.kinds) || [], idByCheck = !!b && !!b.id_checked && kinds.includes("identity_document");
+  const both = !!b && !!b.proof && twoPhotos(kinds, b.proof.together) && !idByCheck, idPhoto = both ? (ui.proofIdPhoto || {})[ref] || null : null;
   // With their ID check standing in for their ID, a badge an ID alone proves needs nothing more sent.
   const byCheckAlone = idByCheck && (!(b.proof && b.proof.together) || kinds.length === 1);
-  const link = qs ? null : ((ui.proofLink || {})[ref] || "").trim() || null;
-  if (qs && answers.some(a => !a)) { toast("Answer every question first."); return; }
+  const link = ((ui.proofLink || {})[ref] || "").trim() || null;
   if (both && !(photo && idPhoto)) { toast("Add both photos first."); return; }
-  if (!qs && !photo && !text && !link && !byCheckAlone) { toast("Add your proof first."); return; }
+  if (!photo && !text && !link && !byCheckAlone) { toast("Add your proof first."); return; }
   if (!transport.proof) { toast("Proof is sent from your own account."); return; }
   const mine = epoch;
   pending++; lastInput = now();
   try {
-    const out = await transport.proof(qs ? { ref, answers } : { ref, photo, ...(both ? { id_photo: idPhoto } : {}), text, ...(link ? { link } : {}) });
+    const out = await transport.proof({ ref, photo, ...(both ? { id_photo: idPhoto } : {}), text, ...(link ? { link } : {}) });
     if (mine !== epoch) return;
     if (out && out.error && !out.held) { toast(out.error); return; }
-    if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofIdPhoto) delete ui.proofIdPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofLink) delete ui.proofLink[ref]; if (ui.proofAnswers) delete ui.proofAnswers[ref];
+    if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofIdPhoto) delete ui.proofIdPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofLink) delete ui.proofLink[ref];
     if (out && out.held) { heldView(); return; }  // the proof went; the next read brings the view
     take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
@@ -2239,7 +2225,6 @@ const ACTS = {
 const INPUTS = {
   "proof-text": el => { (ui.proofText = ui.proofText || {})[el.dataset.ref] = el.value; },
   "proof-link": el => { (ui.proofLink = ui.proofLink || {})[el.dataset.ref] = el.value; },
-  "proof-answer": el => { const a = (ui.proofAnswers = ui.proofAnswers || {}); (a[el.dataset.ref] = a[el.dataset.ref] || [])[+el.dataset.n] = el.value; },
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },

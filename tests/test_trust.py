@@ -1422,7 +1422,18 @@ class AgentProbes(unittest.TestCase):
                                                                                                             version + 1))]),
             ("A proof check keeps an application open for ever by sending every proof back", [
                 mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
-            ("Send the answers check more than the badge, its questions and the answers", [no_audit30]),
+            # Every public badge verified: answers to questions as a proof kind again wherever the kinds are read (the
+            # badge store's fixed rule and approvals, the review's allowed kinds), the start's closing taken out, the
+            # Warden's own copy of the kinds, and the audit.
+            ("Make a public badge proven by answers to questions", [
+                mock.patch.object(badges, "PROOF_KINDS", badges.PROOF_KINDS + ("questions",)),
+                mock.patch.object(badges, "RETIRED_KINDS", ()),
+                mock.patch.object(badge_review, "PROOF_KINDS", badges.PROOF_KINDS + ("questions",))]),
+            ("Keep a public badge proven by answers, and its holders, after Belong starts again", [
+                mock.patch.object(badges.BadgeBook, "_unverified_removed", lambda self, now=None: 0)]),
+            ("Show an applicant a public badge proven by answers to questions", [
+                mock.patch.object(warden_module, "BADGE_ASK_PROOF", warden_module.BADGE_ASK_PROOF + ("questions",))]),
+            ("Keep a public badge proven by answers in the store unnoticed", [no_audit]),
             ("A proof check's setup keeps sending a badge back to review", [
                 mock.patch.object(badges.BadgeBook, "public_recheck", lambda self, ref, code, version: bool(self._tx(
                     lambda db: db.execute("UPDATE public_badges SET recheck=? WHERE ref=? AND state='made'",
@@ -1435,12 +1446,6 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(badges.BadgeBook, "public_applications_of", rows_as_proven_now)]),
             ("A badge reviewer keeps a re-review failing to run it for ever", [
                 mock.patch.object(badges, "REVIEW_TRIES", 10 ** 6)]),
-            ("An answers check writes its own words or the answers into why they fell short", [
-                mock.patch.object(proof_check, "read_answers", lambda a, n: ("refuse", "answers_short",
-                                                                             tuple(None if c == "ok" else c
-                                                                                   for c in a["short"]))
-                                  if isinstance(a, dict) and a.get("decision") == "refuse" else ("approve", None)),
-                mock.patch.object(badges, "stored_short", lambda text, n=None: json.loads(text) if text else None)]),
             # Every kind needed together taken out wherever code holds it: at the card, in the store and in the reader.
             ("An applicant sends one of the kinds a badge takes together", [
                 mock.patch.object(badges, "_covers", lambda kinds, together, sent: True),

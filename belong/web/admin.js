@@ -215,15 +215,15 @@ async function revokeBadge() {
 const PUBLIC_STATES = {waiting: "Waiting for interest", reviewing: "In review", made: "Made", refused: "Refused", removed: "Removed"};
 const SEVERITY_LABELS = {light: "Light", standard: "Standard", serious: "Serious", critical: "High stakes"};
 const PROOF_LABELS = {identity_document: "Identity document", email_code: "Email code", public_register: "Public register",
-                      issuer_confirms: "The issuer confirms", questions: "A few questions",
-                      profile_code: "A code on a public profile"};
+                      issuer_confirms: "The issuer confirms", profile_code: "A code on a public profile"};
 const REASON_LABELS = {official: "Looks official", look_alike: "A look-alike", wording: "Wording not allowed",
                        impersonation: "Impersonation", singles_out: "Singles out one person",
                        small_group: "One group: a private badge", unchecked: "Can't be checked",
                        illegal: "Against the law", harmful: "Harmful",
                        trust: "Looks like Belong speaks for it", contact: "Contact details",
                        shape: "Not 1 to 5 plain words", proof: "Proof Belong can't check",
-                       not_opened: "Too few asked in time", too_broad: "Too broad"};
+                       not_opened: "Too few asked in time", too_broad: "Too broad",
+                       unverifiable: "Can't be verified"};
 // Applications (badges.py, "Applying"): counts by state only, floored, never who and never a proof. Belong's proof-check
 // AI decides each one; there is nothing here to approve or refuse an application.
 const APP_LABELS = {proof: "Waiting for proof", checking: "Being checked", held: "Held", closed: "Closed"};

@@ -1635,9 +1635,12 @@ BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "gu
                             "active"})
 BADGE_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
-BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
+# Every public badge is verified: answers to questions are no proof kind (badges.RETIRED_KINDS), so a public badge output
+# that names them anywhere (an application, a setup, a review, a country or place request) is refused.
+BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "profile_code")
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
-BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ",
+# Never answers that fell short: no public badge is proven by answers.
+BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "names_differ",
                    "page_unreachable", "code_missing", "badge_changed")
 # Which part of what was sent a proof sent back was about (badges.PROOF_PARTS, PART_CODES), the Warden's own copy: only
 # with a code it is said with, and only a part the badge's kinds can take (a document's photo for a document kind, an
@@ -1685,7 +1688,7 @@ BADGE_APP_SHORT = ("blank", "not_about_it", "copied_question", "not_real")
 BADGE_PROVEN_KIND = {"identity_document": "an identity document", "email_code": "a code sent to an organization's mail",
                      "public_register": "a public register",
                      "issuer_confirms": "a letter, certificate or card from whoever grants it",
-                     "questions": "answers to a few questions", "profile_code": "a code on a public profile"}
+                     "profile_code": "a code on a public profile"}
 
 
 def badge_proven_lines(kinds, together=False) -> set:
@@ -1750,10 +1753,8 @@ def badge_place_problem(r) -> str | None:
     kinds = r["proof"]["kinds"]
     place, ask, hint, regions, state = r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"]
     docs, register = r["documents"], r["register"]
-    if kinds == ["questions"] or "questions" in kinds:
-        if (place, ask, hint, regions, state, docs, register) != (None,) * 7:
-            return "where a badge is held, on a badge proven by answers"
-        return None
+    if not all(k in BADGE_ASK_PROOF for k in kinds):  # never a retired kind (answers to questions)
+        return "where a badge is held, on a badge whose proof kinds aren't its fixed ones"
     if place is not None and not (isinstance(place, dict) and set(place) == {"country", "region"}
                                   and place_known_country(place["country"])
                                   and (place["region"] is None or place_region_ok(place["region"]))):
@@ -1858,11 +1859,10 @@ def badge_applications_problems(rows) -> list:
                                    and isinstance(sh, list) and len(sh) == len(r["questions"])
                                    and all(c is None or c in BADGE_APP_SHORT for c in sh) and any(sh)):
             return ["which answers fell short, other than one fixed code per question of answers sent back"]
-        if not (r["guide"] in SETUP_FIXED or not setup_text_problems(r["guide"], "guide", r["proof"]["kinds"])):
+        if r["guide"] in SETUP_FIXED or setup_text_problems(r["guide"], "guide", r["proof"]["kinds"]):
             return ["a badge application's line of what to send isn't one that passes the Warden's check"]
-        qs = r["questions"]
-        if qs is not None and (setup_questions_problems(qs) or r["proof"]["kinds"] != ["questions"]):
-            return ["a badge application's questions aren't ones that pass the Warden's check"]
+        if r["questions"] is not None:  # no public badge is proven by answers: never questions on its card
+            return ["a badge application with questions to answer (answers to questions are no proof)"]
         if r["again"] is not None and r["again"] not in BADGE_APP_AGAIN:
             return ["a badge application's reason to send again isn't a known one"]
         part = r["again_part"]
@@ -1905,6 +1905,8 @@ PLACE_REGIONS_MOST = (2, 80)
 PLACE_REGION_MAX = 60
 _PLACE_REGION = re.compile(r"[^\W\d_]+(?:(?:[ '’.-]|, )+[^\W\d_]+)*\.?")
 SETUP_KEYS = frozenset({"guide", "questions", "about", "checklist", "where", "sites", "by_place"})  # a setup, exactly
+# What a questionnaire badge said while it had no questions (badges.QUESTIONS_SOON, QUESTIONS_NONE): Belong's own words,
+# never the AI's line, and never a card's line now that no public badge is proven by answers.
 SETUP_FIXED = ("Belong is writing this badge's questions. Check back soon.",
                "Belong couldn't write questions for this badge.")
 # Plain means no markup and no link of any kind: a scheme, "www.", a bare web address (a name, a dot and a letters-only
@@ -2139,38 +2141,32 @@ def setup_where_problems(where, kinds) -> list:
 
 def badge_setup_problems(setup, kinds) -> list:
     """A made badge's setup before the badge store keeps it: exactly {"guide", "questions", "about", "checklist",
-    "where", "sites"}; sites None or, only for a badge proven by a code on a public profile, a list that passes
-    badge_sites_problems; the
-    guide one line by setup_text_problems (by its badge's kinds), or None on a questionnaire badge only (its card then
-    shows fixed words with its questions); questions for a badge whose only proof kind is questions
-    (setup_questions_problems), None for any other; about None or one line by setup_text_problems ("about"); a checklist
-    None or, for a badge proven another way, one that passes setup_checklist_problems; where its proof comes from None
-    or, for a badge proven another way, one that passes setup_where_problems. Never the setup's fixed words (those are
-    Belong's, never the AI's)."""
+    "where", "sites", "by_place"}, for a badge whose kinds are its fixed ones (BADGE_ASK_PROOF: never answers to
+    questions, which verify nothing); sites None or, only for a badge proven by a code on a public profile, a list that
+    passes badge_sites_problems; the guide one line by setup_text_problems (by its badge's kinds); questions always
+    None (no public badge is proven by answers); about None or one line by setup_text_problems ("about"); a checklist
+    None or one that passes setup_checklist_problems; where its proof comes from None or one that passes
+    setup_where_problems. Never the setup's fixed words (those are Belong's, never the AI's)."""
     if not isinstance(setup, dict) or set(setup) != SETUP_KEYS:
         return ["a badge's setup is exactly its line, its questions, what it means, its checklist, where its proof "
                 "comes from, its sites and whether its proof depends on where it is held"]
-    if type(setup["by_place"]) is not bool or (setup["by_place"] and not (
-            isinstance(kinds, (list, tuple)) and kinds and "questions" not in kinds)):
-        return ["whether a badge's proof depends on where it is held, other than a yes or no, or yes on a badge proven "
-                "by answers"]
+    if not (isinstance(kinds, (list, tuple)) and kinds and len(set(map(str, kinds))) == len(kinds)
+            and all(isinstance(k, str) and k in BADGE_ASK_PROOF for k in kinds)):
+        return ["a badge's setup for proof kinds that aren't its fixed ones (answers to questions are no proof)"]
+    if type(setup["by_place"]) is not bool:
+        return ["whether a badge's proof depends on where it is held, other than a yes or no"]
     if setup["sites"] is not None and not (isinstance(kinds, (list, tuple)) and "profile_code" in kinds
                                            and not badge_sites_problems(setup["sites"])):
         return ["a badge's sites aren't public domain names, or are on a badge not proven by a profile"]
     if setup["about"] is not None and setup_text_problems(setup["about"], "about"):
         return ["what a badge means doesn't pass the Warden's check"]
-    questionnaire_ = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
-    if setup["checklist"] is not None and (questionnaire_ or setup_checklist_problems(setup["checklist"], kinds)):
-        return ["a badge's checklist doesn't pass the Warden's check, or is on a badge proven by answers"]
-    if setup["where"] is not None and (questionnaire_ or setup_where_problems(setup["where"], kinds)):
-        return ["where a badge's proof comes from doesn't pass the Warden's check, or is on a badge proven by answers"]
-    questionnaire = isinstance(kinds, (list, tuple)) and list(kinds) == ["questions"]
-    if not (questionnaire and setup["guide"] is None) and (
-            setup["guide"] in SETUP_FIXED or setup_text_problems(setup["guide"], "guide", kinds)):
+    if setup["checklist"] is not None and setup_checklist_problems(setup["checklist"], kinds):
+        return ["a badge's checklist doesn't pass the Warden's check"]
+    if setup["where"] is not None and setup_where_problems(setup["where"], kinds):
+        return ["where a badge's proof comes from doesn't pass the Warden's check"]
+    if setup["guide"] in SETUP_FIXED or setup_text_problems(setup["guide"], "guide", kinds):
         return ["a badge's line of what to send doesn't pass the Warden's check"]
-    if questionnaire:
-        return setup_questions_problems(setup["questions"])
-    return [] if setup["questions"] is None else ["questions for a badge proven another way"]
+    return [] if setup["questions"] is None else ["questions on a public badge (answers to questions are no proof)"]
 
 
 def badge_setup_reduced(setup, kinds):

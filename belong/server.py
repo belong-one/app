@@ -2962,7 +2962,7 @@ class _Handler(BaseHTTPRequestHandler):
         """POST /me/proof, from the web app's own page only: {"ref", "photo": a data URL of an image or null, "id_photo": a
         data URL of an identity document's photo or null (a badge whose two document kinds are needed together:
         badges.two_slots), "link": the https link to their own public profile or null (a badge proven by a code on one), "text": a
-        line or null, "answers": a questionnaire badge's answers, one line each, or null}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
+        line or null, "answers": refused for every badge, as no public badge is proven by answers (badges.RETIRED_KINDS)}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
         most PROOF_BODY_MAX (the only route that takes more than MAX_BODY). Decoded here and handed on in memory: never
         written to disk or logged, never in an answer. The reply is the new view."""
         length = self._body_length()

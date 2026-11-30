@@ -616,10 +616,20 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   the identical scale). A wish that says nothing ("any", or every step of its scale,
   `schema.says_nothing`) is always met and never asks for the detail. An own "any" meets a wish
   only for a listing that isn't strict (exactness under 0.8, `schema.comparable`), and is never a
-  reason (`schema.meets`). A wish the other listing can't be compared on (no such detail, another
-  way of comparing, a step not on the scale) fails a required wish, and an "ideally" one only at
-  exactness 0.8 or more. So a detail named or scaled differently by two agents costs a match, never
-  makes a wrong one while the wish is required; the shared list (§6) keeps agents' names the same.
+  reason (`schema.meets`). A wish about the request itself (`both`) is met by a listing open on it
+  (`schema.open_on`), at any exactness, required or not: one that states no value of that name (what
+  someone doesn't say about the arrangement is any), unless it shows a detail of its own (`me` or
+  `both`) whose name the wishing listing doesn't use anywhere, which may be the same thing under
+  another name (`schema.unnamed_detail`); and one whose own value is "any" (flexible on it), even for
+  a strict listing. An open detail is never a reason. Hidden details are never read, so hiding one's
+  own value is read as not stating it, and the rules don't read descriptions (the Matchmaker AI's
+  judge does), so an arrangement said only in words, never as a detail, is read as unstated.
+  A wish about them always needs their detail. Otherwise a wish the other listing can't be compared
+  on (no such detail, another way of comparing, a step not on the scale) fails a required wish, and an
+  "ideally" one only at exactness 0.8 or more. So a detail named or scaled differently by two agents
+  costs a match, never makes a wrong one while the wish is required (an arrangement said only in a
+  description being the one exception above); the shared list (§6) keeps
+  agents' names the same.
   Matching and the Warden share these comparisons, so they can't disagree.
 - **A wish is required only from the person's own words.** A required wish shuts out every listing
   that doesn't show something to meet it, so an agent's guess must never do that. Whatever agent
@@ -849,10 +859,17 @@ it is proven now and why: `severity`, `recheck`), answer read strictly (`read_re
 anything else left in review and tried again after 30 minutes (no Belong-wide daily cap on reviews); or, without one, Belong staff in
 the admin panel's Public badges card (approve with proof kinds, lapses and severity, refuse with a reason, remove, clear; each an
 `admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
-is made with its proof written down as fixed kinds. "Too broad" is only for a name that can't be given one sensible proof at
-all, never because narrower, professional or specialist kinds of it exist: a plain name most people use for an interest, a
-pastime or an everyday activity is a light badge proven by questions, and its specialist kinds are their own badges if
-anyone asks for them. Only a name that would mean a formally granted status whose kinds are proven by entirely different
+is made with its proof written down as fixed kinds. Every public badge is verified (the owner's choice): answers to a few
+questions are no proof kind (`badges.RETIRED_KINDS`, never in `PROOF_KINDS`), not alone and not as one of "any one of
+these", so a name only answers could show (an interest, a pastime, a taste, a fandom) is refused in fixed words, "Belong
+only offers badges it can verify" (`unverifiable`): by the fixed rule when its agent proposes answers or no proof at all
+(`public_proof_problem`), by the review otherwise; never made with lighter proof. A badge made, applied for or held on
+answers before is closed by code when a book opens on the store (`BadgeBook._unverified_removed`: the badge removed with
+`why` `unverifiable`, its setup dropped, every application and holding closed and its person told once; a holding of
+another badge granted on answers closes the same way), and `RULES_VERSION` 7 sends every made badge back to the review
+once. Anything offered again for a light interest will be something other than a badge. "Too broad" is only for a name
+that can't be given one sensible proof at all, never because narrower, professional or specialist kinds of it exist: those
+are their own badges if anyone asks for them. Only a name that would mean a formally granted status whose kinds are proven by entirely different
 documents, with no reading that has one lightest sensible proof, may be answered `narrow` with 2 to 5 narrower names (the
 review's own judgment, no list in code, examples in the prompt unrelated to any report; TRUST.md #154): each through
 `public_name_problem` and `Warden.exit_badge_choices`, never the broad name again; the proposal is refused (`too_broad`,
@@ -983,8 +1000,8 @@ and the trial (ID check off) still send the photo.
 important it is and the harm a false holder could do. It is the one thing that sets how hard proving the badge is, through
 Belong's AI and never a table in code: the review picks proof kinds fitting it, by common sense about proportion (the
 lightest proof that genuinely shows the status; only a formally granted status takes a document or a register; an
-interest, a pastime, a fandom or a self-described identity never a formal document); the setup step is told it and
-chooses how many questions; the examination and the answers check are told it and judge by it
+interest, a pastime, a fandom or a self-described identity is no public badge at all); the setup step is told it; the
+examination is told it and judges by it
 (`proof_check.SEVERITY_TEXT`). It shows only as how a held badge was proven (`badges.proven_line`, a row's `proven`)
 and on the admin panel. A made badge goes back to Belong's review (`DemoSession.public_rereviews`,
 `public_rereviews_pending`, `public_redecide`) when it was decided under older review rules than
@@ -1004,24 +1021,21 @@ One `public_badge_reviewed` receipt each ("reproven" or "kept").
 *What to send, and sending again* (TRUST.md #148, #149, #150, #153). Each made badge is set up once by the proof-check AI,
 and again once per setup rules version (`badges.SETUP_RULES`, column `setup_rules`, `BadgeBook._setups_renewed`)
 (`DemoSession.badge_setups`, `proof_check.setup_request`: name, kinds, severity and that badge's research notes only, the
-research step run first, with no tool of its own; `read_setup`: the line, the questions, one line saying what the badge
-means, for a document or register badge 2 to 5 checklist items of what its proof must show and a where list (0 to 8
+research step run first, with no tool of its own; `read_setup`: the line, no questions (always empty), one line saying
+what the badge means, 2 to 5 checklist items of what its proof must show and a where list (0 to 8
 entries, `WHERE_MAX`: for each of the main countries that formally grant the status, its ISO 3166-1 alpha-2 code and one
 plain phrase, at most `WHERE_ITEM_MAX` characters, naming that country's proper document or register and who issues or
 keeps it; empty when no one grants it or it is the same everywhere), and `fit`, any link, citation
 or markdown refusing the whole answer), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no contact
-details, trust wording, words to an AI or anything sensitive; 1 to 5 plain questions, as many as the severity calls for,
-that never ask for an identifier, contact details, money or a hidden detail, nor does the line, which on a document badge
-may name its document; the meaning, each checklist item and each where phrase by the same fixed text rules, each
+details, trust wording, words to an AI or anything sensitive; no questions, and only for a badge whose kinds are the fixed
+ones; the line never asks for an identifier, contact details, money or a hidden detail, and may name its document; the meaning, each checklist item and each where phrase by the same fixed text rules, each
 where country a real code on the published world list, `setup_where_entry_ok`) and kept on the badge
 (`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `where_list`, `setup`). The where list is the
 same for everyone: the card lists it under "Where it comes from" (the browser names each country) until the applicant
 says where they hold the badge (below). It runs in the
-proof check rather than the review so every made badge gets it, whoever reviewed it, and so the step that judges answers
-writes the questions. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
+proof check rather than the review so every made badge gets it, whoever reviewed it. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
 kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), a
-where entry that fails is dropped alone (none left: no list), failing
-questions are dropped with at least one left; too little left is a failed try, asked afresh
+where entry that fails is dropped alone (none left: no list); too little left is a failed try, asked afresh
 up to `SETUP_TRIES` on the same backoff, then none until `SETUP_RETRY_HOURS` have passed, when it is tried again
 (`public_setups_pending`), so fixed words never stay on a card for long. Why a setup was unreadable is said on the
 server's error output as one fixed code (`proof_check.setup_problem`: shape, fit, link, guide, about, where, parts), never
@@ -1031,14 +1045,14 @@ step with web search on reads its answer through `proof_check.output_text(cited=
 own markers, never by reading the model's prose (any other link still refuses the whole answer).
 
 *Where you hold it* (TRUST.md #159). Asked only where it matters: the badge's setup says whether what proves it
-depends on where its holder holds it (`by_place`, the setup AI's judgment per badge, read strictly as a bool, always false
-for a questionnaire; `public_badges.by_place`, schema version 16; `SETUP_RULES` 10 sets every badge up again for it). It is
+depends on where its holder holds it (`by_place`, the setup AI's judgment per badge, read strictly as a bool;
+`public_badges.by_place`, schema version 16; `SETUP_RULES` 10 sets every badge up again for it). It is
 false when one body grants it for everyone wherever they live, when no one formally grants it, or when the badge's own
 name already fixes where it is granted (then its research and setup are about that place's own body and documents); no
 list of places or bodies in code decides it. Only for a badge whose setup is done and says true (`BadgeBook._by_place`)
 does anything below happen; otherwise the card asks nothing about location, no place is researched, required or sent
 (`public_set_place` refuses, `public_place_gate` lets the check go), and a setup that says false drops any place its
-applications held. Where it does, an application waiting for proof of a badge proven by anything but answers carries
+applications held. Where it does, an application waiting for proof carries
 its applicant's own place (`public_badge_apps.place_country`, `place_region`; schema version 15): a country, an ISO 3166-1
 alpha-2 code the published world list knows (`badges.place_country`), and, only where that country's own research says
 the status is granted region by region, a region picked from the names that research gave (`region_listed`,
@@ -1075,16 +1089,10 @@ badge's research notes from memory, so its retry after `SETUP_RETRY_HOURS` resea
 anyone else's phone, the presenter's log, the admin panel or a receipt, and dropped (a trigger) once the application is
 held or closed. Code fixes only shapes and counts; which documents, which regions and whether a country grants by region
 are the AI's, per case. The card in "proof" says what to send first
-(`send_words`: the line, and a questionnaire's questions), then offers only what the badge takes: one box per question, an
-upload only for kinds a photo shows (`PHOTO_KINDS`), a number field only for a register. Answers (`answers_problem`: one
-plain line per question, 200 characters at most) go through POST /me/proof like any proof, held in memory until the
-decision, then to the answers step alone (`proof_check.answers_request`: the badge, its severity, its questions, the
-answers; no research or search), read by `read_answers`: approve when every answer is a real answer by the severity's bar
-(there is no wrong answer), or refuse with one `badges.SHORT_CODES` code or none per question, no unsure. Answers sent back
-(`ANSWERS_SHORT`) say which fell short in fixed words (`short_lines`: "Answer 2 was left blank.") in the error style on the
-card and in the agent's line, kept as `short` on the application. A held badge says how it was proven
-(`proven_line`) and the agent's context says a questionnaire badge is not a document (`main_agent.BADGE_HELD_BY_QUESTIONS`).
-A refusal for a `badges.RESEND` code (not shown, unreadable, wrong kind, expired, answers that fell short) sends the
+(`send_words`: the line), then offers only what the badge takes: an upload only for kinds a photo shows (`PHOTO_KINDS`), a
+number field only for a register, a link only for a code on a profile; never answer fields, and answers sent as proof are
+refused for every badge. A held badge says how it was proven (`proven_line`).
+A refusal for a `badges.RESEND` code (not shown, unreadable, wrong kind, expired) sends the
 application back to "proof" with that code (`again`, fixed words `AGAIN` on the card), until the `RESEND_MOST`-th, which
 closes it as `RESEND_SPENT` ("tries"); every other refusal closes it (`public_check_decide`). A closure in `APP_FINAL`
 (not genuine, tries run out) stands until its retention deletes it: asking again starts nothing and it can't be dismissed
@@ -1093,10 +1101,11 @@ badge they already applied for, the reply says where it stands and what to do ne
 one of their applications moves on, their agent says so once in their own main chat in fixed words, with its card where
 the chat draws cards (`DemoSession._badge_progress`, `main_agent.badge_progress`: proof sent and being checked, held, sent
 back in the card's own words, a badge they waited for now open); one that closed, with its reason and no card
-(`main_agent.badge_closed`, also after the daily update). Audited by A29 (the line and
-questions shown and kept, by the audit's own rules, and the same for everyone; `short`, `late` and `proven` against its
-own copies; each badge's severity, rules version and reason for review; no count table) and A30 (setup requests as a made
-badge's name, kinds and a fixed severity; answers requests kept as badge, severity, questions and a digest; `again`,
+(`main_agent.badge_closed`, also after the daily update). Audited by A29 (the line
+shown and kept, by the audit's own rules, and the same for everyone; questions shown or kept, and answers as a kind in a
+row, a review request, a made badge or a holding, always a finding; `short`, `late` and `proven` against its own copies;
+each badge's severity, rules version and reason for review; no count table) and A30 (setup requests as a made badge's
+name, kinds and a fixed severity; an answers request kept is always a finding; `again`,
 `short`, `misfit` and `wrong` against the audit's own rule; the applications table's exact columns).
 
 ### 6.2 Your main agent (the chat icon in the top bar)

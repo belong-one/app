@@ -112,7 +112,8 @@ their region, and plain Python.
   proof it proposes, and applies for it for you. A badge that doesn't exist yet opens once enough different people
   asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
   Public badges card) approves it, choosing case by case the proof that fits that badge and whether its kinds go
-  together; then everyone who asked has an application. Send your proof (a photo, two photos together, a register number,
+  together; then everyone who asked has an application. Every public badge is verified: answers to questions are never
+  proof, and a badge nothing Belong can verify shows is refused. Send your proof (a photo, two photos together, a register number,
   or the link to your public profile with your one-time code on it) on the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
   with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
   everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application

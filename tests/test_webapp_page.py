@@ -871,7 +871,7 @@ class TheChat(_Page, unittest.TestCase):
         """A public badge they hold is on their own profile with how it was proven, in Belong's fixed words; one they
         only applied for is not (one that closed never reaches the page at all; even if it did, it isn't shown)."""
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
-        apps = [{"ref": "0123456789ab", "name": "Kite fliers", "state": "held", "proven": "Verified by answers to a few questions."},
+        apps = [{"ref": "0123456789ab", "name": "Kite fliers", "state": "held", "proven": "Verified by a public register."},
                 {"ref": "ba9876543210", "name": "Harbor pilots", "state": "proof"},
                 {"ref": "aaaaaaaaaaaa", "name": "Glass blowers", "state": "closed"}]
         view["badges"] = {**(view.get("badges") or {}), "applications": apps}
@@ -881,7 +881,7 @@ class TheChat(_Page, unittest.TestCase):
         self.assertTrue(out["green"])  # under their name, in green, unlabeled
         self.assertFalse(out["label"])
         self.assertIn("Kite fliers", out["seg"])
-        self.assertIn("Verified by answers to a few questions.", out["seg"])
+        self.assertIn("Verified by a public register.", out["seg"])
         self.assertNotIn("Harbor pilots", out["seg"])
         self.assertNotIn("Glass blowers", out["seg"])
 
@@ -890,12 +890,12 @@ class TheChat(_Page, unittest.TestCase):
         everyone), then how it was verified in fixed words (TRUST.md #153)."""
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
         apps = [{"ref": "0123456789ab", "name": "Bee keepers", "state": "held",
-                 "about": "Keeps honey bees and looks after their hives.", "proven": "Verified by answers to a few questions."}]
+                 "about": "Keeps honey bees and looks after their hives.", "proven": "Verified by a public register."}]
         view["badges"] = {**(view.get("badges") or {}), "applications": apps}
         out = self.run_page("""const h = env.app(); const t = h.indexOf('class="held-tip"'); out.tip = h.slice(t, h.indexOf("</span></span>", t));""",
                             view)
         self.assertIn("Keeps honey bees and looks after their hives.", out["tip"])
-        self.assertLess(out["tip"].index("Keeps honey bees"), out["tip"].index("Verified by answers to a few questions."))
+        self.assertLess(out["tip"].index("Keeps honey bees"), out["tip"].index("Verified by a public register."))
 
     def test_a_badge_card_names_its_checklist_what_a_proof_missed_and_narrower_choices(self):
         """A badge with its own words shows them, never a generic caption: its checklist before anything is sent, what a
@@ -1298,8 +1298,10 @@ class TheSidePanel(_Page, unittest.TestCase):
 
     def test_a_badge_card_says_what_to_send_and_offers_only_that(self):
         # Waiting for proof, a card says what to send before anything is sent (the badge's own line), and offers only
-        # what that badge takes: its questions for a light badge, a number field (no upload) where a register shows it;
-        # a proof sent back says why first. A held badge proven by answers says so, so it never passes for a document.
+        # what that badge takes: a number field (no upload) where a register shows it; a proof sent back says why first.
+        # Every public badge is verified: a card never shows answer fields, nor sends answers, even for a row that
+        # names answers to questions (the Warden refuses one, so this is the page's own rule), and a held one never
+        # says it was verified by answers.
         qs = ["Which piece did you make first?", "What do you like most about the work?", "Which tool would you keep?"]
         light = {"ref": "0123456789ab", "name": "Kiln hobbyists", "state": "proof",
                  "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
@@ -1317,49 +1319,46 @@ class TheSidePanel(_Page, unittest.TestCase):
                           "can_check": True}
         out = self.run_page(f"""{self.WHERE} out.a = look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
   out.light = card("{light['ref']}"); out.listed = card("{listed['ref']}"); out.held = card("{held['ref']}");
-  env.type("proof-answer-{light['ref']}-0", "A lopsided bowl"); env.click("bproof-{light['ref']}"); await env.advance(20);
-  out.early = env.calls.filter(c => c.url === "/me/proof").length;
-  env.type("proof-answer-{light['ref']}-1", "Shapes from nothing"); env.type("proof-answer-{light['ref']}-2", "My loop tool");
-  env.click("bproof-{light['ref']}"); await env.advance(20);
+  out.fields = D.querySelectorAll('[id^="proof-answer-"]').length;
+  if (env.el("bproof-{light['ref']}")) env.click("bproof-{light['ref']}"); await env.advance(20);
   out.sent = env.calls.filter(c => c.url === "/me/proof").map(c => c.body);""", view)
         self.assertTrue(out["a"]["ids"])
         for q in qs:
-            self.assertIn(q, out["light"])
-        self.assertIn("Answer a few short questions about it.", out["light"])
-        self.assertIn("Send answers", out["light"])
-        self.assertNotIn('type="file"', out["light"])
+            self.assertNotIn(q, out["light"])
+        self.assertEqual(out["fields"], 0)
+        self.assertNotIn("Send answers", out["light"])
+        self.assertNotIn("answers", out["light"].lower())
+        self.assertEqual(out["sent"], [])  # nothing added: nothing sent, and never answers
         self.assertIn('<p class="body-s text-error" role="alert">That isn&#39;t a kind of proof this badge accepts. '
                       "Please send one that is.</p>", out["listed"].replace("'", "&#39;"))
         self.assertIn("Register or license number", out["listed"])
         self.assertNotIn('type="file"', out["listed"])  # a register needs a number, not a photo
-        self.assertIn("Verified by answers to a few questions.", out["held"])
-        self.assertEqual(out["early"], 0)  # every question answered first
-        self.assertEqual(out["sent"], [{"ref": light["ref"], "answers": ["A lopsided bowl", "Shapes from nothing",
-                                                                         "My loop tool"]}])
+        self.assertNotIn("answers", out["held"].lower())
+        app_js = (Path(__file__).parent.parent / "belong" / "web" / "app.js").read_text()
+        for gone in ("proof-answer", "proofAnswers", "Send answers", 'questions: "answers'):
+            self.assertNotIn(gone, app_js)
 
     def test_a_proof_whose_view_is_refused_keeps_the_last_good_view_and_is_not_offered_again(self):
         # TRUST.md #152: POST /me/proof answering 500 means the proof was taken but the view refused: the held notice
-        # (never the server's words), the last good view stays, and the sent answers are cleared, not offered again.
-        qs = ["Which piece did you make first?", "What do you like most about the work?", "Which tool would you keep?"]
-        light = {"ref": "0123456789ab", "name": "Kiln hobbyists", "state": "proof",
-                 "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
-                 "guide": "Answer a few short questions about it.", "questions": qs, "again": None, "short": None,
-                 "late": False, "proven": None}
+        # (never the server's words), the last good view stays, and the sent number is cleared, not offered again.
+        listed = {"ref": "0123456789ab", "name": "Sluice keepers", "state": "proof",
+                  "proof": {"kinds": ["public_register"], "lapses": True}, "why": None, "until": None,
+                  "guide": "Send your number in the national sluice keepers register.", "questions": None,
+                  "again": None, "short": None, "late": False, "proven": None}
         view = self.with_reply(("Here are your badge applications.", [{"kind": "badges", "id": None}]))
-        view["badges"] = {**(view.get("badges") or {}), "applications": [light], "can_apply": True, "can_check": True}
-        r = light["ref"]
+        view["badges"] = {**(view.get("badges") or {}), "applications": [listed], "can_apply": True, "can_check": True}
+        r = listed["ref"]
         out = self.run_page(f"""{self.WHERE} look();
   env.onProof = () => ({{ status: 500, body: {{ error: "Belong couldn't show that safely." }} }});
-  env.type("proof-answer-{r}-0", "A lopsided bowl"); env.type("proof-answer-{r}-1", "Shapes from nothing");
-  env.type("proof-answer-{r}-2", "My loop tool"); env.click("bproof-{r}"); await env.advance(20);
+  env.type("proof-text-{r}", "SK-4471"); env.click("bproof-{r}"); await env.advance(20);
   out.toast = env.el("toast").textContent; out.sent = env.calls.filter(c => c.url === "/me/proof").length;
-  out.left = (env.ctx.window.BelongApp.ui.proofAnswers || {{}})["{r}"] || null;
+  out.left = (env.ctx.window.BelongApp.ui.proofText || {{}})["{r}"] || null;
   out.html = env.app();""", view)
         self.assertEqual(out["sent"], 1)
         self.assertIn("Your page couldn't be updated just now.", out["toast"])
         self.assertNotIn("safely", out["toast"])
         self.assertIsNone(out["left"])  # the proof was taken: nothing to send again
-        self.assertIn("Kiln hobbyists", out["html"])  # the last good view stays
+        self.assertIn("Sluice keepers", out["html"])  # the last good view stays
 
     def test_a_badge_card_lists_where_its_proof_comes_from_by_country(self):
         # Waiting for proof, a card lists where its proof comes from in the main countries (the badge's own list, the
@@ -1393,9 +1392,10 @@ class TheSidePanel(_Page, unittest.TestCase):
         for said in ("New Zealand", "Kosovo", '"NZ"', '"XK"'):  # nothing sent about which country is read
             self.assertNotIn(said, out["calls"])
 
-    def test_a_badge_card_says_which_answers_fell_short_a_slow_check_and_how_a_held_badge_was_proven(self):
-        # Answers sent back name which ones fell short and how, in fixed words in the error style (never the answers);
-        # a check tried again says it is taking longer; a held badge says how it was proven in Belong's fixed words.
+    def test_a_badge_card_says_a_slow_check_and_how_a_held_badge_was_proven_and_never_which_answers_fell_short(self):
+        # A check tried again says it is taking longer; a held badge says how it was proven in Belong's fixed words. No
+        # public badge is proven by answers: a row sent back for answers that fell short (one the Warden refuses) says
+        # nothing about answers on the page.
         qs = ["Which trail did you hike first?", "What do you pack every time?"]
         short = {"ref": "0123456789ab", "name": "Trail hikers", "state": "proof",
                  "proof": {"kinds": ["questions"], "lapses": False}, "why": None, "until": None,
@@ -1413,9 +1413,8 @@ class TheSidePanel(_Page, unittest.TestCase):
                           "can_check": True}
         out = self.run_page(f"""{self.WHERE} out.a = look(); const card = r => {{ const e = D.querySelector('[data-chat-item="bapp:' + r + '"]'); return e ? e.innerHTML : ""; }};
   out.short = card("{short['ref']}"); out.late = card("{late['ref']}"); out.held = card("{held['ref']}");""", view)
-        self.assertIn('<p class="body-s text-error" role="alert">Some answers fell short. Please send new answers to '
-                      "those. Answer 2 repeats its question.</p>", out["short"])
-        self.assertNotIn("Answer 1", out["short"])
+        self.assertNotIn("answers", out["short"].lower())
+        self.assertNotIn("Answer 2", out["short"])
         self.assertIn("Checking is taking longer than usual. Belong will keep trying.", out["late"])
         self.assertIn("Verified by a public register.", out["held"])
 
@@ -2129,7 +2128,8 @@ class TheNotifications(_Page, unittest.TestCase):
             {"question_id": "q-yn", "question_text": "QZXQUESTION also online?", "answer": {"type": "yes_no"}},
             {"question_id": "q-ag", "question_text": "What ages?", "answer": {"type": "age_range"}}]
         v["badges"] = dict(v["badges"], can_check=True, applications=[
-            {"ref": f"b{n}", "name": f"Badge {n}", "state": "proof", "proof": {"kinds": ["questions"]}} for n in range(2)])
+            {"ref": f"b{n}", "name": f"Badge {n}", "state": "proof", "proof": {"kinds": ["public_register"]}}
+            for n in range(2)])
         out = self.run_page(f"""{self.LOOK} out.a = look();
   env.click(out.a.notes[0]); await env.advance(50); out.sent = msgs();""", v)
         self.assertTrue(out["a"]["panel"])  # "Waiting on you" holds them, and the list stays above it
@@ -2164,7 +2164,7 @@ class TheNotifications(_Page, unittest.TestCase):
     def test_a_badge_waiting_on_proof_and_opportunities_not_yet_on_screen(self):
         v = self.view()
         v["badges"] = dict(v["badges"], can_check=True, applications=[{"ref": "b1", "name": "Lifeguard", "state": "proof",
-                                                                       "proof": {"kinds": ["questions"]}}])
+                                                                       "proof": {"kinds": ["public_register"]}}])
         v["tab"] = dict(v["tab"], opportunities=True)
         v["view"] = dict(v["view"], hide=["opportunities"])
         v["opportunities"] = [{"id": "o1", "view": {"fields": {"first_name": "Zed", "seeking": "a rowing partner"}},

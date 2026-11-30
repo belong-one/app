@@ -1583,7 +1583,7 @@ function badgeAppCard(b) {
   // leave); a tap asks first, with Cancel and Remove below.
   // Its switch says whether it is on their profile (at most 3 on at once; turning on one more is refused in the server's
   // fixed words); off, it is kept but never shown or used, and the card says so. The switch is small, at the card's top
-  // right, mint while on (never coral).
+  // right, the success green of its "Owned" status while on (never coral).
   else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${b.active === false ? `<p class="caption secondary">${esc(BADGE_OFF)}</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {

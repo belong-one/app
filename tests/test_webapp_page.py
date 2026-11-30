@@ -242,6 +242,11 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertIn('class="monogram av-split"', out["chip"])
         out = self.run_page("""out.chip = env.el("user-chip").innerHTML;""", {**phone, "avatar": "teal"})
         self.assertIn('class="monogram av-coral"', out["chip"])  # anything off the list draws the default
+        # Their listing's own profile carries the same chosen icon.
+        lid = phone["listings"][0]["id"]
+        out = self.run_page(f"""env.click("row-{lid}"); await env.advance(50);
+  const h = env.ctx.document.querySelector(".hello-head"); out.hello = h ? h.innerHTML : "";""", phone)
+        self.assertIn('class="monogram lg av-split"', out["hello"])
 
     def test_settings_offers_the_profile_icons_as_a_radio_group_and_choosing_one_posts_it(self):
         out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);
@@ -593,7 +598,9 @@ class TheChat(_Page, unittest.TestCase):
         phone = {**json.loads(json.dumps(self.ada)), "avatar": "rings"}
         out = self.run_page("""out.me = env.el("menu-btn").innerHTML; out.html = env.app();""", phone, width=1440)
         self.assertIn('class="monogram av-rings"', out["me"])
-        self.assertEqual(out["html"].count("av-rings"), 1)  # their own button alone
+        # Their own button and their own profiles alone (a listing's, Your info's): never anyone else's icon.
+        own = out["html"].count('class="monogram lg av-rings"')
+        self.assertEqual(out["html"].count("av-rings"), 1 + own)
 
     def test_receipts_open_from_settings_and_account_opens_in_a_new_tab(self):
         out = self.run_page("""env.click("menu-btn"); await env.advance(10);

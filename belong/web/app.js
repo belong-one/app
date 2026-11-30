@@ -636,7 +636,8 @@ function matchesHtml(l, ctx) {
 // noAge: the profile, where the age is its own shown row.
 function helloHtml(noAge) {
   const [first, ...rest] = String((P && P.name) || "").trim().split(/\s+/);
-  return `<div class="hello-head"><span class="monogram lg" aria-hidden="true">${esc((first || "?").charAt(0).toUpperCase())}</span>
+  // Their own profile icon style (Your info's choice, myAvatar) on every profile of theirs: each listing's and Your info.
+  return `<div class="hello-head"><span class="monogram lg av-${myAvatar()}" aria-hidden="true">${esc((first || "?").charAt(0).toUpperCase())}</span>
       <div class="grow"><h3 class="hello-name">Hi, I'm <span class="drop">${esc(first)}</span>${rest.length ? " " + esc(rest.join(" ")) : ""}.</h3>
         ${P && P.age_band && !noAge ? `<div class="caption secondary"><span class="age-label">Age</span>${esc(String(P.age_band).replace("-", "–"))}</div>` : ""}</div></div>`;
 }

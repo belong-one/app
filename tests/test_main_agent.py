@@ -1331,5 +1331,31 @@ var out = phone('A');""")
         self.assertRegex(html, r'<button class="btn" disabled onclick="sendMain')
 
 
+
+class SentBackWhichPart(unittest.TestCase):
+    def test_a_sent_back_proof_says_which_part_in_fixed_words_built_from_the_code_and_part(self):
+        """Why a proof was sent back, with which part of what was sent it was about (TRUST.md #149): the agent's line
+        says the card's own fixed words for that code and part (badges.AGAIN_PART), and the code's own (AGAIN) without
+        one; nothing else of the check, and the missing-items line as it is."""
+        from belong import badges
+        row = {"name": "Harbor pilots", "state": "proof", "proof": {"kinds": ["issuer_confirms"], "lapses": True,
+                                                                     "together": False}}
+        for code in badges.PART_CODES:
+            for part in (*badges.PROOF_PARTS, None):
+                with self.subTest(code=code, part=part):
+                    line = main_agent.badge_progress(("checking", None), {**row, "again": code, "again_part": part})
+                    words = badges.AGAIN_PART[(code, part)] if part else badges.AGAIN[code]
+                    self.assertEqual(line, main_agent.BADGE_SENT_BACK.format(name="Harbor pilots", again=words))
+        line = main_agent.badge_progress(("checking", None), {**row, "again": "not_shown", "again_part": "number",
+                                                              "missing": ["Your full name"]})
+        self.assertEqual(line, main_agent.BADGE_SENT_BACK.format(
+            name="Harbor pilots", again=badges.AGAIN_PART[("not_shown", "number")] + " "
+            + main_agent.badge_missing(["Your full name"])))
+        # a part with a code it isn't said with, or one that isn't a part: the code's own words alone
+        for code, part in (("names_differ", "id"), ("code_missing", "profile"), ("expired", "Jane Doe")):
+            line = main_agent.badge_progress(("checking", None), {**row, "again": code, "again_part": part})
+            self.assertEqual(line, main_agent.BADGE_SENT_BACK.format(name="Harbor pilots", again=badges.AGAIN[code]))
+
+
 if __name__ == "__main__":
     unittest.main()

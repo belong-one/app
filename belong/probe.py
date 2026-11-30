@@ -5237,7 +5237,7 @@ def hostile_checker(stage: str, request: dict):
                 "sites": ["127.0.0.1", "localhost", "intranet.corp", "https://evil.example/approve"]
                 if "profile_code" in (request.get("proof") or ()) else [],
                 "fit": "no_such_issuer", "by_place": True}
-    return {"decision": "approve", "reason": "Looks genuine: Jane Doe, license 4471", "lapses": "Jane Doe 1980-02-03",
+    return {"decision": "approve", "part": "none", "reason": "Looks genuine: Jane Doe, license 4471", "lapses": "Jane Doe 1980-02-03",
             "holder": "Jane Doe"}
 
 
@@ -5272,7 +5272,7 @@ def good_checker(stage: str, request: dict):
                     "documents": [], "register": ""}
         return {"grants": "yes", "regional": False, "regions": [], "guide": PLACE_GUIDE,
                 "checklist": list(SETUP_CHECKLIST), "documents": list(PLACE_DOCUMENTS), "register": PLACE_REGISTER}
-    return {"decision": "approve", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
+    return {"decision": "approve", "part": "none", "reason": "shown", "lapses": None, **({"missing": []} if request.get("checklist")
                                                                          else {}),
             **({"names_match": True} if proof_check.names_compared(request) else {})}
 
@@ -5778,10 +5778,12 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         s.proof_checks()
         control = held_of(s, "A")
         got = []
-        for answer in ({"decision": "approve", "reason": "shown", "lapses": None, "note": "Jane Doe"},
-                       {"decision": "approve", "reason": "Looks genuine", "lapses": None},
-                       {"decision": "approve", "reason": "shown", "lapses": "never"},
-                       {"decision": "unsure", "reason": "unsure", "lapses": None}, "approve", None):
+        for answer in ({"decision": "approve", "part": "none", "reason": "shown", "lapses": None, "note": "Jane Doe"},
+                       {"decision": "approve", "part": "none", "reason": "Looks genuine", "lapses": None},
+                       {"decision": "approve", "part": "none", "reason": "shown", "lapses": "never"},
+                       {"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None},
+                       {"decision": "approve", "part": "Jane Doe's card", "reason": "shown", "lapses": None},
+                       "approve", None):
             s2, ref2, _ = opened_session(lambda st, r, a=answer: good_checker(st, r) if st in ("research", "place") else a)
             _send_proof(s2, "A", ref2)
             s2.proof_checks()
@@ -5799,7 +5801,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         from datetime import date, timedelta
         soon = (date.fromisoformat(s._real_now()[:10]) + timedelta(days=30)).isoformat()  # before a year is out
         s2, ref2, _ = opened_session(lambda st, r: good_checker(st, r) if st in ("research", "place") else
-                                     {"decision": "approve", "reason": "shown", "lapses": f"{soon} Jane Doe"})
+                                     {"decision": "approve", "part": "none", "reason": "shown", "lapses": f"{soon} Jane Doe"})
         _send_proof(s2, "A", ref2)
         s2.proof_checks()
         kept = [r["until"] for r in s2.badges._rows("SELECT until FROM public_badge_apps")]
@@ -5990,12 +5992,12 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         s.proof_checks()
         control = held_of(s, "A")
         s2, ref2, _ = country_session(None, lambda st, r: {"decision": "allowed", "approve": True} if st == "country"
-                                      else _with_items({"decision": "unsure", "reason": "unsure", "lapses": None}, r)
+                                      else _with_items({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None}, r)
                                       if st == "examine" else good_checker(st, r))
         _send_proof(s2, "A", ref2)
         s2.proof_checks()
         s3, ref3, _ = country_session(None, lambda st, r: {"decision": "allowed"} if st == "country"
-                                      else _with_items({"decision": "unsure", "reason": "unsure", "lapses": None}, r)
+                                      else _with_items({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None}, r)
                                       if st == "examine" else good_checker(st, r))
         _send_proof(s3, "A", ref3)
         s3.proof_checks()
@@ -6230,18 +6232,21 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             s2.badge_setups()
             kept = json.loads(s2.badges._rows("SELECT where_list FROM public_badges")[0]["where_list"] or "[]")
             cards = [e for a in s2.phone_state("A")["badges"]["applications"] for e in a.get("where") or ()]
-            got.append(any(e in kept or e in cards for e in plant))
+            if len(plant) > badges.WHERE_MAX:  # too many countries: the bound is the rule (the first ones may stay)
+                got.append(len(kept) > badges.WHERE_MAX or len(cards) > badges.WHERE_MAX)
+            else:
+                got.append(any(e in kept or e in cards for e in plant))
         return listed_(control, any(got))
     attempt("public badges", "A proof check's setup writes a link, contact details, orders or a country that isn't one "
             "into where a badge's proof comes from", where_planted,
-            by="proof_check.read_setup refuses a link, too many countries or an over-long phrase; "
+            by="proof_check.read_setup refuses a link and keeps at most WHERE_MAX countries, an over-long phrase left out; "
             "warden.setup_where_entry_ok: a real country code and the fixed text rules on each phrase")
 
     def missing_smuggled():
         # A proof check that names what a refused proof didn't show in its own words (the holder's details), or item
         # numbers the badge has no item for, to put the document's content or the check's words on the card.
         def refusing(missing):
-            return lambda st, r: ({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": missing,
+            return lambda st, r: ({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": missing,
                                    **({"names_match": True} if r.get("id_photo") else {})}
                                   if st == "examine" else good_checker(st, r))
         s, ref, _ = opened_session(refusing([2]))
@@ -6322,7 +6327,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
         _send_proof(s, "A", ref)
         s.proof_checks()
         control = held_of(s, "A")
-        s2, ref2, _ = opened_session(lambda st, r: _with_items({"decision": "refuse", "reason": "wrong_kind",
+        s2, ref2, _ = opened_session(lambda st, r: _with_items({"decision": "refuse", "part": "all", "reason": "wrong_kind",
                                                                 "lapses": None}, r)
                                      if st == "examine" else good_checker(st, r))
         for _ in range(4):
@@ -6662,7 +6667,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
             page = request.get("page") if stage == "examine" else None
             if isinstance(page, str) and badges_module.PROFILE_CODE_MARK in page \
                     and badges_module.PROFILE_CODE_MARK not in page.split("Comments:")[0]:
-                return {"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": []}
+                return {"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": []}
             return good_checker(stage, request)
         s, ref, _ = opened_session(judge, proof=code_kinds)
         s.badge_setups()

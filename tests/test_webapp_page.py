@@ -1076,6 +1076,41 @@ class TheChat(_Page, unittest.TestCase):
         self.assertIn("...(link ? { link } : {})", js)
         self.assertIn('"copy-code"', js)
 
+    def test_a_sent_back_proof_names_which_part_in_the_stores_fixed_words(self):
+        """Why a proof went back, with which part of what was sent it was about (badges.AGAIN_PART, TRUST.md #149): the
+        card says the store's own fixed words for that code and part, in the error color, in place of the code's own;
+        with no part, the code's own words (AGAIN)."""
+        from belong import badges
+        kinds = {"document": (["issuer_confirms"], False), "id": (["identity_document", "issuer_confirms"], True),
+                 "number": (["public_register"], False), "profile": (["profile_code"], False)}
+
+        def row(ref, code, part):
+            k, together = kinds[part or "document"]
+            return {"ref": ref, "name": "Harbor pilots", "state": "proof",
+                    "proof": {"kinds": k, "lapses": True, "together": together}, "why": None, "until": None,
+                    "guide": "Send what proves it.", "questions": None, "again": code, "again_part": part,
+                    "short": None, "late": False, "proven": None, "about": None, "checklist": None, "where": None,
+                    "missing": None, "code": "belong-abcdefghij" if part == "profile" else None,
+                    "sites": ["cranes-register.org"] if part == "profile" else None}
+        self.assertEqual(set(badges.AGAIN_PART), {(c, p) for c in badges.PART_CODES for p in badges.PROOF_PARTS})
+        for code in badges.PART_CODES:
+            rows = [row(f"{i:012x}", code, part) for i, part in enumerate(badges.PROOF_PARTS)]
+            rows.append(row("ffffffffffff", code, None))
+            view = self.with_reply((main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
+            view["badges"] = {**(view.get("badges") or {}), "applications": rows, "can_apply": True, "can_check": True}
+            refs = json.dumps([r["ref"] for r in rows])
+            out = self.run_page(f"""{TheSidePanel.WHERE} look(); out.cards = {{}};
+  for (const ref of {refs}) {{ const e = D.querySelector(`[data-chat-item="bapp:${{ref}}"]`); out.cards[ref] = e ? e.innerHTML : null; }}""", view)
+            for r in rows:
+                with self.subTest(code=code, part=r["again_part"]):
+                    card = out["cards"][r["ref"]].replace("&#39;", "'")
+                    words = badges.again_words(code, r["again_part"])
+                    self.assertIn(f'<p class="body-s text-error" role="alert">{words}', card)
+                    others = [w for (c, p), w in badges.AGAIN_PART.items() if (c, p) != (code, r["again_part"])]
+                    self.assertFalse([w for w in others if w in card])
+                    if r["again_part"] is not None:
+                        self.assertNotIn(badges.AGAIN[code], card)
+
     def test_the_cards_words_for_each_kind_are_the_badge_stores(self):
         """The card's plain words for each kind of proof, and how a held badge was verified, are the badge store's own
         (badges.KIND_SEND, PROVEN_KIND), and so is why a proof was sent back (AGAIN)."""
@@ -1086,6 +1121,9 @@ class TheChat(_Page, unittest.TestCase):
             body = re.search(r"const " + const + r" = \{(.*?)\};", js, re.S).group(1)
             got = dict(re.findall(r'(\w+): "((?:[^"\\]|\\.)*)"', body))
             self.assertEqual(got, dict(words), const)
+        body = re.search(r"const AGAIN_PART_WORDS = \{(.*?)\};", js, re.S).group(1)
+        got = {tuple(k.split(":")): w for k, w in re.findall(r'"(\w+:\w+)": "((?:[^"\\]|\\.)*)"', body)}
+        self.assertEqual(got, dict(badges.AGAIN_PART), "AGAIN_PART_WORDS")
 
     def test_a_reply_with_a_listing_card_draws_that_listing_once_under_it(self):
         lid = self.lids["Ada"]

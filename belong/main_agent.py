@@ -27,7 +27,8 @@ import json
 import re
 
 from . import preferences
-from .badges import AGAIN, ANSWERS_SHORT, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, short_lines
+from .badges import (AGAIN, ANSWERS_SHORT, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, again_words,
+                     short_lines)
 from .schema import AGE_BANDS, GENDERS
 
 MAIN_ROUNDS = 6  # the main chat's rounds of tool calls in one turn
@@ -424,7 +425,8 @@ def badge_already(row: dict, cards: bool, can_check: bool) -> str:
 # What the person's own agent says in their main chat when one of their own applications moves on
 # (DemoSession._badge_progress; TRUST.md #150): fixed words only, built from their own rows as the Warden let them out,
 # at most once for each change of state; never a count, never anyone else. A sent-back proof says the card's own words
-# (badges.AGAIN, and for answers which fell short: badges.short_lines); one that closed, gone from their view at once,
+# (badges.again_words: AGAIN, or with which part of what was sent it was about AGAIN_PART; and for answers which fell
+# short: badges.short_lines); one that closed, gone from their view at once,
 # its fixed reason (badge_closed), with no card.
 BADGE_PROOF_SENT = "Thanks, I've sent your proof for {name}. Belong is checking it now."
 BADGE_ANSWERS_SENT = "Thanks, I've sent your answers for {name}. Belong is checking them now."
@@ -460,9 +462,9 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
     if state == "proof" and row.get("again") == BADGE_CHANGED and was == "checking":  # not a proof refused
         return BADGE_ASKS_CHANGED.format(name=name, again=AGAIN[BADGE_CHANGED])
     if state == "proof" and row.get("again") in AGAIN and was == "checking":
-        again = " ".join([AGAIN[row["again"]], *(short_lines(row.get("short")) if row["again"] == ANSWERS_SHORT
-                                                 else [badge_missing(row.get("missing"))] if row.get("missing")
-                                                 else [])])
+        again = " ".join([again_words(row["again"], row.get("again_part")),
+                          *(short_lines(row.get("short")) if row["again"] == ANSWERS_SHORT
+                            else [badge_missing(row.get("missing"))] if row.get("missing") else [])])
         return (BADGE_ANSWERS_BACK if answers else BADGE_SENT_BACK).format(name=name, again=again)
     if state == "proof" and was == "waiting":
         return (BADGE_OPENED_NO_CHECK if not can_check else BADGE_OPENED if cards else BADGE_OPENED_IN_APP).format(

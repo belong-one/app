@@ -929,7 +929,11 @@ countries), then an examination (badge, proof kinds, research notes, the badge's
 `search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
 strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, unsure sent back as not shown, with a
 checklist which item numbers a proof that didn't show it missed, or no verdict; the card and the agent's line say those
-items' own words, TRUST.md #153); no verdict (an error or an answer out of shape) is tried again after 1, 5 and 15 minutes
+items' own words, TRUST.md #153; and always which part of what was sent a refusal or unsure is about, one of the
+parts that were sent (`verdict_parts`: the document's photo, the ID's photo, the number, the profile link) or all, none
+with an approval: a sent-back proof keeps that part with its reason while it waits for proof again (`again_part`), and the
+card and the agent's line say it in fixed words built from the reason and the part alone, `badges.AGAIN_PART`, TRUST.md
+#149); no verdict (an error or an answer out of shape) is tried again after 1, 5 and 15 minutes
 (`CHECK_BACKOFF_MINUTES`, `backoff_due`) while the card says checking is taking longer (`late`, `CHECK_LATE`), then
 closes; only the error's type name goes to the server's error output (`DemoSession._said_error`); at most 100 checks a
 day; a verdict counts only for the proof it was sent

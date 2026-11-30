@@ -1485,6 +1485,24 @@ const AGAIN_WORDS = {not_shown: "That proof didn't clearly show you hold this ba
   page_unreachable: "Belong couldn't open that page. Please check it's public and send the link again.",
   code_missing: "Your code wasn't on that page. Please put it on your profile and send the link again.",
   badge_changed: "Belong changed what this badge asks for. Please send what its card asks for."};
+// Why it waits for proof again when the check named which part of what was sent it was about (badges.AGAIN_PART,
+// the same fixed words, by code and part), in place of AGAIN_WORDS' own line.
+const AGAIN_PART_WORDS = {"not_shown:document": "The document you sent didn't clearly show you hold this badge. Please send one that does.",
+  "not_shown:id": "The photo of your ID didn't clearly show it. Please send one that does.",
+  "not_shown:number": "Belong couldn't find that number in the register. Please send it exactly as the register shows it.",
+  "not_shown:profile": "Your profile didn't clearly show you hold this badge. Please send one that does.",
+  "unreadable:document": "The photo of your document couldn't be read. Please send a clearer one.",
+  "unreadable:id": "The photo of your ID couldn't be read. Please send a clearer one.",
+  "unreadable:number": "That number couldn't be read. Please send it exactly as the register shows it.",
+  "unreadable:profile": "Your profile page couldn't be read. Please send a link to a page that can be.",
+  "wrong_kind:document": "The document you sent isn't the kind this badge needs. Please send one that is.",
+  "wrong_kind:id": "What you sent as your ID isn't an official identity document. Please send one that is.",
+  "wrong_kind:number": "That number isn't the kind this badge needs. Please send one that is.",
+  "wrong_kind:profile": "That profile isn't on a site that shows this badge. Please send one that is.",
+  "expired:document": "The document you sent has expired. Please send one that's still current.",
+  "expired:id": "Your ID has expired. Please send one that's still current.",
+  "expired:number": "The registration for that number has expired. Please send one that's still current.",
+  "expired:profile": "Your profile shows it has expired. Please send one that shows it's still current."};
 // Which answers fell short and how (badges.SHORT_WORDS), one line each: "Answer 2 was left blank."
 const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its question",
   copied_question: "repeats its question", not_real: "doesn't read as a real answer"};
@@ -1559,7 +1577,9 @@ function badgeAppCard(b) {
   let body = "";
   if (b.state === "waiting") body = `<p class="body-s">Your application waits until the badge opens.</p>${leave("Withdraw")}`;
   else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${b.late ? `<p class="caption secondary" role="status">${esc(CHECK_LATE)}</p>` : ""}${leave("Withdraw")}`;
-  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${leave("Leave")}`;
+  // A badge they hold is removed with a trash icon at the card's bottom right (it is an icon on their profile, not a room they
+  // leave); a tap asks first, with Cancel and Remove below.
+  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
     const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
@@ -1579,7 +1599,7 @@ function badgeAppCard(b) {
     // proof fields, which may not be what that place needs.
     const held = placeHtml(b, id), asked = b.place_ask === "country" || b.place_ask === "region" || ui.placeEdit === b.ref
       || b.place_state === "looking";
-    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
+    const said = `${b.again ? `<p class="body-s text-error" role="alert">${esc([(b.again_part && AGAIN_PART_WORDS[`${b.again}:${b.again_part}`]) || AGAIN_WORDS[b.again] || AGAIN_WORDS.wrong_kind, ...short, ...missed].join(" "))}</p>` : ""}${held}${asked ? "" : `<p class="body-s">${esc(b.guide || "")}</p>${papers}${must}${from}`}`;
     const asking = kinds.includes("questions"), qs = Array.isArray(b.questions) ? b.questions : [];
     const photo = kinds.some(k => PHOTO_KINDS.includes(k) && !(idByCheck && k === "identity_document")),
       register = kinds.includes("public_register");
@@ -1609,7 +1629,8 @@ function badgeAppCard(b) {
     // Where they hold it comes first: nothing to send until it is said.
     body = asked ? `${said}${leave("Withdraw")}` : `${said}${fields}${send}${leave("Withdraw")}`;
   }
-  return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}</div>`;
+  const trash = b.state === "held" && ui.leaveAsk !== b.ref ? `<button class="btn ghost sm icon-only" id="bleave-${id}" data-act="leave-public-ask" data-ref="${id}" aria-label="Remove badge" title="Remove badge">${TRASH}</button>` : "";
+  return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}${trash ? `<div class="row" style="justify-content: flex-end; margin-top: var(--space-2)">${trash}</div>` : ""}</div>`;
 }
 // A photo field in the page's own words: the browser's own file field is kept out of sight (it would say no file is
 // chosen again after every redraw), a button that opens it, and "Photo added." once one is held on this page.

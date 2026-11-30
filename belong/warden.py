@@ -1628,7 +1628,8 @@ def badge_counts_problems(reply) -> list:
 # A person's own applications for public badges on their own phone (SPEC §2, "Badges", "Public badges"; TRUST.md #141,
 # #145, #155): the Warden's own copy of the shape, the states and the proof kinds (badges.py has its own). One that is
 # over is never shown: it is deleted from the person's view at once, so "closed" is no state a phone may get.
-BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short",
+BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again",
+                            "again_part", "short",
                             "late", "proven", "about", "checklist", "where", "missing", "code", "sites", "place",
                             "place_ask", "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
 BADGE_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
@@ -1637,6 +1638,18 @@ BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer
 # Why an application waits for proof again (badges.SENT_BACK), the Warden's own copy: only on an application waiting for proof.
 BADGE_APP_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ",
                    "page_unreachable", "code_missing", "badge_changed")
+# Which part of what was sent a proof sent back was about (badges.PROOF_PARTS, PART_CODES), the Warden's own copy: only
+# with a code it is said with, and only a part the badge's kinds can take (a document's photo for a document kind, an
+# identity document's own photo only for two photos needed together, a number for a register, a profile for a code on one).
+BADGE_APP_PARTS = ("document", "id", "number", "profile")
+BADGE_APP_PART_CODES = ("not_shown", "unreadable", "wrong_kind", "expired")
+
+
+def badge_part_fits(part, kinds, together) -> bool:
+    kinds = tuple(kinds or ())
+    return (part == "document" and ("identity_document" in kinds or "issuer_confirms" in kinds)) \
+        or (part == "id" and bool(together) and "identity_document" in kinds and "issuer_confirms" in kinds) \
+        or (part == "number" and "public_register" in kinds) or (part == "profile" and "profile_code" in kinds)
 # An application's own one-time code for a public profile (badges.profile_code), the Warden's own copy of its shape: only
 # on its own applicant's row, only while it waits for proof on a badge proven by a code on a profile.
 BADGE_PROFILE_CODE = re.compile(r"belong-[a-z2-7]{10}")
@@ -1810,8 +1823,8 @@ def badge_applications_problems(rows) -> list:
             return ["that the ID check stands in for an identity document's photo, other than a yes or no, or on an "
                     "application not waiting for proof of a badge that takes one"]
         if r["state"] != "proof":
-            if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
-                    r["missing"], r["code"], r["sites"]) != (None,) * 9 \
+            if (r["guide"], r["questions"], r["again"], r["again_part"], r["short"], r["checklist"], r["where"],
+                    r["missing"], r["code"], r["sites"]) != (None,) * 10 \
                     or (r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"], r["documents"],
                         r["register"]) != (None,) * 7:
                 return ["what to send, why proof was sent back, or where it is held, on an application not waiting "
@@ -1849,6 +1862,12 @@ def badge_applications_problems(rows) -> list:
             return ["a badge application's questions aren't ones that pass the Warden's check"]
         if r["again"] is not None and r["again"] not in BADGE_APP_AGAIN:
             return ["a badge application's reason to send again isn't a known one"]
+        part = r["again_part"]
+        if part is not None and not (isinstance(part, str) and part in BADGE_APP_PARTS
+                                     and r["again"] in BADGE_APP_PART_CODES
+                                     and badge_part_fits(part, r["proof"]["kinds"], r["proof"]["together"])):
+            return ["which part of a proof was sent back, other than a fixed part its badge takes, with a reason it is "
+                    "said with"]
     return []
 
 

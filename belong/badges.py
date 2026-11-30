@@ -375,7 +375,7 @@ class BadgeBook:
             self._tx(lambda db: [
                 db.execute(f"DELETE FROM public_badge_apps WHERE state='closed' AND COALESCE(why, '') NOT IN ({marks}) "
                            "AND ((wrong=0 AND misfit=0) OR COALESCE(why, '')='removed')", APP_FINAL),
-                db.execute("UPDATE public_badge_apps SET tries=0, failed_at=NULL, until=NULL, again=NULL, short=NULL, "
+                db.execute("UPDATE public_badge_apps SET tries=0, failed_at=NULL, until=NULL, again=NULL, again_part=NULL, short=NULL, "
                            "missing=NULL, proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL "
                            "WHERE state='closed'"),
                 db.execute("DELETE FROM public_badge_asks WHERE ref IN (SELECT ref FROM public_badges WHERE state IN "
@@ -447,7 +447,7 @@ class BadgeBook:
         # proofs were sent back and whether one didn't fit serve no rule there.
         if why in APP_FINAL or (why != "removed" and (int(row["wrong"] or 0) > 0 or int(row["misfit"] or 0) == 1)):
             db.execute("UPDATE public_badge_apps SET state='closed', why=?, decided_on=?, decided_by=COALESCE(?, "
-                       "decided_by), tries=0, failed_at=NULL, until=NULL, again=NULL, short=NULL, missing=NULL, "
+                       "decided_by), tries=0, failed_at=NULL, until=NULL, again=NULL, again_part=NULL, short=NULL, missing=NULL, "
                        "proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL WHERE ref=? AND "
                        "app_key=?", (why, day, by, ref, key))
         else:
@@ -1126,14 +1126,15 @@ class BadgeBook:
 
     def public_applications_of(self, account: str, now=None) -> list:
         """This account's own applications for public badges, for its own phone only: [{ref, name, state, proof, why,
-        until, guide, questions, again, short, late, proven, about, checklist, where, missing}]. state: "waiting" (they
+        until, guide, questions, again, again_part, short, late, proven, about, checklist, where, missing}]. state: "waiting" (they
         asked; the badge isn't open yet: the name and proof their agent chose), "proof" (send proof), "checking" (being
         checked) or "held" (they hold it). One that is over (Belong refused the badge, or the application closed for any
         reason) is never here: it is deleted from their view at once, and their own agent says why once
         (public_closures_of, public_outcome); why is always None. proof: {kinds, lapses, together}, Belong's own once
         the badge is made (together: whether its kinds are needed together, never while waiting). until: the day a held badge that lapses runs out, else None. While waiting for proof only: guide,
         the one line that says what to send (send_words: the badge's own, or fixed words), questions, a questionnaire
-        badge's questions (or None), again, the SENT_BACK code it waits for proof again for (or None), and short, for
+        badge's questions (or None), again, the SENT_BACK code it waits for proof again for (or None), again_part,
+        which part of what they sent it was about (PROOF_PARTS, only with a PART_CODES code, or None), and short, for
         answers sent back, one SHORT_CODES code or None per question (stored_short). late: whether a check of it gave no
         verdict yet and is being tried again (CHECK_LATE), only while being checked. proven: how a held badge was proven
         (proven_line), only while held, from the kinds and severity recorded when it was granted (a held row's proof
@@ -1163,7 +1164,7 @@ class BadgeBook:
         for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused', "
                             "'removed') ORDER BY proposed_on, ref"):
             key = self.asker_key(b["ref"], account)
-            app = self._rows("SELECT state, why, until, again, short, tries, proven_kinds, proven_severity, "
+            app = self._rows("SELECT state, why, until, again, again_part, short, tries, proven_kinds, proven_severity, "
                              "proven_together, missing, code_salt, place_country, place_region, place_at FROM "
                              "public_badge_apps "
                              "WHERE ref=? AND app_key=?", (b["ref"], key))
@@ -1172,7 +1173,7 @@ class BadgeBook:
             proof = lambda src: {"kinds": [k for k in (src["proof"] or "").split(",") if k in PROOF_KINDS],
                                  "lapses": bool(src["lapses"]),
                                  "together": bool(src["together"]) if "together" in src.keys() else False}
-            none = {"guide": None, "questions": None, "again": None, "short": None, "late": False, "proven": None,
+            none = {"guide": None, "questions": None, "again": None, "again_part": None, "short": None, "late": False, "proven": None,
                     "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None,
                     "place": None, "place_ask": None, "place_hint": None, "regions": None, "place_state": None,
                     "documents": None, "register": None, "id_checked": False}
@@ -1191,6 +1192,9 @@ class BadgeBook:
                     row["guide"], row["questions"] = send_words(proof(b)["kinds"], b["guide"], b["questions"], b["setup"],
                                                                 bool(b["together"]))
                     row["again"] = a["again"] if a["again"] in SENT_BACK else None
+                    if row["again"] in PART_CODES and a["again_part"] in PROOF_PARTS \
+                            and part_fits(a["again_part"], row["proof"]["kinds"], row["proof"]["together"]):
+                        row["again_part"] = a["again_part"]  # which part of what they sent it was about
                     if row["again"] == ANSWERS_SHORT and row["questions"] is not None:
                         row["short"] = stored_short(a["short"], len(row["questions"]))
                     if row["questions"] is None:  # what its proof must show, the badge's own checked words
@@ -1453,8 +1457,9 @@ class BadgeBook:
                 db.execute("UPDATE public_badge_apps SET missing=NULL WHERE ref=?", (ref,))
             asks_anew = kinds != old_kinds or together != old_together or (redo and QUESTIONS in kinds + old_kinds)
             if asks_anew:  # what was sent, or what it answered, no longer fits what the badge asks
-                db.execute("UPDATE public_badge_apps SET again=NULL, short=NULL WHERE ref=? AND state='proof'", (ref,))
-                db.execute("UPDATE public_badge_apps SET state='proof', again=?, short=NULL, tries=0, failed_at=NULL "
+                db.execute("UPDATE public_badge_apps SET again=NULL, again_part=NULL, short=NULL WHERE ref=? AND "
+                           "state='proof'", (ref,))
+                db.execute("UPDATE public_badge_apps SET state='proof', again=?, again_part=NULL, short=NULL, tries=0, failed_at=NULL "
                            "WHERE ref=? AND state='checking'", (BADGE_CHANGED, ref))
             return ("changed" if changed else "kept"), asks_anew
         got = self._tx(run)
@@ -1660,7 +1665,8 @@ class BadgeBook:
                                                     and not (photo and has_id) else "together"])
                 if two_slots(kinds, together) and has_id and photo not in (None, b"") and bytes(photo) == bytes(id_photo):
                     raise BadgeError(PROOF_PROBLEMS["two_photos"])
-            db.execute("UPDATE public_badge_apps SET state='checking', tries=0, failed_at=NULL, again=NULL, short=NULL, "
+            db.execute("UPDATE public_badge_apps SET state='checking', tries=0, failed_at=NULL, again=NULL, again_part=NULL, "
+                       "short=NULL, "
                        "missing=NULL WHERE ref=? AND app_key=?", (ref, key))
         self._tx(run)
         self._proofs[(ref, key)] = {"id": secrets.token_hex(8), "photo": bytes(photo) if photo else None,
@@ -1762,7 +1768,8 @@ class BadgeBook:
             for k in back:
                 self._proofs.pop(k, None)  # never checked against words that aren't where they hold it
             self._tx(lambda db: [db.execute("UPDATE public_badge_apps SET state='proof', tries=0, failed_at=NULL, "
-                                            "again=NULL, short=NULL, missing=NULL WHERE ref=? AND app_key=? AND "
+                                            "again=NULL, again_part=NULL, short=NULL, missing=NULL WHERE ref=? AND "
+                                            "app_key=? AND "
                                             "state='checking'", k) for k in back])
         return out
 
@@ -1980,7 +1987,8 @@ class BadgeBook:
             if n >= PLACE_CHANGES_PER_DAY:
                 raise BadgeError(PLACE_PROBLEMS["changes"])
             db.execute("UPDATE public_badge_apps SET place_country=?, place_region=?, place_at=?, place_moves=?, "
-                       "missing=NULL, again=CASE WHEN again='not_shown' THEN NULL ELSE again END WHERE ref=? AND "
+                       "missing=NULL, again_part=CASE WHEN again='not_shown' THEN NULL ELSE again_part END, "
+                       "again=CASE WHEN again='not_shown' THEN NULL ELSE again END WHERE ref=? AND "
                        "app_key=?", (code, region, str(now), f"{day}|{n + 1}", ref, key))
             return "proof"
         return self._tx(run)
@@ -2106,7 +2114,7 @@ class BadgeBook:
             return None
         return self._tx(run)
 
-    def public_check_decide(self, ref, key, proof_id, verdict, now):
+    def public_check_decide(self, ref, key, proof_id, verdict, now, part=None):
         """Belong's proof check decided one application (its verdict as proof_check.read_verdict read it): ("approve",
         the day the proof runs out or None) or ("refuse", a CHECK_REFUSALS code), answers sent back ("refuse",
         ANSWERS_SHORT, one SHORT_CODES code or None per question: proof_check.read_answers), or its country step closed
@@ -2126,7 +2134,14 @@ class BadgeBook:
         A proof that didn't show it may come with which items of the badge's checklist it failed ("refuse", "not_shown",
         their numbers: proof_check.read_verdict), kept on the application (missing) while it waits for proof again, so
         its card says them in the badge's own checked words (missing_lines).
+        part: which part of what was sent the check's refusal is about (PROOF_PARTS: proof_check.verdict_part), or
+        None; anything else is no decision. Kept on the application (again_part) only when it goes back to waiting for
+        proof for the check's own code, one of PART_CODES, and the badge's kinds can take it (part_fits), so its card and
+        its agent say it in fixed words (again_words); a refusal code itself gave (an approval that hadn't every kind or
+        had run out, a page without their code) never keeps one.
         Returns "held", "proof", "closed", or None if nothing changed."""
+        if part is not None and part not in PROOF_PARTS:
+            return None
         short = missing = None
         if isinstance(verdict, tuple) and len(verdict) == 3 and verdict[:2] == ("refuse", ANSWERS_SHORT):
             short = list(verdict[2]) if isinstance(verdict[2], (list, tuple)) else None
@@ -2158,6 +2173,10 @@ class BadgeBook:
                 return None
             items = len(stored_checklist(row["checklist"]) or ())
             kept_missing = json.dumps(sorted(missing)) if missing and stored_missing(json.dumps(missing), items) else None
+            said_code = verdict[1] if verdict[0] == "refuse" and verdict[1] in PART_CODES else None
+            kept_part = part if said_code is not None and part_fits(part, [k for k in (row["proof"] or "").split(",")
+                                                                          if k in PROOF_KINDS], bool(row["together"])) \
+                else None
             if short is not None and len(short) != len(stored_questions(row["questions"]) or ()):
                 return None  # codes for other questions than the badge's own: no decision
 
@@ -2166,9 +2185,10 @@ class BadgeBook:
                 if code in MISFIT:
                     db.execute("UPDATE public_badge_apps SET misfit=1 WHERE ref=? AND app_key=?", (ref, key))
                 if code in RESEND and wrong < RESEND_MOST:  # better proof may show it: they send again
-                    db.execute("UPDATE public_badge_apps SET state='proof', again=?, short=?, missing=?, wrong=?, tries=0, "
-                               "failed_at=NULL WHERE ref=? AND app_key=?",
-                               (code, json.dumps(short) if code == ANSWERS_SHORT else None,
+                    db.execute("UPDATE public_badge_apps SET state='proof', again=?, again_part=?, short=?, missing=?, wrong=?, "
+                               "tries=0, failed_at=NULL WHERE ref=? AND app_key=?",
+                               (code, kept_part if code == said_code else None,
+                                json.dumps(short) if code == ANSWERS_SHORT else None,
                                 kept_missing if code == "not_shown" else None, wrong, ref, key))
                     return "proof"
                 if code in RESEND:  # tries run out: say so, not the last proof's own reason
@@ -2193,7 +2213,8 @@ class BadgeBook:
                     cap = (datetime.fromisoformat(day) + timedelta(days=HELD_DAYS)).date().isoformat()
                     until = min(expires, cap) if expires else cap
                 together = bool(row["together"]) and len(kinds) >= 2
-                db.execute("UPDATE public_badge_apps SET state='held', why=NULL, again=NULL, missing=NULL, wrong=0, "
+                db.execute("UPDATE public_badge_apps SET state='held', why=NULL, again=NULL, again_part=NULL, missing=NULL, "
+                           "wrong=0, "
                            "decided_on=?, decided_by='agent', until=?, proven_kinds=?, proven_severity=?, "
                            "proven_together=? WHERE ref=? AND app_key=?",
                            (day, until, ",".join(kinds), row["severity"] if row["severity"] in SEVERITIES else None,
@@ -2559,6 +2580,51 @@ AGAIN = {"not_shown": "That proof didn't clearly show you hold this badge. Pleas
          PAGE_UNREACHABLE: "Belong couldn't open that page. Please check it's public and send the link again.",
          CODE_MISSING: "Your code wasn't on that page. Please put it on your profile and send the link again.",
          BADGE_CHANGED: "Belong changed what this badge asks for. Please send what its card asks for."}
+# Which part of what was sent a proof sent back is about (proof_check.read_verdict reads it strictly, offered only the
+# parts that were sent), so the applicant knows which to send again: the credential document's photo, or the one photo
+# sent (document), the identity document's photo when two were sent (id), the number they typed (number), or the link to
+# their profile and its page (profile). Kept on the application with its code (again_part) only while it waits for proof
+# again, only with a code it is said with (PART_CODES) and only a part its badge's kinds can take (part_fits); shown to
+# its own applicant alone, in fixed words built from the code and the part (again_words, AGAIN_PART), never the check's
+# own words, never which checklist items it judged, never how close it came. Everything together, or no one part, keeps
+# AGAIN's own words.
+PROOF_PARTS = ("document", "id", "number", "profile")
+PART_CODES = ("not_shown", "unreadable", "wrong_kind", "expired")
+AGAIN_PART = {
+    ("not_shown", "document"): "The document you sent didn't clearly show you hold this badge. Please send one that does.",
+    ("not_shown", "id"): "The photo of your ID didn't clearly show it. Please send one that does.",
+    ("not_shown", "number"): "Belong couldn't find that number in the register. Please send it exactly as the register "
+                             "shows it.",
+    ("not_shown", "profile"): "Your profile didn't clearly show you hold this badge. Please send one that does.",
+    ("unreadable", "document"): "The photo of your document couldn't be read. Please send a clearer one.",
+    ("unreadable", "id"): "The photo of your ID couldn't be read. Please send a clearer one.",
+    ("unreadable", "number"): "That number couldn't be read. Please send it exactly as the register shows it.",
+    ("unreadable", "profile"): "Your profile page couldn't be read. Please send a link to a page that can be.",
+    ("wrong_kind", "document"): "The document you sent isn't the kind this badge needs. Please send one that is.",
+    ("wrong_kind", "id"): "What you sent as your ID isn't an official identity document. Please send one that is.",
+    ("wrong_kind", "number"): "That number isn't the kind this badge needs. Please send one that is.",
+    ("wrong_kind", "profile"): "That profile isn't on a site that shows this badge. Please send one that is.",
+    ("expired", "document"): "The document you sent has expired. Please send one that's still current.",
+    ("expired", "id"): "Your ID has expired. Please send one that's still current.",
+    ("expired", "number"): "The registration for that number has expired. Please send one that's still current.",
+    ("expired", "profile"): "Your profile shows it has expired. Please send one that shows it's still current.",
+}
+
+
+def part_fits(part, kinds, together) -> bool:
+    """Whether a badge's kinds can take a part of what was sent (PROOF_PARTS): a document's photo for a document kind,
+    an identity document's own photo only for two photos sent together (two_slots), a number for a register, a profile
+    for a code on one."""
+    kinds = tuple(kinds or ())
+    return (part == "document" and any(k in PHOTO_KINDS for k in kinds)) or (part == "id" and two_slots(kinds, together)) \
+        or (part == "number" and any(k in NUMBER_KINDS for k in kinds)) \
+        or (part == "profile" and any(k in LINK_KINDS for k in kinds))
+
+
+def again_words(code, part=None) -> str:
+    """Why a proof was sent back, in fixed words: the code's and the part's own (AGAIN_PART), else the code's (AGAIN),
+    else ""."""
+    return AGAIN_PART.get((code, part)) or AGAIN.get(code) or ""
 # A badge's proof that doesn't fit what it stands for goes back to Belong's review, which may give it other proof kinds,
 # another severity, or keep it (DemoSession.public_rereviews): when the review rules change (badge_review.RULES_VERSION,
 # for every made badge decided under an older one), and at most once per rules version for one of these codes, sent with

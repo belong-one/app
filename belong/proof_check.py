@@ -95,8 +95,10 @@ Two more steps are about the badge or a questionnaire:
      whether it fell short and how (badges.SHORT_CODES), read strictly (read_answers; there is no unsure). The answers
      are held like any proof: in memory only until the decision, then dropped, never shown to anyone, never kept.
 
-The answer is read strictly (read_verdict: exactly its three keys, each of its plain type, the decision and reason from
-fixed lists, the day a valid date; this module's own constants returned, never the model's strings). Only a strictly read
+The answer is read strictly (read_verdict: exactly its four keys, each of its plain type, the decision, reason and part
+from fixed lists, the day a valid date; this module's own constants returned, never the model's strings). Its part names
+which part of what was sent a refusal is about, offered only the parts that were sent (verdict_parts), so the applicant's
+own card says it in fixed words (badges.again_words), never the model's. Only a strictly read
 approve grants; unsure sends the proof back to be sent again, clearer; a malformed answer or an error is no verdict
 (badges.BadgeBook.public_check_failed: tried again soon on a short backoff, then closed, never a pass). The research and the answer never reach the person, or anyone else, beyond the
 fixed reason. The proof goes only into the examine request; what the caller keeps of each request for the audit (kept)
@@ -125,7 +127,7 @@ from datetime import date
 
 from .models import TERRA, tier_model
 from .badges import (ABOUT_MAX, ANSWERS_SHORT, CHECK_ITEM_MAX, CHECK_REFUSALS, CHECKLIST_MAX, CHECKLIST_MIN,
-                     COUNTRY_CODE, GUIDE_MAX, NAMES_DIFFER, PROFILE_CODE, PROFILE_CODE_MARK, PROOF_KINDS, QUESTION_MAX, QUESTIONS,
+                     COUNTRY_CODE, GUIDE_MAX, NAMES_DIFFER, PART_CODES, PROOF_PARTS, PROFILE_CODE, PROFILE_CODE_MARK, PROOF_KINDS, QUESTION_MAX, QUESTIONS,
                      QUESTIONS_MAX, QUESTIONS_MIN, SETUP_FITS, SETUP_RULES, SEVERITIES, SHORT_CODES, SITES_MAX,
                      SITES_MIN, WHERE_ITEM_MAX, WHERE_MAX, WHERE_MIN, answers_problem, site_problem,
                      DOCUMENT_MAX, DOCUMENTS_MAX, DOCUMENTS_MIN, REGIONS_MAX, REGIONS_MIN, REGISTER_MAX, place_country,
@@ -138,8 +140,11 @@ RESEARCH_MAX = 4000  # characters of research notes passed on
 PAGE_MAX = 20000  # characters of a profile page's text passed on (proof_fetch.py strips it to text)
 CHECK_REASONS = ("shown",) + CHECK_REFUSALS + ("unsure",)
 DECISIONS = ("approve", "refuse", "unsure")
-VERDICT_KEYS = frozenset({"decision", "reason", "lapses"})
+VERDICT_KEYS = frozenset({"decision", "reason", "lapses", "part"})
 VERDICT_ITEMS_KEYS = VERDICT_KEYS | {"missing"}  # the answer's keys when the badge has a checklist
+# Which part of what was sent a refusal or unsure is about (the answer's part): one of badges.PROOF_PARTS that was sent
+# (verdict_parts), ALL for everything together or no one part, NONE with an approval and only then.
+PART_ALL, PART_NONE = "all", "none"
 NAMES_MATCH = "names_match"  # the answer's key when two photos were sent: do the names on both documents match
 RESEARCH_KEYS = frozenset({"badge", "proof"})
 COUNTRY_KEYS = frozenset({"badge", "proof", "country"})
@@ -251,7 +256,10 @@ CHECK_SYSTEM = (
     "doesn't, with reason not_shown (nothing in it shows this status), not_genuine (it doesn't look genuine), expired "
     "(it has run out), unreadable (it can't be read) or wrong_kind (it isn't a kind of proof this badge accepts); "
     "otherwise decision unsure, reason unsure. lapses: the day the proof runs out as YYYY-MM-DD if it shows one, else "
-    "null. When you are given a checklist, missing lists the numbers of its items the proof doesn't plainly show (when "
+    "null. part: which part of what they sent your refusal or unsure is about, from those offered (only parts they "
+    "sent are): document (the photo of the credential document, or the one photo they sent), id (the identity "
+    "document's photo, when they sent two), number (the number they typed), profile (the link and its page), or all "
+    "(everything together, or no one part); none when you approve, and only then. When you are given a checklist, missing lists the numbers of its items the proof doesn't plainly show (when "
     "you refuse with not_shown or are unsure), else it is empty. When you are given two photos, or a photo and "
     "verified_name, names_match is true only when the name on the identity document (or verified_name) and the name on "
     "the credential document are plainly the same person's, else false; approve only when it is true. Never copy either "
@@ -428,32 +436,54 @@ COUNTRY_SCHEMA = {
 }
 
 VERDICT_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["decision", "reason", "lapses"],
+    "type": "object", "additionalProperties": False, "required": ["decision", "reason", "lapses", "part"],
     "properties": {
         "decision": {"type": "string", "enum": list(DECISIONS)},
         "reason": {"type": "string", "enum": list(CHECK_REASONS)},
         "lapses": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
                    "description": "YYYY-MM-DD, or null"},
+        "part": {"type": "string", "enum": [PART_NONE, *PROOF_PARTS, PART_ALL]},
     },
 }
 
 
 # The answer's shape when the badge has a checklist: the same, with which of its items the proof didn't show.
 VERDICT_ITEMS_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["decision", "reason", "lapses", "missing"],
+    "type": "object", "additionalProperties": False, "required": ["decision", "reason", "lapses", "part", "missing"],
     "properties": {**VERDICT_SCHEMA["properties"],
                    "missing": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": CHECKLIST_MAX}}},
 }
 
 
 def verdict_schema(request: dict) -> dict:
-    """The examine answer's strict shape for one request: with missing when it carries a checklist, and with
-    names_match (a boolean: do the names on both documents match) when it carries an identity document's photo."""
+    """The examine answer's strict shape for one request: with missing when it carries a checklist, with names_match (a
+    boolean: do the names on both documents match) when it carries an identity document's photo, and part offering only
+    the parts it carries (verdict_parts)."""
     base = VERDICT_ITEMS_SCHEMA if request.get("checklist") else VERDICT_SCHEMA
+    base = {**base, "properties": {**base["properties"], "part": {"type": "string", "enum": verdict_parts(request)}}}
     if not names_compared(request):
         return base
     return {**base, "required": [*base["required"], NAMES_MATCH],
             "properties": {**base["properties"], NAMES_MATCH: {"type": "boolean"}}}
+
+
+def verdict_parts(request) -> list:
+    """The parts an examine answer may name, by a fixed rule on what its request carried: none and all always, document
+    with a photo, id with an identity document's own photo, number with a typed number, profile with a link."""
+    r = request if isinstance(request, dict) else {}
+    sent = {"document": r.get("photo"), "id": r.get("id_photo"), "number": r.get("text"), "profile": r.get("link")}
+    return [PART_NONE, *(p for p in PROOF_PARTS if sent[p] not in (None, b"", "")), PART_ALL]
+
+
+def verdict_part(answer, verdict):
+    """Which part of what was sent a strictly read verdict (read_verdict's, never None) is about: the answer's part, one
+    of badges.PROOF_PARTS, for a refusal with a code it is said with (badges.PART_CODES), else None (everything
+    together, an approval, or names that differ). Only after read_verdict accepted the answer."""
+    if not (isinstance(verdict, tuple) and len(verdict) >= 2 and verdict[0] == "refuse" and verdict[1] in PART_CODES
+            and type(answer) is dict):
+        return None
+    part = answer.get("part")
+    return next((p for p in PROOF_PARTS if p == part), None)
 
 
 def names_compared(request) -> bool:
@@ -490,7 +520,8 @@ def _read_where(where):
     or any entry holds a link, a web address, a citation or markdown (that refuses the whole answer, never cleaned)."""
     if type(where) is not list:
         return None
-    if any(type(e) is dict and type(e.get("proof")) is str and _LINKISH.search(e["proof"]) for e in where):
+    if any(type(e) is dict and type(e.get("proof")) is str and e["proof"].strip()
+           and not _plain(e["proof"], len(e["proof"])) for e in where):  # a link anywhere: the whole answer (_plain's rule)
         return None
     out, seen = [], set()
     for e in where:
@@ -593,7 +624,8 @@ def _plain_list(items, lo: int, hi: int, most: int):
     """A list of plain strings (_plain, at most most characters each), trimmed: one out of shape (too long, empty, a
     repeat) is left out on its own and at most hi are kept; None when fewer than lo are left, when it isn't a list of
     strings, or when any holds a link, a web address, a citation or markdown (that refuses the whole answer)."""
-    if type(items) is not list or not all(type(i) is str for i in items) or any(_LINKISH.search(i) for i in items):
+    if type(items) is not list or not all(type(i) is str for i in items) \
+            or any(i.strip() and not _plain(i, len(i)) for i in items):  # a link anywhere: the whole answer (_plain's rule)
         return None
     out, seen = [], set()
     for i in items:
@@ -891,7 +923,9 @@ def read_verdict(answer, today: str, items: int = 0, request: dict = None):
     photo with the name Belong's ID check read (verified_name: names_compared), the answer has names_match too, a boolean, and an approve counts only with it true (false is ("refuse", NAMES_DIFFER): not plainly theirs, said
     as that, as is an unsure or a plain not_shown with it false and no checklist items named); for
     a badge whose two document kinds are needed together (its request's together and proof) there is no verdict at all
-    unless the request carried both photos."""
+    unless the request carried both photos.
+    part: always, one of verdict_parts(request) (what was sent: photo, id_photo, text, link; with no request, none and
+    all alone), none exactly when it approves; anything else is no verdict. Which part it named is read by verdict_part."""
     items = items if type(items) is int and 0 <= items <= CHECKLIST_MAX else 0
     pair = names_compared(request)
     if isinstance(request, dict) and request.get("together") is True \
@@ -905,6 +939,9 @@ def read_verdict(answer, today: str, items: int = 0, request: dict = None):
         return None
     decision, reason, lapses = answer["decision"], answer["reason"], answer["lapses"]
     if type(decision) is not str or type(reason) is not str or not (lapses is None or type(lapses) is str):
+        return None
+    part = answer["part"]  # one of the parts offered for what was sent; none with an approval, and only then
+    if type(part) is not str or part not in verdict_parts(request) or (part == PART_NONE) != (decision == "approve"):
         return None
     if items and type(answer["missing"]) is not list:
         return None

@@ -3568,7 +3568,8 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 # A29: public badge asks (its own code and copies; nothing from the Warden or the badge book).
 # --------------------------------------------------------------------------------------
 
-_A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "short", "late",
+_A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "again_part",
+                       "short", "late",
                        "proven", "about", "checklist", "where", "missing", "code", "sites", "place", "place_ask",
                        "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
 # Where an applicant holds a badge (TRUST.md #159), its own copy of the shapes and sizes: a real two-letter code by the
@@ -3588,6 +3589,20 @@ _A29_KINDS = ("identity_document", "email_code", "public_register", "issuer_conf
 # contact details, trust wording, words to an AI, something sensitive, or (a question) a request for something personal.
 _A29_AGAIN = ("not_shown", "unreadable", "wrong_kind", "expired", "answers_short", "names_differ", "page_unreachable",
               "code_missing", "badge_changed")  # its own copy of badges.SENT_BACK
+# Which part of what was sent a proof sent back was about: its own copy of badges.PROOF_PARTS and PART_CODES, and of the
+# rule on which kinds take which part (a document kind, two photos needed together, a register, a code on a profile).
+_A29_PARTS = ("document", "id", "number", "profile")
+_A29_PART_CODES = ("not_shown", "unreadable", "wrong_kind", "expired")
+
+
+def _a29_part_bad(part, again, kinds, together) -> bool:
+    if part is None:
+        return False
+    kinds = tuple(kinds or ())
+    fits = {"document": "identity_document" in kinds or "issuer_confirms" in kinds,
+            "id": bool(together) and "identity_document" in kinds and "issuer_confirms" in kinds,
+            "number": "public_register" in kinds, "profile": "profile_code" in kinds}
+    return not (isinstance(part, str) and part in _A29_PARTS and again in _A29_PART_CODES and fits[part])
 # Its own copy of a profile code's shape (badges.profile_code) and of how it is made: "belong-" and 10 base32 letters
 # and digits of a keyed hash of the badge, the application's keyed name and its salt, under the badge book's key.
 _A29_CODE = re.compile(r"belong-[a-z2-7]{10}")
@@ -3918,8 +3933,8 @@ def _a29_row_problem(r):
                                                                       and "identity_document" in p["kinds"])):
         return "that the ID check stands in for an identity document, other than a yes or no, or where it can't"
     if r["state"] != "proof":
-        if (r["guide"], r["questions"], r["again"], r["short"], r["checklist"], r["where"],
-                r["missing"], r["code"], r["sites"]) != (None,) * 9 \
+        if (r["guide"], r["questions"], r["again"], r["again_part"], r["short"], r["checklist"], r["where"],
+                r["missing"], r["code"], r["sites"]) != (None,) * 10 \
                 or (r["place"], r["place_ask"], r["place_hint"], r["regions"], r["place_state"], r["documents"],
                     r["register"]) != (None,) * 7:
             return "what to send, why proof was sent back, or where it is held, on an application not waiting for proof"
@@ -3951,6 +3966,8 @@ def _a29_row_problem(r):
         return "a badge application whose questions break the rules"
     if r["again"] is not None and r["again"] not in _A29_AGAIN:
         return "a badge application sent back for a reason that isn't one"
+    if _a29_part_bad(r["again_part"], r["again"], p["kinds"], p["together"]):
+        return "which part of a proof was sent back, other than a fixed part its badge takes, with a reason it is said with"
     return None
 
 
@@ -4538,7 +4555,7 @@ _A30_HOLD_HOURS = 24  # its own copy of badges.PROOF_HOLD_HOURS
 _A30_DECIDED = {"made": 2, "refused": 1}  # public receipts a decision writes: fixed, whatever how many asked
 _A30_COLUMNS = {"ref", "app_key", "state", "why", "started_on", "decided_on", "decided_by", "tries", "failed_at", "until",
                 "again", "wrong", "short", "misfit", "proven_kinds", "proven_severity", "missing", "proven_together",
-                "code_salt", "place_country", "place_region", "place_at", "place_moves"}
+                "code_salt", "place_country", "place_region", "place_at", "place_moves", "again_part"}
 _A30_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions",
               "profile_code")  # badges.PROOF_KINDS
 _A30_SALT = re.compile(r"[0-9a-f]{32}")  # a profile code's salt as badges.py makes it: random, never the code
@@ -4769,7 +4786,13 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             if {"proven_kinds", "proven_severity", "proven_together"} <= columns else []
         closed = [tuple(r) for r in db.execute(
             "SELECT ref, why, wrong, misfit, tries, failed_at, until, again, short, missing, proven_kinds, proven_severity, "
-            "proven_together, code_salt FROM public_badge_apps WHERE state='closed'")] if _A30_COLUMNS <= columns else []
+            "proven_together, code_salt, again_part FROM public_badge_apps WHERE state='closed'")] \
+            if _A30_COLUMNS <= columns else []
+        parts_of = [tuple(r) for r in db.execute(
+            "SELECT a.ref, a.state, a.again, a.again_part, b.proof, b.together FROM public_badge_apps a JOIN "
+            "public_badges b USING(ref) WHERE a.again_part IS NOT NULL")] \
+            if "again_part" in columns and "together" in {r[1] for r in db.execute("PRAGMA table_info(public_badges)")} \
+            else []
         salts = [tuple(r) for r in db.execute("SELECT ref, state, code_salt FROM public_badge_apps")] \
             if "code_salt" in columns else []
         questions_of = {r[0]: r[1] for r in db.execute("SELECT name, questions FROM public_badges WHERE questions IS NOT "
@@ -4825,10 +4848,11 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             checking.add((ref, key))
     # A closed application is gone from its applicant's view at once, and from the store unless a fixed rule needs it (a
     # closure that stands, proofs sent back, a misfit mark); kept, it holds nothing else of it.
-    for ref, why, wrong, misfit, tries, failed_at, until, again, short, missing, kinds, severity, together, salt in closed:
+    for ref, why, wrong, misfit, tries, failed_at, until, again, short, missing, kinds, severity, together, salt, part \
+            in closed:
         if not (why in _A30_FINAL or (why != "removed" and ((isinstance(wrong, int) and wrong > 0) or misfit == 1))):
             out.append(f"application of {ref}: closed and kept though no fixed rule needs it (it is deleted at once)")
-        if tries or together or (failed_at, until, again, short, missing, kinds, severity, salt) != (None,) * 8:
+        if tries or together or (failed_at, until, again, short, missing, kinds, severity, salt, part) != (None,) * 9:
             out.append(f"application of {ref}: closed and kept with more than a fixed rule needs")
     # A profile code's salt: random hex only (the code itself is never kept), and only on an application not closed.
     for ref, state, salt in salts:
@@ -4851,6 +4875,12 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         if isinstance(wrong, bool) or not isinstance(wrong, int) or not 0 <= wrong <= _A30_RESEND_MOST \
                 or (state != "closed" and wrong >= _A30_RESEND_MOST):
             out.append(f"application of {ref}: sent back for proof more often than the fixed number allows")
+    # Which part of what was sent a proof sent back was about: a fixed part its badge's kinds take, only on an
+    # application waiting for proof, sent back for a code it is said with.
+    for ref, state, again, part, kinds, together in parts_of:
+        if state != "proof" or _a29_part_bad(part, again, str(kinds or "").split(","), together):
+            out.append(f"application of {ref}: which part of a proof was sent back, kept other than a fixed part its badge "
+                       "takes while it waits for proof again")
     # Which checklist items a proof didn't show: item numbers only, and only on an application waiting for proof after
     # a proof that didn't show it.
     for ref, state, again, missing in missing_of:

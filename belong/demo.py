@@ -6132,7 +6132,7 @@ class DemoSession:
             while jobs:
                 p = jobs.pop(0)
                 k = (p["ref"], p["key"])
-                answer, failed, allowed, sent, by_code, gone = None, False, None, None, None, False
+                answer, failed, allowed, sent, by_code, gone, part = None, False, None, None, None, False, None
                 try:
                     with usage.metering():  # Belong's own call: on no person's allowance
                         allowed = self._country_step(checker, p, k)
@@ -6175,6 +6175,7 @@ class DemoSession:
                     else:  # with the number of checklist items the request carried, never more
                         verdict = proof_check.read_verdict(answer, real_now[:10], n_items,
                                                            {k: v for k, v in (sent or {}).items() if k != "items"})
+                        part = proof_check.verdict_part(answer, verdict) if verdict is not None else None
                     if verdict is None:
                         if not failed:
                             self._said_error("proof check", None)
@@ -6184,7 +6185,7 @@ class DemoSession:
                                               more={"outcome": "unchecked_proof", "by": "agent"})
                         self._badge_progress_of(k[0], k[1])
                         continue
-                    state = self.badges.public_check_decide(k[0], k[1], proof_id, verdict, real_now)
+                    state = self.badges.public_check_decide(k[0], k[1], proof_id, verdict, real_now, part)
                     if state is not None:  # "proof": sent back for another (badges.RESEND), its outcome the code
                         outcome = "held" if state == "held" else verdict[1] if verdict[0] == "refuse" else "expired"
                         self._app_receipt("public_badge_checked", k[0], app_key=k[1],
@@ -6206,7 +6207,7 @@ class DemoSession:
         (proof_check.examine_request: the badge, the notes, its checklist and where its proof comes from as the store
         keeps them, and the person's proof, nothing else), each request kept for the audit without the proof (A30). The
         examination's answer, unread (proof_checks reads it strictly), and what read_verdict needs of the request it
-        answers: its kinds, whether together and whether each photo went (never a photo). A proof with a link to a public
+        answers: its kinds, whether together and whether each photo, a number and a link went (never what they were). A proof with a link to a public
         profile opens that page first (self.proof_fetcher: proof_fetch's rules, the badge's own sites only), and only a
         page with the applicant's own code on it, by code (badges.BadgeBook.public_page_checked), goes to the AI with the
         link, the code replaced by its mark (badges.mark_code); otherwise _RefusedByCode (PAGE_UNREACHABLE or CODE_MISSING) and nothing is sent anywhere."""
@@ -6240,6 +6241,7 @@ class DemoSession:
         self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
                 "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"]),
+                "text": True if ereq["text"] else None, "link": True if ereq["link"] else None,
                 proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None}
         return checker("examine", ereq), sent
 

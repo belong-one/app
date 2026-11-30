@@ -103,7 +103,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "16"
+SCHEMA_VERSION = "17"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -307,6 +307,7 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   place_region TEXT,
   place_at     TEXT,
   place_moves  TEXT,
+  again_part   TEXT,
   PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS public_badge_places (
@@ -493,6 +494,8 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"), ("id_name", "TEXT")
 # name printed on the identity document that verified an account, as the ID check read it (id_name on accounts, and on a
 # payments row only while its other derived facts are), kept only while the account is verified by the ID check and read
 # only through id_name(), for that account's own public badge proof checks.
+# Version 17: on an application sent back for proof, which part of what was sent the refusal was about (again_part: one
+# of badges.PROOF_PARTS, a fixed code), kept only while again is, so the applicant's own card says it in fixed words.
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
@@ -506,7 +509,7 @@ PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER N
                                        ("proven_severity", "TEXT"), ("missing", "TEXT"),
                                        ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"),
                                        ("place_country", "TEXT"), ("place_region", "TEXT"), ("place_at", "TEXT"),
-                                       ("place_moves", "TEXT"))))
+                                       ("place_moves", "TEXT"), ("again_part", "TEXT"))))
 RETIRED_TABLES = ("public_badge_quota",)
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other

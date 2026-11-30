@@ -1534,10 +1534,10 @@ const BADGE_STATE = {
 function badgeRow(slot, h, L) {
   const ask = L.badgeAsk === h.number;
   const actions = h.state === "paused"
-    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
+    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Remove</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
     : h.state === "leaving" ? ""
-    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button>`
-    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Leave</button>`;
+    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Remove</button>`
+    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Remove</button>`;
   return `<div class="card md badge-card"${ask ? ` role="alertdialog" aria-labelledby="bl-${slot}-${h.number}"` : ""}>
     <div class="row"><span class="heading-s grow" id="bl-${slot}-${h.number}">${ask ? `Leave ${esc(h.name)}?` : esc(h.name)}</span><span class="caption secondary">No. ${esc(h.number)}</span></div>
     <p class="caption secondary" style="margin: var(--space-1) 0 0">Issued by ${esc(h.issuer_name)}</p>

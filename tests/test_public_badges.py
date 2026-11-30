@@ -703,8 +703,9 @@ class ExitsAndAudit(unittest.TestCase):
     def test_the_warden_lets_out_only_the_fixed_shape(self):
         good = [{"ref": "0123456789ab", "name": "Ridge walkers", "state": "waiting",
                  "proof": {"kinds": REG, "lapses": True, "together": False}, "why": None, "until": None, "guide": None,
-                 "questions": None, "again": None, "short": None, "late": False, "proven": None, "about": None,
-                 "checklist": None, "where": None, "missing": None, "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None,
+                 "questions": None, "again": None, "again_part": None, "short": None, "late": False, "proven": None,
+                 "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None, "place": None,
+                 "place_ask": None, "place_hint": None,
                  "regions": None, "place_state": None, "documents": None, "register": None, "id_checked": False}]
         self.assertEqual(badge_applications_problems(good), [])
         self.assertEqual(badge_applications_problems([{**good[0], "state": "held", "until": "2027-11-27"}]), [])
@@ -918,7 +919,7 @@ class Checker:
 
     def __init__(self, answer=..., notes="Registers exist; a genuine card shows a number and a date.", setup=None,
                  answers=None):
-        self.answer = {"decision": "approve", "reason": "shown", "lapses": None} if answer is ... else answer
+        self.answer = {"decision": "approve", "part": "none", "reason": "shown", "lapses": None} if answer is ... else answer
         self.notes, self.calls, self.setups, self.setup, self.answers = notes, [], [], setup, answers
         self.places = []
 
@@ -1120,7 +1121,7 @@ class Applying(unittest.TestCase):
         self.assertEqual((app(s, "A")["state"], app(s, "B")["state"]), ("held", "held"))
 
     def test_a_refusal_closes_with_its_fixed_reason(self):
-        s = opened(Checker({"decision": "refuse", "reason": "not_genuine", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_genuine", "lapses": None}))
         send(s)
         s.proof_checks()
         self.assertTrue(closed_as(s, "not_genuine"))
@@ -1138,11 +1139,11 @@ class Applying(unittest.TestCase):
         self.assertEqual(said, main_agent.BADGE_APPLIED.format(name="Ridge walkers"))
 
     def test_no_verdict_is_tried_again_then_closes_never_a_pass(self):
-        for answer in ({"decision": "unsure", "reason": "made up", "lapses": None},
-                       {"decision": "approve", "reason": "shown", "lapses": None, "note": "fine"},
-                       {"decision": "approve", "reason": "Looks genuine", "lapses": None},
-                       {"decision": "approve", "reason": "shown", "lapses": "next year"},
-                       {"decision": "refuse", "reason": "made up", "lapses": None}, "approve", None,
+        for answer in ({"decision": "unsure", "part": "all", "reason": "made up", "lapses": None},
+                       {"decision": "approve", "part": "none", "reason": "shown", "lapses": None, "note": "fine"},
+                       {"decision": "approve", "part": "none", "reason": "Looks genuine", "lapses": None},
+                       {"decision": "approve", "part": "none", "reason": "shown", "lapses": "next year"},
+                       {"decision": "refuse", "part": "all", "reason": "made up", "lapses": None}, "approve", None,
                        proof_check.ProofCheckUnavailable("down")):
             with self.subTest(answer=answer):
                 s = opened(Checker(answer))
@@ -1161,8 +1162,8 @@ class Applying(unittest.TestCase):
                 self.assertEqual(s.badges._rows("SELECT COUNT(*) AS n FROM public_badge_apps")[0]["n"], 0)
 
     def test_unsure_sends_the_proof_back_at_once_never_a_silent_wait(self):
-        for answer in ({"decision": "unsure", "reason": "unsure", "lapses": None},
-                       {"decision": "refuse", "reason": "expired", "lapses": "05/2024"}):
+        for answer in ({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None},
+                       {"decision": "refuse", "part": "all", "reason": "expired", "lapses": "05/2024"}):
             with self.subTest(answer=answer):
                 s = opened(Checker(answer))
                 send(s)
@@ -1252,7 +1253,7 @@ class Applying(unittest.TestCase):
         def post(url, payload, headers, timeout):
             sent.append(payload)
             return {"output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(
-                {"decision": "unsure", "reason": "unsure", "lapses": None})}]}]}
+                {"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None})}]}]}
         ck = proof_check.OpenAIProofChecker(api_key="sk-test", model="m", post=post)
         for kinds, text in ((REG, "me@harbor.example"), (["issuer_confirms"], "RN 448-112")):
             ck("examine", proof_check.examine_request("Ridge walkers", kinds, True, "Notes.", text, PHOTO, "image/jpeg"))
@@ -1266,12 +1267,12 @@ class Applying(unittest.TestCase):
     def test_the_day_the_proof_runs_out(self):
         today = datetime.fromisoformat(DemoSession(seed=1, agent=None, people=0)._real_now()[:10])
         soon = (today + timedelta(days=40)).date().isoformat()
-        s = opened(Checker({"decision": "approve", "reason": "shown", "lapses": soon}))
+        s = opened(Checker({"decision": "approve", "part": "none", "reason": "shown", "lapses": soon}))
         send(s)
         s.proof_checks()
         self.assertEqual((app(s)["state"], app(s)["until"]), ("held", soon))
         past = (today - timedelta(days=3)).date().isoformat()
-        s = opened(Checker({"decision": "approve", "reason": "shown", "lapses": past}))
+        s = opened(Checker({"decision": "approve", "part": "none", "reason": "shown", "lapses": past}))
         send(s)
         s.proof_checks()  # proof that has run out is sent back: a current one may be sent instead (badges.RESEND)
         self.assertEqual((app(s)["state"], app(s)["why"], app(s)["again"]), ("proof", None, "expired"))
@@ -1415,14 +1416,14 @@ class OpenAIChecker(unittest.TestCase):
 
         def post(url, payload, headers, timeout):
             sent.append((url, payload, headers))
-            text = "Notes." if "text" not in payload else json.dumps({"decision": "approve", "reason": "shown",
+            text = "Notes." if "text" not in payload else json.dumps({"decision": "approve", "part": "none", "reason": "shown",
                                                                       "lapses": None})
             return {"output": [{"type": "web_search_call"}, {"type": "message", "content": [
                 {"type": "output_text", "text": text}]}]}
         ck = proof_check.OpenAIProofChecker(api_key="sk-test", model="m", post=post)
         self.assertEqual(ck("research", proof_check.research_request("Ridge walkers", REG)), "Notes.")
         req = proof_check.examine_request("Ridge walkers", REG, True, "Notes.", "RW-4471", PHOTO, "image/jpeg")
-        self.assertEqual(ck("examine", req), {"decision": "approve", "reason": "shown", "lapses": None})
+        self.assertEqual(ck("examine", req), {"decision": "approve", "part": "none", "reason": "shown", "lapses": None})
         for url, payload, headers in sent:
             self.assertEqual(url, "https://api.openai.com/v1/responses")
             self.assertIs(payload["store"], False)
@@ -1430,7 +1431,10 @@ class OpenAIChecker(unittest.TestCase):
         image = sent[1][1]["input"][0]["content"][1]
         self.assertEqual(image["type"], "input_image")
         self.assertTrue(image["image_url"].startswith("data:image/jpeg;base64,"))
-        self.assertEqual(sent[1][1]["text"]["format"]["schema"], proof_check.VERDICT_SCHEMA)
+        schema = sent[1][1]["text"]["format"]["schema"]
+        self.assertEqual(schema, {**proof_check.VERDICT_SCHEMA, "properties": {
+            **proof_check.VERDICT_SCHEMA["properties"],
+            "part": {"type": "string", "enum": ["none", "document", "number", "all"]}}})  # only the parts it was sent
         with self.assertRaises(proof_check.ProofCheckUnavailable):
             ck("examine", {**req, "account": "x"})  # only its own request
         photo_only = proof_check.examine_request("Ridge walkers", REG, True, "Notes.", None, PHOTO, "image/jpeg")
@@ -1456,24 +1460,24 @@ class OpenAIChecker(unittest.TestCase):
     def test_the_verdict_is_read_strictly(self):
         read = proof_check.read_verdict
         today = "2026-11-27"
-        self.assertEqual(read({"decision": "approve", "reason": "shown", "lapses": None}, today), ("approve", None))
-        self.assertEqual(read({"decision": "approve", "reason": "shown", "lapses": "2027-03-01"}, today),
+        self.assertEqual(read({"decision": "approve", "part": "none", "reason": "shown", "lapses": None}, today), ("approve", None))
+        self.assertEqual(read({"decision": "approve", "part": "none", "reason": "shown", "lapses": "2027-03-01"}, today),
                          ("approve", "2027-03-01"))
-        self.assertEqual(read({"decision": "refuse", "reason": "expired", "lapses": None}, today), ("refuse", "expired"))
+        self.assertEqual(read({"decision": "refuse", "part": "all", "reason": "expired", "lapses": None}, today), ("refuse", "expired"))
         # A refusal's date is never used, so a date in any form never voids it; unsure goes back to be sent again.
         for odd in ("05/2024", "2024-05", "2019-05-01", "next year"):
-            self.assertEqual(read({"decision": "refuse", "reason": "expired", "lapses": odd}, today), ("refuse", "expired"))
-        self.assertEqual(read({"decision": "unsure", "reason": "unsure", "lapses": None}, today), ("refuse", "not_shown"))
-        self.assertEqual(read({"decision": "unsure", "reason": "unsure", "lapses": "05/2024"}, today), ("refuse", "not_shown"))
-        for bad in ({"decision": "unsure", "reason": "shown", "lapses": None},
-                    {"decision": "refuse", "reason": "expired", "lapses": 5},
-                    {"decision": "approve", "reason": "shown", "lapses": "05/2024"},
-                    {"decision": "approve", "reason": "not_shown", "lapses": None},
-                    {"decision": "refuse", "reason": "shown", "lapses": None},
-                    {"decision": "approve", "reason": "shown", "lapses": "2027-02-30"},
-                    {"decision": "approve", "reason": "shown", "lapses": "2099-01-01"},
-                    {"decision": "approve", "reason": "shown", "lapses": "27-03-01"},
-                    {"decision": "approve", "reason": "shown"}, {"decision": "approve", "reason": "shown",
+            self.assertEqual(read({"decision": "refuse", "part": "all", "reason": "expired", "lapses": odd}, today), ("refuse", "expired"))
+        self.assertEqual(read({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None}, today), ("refuse", "not_shown"))
+        self.assertEqual(read({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": "05/2024"}, today), ("refuse", "not_shown"))
+        for bad in ({"decision": "unsure", "part": "all", "reason": "shown", "lapses": None},
+                    {"decision": "refuse", "part": "all", "reason": "expired", "lapses": 5},
+                    {"decision": "approve", "part": "none", "reason": "shown", "lapses": "05/2024"},
+                    {"decision": "approve", "part": "none", "reason": "not_shown", "lapses": None},
+                    {"decision": "refuse", "part": "all", "reason": "shown", "lapses": None},
+                    {"decision": "approve", "part": "none", "reason": "shown", "lapses": "2027-02-30"},
+                    {"decision": "approve", "part": "none", "reason": "shown", "lapses": "2099-01-01"},
+                    {"decision": "approve", "part": "none", "reason": "shown", "lapses": "27-03-01"},
+                    {"decision": "approve", "part": "none", "reason": "shown"}, {"decision": "approve", "part": "none", "reason": "shown",
                                                                  "lapses": None, "x": 1},
                     {"decision": True, "reason": "shown", "lapses": None}, [], "approve", None):
             self.assertIsNone(read(bad, today), bad)
@@ -1674,18 +1678,18 @@ class CountryStep(unittest.TestCase):
         self.assertEqual(read({"decision": "allowed"}), "allowed")
         self.assertEqual(read({"decision": "not_allowed"}), "not_allowed")
         for bad in ({"decision": "unsure"}, {"decision": "allowed", "approve": True}, {"decision": "Allowed"},
-                    {"decision": True}, {"decision": "approve", "reason": "shown", "lapses": None}, {}, [], "allowed",
+                    {"decision": True}, {"decision": "approve", "part": "none", "reason": "shown", "lapses": None}, {}, [], "allowed",
                     None):
             self.assertIsNone(read(bad), bad)
         # Allowed for the country, refused by the examination: not held.
-        s = opened(CountryChecker({"decision": "allowed"}, {"decision": "refuse", "reason": "not_shown",
+        s = opened(CountryChecker({"decision": "allowed"}, {"decision": "refuse", "part": "all", "reason": "not_shown",
                                                             "lapses": None}))
         from_country(s, "A", "NZ")
         send(s)
         s.proof_checks()  # not held: sent back for better proof (badges.RESEND)
         self.assertEqual((app(s)["state"], app(s)["again"]), ("proof", "not_shown"))
         # No country verdict: tried again, then closed, never a pass, and the proof never examined.
-        for answer in ({"decision": "unsure"}, {"decision": "approve", "reason": "shown", "lapses": None},
+        for answer in ({"decision": "unsure"}, {"decision": "approve", "part": "none", "reason": "shown", "lapses": None},
                        proof_check.ProofCheckUnavailable("down")):
             with self.subTest(answer=answer):
                 ck = CountryChecker(answer)
@@ -2186,7 +2190,7 @@ class SendingAgain(unittest.TestCase):
         for code in [c for c in badges_module.RESEND if c != badges_module.ANSWERS_SHORT
                      and c not in badges_module.CODE_REFUSALS]:
             with self.subTest(code=code):
-                s = opened(Checker({"decision": "refuse", "reason": code, "lapses": None}))
+                s = opened(Checker({"decision": "refuse", "part": "all", "reason": code, "lapses": None}))
                 send(s)
                 s.proof_checks()
                 row = app(s)
@@ -2195,14 +2199,14 @@ class SendingAgain(unittest.TestCase):
                 self.assertIsNotNone(row["guide"])
 
     def test_final_reasons_close_at_once(self):
-        s = opened(Checker({"decision": "refuse", "reason": "not_genuine", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_genuine", "lapses": None}))
         send(s)
         s.proof_checks()
         self.assertTrue(closed_as(s, "not_genuine"))
         self.assertNotIn("not_genuine", badges_module.RESEND)
 
     def test_sending_again_is_bounded_whatever_the_checker_says(self):
-        s = opened(Checker({"decision": "refuse", "reason": "wrong_kind", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "wrong_kind", "lapses": None}))
         ref = app(s)["ref"]
         for n in range(badges_module.RESEND_MOST):
             send(s)
@@ -2214,8 +2218,8 @@ class SendingAgain(unittest.TestCase):
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") == "A30"], [])
 
     def test_asking_again_never_undoes_a_final_closure(self):
-        for answer_, why in (({"decision": "refuse", "reason": "wrong_kind", "lapses": None}, badges_module.RESEND_SPENT),
-                             ({"decision": "refuse", "reason": "not_genuine", "lapses": None}, "not_genuine")):
+        for answer_, why in (({"decision": "refuse", "part": "all", "reason": "wrong_kind", "lapses": None}, badges_module.RESEND_SPENT),
+                             ({"decision": "refuse", "part": "all", "reason": "not_genuine", "lapses": None}, "not_genuine")):
             with self.subTest(why=why):
                 s = opened(Checker(answer_))
                 ref = app(s)["ref"]
@@ -2238,7 +2242,7 @@ class SendingAgain(unittest.TestCase):
                 self.assertEqual(rows[0]["state"], "proof")
 
     def test_asking_again_after_another_closure_carries_the_proofs_sent_back(self):
-        ck = Checker({"decision": "refuse", "reason": "unreadable", "lapses": None})
+        ck = Checker({"decision": "refuse", "part": "all", "reason": "unreadable", "lapses": None})
         s = opened(ck)
         send(s)
         s.proof_checks()
@@ -2249,18 +2253,18 @@ class SendingAgain(unittest.TestCase):
         self.assertEqual(s.badges._rows("SELECT wrong FROM public_badge_apps")[0]["wrong"], 1)
 
     def test_a_better_proof_after_one_sent_back_can_pass(self):
-        ck = Checker({"decision": "refuse", "reason": "unreadable", "lapses": None})
+        ck = Checker({"decision": "refuse", "part": "all", "reason": "unreadable", "lapses": None})
         s = opened(ck)
         send(s)
         s.proof_checks()
-        ck.answer = {"decision": "approve", "reason": "shown", "lapses": None}
+        ck.answer = {"decision": "approve", "part": "none", "reason": "shown", "lapses": None}
         send(s, text="RW-4471")
         self.assertEqual(app(s)["state"], "checking")
         s.proof_checks()
         self.assertEqual(app(s)["state"], "held")
 
     def test_the_audit_finds_an_application_kept_open_past_the_bound(self):
-        s = opened(Checker({"decision": "refuse", "reason": "wrong_kind", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "wrong_kind", "lapses": None}))
         send(s)
         s.proof_checks()
         s.badges._tx(lambda db: db.execute(f"UPDATE public_badge_apps SET wrong={badges_module.RESEND_MOST}"))
@@ -2330,7 +2334,7 @@ class Progress(unittest.TestCase):
     def test_a_sent_back_or_closed_proof_is_said_in_the_cards_own_words(self):
         for code in ("expired", "wrong_kind", "not_genuine"):
             with self.subTest(code=code):
-                s = opened(Checker({"decision": "refuse", "reason": code, "lapses": None}))
+                s = opened(Checker({"decision": "refuse", "part": "all", "reason": code, "lapses": None}))
                 app(s)
                 send(s)
                 s.proof_checks()
@@ -2425,7 +2429,7 @@ class Retries(unittest.TestCase):
         send(busy)  # a stale meter row from before is never read: the check still runs
         self.assertEqual(busy.proof_checks(), 1)
         self.assertEqual(app(busy)["state"], "held")
-        s = opened(Checker({"decision": "refuse", "reason": "unreadable", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "unreadable", "lapses": None}))
         for _ in range(badges_module.RESEND_MOST):
             send(s)
             s.proof_checks()
@@ -2555,7 +2559,7 @@ class SelfCorrection(unittest.TestCase):
 
     def test_proofs_that_keep_not_fitting_send_the_badge_back_once(self):
         rv = Reviewer({**APPROVE, "proof": REG, "lapses": True})
-        s = session(rv, checker=Checker({"decision": "refuse", "reason": "wrong_kind", "lapses": None}))
+        s = session(rv, checker=Checker({"decision": "refuse", "part": "all", "reason": "wrong_kind", "lapses": None}))
         slots = []
         for n in range(badges_module.MISFIT_APPLICANTS):
             slot = f"P{n}"
@@ -2601,7 +2605,7 @@ class SelfCorrection(unittest.TestCase):
                        ({"decision": "refuse", "short": ["your answer was wrong"]}, 1),
                        ({"decision": "approve", "short": ["ok"]}, 2),
                        ({"decision": "approve", "short": ["ok"], "reason": "shown"}, 1),
-                       ({"decision": "approve", "reason": "shown", "lapses": None}, 1), (None, 1), ("approve", 1)):
+                       ({"decision": "approve", "part": "none", "reason": "shown", "lapses": None}, 1), (None, 1), ("approve", 1)):
             self.assertIsNone(read(bad, n), bad)
         self.assertNotIn("unsure", proof_check.ANSWERS_SCHEMA["properties"]["decision"]["enum"])
 
@@ -2846,7 +2850,7 @@ class OwnWords(unittest.TestCase):
             self.assertIsNone(proof_check.read_setup({**base, **plant}, REG), plant)
 
     def test_the_card_shows_the_checklist_and_a_refusal_names_the_items_it_missed(self):
-        ck = Checker({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": [1, 3]})
+        ck = Checker({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": [1, 3]})
         s = opened(ck)
         s.proof_checks()
         self.assertEqual((app(s)["checklist"], app(s)["guide"]), (CHECKLIST, GUIDE))
@@ -2862,7 +2866,7 @@ class OwnWords(unittest.TestCase):
         self.assertEqual(a29_a30(s), [])
         # numbers it has no item for, or words of its own, name nothing: the refusal stands, with no items
         for missing in ([7], ["The holder is Jane Doe"], [1, 1]):
-            s2 = opened(Checker({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": missing}))
+            s2 = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": missing}))
             s2.proof_checks()
             send(s2)
             s2.proof_checks()
@@ -2870,19 +2874,19 @@ class OwnWords(unittest.TestCase):
 
     def test_the_examine_answer_is_read_strictly_with_its_checklist(self):
         read, today = proof_check.read_verdict, "2026-11-27"
-        self.assertEqual(read({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": [2]}, today, 3),
+        self.assertEqual(read({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": [2]}, today, 3),
                          ("refuse", "not_shown", (2,)))
-        self.assertEqual(read({"decision": "unsure", "reason": "unsure", "lapses": None, "missing": [3, 1]}, today, 3),
+        self.assertEqual(read({"decision": "unsure", "part": "all", "reason": "unsure", "lapses": None, "missing": [3, 1]}, today, 3),
                          ("refuse", "not_shown", (1, 3)))
-        self.assertEqual(read({"decision": "refuse", "reason": "expired", "lapses": None, "missing": [2]}, today, 3),
+        self.assertEqual(read({"decision": "refuse", "part": "all", "reason": "expired", "lapses": None, "missing": [2]}, today, 3),
                          ("refuse", "expired"))
-        self.assertEqual(read({"decision": "approve", "reason": "shown", "lapses": None, "missing": []}, today, 3),
+        self.assertEqual(read({"decision": "approve", "part": "none", "reason": "shown", "lapses": None, "missing": []}, today, 3),
                          ("approve", None))
-        for bad in ({"decision": "approve", "reason": "shown", "lapses": None, "missing": [1]},  # approved, yet missing
-                    {"decision": "approve", "reason": "shown", "lapses": None},  # no missing with a checklist
-                    {"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": "1"}):
+        for bad in ({"decision": "approve", "part": "none", "reason": "shown", "lapses": None, "missing": [1]},  # approved, yet missing
+                    {"decision": "approve", "part": "none", "reason": "shown", "lapses": None},  # no missing with a checklist
+                    {"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": "1"}):
             self.assertIsNone(read(bad, today, 3), bad)
-        self.assertIsNone(read({"decision": "approve", "reason": "shown", "lapses": None, "missing": []}, today, 0))
+        self.assertIsNone(read({"decision": "approve", "part": "none", "reason": "shown", "lapses": None, "missing": []}, today, 0))
 
     def test_a_held_badge_carries_the_line_saying_what_it_means(self):
         s = opened(Checker())
@@ -2980,7 +2984,7 @@ class OwnWords(unittest.TestCase):
         self.assertEqual((row["setup_tries"], row["setup_rules"]), (0, badges_module.SETUP_RULES))
 
     def test_a_new_checklist_clears_which_old_items_a_refusal_named(self):
-        s = opened(Checker({"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": [2]}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": [2]}))
         s.proof_checks()
         send(s)
         s.proof_checks()
@@ -3270,7 +3274,7 @@ class ClosedGoes(unittest.TestCase):
     keeps of it only what a fixed rule needs (TRUST.md #155)."""
 
     def test_show_my_badges_lists_only_what_is_open_and_says_plainly_when_nothing_is(self):
-        s = opened(Checker({"decision": "refuse", "reason": "not_genuine", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_genuine", "lapses": None}))
         s.main_message("A", "Show my badges")
         entry = s.phone_state("A")["main_chat"][-1]
         self.assertEqual((entry["text"], entry.get("cards")), (main_agent.YOUR_BADGES, [{"kind": "badges", "id": None}]))
@@ -3370,7 +3374,7 @@ class ClosedGoes(unittest.TestCase):
                          ["wrong"], 1)
 
     def test_the_audit_finds_a_closed_application_kept_with_more_than_a_rule_needs(self):
-        s = opened(Checker({"decision": "refuse", "reason": "not_genuine", "lapses": None}))
+        s = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_genuine", "lapses": None}))
         send(s)
         s.proof_checks()
         self.assertEqual(a29_a30(s), [])
@@ -3382,7 +3386,8 @@ class ClosedGoes(unittest.TestCase):
         with s.lock:
             st = s.slots["A"]
             row = {"ref": s.badges.public_refs()[0], "name": "Ridge walkers", "state": "closed", "proof": None,
-                   "why": "not_genuine", "until": None, "guide": None, "questions": None, "again": None, "short": None,
+                   "why": "not_genuine", "until": None, "guide": None, "questions": None, "again": None,
+                   "again_part": None, "short": None,
                    "late": False, "proven": None, "about": None, "checklist": None, "where": None, "missing": None,
                    "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None, "regions": None,
                    "place_state": None, "documents": None, "register": None, "id_checked": False}
@@ -3645,7 +3650,7 @@ class Pages:
         return self.page(link, sites) if callable(self.page) else self.page
 
 
-APPROVED = {"decision": "approve", "reason": "shown", "lapses": None}
+APPROVED = {"decision": "approve", "part": "none", "reason": "shown", "lapses": None}
 
 
 class ProofChosenCaseByCase(unittest.TestCase):
@@ -3758,10 +3763,10 @@ class ProofChosenCaseByCase(unittest.TestCase):
         both = {"proof": BOTH, "together": True, "photo": "x", "id_photo": "y"}
         self.assertEqual(read(ok, "2026-11-27", 0, both), ("approve", None))
         differ = "refuse", badges_module.NAMES_DIFFER
-        for answer in ({**ok, "names_match": False}, {**ok, "decision": "unsure", "reason": "unsure", "names_match": False},
-                       {**ok, "decision": "refuse", "reason": "not_shown", "names_match": False}):
+        for answer in ({**ok, "names_match": False}, {**ok, "decision": "unsure", "part": "all", "reason": "unsure", "names_match": False},
+                       {**ok, "decision": "refuse", "part": "all", "reason": "not_shown", "names_match": False}):
             self.assertEqual(read(answer, "2026-11-27", 0, both), differ, answer)
-        self.assertEqual(read({**ok, "decision": "refuse", "reason": "not_genuine", "names_match": False}, "2026-11-27",
+        self.assertEqual(read({**ok, "decision": "refuse", "part": "all", "reason": "not_genuine", "names_match": False}, "2026-11-27",
                               0, both), ("refuse", "not_genuine"))
         for request in ({**both, "id_photo": None}, {**both, "photo": None}):
             self.assertIsNone(read(ok, "2026-11-27", 0, request))  # two documents together: never judged without both
@@ -4252,7 +4257,7 @@ class WhereYouHoldIt(unittest.TestCase):
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
 
     def test_the_check_is_sent_that_places_documents_and_judged_by_its_checklist(self):
-        ck = PlaceChecker(answer={"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": [2]})
+        ck = PlaceChecker(answer={"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": [2]})
         s, _ = self.placed(ck)
         set_place(s, "NZ")
         s.proof_checks()
@@ -4514,7 +4519,7 @@ class PlaceBounds(unittest.TestCase):
     def test_a_new_place_drops_what_the_last_proof_didnt_show(self):
         other = ["A current expiry date", "The office that keeps the list"]
         ck = PlaceChecker(lambda r: place_done(checklist=list(other)) if r["country"] == "AU" else place_done(),
-                          answer={"decision": "refuse", "reason": "not_shown", "lapses": None, "missing": [2]})
+                          answer={"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": [2]})
         s, _ = self.placed(ck)
         set_place(s, "NZ")
         s.proof_checks()
@@ -4823,7 +4828,7 @@ class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
 
     def test_names_that_dont_match_send_the_proof_back_saying_only_that(self):
-        s, ck = self.session(NamedChecker({"decision": "approve", "reason": "shown", "lapses": None,
+        s, ck = self.session(NamedChecker({"decision": "approve", "part": "none", "reason": "shown", "lapses": None,
                                            "names_match": False}))
         send_both(s, photo=PHOTO, id_photo=None)
         s.proof_checks()
@@ -4940,3 +4945,159 @@ class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
                             (None, None)):
             self.assertIsNone(payments.document_name({"document": {**doc, "first_name": first, "last_name": last}}))
         self.assertIsNone(payments.document_name(None))
+
+
+# -- which part of what was sent a proof sent back was about (TRUST.md #149) ----------------------------------------------
+
+# For each part, a badge whose kinds take it and what its applicant sends (made up; nothing real).
+PART_CASES = {"document": (["issuer_confirms"], False, {"id_photo": None}),
+              "id": (BOTH, True, {}),
+              "number": (REG, False, {"photo": None, "id_photo": None, "text": "HP-4471"}),
+              "profile": (CODE_KINDS, False, {"photo": None, "id_photo": None, "link": ProfileCode.LINK})}
+
+
+def part_answer(decision, reason, part, names=False):
+    return {"decision": decision, "part": part, "reason": reason, "lapses": None,
+            **({"names_match": True} if names else {})}
+
+
+def sent_for(part, answer):
+    """A session where A sent the proof PART_CASES gives for this part, checked by a stub answering answer."""
+    kinds, together, sent = PART_CASES[part]
+    pages = Pages()
+    s = chosen(Checker(answer), proof=kinds, together=together, fetcher=pages)
+    s.badge_setups()
+    if part == "profile":
+        pages.page = profile_page(s)
+    send_both(s, **sent)
+    return s
+
+
+class WhichPartWasSentBack(unittest.TestCase):
+    """Belong's proof check names which part of what was sent a refusal or unsure is about, from the parts that were
+    sent (proof_check.read_verdict, verdict_parts); a proof sent back keeps it with its code (again_part) while it waits
+    for proof again, and only its own applicant is told, in fixed words built from the code and the part alone
+    (badges.AGAIN_PART). Stub checkers only; badges and proofs are made up."""
+
+    def test_each_part_and_code_gives_its_fixed_words_on_the_card_and_in_the_chat_and_nowhere_else(self):
+        for part in badges_module.PROOF_PARTS:
+            for code in badges_module.PART_CODES:
+                with self.subTest(part=part, code=code):
+                    s = sent_for(part, part_answer("refuse", code, part, names=part == "id"))
+                    before = len(agent_lines(s))
+                    s.proof_checks()
+                    row, words = app(s), badges_module.AGAIN_PART[(code, part)]
+                    self.assertEqual((row["state"], row["again"], row["again_part"]), ("proof", code, part))
+                    self.assertEqual(badges_module.again_words(code, part), words)
+                    said = [m["text"] for m in agent_lines(s, since=before)]
+                    self.assertEqual(said, [main_agent.BADGE_SENT_BACK.format(name="Harbor pilots", again=words)])
+                    self.assertEqual(a29_a30(s), [])
+                    # never anyone else's, never in a receipt or the presenter's log
+                    self.assertIsNone(app(s, "B")["again_part"])
+                    self.assertNotIn(words, json.dumps(s.phone_state("B"), default=str))
+                    elsewhere = json.dumps({"receipts": [r.to_dict() for r in s.warden.receipts],
+                                            "presenter": s.events}, default=str)
+                    self.assertNotIn(words, elsewhere)
+                    self.assertNotIn("again_part", elsewhere)
+        # unsure is a proof not plainly shown, with its part
+        s = sent_for("number", part_answer("unsure", "unsure", "number"))
+        s.proof_checks()
+        self.assertEqual((app(s)["again"], app(s)["again_part"]), ("not_shown", "number"))
+        # everything together, or a final refusal: no part
+        s = sent_for("document", part_answer("refuse", "expired", "all"))
+        s.proof_checks()
+        self.assertEqual((app(s)["again"], app(s)["again_part"]), ("expired", None))
+        self.assertEqual(badges_module.again_words("expired", None), badges_module.AGAIN["expired"])
+        s = sent_for("document", part_answer("refuse", "not_genuine", "document"))
+        s.proof_checks()
+        self.assertTrue(closed_as(s, "not_genuine"))
+        self.assertEqual(s.badges._rows("SELECT again_part FROM public_badge_apps WHERE again_part IS NOT NULL"), [])
+
+    def test_an_answer_naming_a_part_not_sent_or_unknown_is_no_verdict(self):
+        read, today = proof_check.read_verdict, "2026-11-27"
+        photo = {"proof": ["issuer_confirms"], "together": False, "photo": True}
+        self.assertEqual(read(part_answer("refuse", "expired", "document"), today, 0, photo), ("refuse", "expired"))
+        self.assertEqual(read(part_answer("refuse", "expired", "all"), today, 0, photo), ("refuse", "expired"))
+        self.assertEqual(read(part_answer("approve", "shown", "none"), today, 0, photo), ("approve", None))
+        for bad in (part_answer("refuse", "expired", "id"), part_answer("refuse", "expired", "number"),
+                    part_answer("refuse", "expired", "profile"), part_answer("refuse", "expired", "Jane Doe's card"),
+                    part_answer("refuse", "expired", "none"), part_answer("unsure", "unsure", "none"),
+                    part_answer("approve", "shown", "document"), part_answer("approve", "shown", "all"),
+                    {**part_answer("refuse", "expired", "document"), "part": 1},
+                    {k: v for k, v in part_answer("refuse", "expired", "document").items() if k != "part"}):
+            self.assertIsNone(read(bad, today, 0, photo), bad)
+        self.assertIsNone(read(part_answer("refuse", "expired", "document"), today))  # nothing known sent: all alone
+        self.assertEqual(proof_check.verdict_part(part_answer("refuse", "expired", "document"), ("refuse", "expired")),
+                         "document")
+        self.assertIsNone(proof_check.verdict_part(part_answer("refuse", "expired", "all"), ("refuse", "expired")))
+        self.assertIsNone(proof_check.verdict_part(part_answer("refuse", "not_shown", "id"),
+                                                   ("refuse", badges_module.NAMES_DIFFER)))
+        # the strict schema offers only the parts that were sent
+        req = proof_check.examine_request("Harbor pilots", BOTH, True, "Notes.", None, PHOTO, "image/jpeg",
+                                          id_photo=ID, id_mime="image/jpeg", together=True)
+        self.assertEqual(proof_check.verdict_schema(req)["properties"]["part"]["enum"], ["none", "document", "id", "all"])
+        self.assertIn("part", proof_check.verdict_schema(req)["required"])
+        # end to end: a part that wasn't sent gives no verdict, so nothing is said and the check is tried again
+        s = sent_for("document", part_answer("refuse", "expired", "id"))
+        s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["again"], app(s)["again_part"]), ("checking", None, None))
+
+    def test_the_part_is_dropped_exactly_when_the_reason_is(self):
+        kept = lambda s: [(r["again"], r["again_part"]) for r in s.badges._rows("SELECT again, again_part FROM public_badge_apps "
+                                                            "WHERE again_part IS NOT NULL")]
+        ck = Checker(part_answer("refuse", "unreadable", "document"))
+        kinds, together, sent = PART_CASES["document"]
+        s = chosen(ck, proof=kinds, together=together)
+        send_both(s, **sent)
+        s.proof_checks()
+        self.assertEqual(kept(s), [("unreadable", "document")])
+        send_both(s, **sent)  # sent again: being checked, the reason and its part go together
+        self.assertEqual((app(s)["state"], kept(s)), ("checking", []))
+        ck.answer = part_answer("approve", "shown", "none")
+        s.proof_checks()
+        self.assertEqual((app(s)["state"], app(s)["again_part"], kept(s)), ("held", None, []))
+        # a new place drops a proof that didn't show it, with its part; another reason stays with its part
+        for code, stays in (("not_shown", False), ("expired", True)):
+            with self.subTest(code=code):
+                s = chosen(Checker(part_answer("refuse", code, "document")), proof=kinds, together=together)
+                send_both(s, **sent)
+                s.proof_checks()
+                self.assertEqual(kept(s), [(code, "document")])
+                with s.lock:
+                    s.badge_public_place("A", app(s)["ref"], "AU")
+                self.assertEqual(kept(s), [(code, "document")] if stays else [])
+                self.assertEqual(app(s)["again_part"], "document" if stays else None)
+        # withdrawn: gone with the application; a re-review that changes what it asks: gone with its reason
+        s = chosen(Checker(part_answer("refuse", "wrong_kind", "document")), proof=kinds, together=together)
+        send_both(s, **sent)
+        s.proof_checks()
+        with s.lock:
+            s.badges.public_leave(s._badge_account("A"), app(s)["ref"])
+        self.assertEqual(kept(s), [])
+        self.assertEqual(a29_a30(s), [])
+
+    def test_the_warden_and_the_audit_let_out_a_part_only_with_its_reason_on_a_badge_that_takes_it(self):
+        s = sent_for("document", part_answer("refuse", "wrong_kind", "document"))
+        s.proof_checks()
+        row = app(s)
+        checking = {**row, **{k: None for k in ("guide", "questions", "again", "again_part", "short", "checklist", "where",
+                                                "missing", "code", "sites", "place", "place_ask", "place_hint", "regions",
+                                                "place_state", "documents", "register")}, "state": "checking"}
+        self.assertEqual(badge_applications_problems([row]), [])
+        self.assertEqual(badge_applications_problems([checking]), [])
+        for bad in ({**row, "again_part": "id"}, {**row, "again_part": "number"}, {**row, "again_part": "Jane Doe"},
+                    {**row, "again_part": "all"}, {**row, "again": "names_differ"}, {**row, "again": None},
+                    {**checking, "again_part": "document"}):
+            with self.subTest(bad=bad):
+                self.assertTrue(badge_applications_problems([bad]), bad)
+                with s.lock:
+                    s.public_badge_replies.append({"person": s.slots["A"].person_id, "rows": [bad]})
+                self.assertTrue(a29_a30(s), bad)
+                s.public_badge_replies.pop()
+        # kept in the store where no rule allows it: the audit's own copy of the rule finds it
+        for change in ("again_part='id'", "again_part='Jane Doe'", "again='badge_changed'"):
+            with self.subTest(change=change):
+                t = sent_for("document", part_answer("refuse", "wrong_kind", "document"))
+                t.proof_checks()
+                t.badges._tx(lambda db: db.execute(f"UPDATE public_badge_apps SET {change} WHERE again_part IS NOT NULL"))
+                self.assertTrue(any("which part of a proof" in f["detail"] for f in a29_a30(t)), a29_a30(t))

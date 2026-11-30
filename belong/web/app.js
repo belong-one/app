@@ -759,7 +759,8 @@ function mainProfileHtml() {
   // Their public badges they hold, drawn as badges; hovering or focusing one says what it means (one line Belong's AI
   // wrote once for the badge, the same for everyone, through the Warden's check) and how it was verified, in Belong's
   // fixed words (badges.proven_line). Never its severity, which is Belong's own.
-  const held = ((P && P.badges && P.badges.applications) || []).filter(a => a.state === "held");
+  // Only the ones turned on (at most 3): one turned off is kept, but never on their profile.
+  const held = ((P && P.badges && P.badges.applications) || []).filter(a => a.state === "held" && a.active !== false);
   // Under their name, unlabeled (a badge reads as one), in green (the owner's choice).
   const badgeRows = held.length ? `<div class="held-badges" role="list" aria-label="Badges">${held.map(a => {
     const tip = `tip-${idPart(a.ref)}`;
@@ -1508,6 +1509,7 @@ const SHORT_WORDS = {blank: "was left blank", not_about_it: "isn't about its que
   copied_question: "repeats its question", not_real: "doesn't read as a real answer"};
 // A check that gave no verdict yet is tried again soon (badges.CHECK_LATE).
 const CHECK_LATE = "Checking is taking longer than usual. Belong will keep trying.";
+const BADGE_OFF = "Turned off: you keep it, but it isn't on your profile.";  // badges.ACTIVE_OFF
 const PHOTO_KINDS = ["identity_document", "issuer_confirms"];
 // A badge whose two document kinds Belong's review chose to need together (badges.two_slots): the credential document's
 // photo and an identity document's, each in a slot of its own. Kinds needed together are said with "and", any one with
@@ -1579,7 +1581,10 @@ function badgeAppCard(b) {
   else if (b.state === "checking") body = `<p class="body-s">Belong is checking your proof.</p>${b.late ? `<p class="caption secondary" role="status">${esc(CHECK_LATE)}</p>` : ""}${leave("Withdraw")}`;
   // A badge they hold is removed with a trash icon at the card's bottom right (it is an icon on their profile, not a room they
   // leave); a tap asks first, with Cancel and Remove below.
-  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
+  // Its switch says whether it is on their profile (at most 3 on at once; turning on one more is refused in the server's
+  // fixed words); off, it is kept but never shown or used, and the card says so. Never coral: the switch is quiet ink.
+  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}<label class="pop-row badge-shown" for="bactive-${id}"><span class="pop-text"><span class="pop-label">Shown on your profile</span></span>
+      <input type="checkbox" class="switch quiet" id="bactive-${id}" ${b.active !== false ? "checked" : ""} data-on-change="badge-active" data-ref="${id}"></label>${b.active === false ? `<p class="caption secondary">${esc(BADGE_OFF)}</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
     const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
@@ -2255,6 +2260,8 @@ const CHANGES = {
   "birthday": el => { ui.birthday = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "set-active": el => { ui.focusNext = el.id; act("set_active", { listing_id: el.dataset.lid, active: el.checked }); },
+  // A held badge on or off its profile: refused (more than 3 on), the toast says why and the switch goes back.
+  "badge-active": async el => { ui.focusNext = el.id; if (!(await act("badge_public_active", { ref: el.dataset.ref, active: el.checked }))) render(); },
   "set-close": el => { ui.focusNext = el.id; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
   // set_settings replaces every setting from what it is sent: the others go as they are.
   "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: Object.assign({}, (P && P.settings) || {}, { always_close: el.checked, always_questions: el.checked }) }); },

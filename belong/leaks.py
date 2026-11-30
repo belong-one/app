@@ -3571,7 +3571,10 @@ def _agent_sent_problems(listings: dict, sent, own_words: dict, accounts: dict, 
 _A29_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again", "again_part",
                        "short", "late",
                        "proven", "about", "checklist", "where", "missing", "code", "sites", "place", "place_ask",
-                       "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
+                       "place_hint", "regions", "place_state", "documents", "register", "id_checked", "active"})
+# Whether a held badge is turned on (shown on its holder's profile): its own copy of badges.ACTIVE_MAX, the most turned on
+# at once. One turned off is never shown or used, and never counts toward _A29_MOST.
+_A29_ACTIVE_MOST = 3
 # Where an applicant holds a badge (TRUST.md #159), its own copy of the shapes and sizes: a real two-letter code by the
 # published world list as this module reads it, a region's name (letters in words, at most 60 characters), 2 to 80
 # region names, 1 to 4 document phrases of at most 100 characters and a register phrase of at most 120.
@@ -3886,7 +3889,7 @@ def _a29_questions_bad(qs) -> bool:
     lo, hi = _A29_QUESTIONS
     return not (isinstance(qs, list) and lo <= len(qs) <= hi and len({str(q).casefold() for q in qs}) == len(qs)) \
         or any(_a29_line_bad(q, True) for q in qs)
-_A29_MOST = 3  # its own copy of badges.PUBLIC_BADGES_MAX: one person's public badges not over at once
+_A29_MOST = 3  # its own copy of badges.PUBLIC_BADGES_MAX: one person's public badges not over at once (held and off: not)
 _A29_REF = re.compile(r"[0-9a-f]{12}")
 _A29_HEX = re.compile(r"[0-9a-fA-F]{24,}")
 _A29_TOKEN = re.compile(r"b[0-9a-f]{16}")
@@ -3932,6 +3935,8 @@ def _a29_row_problem(r):
     if type(r["id_checked"]) is not bool or (r["id_checked"] and not (r["state"] == "proof"
                                                                       and "identity_document" in p["kinds"])):
         return "that the ID check stands in for an identity document, other than a yes or no, or where it can't"
+    if (type(r["active"]) is not bool) if r["state"] == "held" else r["active"] is not None:
+        return "whether a badge is turned on, other than a yes or no on a badge held"
     if r["state"] != "proof":
         if (r["guide"], r["questions"], r["again"], r["again_part"], r["short"], r["checklist"], r["where"],
                 r["missing"], r["code"], r["sites"]) != (None,) * 10 \
@@ -4118,6 +4123,30 @@ def _a29_not_theirs(rows, account, key, asks) -> bool:
     return False
 
 
+def _a29_active_unlike_store(db, rows, account, key) -> list:
+    """Whether a held badge a person's own list let out says is turned on (on their profile) or off other than the store
+    has it under their own keyed hash (this module's own SQL and hash), or more than _A29_ACTIVE_MOST are on: an
+    off one shown as on is the finding that matters, never shown or used."""
+    if not isinstance(key, (bytes, bytearray)) or "active" not in {c[1] for c in db.execute(
+            "PRAGMA table_info(public_badge_apps)")}:
+        return []
+    out, on = [], 0
+    for r in rows if isinstance(rows, list) else ():
+        if _a29_row_problem(r) is not None or r["state"] != "held":
+            continue
+        on += r["active"] is True
+        mine = hmac.new(key, f"ask|{r['ref']}|{account}".encode(), hashlib.sha256).hexdigest()
+        got = db.execute("SELECT active FROM public_badge_apps WHERE ref=? AND app_key=? AND state='held'",
+                         (r["ref"], mine)).fetchone()
+        if r["active"] is True and (got is None or got[0] != 1):
+            out.append("a badge turned off shown as on their profile")
+        elif r["active"] is False and got is not None and got[0] == 1:
+            out.append("a badge turned on shown as off")
+    if on > _A29_ACTIVE_MOST:
+        out.append(f"more than {_A29_ACTIVE_MOST} badges turned on at once")
+    return out
+
+
 def _a29_unlike_store(db, rows) -> list:
     """Whether what a list let out says to send differs from what its badge's row in the store holds (this module's own
     SQL): the same questions for everyone, and the badge's own line when it has one."""
@@ -4255,6 +4284,7 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
                     asks.add((ref, mine))
             out += _a29_codes_not_theirs(db, record, account, key)
             out += _a29_places_unlike_store(db, record, account, key)
+            out += _a29_active_unlike_store(db, record, account, key)
             out += _a29_hint_unshown(record, (pb.get("shown_places") or {}).get(account))
             return out + (["a badge application shown that isn't theirs"] if _a29_not_theirs(record, account, key, asks)
                           else [])
@@ -4307,9 +4337,10 @@ def public_badge_moment(pb: dict, kind: str, record, account=None) -> list:
                 if state in ("waiting", "reviewing"):
                     n += db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?",
                                     (ref, mine)).fetchone() is not None
-                elif state == "made":
-                    n += db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND state IN ('proof', "
-                                    "'checking', 'held')", (ref, mine)).fetchone() is not None
+                elif state == "made":  # one held and turned off doesn't count
+                    n += db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND (state IN ('proof', "
+                                    "'checking') OR (state='held' AND COALESCE(active, 1)=1))",
+                                    (ref, mine)).fetchone() is not None
             return [f"more than {_A29_MOST} public badges not over at once"] if n > _A29_MOST else []
     return []
 
@@ -4380,6 +4411,9 @@ def _public_badge_problems(pb: dict) -> list:
             continue
         if _a29_numbers(rows):
             out.append(f"badge reply {n}: a number (a count) in a person's badge applications")
+        if sum(1 for r in rows if isinstance(r, dict) and r.get("state") == "held" and r.get("active") is True) \
+                > _A29_ACTIVE_MOST:
+            out.append(f"badge reply {n}: more than {_A29_ACTIVE_MOST} badges turned on at once")
         account = people.get(pid)
         for r in rows:
             problem = _a29_row_problem(r)
@@ -4395,6 +4429,7 @@ def _public_badge_problems(pb: dict) -> list:
             with lock:
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_codes_not_theirs(db, rows, account, key)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_places_unlike_store(db, rows, account, key)]
+                out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_active_unlike_store(db, rows, account, key)]
             out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_hint_unshown(
                 rows, (pb.get("shown_places") or {}).get(account))]
     # 3: nothing in the store names an account
@@ -4555,7 +4590,7 @@ _A30_HOLD_HOURS = 24  # its own copy of badges.PROOF_HOLD_HOURS
 _A30_DECIDED = {"made": 2, "refused": 1}  # public receipts a decision writes: fixed, whatever how many asked
 _A30_COLUMNS = {"ref", "app_key", "state", "why", "started_on", "decided_on", "decided_by", "tries", "failed_at", "until",
                 "again", "wrong", "short", "misfit", "proven_kinds", "proven_severity", "missing", "proven_together",
-                "code_salt", "place_country", "place_region", "place_at", "place_moves", "again_part"}
+                "code_salt", "place_country", "place_region", "place_at", "place_moves", "again_part", "active"}
 _A30_KINDS = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions",
               "profile_code")  # badges.PROOF_KINDS
 _A30_SALT = re.compile(r"[0-9a-f]{32}")  # a profile code's salt as badges.py makes it: random, never the code
@@ -4814,6 +4849,12 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         kept_ids = {r[0] for r in db.execute("SELECT id FROM accounts")}
     if columns != _A30_COLUMNS:
         out.append("the applications table has columns beyond its own (somewhere a proof could be kept)")
+    if "active" in columns:  # whether a held badge is turned on: a yes or no, on a held one only
+        with lock:
+            odd = db.execute("SELECT COUNT(*) FROM public_badge_apps WHERE active IS NOT NULL AND (state!='held' OR "
+                             "active NOT IN (0, 1))").fetchone()[0]
+        if odd:
+            out.append("whether a badge is turned on kept on an application not held, or as other than a yes or no")
     if stray_names:
         out.append("an identity document's name kept for an account not verified by the ID check")
     for ref, state, proof, by_place in by_place_rows:

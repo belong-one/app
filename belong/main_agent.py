@@ -318,6 +318,14 @@ MAIN_TOOLS = [
                           "country": {"type": "string", "description": "The country as its ISO 3166-1 alpha-2 code."},
                           "region": {"type": ["string", "null"], "description": "The region they named, in plain "
                                                                                  "English words, or null."}}}},
+    {"name": "set_badge_active", "description": "Turn one of their held badges on (shown on their profile) or off (they "
+                                              "keep it, but it isn't shown or used), only when they asked. The same "
+                                              "as the switch on its card; at most 3 are on at once, and turning on "
+                                              "one more is refused until they turn one off.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["ref", "active"],
+                      "properties": {
+                          "ref": {"type": "string", "description": "The held badge's id, from their list."},
+                          "active": {"type": "boolean", "description": "true to show it, false to turn it off."}}}},
     {"name": "set_view", "description": "How their own phone lays things out, from these choices only. null keeps a "
                                         "choice as it is; reset true restores the usual layout first.",
      "input_schema": {"type": "object", "additionalProperties": False,
@@ -388,10 +396,10 @@ BADGE_ALREADY = {"waiting": "You've already applied for {name}. Your application
 BADGE_HELD = "You already hold {name}."
 # At the most public badges a person has at once (badges.PUBLIC_BADGES_MAX): nothing new is made, and their badges'
 # cards go under the reply where the chat draws cards, each with its own Withdraw or Leave; never one removed for them.
-BADGE_FULL = ("You already have {n} badges or applications, the most at once. Withdraw or leave one on its card first, "
-              "then ask again.")
-BADGE_FULL_IN_APP = ("You already have {n} badges or applications, the most at once. Withdraw or leave one on its card in "
-                     "Belong's app first, then ask again.")
+BADGE_FULL = ("You already have {n} badges shown or applications, the most at once. Withdraw one, or turn off or remove "
+              "a badge on its card first, then ask again.")
+BADGE_FULL_IN_APP = ("You already have {n} badges shown or applications, the most at once. Withdraw one, or turn off or "
+                     "remove a badge on its card in Belong's app first, then ask again.")
 # Without a model agent (the rule-based agent): a public badge's name and proof are its agent's choice, so nothing is
 # applied for and the reply says so, never a name made up from their words.
 BADGE_NO_AGENT = "Applying for a public badge needs Belong's AI agent, which isn't on here."
@@ -404,6 +412,9 @@ BADGE_STATES = {"waiting": "applied; waiting for the badge to open",
                 "proof": "applied; waiting for their proof, which they send on its card",
                 "checking": "proof sent; Belong is checking it",
                 "held": "they hold it"}
+# Said after a held one's state, in fixed words: whether it is turned on (shown on their profile) or off.
+BADGE_ON = "; turned on: shown on their profile"
+BADGE_OFF = "; turned off: kept, but not shown or used"
 # Said instead, in fixed words: a held badge proven by questions (never to be taken for a checked document), and an
 # application whose last proof was sent back for another (badges.RESEND).
 BADGE_HELD_BY_QUESTIONS = "they hold it, proven by answering a few questions, not by a document"
@@ -431,6 +442,9 @@ def badge_already(row: dict, cards: bool, can_check: bool) -> str:
 BADGE_PROOF_SENT = "Thanks, I've sent your proof for {name}. Belong is checking it now."
 BADGE_ANSWERS_SENT = "Thanks, I've sent your answers for {name}. Belong is checking them now."
 BADGE_NOW_HELD = "Belong checked it: you now hold {name}."
+# A new holding that starts turned off (badges.ACTIVE_MAX already on): said with it, in fixed words.
+BADGE_NOW_HELD_OFF = ("Belong checked it: you now hold {name}. You can show 3 badges at a time, so it starts turned off; "
+                      "turn one off to show it.")
 BADGE_SENT_BACK = "Belong sent back your proof for {name}. {again}"
 BADGE_ANSWERS_BACK = "Belong sent back your answers for {name}. {again}"
 BADGE_CLOSED_NOW = "Your application for {name} closed: {why}."
@@ -458,7 +472,7 @@ def badge_progress(before, row: dict, cards: bool = True, can_check: bool = True
     if state == "checking" and was in ("proof", "waiting"):
         return (BADGE_ANSWERS_SENT if answers else BADGE_PROOF_SENT).format(name=name)
     if state == "held" and was != "held":
-        return BADGE_NOW_HELD.format(name=name)
+        return (BADGE_NOW_HELD_OFF if row.get("active") is False else BADGE_NOW_HELD).format(name=name)
     if state == "proof" and row.get("again") == BADGE_CHANGED and was == "checking":  # not a proof refused
         return BADGE_ASKS_CHANGED.format(name=name, again=AGAIN[BADGE_CHANGED])
     if state == "proof" and row.get("again") in AGAIN and was == "checking":
@@ -486,8 +500,9 @@ def _badge_state(a: dict) -> str:
     """One application's state in fixed words for the person's own context (BADGE_STATES and the three above). A held
     one's proof kinds are how it was proven when granted (badges.BadgeBook.public_applications_of)."""
     kinds = (a.get("proof") or {}).get("kinds") if isinstance(a.get("proof"), dict) else None
-    if a.get("state") == "held" and kinds == ["questions"]:
-        return BADGE_HELD_BY_QUESTIONS
+    if a.get("state") == "held":
+        return (BADGE_HELD_BY_QUESTIONS if kinds == ["questions"] else BADGE_STATES["held"]) \
+            + (BADGE_OFF if a.get("active") is False else BADGE_ON)
     if a.get("state") == "proof" and a.get("again") == BADGE_CHANGED:
         return BADGE_ASKS_ANEW
     if a.get("state") == "proof" and a.get("again"):
@@ -514,6 +529,7 @@ def _badge_place(a: dict) -> str:
 
 
 BADGE_PLACE_ARGS = frozenset({"ref", "country", "region"})
+BADGE_ACTIVE_ARGS = frozenset({"ref", "active"})
 
 
 BADGE_ARGS = frozenset({"name", "proof", "lapses", "country", "region"})

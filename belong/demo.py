@@ -5575,7 +5575,26 @@ class DemoSession:
                   "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
-                  "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge"}
+                  "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge",
+                  "set_badge_active": "turn that badge on or off"}
+
+    def _main_set_badge_active(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Turn one of their held public badges on or off, as they told their agent: the very method the card's switch
+        calls (badge_public_active), for one of their own held badges as their phone shows it, so every rule applies
+        unchanged, the most on at once included (refused in the same fixed words). Exactly its two fields."""
+        if set(args) != main_agent.BADGE_ACTIVE_ARGS or type(args.get("active")) is not bool:
+            raise DemoError("That isn't how a badge is turned on or off.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            mine = {r["ref"] for r in self._public_applications(st, account) if r["state"] == "held"}
+            if args.get("ref") not in mine:
+                raise DemoError(badges_module.ACTIVE_NONE)
+            self.badge_public_active(slot, args["ref"], args["active"])
+        said = "I turned that badge on: it's on your profile." if args["active"] else \
+            "I turned that badge off: you keep it, but it isn't on your profile."
+        done.append(said)
+        return "Done: " + said
 
     def _main_set_badge_place(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Where they hold a badge they applied for, as they told their agent: the very method the card's tap calls
@@ -6078,6 +6097,23 @@ class DemoSession:
             raise DemoError(str(e))
         self._app_receipt("public_badge_left", ref, account=account)
         st.receipts.append(self.warden.receipts[-1].to_dict())
+
+    def badge_public_active(self, slot: str, ref, active) -> None:
+        """Call with the lock held: turn one of their own held public badges on (shown on their profile) or off (still
+        held, never shown or used; badges.BadgeBook.public_set_active), at most badges.ACTIVE_MAX on at once, refused
+        in fixed words (badges.ACTIVE_FULL). Turned on, the Warden counts their own list again
+        (check_public_badge_active) and one past its own most is turned off again with the same words. The card's switch
+        and their own agent call this same method. Theirs alone: no receipt, never on the presenter's log or anyone
+        else's phone; no public badge reaches the board, a match or the Matchmaker either way."""
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.public_set_active(account, ref, active)
+        except BadgeError as e:
+            raise DemoError(str(e))
+        if active is True and not self.warden.check_public_badge_active(self.badges.public_applications_of(account)):
+            self.badges.public_set_active(account, ref, False)
+            raise DemoError(badges_module.ACTIVE_FULL)
+        self.changes += 1
 
     def _keep_proof_request(self, request: dict, app=None) -> None:
         with self.lock:

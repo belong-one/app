@@ -1631,7 +1631,8 @@ def badge_counts_problems(reply) -> list:
 BADGE_APP_KEYS = frozenset({"ref", "name", "state", "proof", "why", "until", "guide", "questions", "again",
                             "again_part", "short",
                             "late", "proven", "about", "checklist", "where", "missing", "code", "sites", "place",
-                            "place_ask", "place_hint", "regions", "place_state", "documents", "register", "id_checked"})
+                            "place_ask", "place_hint", "regions", "place_state", "documents", "register", "id_checked",
+                            "active"})
 BADGE_PLACE_STATES = ("looking", "done", "no", "anywhere", "failed")
 BADGE_APP_STATES = ("waiting", "proof", "checking", "held")
 BADGE_ASK_PROOF = ("identity_document", "email_code", "public_register", "issuer_confirms", "questions", "profile_code")
@@ -1822,6 +1823,8 @@ def badge_applications_problems(rows) -> list:
                 r["state"] == "proof" and "identity_document" in r["proof"]["kinds"])):
             return ["that the ID check stands in for an identity document's photo, other than a yes or no, or on an "
                     "application not waiting for proof of a badge that takes one"]
+        if (type(r["active"]) is not bool) if r["state"] == "held" else r["active"] is not None:
+            return ["whether a badge is turned on, other than a yes or no on a badge held"]
         if r["state"] != "proof":
             if (r["guide"], r["questions"], r["again"], r["again_part"], r["short"], r["checklist"], r["where"],
                     r["missing"], r["code"], r["sites"]) != (None,) * 10 \
@@ -1868,7 +1871,7 @@ def badge_applications_problems(rows) -> list:
                                      and badge_part_fits(part, r["proof"]["kinds"], r["proof"]["together"])):
             return ["which part of a proof was sent back, other than a fixed part its badge takes, with a reason it is "
                     "said with"]
-    return []
+    return public_badges_active_over(rows)
 
 
 # What a made public badge asks applicants to send (SPEC §2, "Public badges"; TRUST.md #148), written once for everyone
@@ -2264,18 +2267,33 @@ def setup_problem_codes(setup, kinds) -> list:
 
 # The most public badges one person has at once (SPEC §2, "Public badges"; TRUST.md #143), the Warden's own copy of
 # badges.PUBLIC_BADGES_MAX: every one of theirs not closed counts (waiting to open, waiting for proof, being checked,
-# held).
+# held and turned on); one held and turned off doesn't.
 PUBLIC_BADGES_MOST = 3
+# The most held public badges turned on (shown on their profile) at once (TRUST.md #161), its own copy of
+# badges.ACTIVE_MAX.
+PUBLIC_BADGES_ACTIVE_MOST = 3
 
 
 def public_badges_over(rows) -> list:
     """A person's own public badge applications right after a new ask or application was made for them: a problem when
-    more than PUBLIC_BADGES_MOST of them are not closed (or the list isn't one), so the new one is taken back. Reads
-    only each row's state."""
+    more than PUBLIC_BADGES_MOST of them are not closed and not held turned off (or the list isn't one), so the new one
+    is taken back. Reads only each row's state and whether a held one is turned on."""
     if not isinstance(rows, list):
         return ["a person's badge applications are a list"]
-    if sum(1 for r in rows if not (isinstance(r, dict) and r.get("state") == "closed")) > PUBLIC_BADGES_MOST:
+    if sum(1 for r in rows if not (isinstance(r, dict) and (r.get("state") == "closed" or (
+            r.get("state") == "held" and r.get("active") is False)))) > PUBLIC_BADGES_MOST:
         return [f"a person has at most {PUBLIC_BADGES_MOST} public badges not closed at once"]
+    return []
+
+
+def public_badges_active_over(rows) -> list:
+    """A person's own public badge applications: a problem when more than PUBLIC_BADGES_ACTIVE_MOST held ones are turned
+    on (or the list isn't one). Reads only each row's state and its yes or no."""
+    if not isinstance(rows, list):
+        return ["a person's badge applications are a list"]
+    if sum(1 for r in rows if isinstance(r, dict) and r.get("state") == "held" and r.get("active") is True) \
+            > PUBLIC_BADGES_ACTIVE_MOST:
+        return [f"a person shows at most {PUBLIC_BADGES_ACTIVE_MOST} badges at once"]
     return []
 
 
@@ -3651,6 +3669,13 @@ class Warden:
         back (DemoSession._main_apply_for_badge) and nothing is made; never an older one removed. No receipt: the
         ask's own receipt is written only once this passes."""
         return not public_badges_over(rows)
+
+    def check_public_badge_active(self, rows) -> bool:
+        """After one of a person's held public badges was turned on: whether their own applications (rows, as the badge
+        store gives them) stay within PUBLIC_BADGES_ACTIVE_MOST turned on (public_badges_active_over). False: it is
+        turned off again (DemoSession.badge_public_active) and the tap is refused in fixed words. No receipt: whether a
+        badge shows is theirs alone and reaches nobody."""
+        return not public_badges_active_over(rows)
 
     def exit_badge_setup(self, setup, kinds):
         """A made public badge's setup from Belong's proof-check AI (proof_check.read_setup): a copy if it passes the

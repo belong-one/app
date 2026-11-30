@@ -46,7 +46,8 @@ the files 0600):
              proof was last sent back (a fixed code, and for answers one fixed code per question), and a random salt
              its one-time profile code is made from (never the code), and where the applicant holds the badge (a
              country code and, where it is granted region by region, a region's name, with when it last changed and
-             how many times it changed that day). Never the proof itself: a
+             how many times it changed that day), and whether a held one is turned on (shown on their profile) or off.
+             Never the proof itself: a
              photo, text or link sent as proof is held in memory only until the decision.
   public_badge_places
              what Belong's AI found proves a made public badge in one place (a country, and a region of it where the
@@ -103,7 +104,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "17"
+SCHEMA_VERSION = "18"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
 # never names an account.
@@ -308,6 +309,7 @@ CREATE TABLE IF NOT EXISTS public_badge_apps (
   place_at     TEXT,
   place_moves  TEXT,
   again_part   TEXT,
+  active       INTEGER,
   PRIMARY KEY (ref, app_key)
 );
 CREATE TABLE IF NOT EXISTS public_badge_places (
@@ -496,6 +498,10 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"), ("id_name", "TEXT")
 # only through id_name(), for that account's own public badge proof checks.
 # Version 17: on an application sent back for proof, which part of what was sent the refusal was about (again_part: one
 # of badges.PROOF_PARTS, a fixed code), kept only while again is, so the applicant's own card says it in fixed words.
+# Version 18: whether a held public badge is turned on (shown on its holder's profile) or off (active: 1 or 0). Added
+# empty: holdings are kept only under keyed hashes, so no SQL can group one person's; the badge store settles each by
+# code on its holder's next read (badges.BadgeBook._settle_active: oldest grant first, on while fewer than
+# badges.ACTIVE_MAX are, the rest off), with no hand edits.
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
@@ -509,7 +515,7 @@ PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER N
                                        ("proven_severity", "TEXT"), ("missing", "TEXT"),
                                        ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"),
                                        ("place_country", "TEXT"), ("place_region", "TEXT"), ("place_at", "TEXT"),
-                                       ("place_moves", "TEXT"), ("again_part", "TEXT"))))
+                                       ("place_moves", "TEXT"), ("again_part", "TEXT"), ("active", "INTEGER"))))
 RETIRED_TABLES = ("public_badge_quota",)
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other

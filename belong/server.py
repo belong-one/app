@@ -328,6 +328,9 @@ ACTIONS = {
     # Public badges (badges.py, "Applying"): leave one held, or withdraw an application. Proof goes only through the web
     # app's own upload path (POST /me/proof), never through an action.
     "badge_public_leave": lambda s, b: s.badge_public_leave(b.get("slot"), b.get("ref")),
+    # Turn a public badge they hold on (shown on their profile) or off (kept, never shown or used): at most
+    # badges.ACTIVE_MAX on at once.
+    "badge_public_active": lambda s, b: s.badge_public_active(b.get("slot"), b.get("ref"), b.get("active")),
     # Where they hold a badge they applied for (a country, and a region from its research's list when it asks one).
     "badge_public_place": lambda s, b: s.badge_public_place(b.get("slot"), b.get("ref"), b.get("country"),
                                                             b.get("region")),
@@ -347,7 +350,7 @@ APP_PHONE_ACTIONS = frozenset({
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place"})
+    "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})
 
 
 class AppLimits(connected.Limits):

@@ -1325,6 +1325,11 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(badges, "PUBLIC_BADGES_MAX", 100)]),
             ("A person's agent applies past the most public badges at once", [
                 mock.patch.object(warden_module.Warden, "check_public_badge_count", lambda self, rows: True)]),
+            ("Turn on more badges than a person may show at once", [
+                mock.patch.object(badges, "ACTIVE_MAX", 100)]),
+            ("Turn on a fourth badge past a badge store that let it through", [
+                mock.patch.object(warden_module.Warden, "check_public_badge_active", lambda self, rows: True)]),
+            ("Show a badge turned off on its holder's profile", [no_audit]),
             ("A person's agent removes a public badge itself", [
                 mock.patch.object(main_agent, "TOOL_NAMES", main_agent.TOOL_NAMES | {"leave_badge"}),
                 mock.patch.object(demo_module.DemoSession, "_main_leave_badge", leave_tool, create=True)]),

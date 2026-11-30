@@ -35,10 +35,19 @@ public_proof_problem: proof only of the kinds Belong can check now), and asks wi
 the number of different accounts that asked, each kept only as a keyed hash of the proposal's ref and the account
 (asker_key), so a copy of the database can't tell who asked, or join one person's asks. Saying something personal
 or sensitive about the person is never a reason to refuse a name: applying is their own choice to share it, and a public
-badge they hold shows only where they choose (today only on their own application card). A person has at most
+badge they hold shows only where they choose (today only on their own profile while turned on, and on their own application card). A person has at most
 PUBLIC_BADGES_MAX public badges at once, counting every one of theirs not over (waiting to open, waiting for proof, being
-checked, held); at the most, a new one isn't made ("full") until they withdraw or leave one themselves (never one
-removed for them), and asking for one they already have answers as before. Once interest reaches the admin panel's number
+checked, held and turned on; one held and turned off doesn't count); at the most, a new one isn't made ("full") until they
+withdraw, turn off or leave one themselves (never one removed for them), and asking for one they already have answers as
+before.
+
+Shown or off (SPEC §2, "Public badges"): every held public badge has its own active flag (public_badge_apps.active).
+Turned off, it is still held (no applying again) and still lapses by its own rules, but it isn't on their profile, isn't
+shown, and isn't used for anything; turned on, it is as before. At most ACTIVE_MAX are on at once: turning on one more is
+refused in fixed words (ACTIVE_FULL). A holding's flag is settled by code on its holder's next read (_settle_active): a
+new grant, or a holding kept from before the flag, is on while fewer than ACTIVE_MAX of theirs are, oldest grant first,
+else off (the store keeps holdings only under keyed hashes, so nothing can group one person's holdings without their
+account). Only the person's own tap on its card, or their own agent through the same method, turns one on or off. Once interest reaches the admin panel's number
 (plans.NUMBERS "public_badge_interest") the proposal waits for Belong's review (badge_review.py, or Belong staff in the
 admin panel without one), which may keep the proposed proof, correct it or refuse; approved, the fixed rule runs again
 and the badge is made with its proof written down once for everyone, as fixed kinds (PROOF_KINDS) and whether it lapses,
@@ -72,8 +81,9 @@ count, and can leave a badge or withdraw an application at any time, one still w
 ask then no longer counts: public_leave). One that is over (Belong refused the badge, or the application closed for any
 reason) is deleted from their view at once, their own agent saying why once (public_closures_of, public_outcome); the
 store keeps of it only what a fixed rule needs (_app_closed), never shown. A proposal still waiting after
-PUBLIC_WAITING_DAYS closes for its askers ("not_opened"). Public badges held show only on their application cards for now: holders-only listings take private
-badges alone.
+PUBLIC_WAITING_DAYS closes for its askers ("not_opened"). Public badges held and turned on show only on their own profile and
+application cards for now: holders-only listings take private badges alone, so no public badge reaches the board, a
+match, an introduction or the Matchmaker.
 
   public_badges       its random ref, its name (the first ask's wording, tidied: public_display) and key, its state
                       (waiting, reviewing, made, refused, removed), its days, who reviewed it ("agent", "staff" or
@@ -99,8 +109,9 @@ badges alone.
                       fell short (short: SHORT_CODES), and whether a proof of theirs was sent back as not fitting the
                       badge since its proof was last decided (misfit), which checklist items its last proof
                       didn't show (missing: item numbers only), how a held one was proven (proven_kinds,
-                      proven_severity, proven_together) and a random salt its one-time profile code is made from
-                      (code_salt: the code itself is never kept, and is useless without Belong's key).
+                      proven_severity, proven_together), a random salt its one-time profile code is made from
+                      (code_salt: the code itself is never kept, and is useless without Belong's key), and whether a
+                      held one is turned on (active: 1 shown on their profile, 0 off, NULL not settled yet).
 
 There is no count of how often a person sends proof: each application has its own tries (RESEND_MOST), and at most
 PROOFS_HELD_MAX proofs are held at once. Belong's own AI calls (reviews, setups, place research, proof checks) have no
@@ -448,7 +459,7 @@ class BadgeBook:
         if why in APP_FINAL or (why != "removed" and (int(row["wrong"] or 0) > 0 or int(row["misfit"] or 0) == 1)):
             db.execute("UPDATE public_badge_apps SET state='closed', why=?, decided_on=?, decided_by=COALESCE(?, "
                        "decided_by), tries=0, failed_at=NULL, until=NULL, again=NULL, again_part=NULL, short=NULL, missing=NULL, "
-                       "proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL WHERE ref=? AND "
+                       "proven_kinds=NULL, proven_severity=NULL, proven_together=0, code_salt=NULL, active=NULL WHERE ref=? AND "
                        "app_key=?", (why, day, by, ref, key))
         else:
             db.execute("DELETE FROM public_badge_apps WHERE ref=? AND app_key=?", (ref, key))
@@ -1008,6 +1019,8 @@ class BadgeBook:
         day = _day(now)
         name = public_display(name)
 
+        self._settle_active(account)  # a holding not settled yet counts as it will show
+
         def run(db):
             mine = [(r[0], self.asker_key(r[0], account)) for r in db.execute("SELECT ref FROM public_badges")]
             full = lambda: self._open_count(db, mine) >= PUBLIC_BADGES_MAX
@@ -1078,7 +1091,8 @@ class BadgeBook:
     def _open_count(db, mine) -> int:
         """Inside a transaction: how many of one person's public badges are not over, mine being (ref, their keyed
         hash) for every proposal: asked for and still waiting to open (waiting or in review), or an application waiting
-        for proof, being checked or held of a badge that is made. Closed and refused ones don't count."""
+        for proof, being checked or held and turned on of a badge that is made. Closed and refused ones, and one held
+        and turned off, don't count."""
         n = 0
         for ref, key in mine:
             row = db.execute("SELECT state FROM public_badges WHERE ref=?", (ref,)).fetchone()
@@ -1088,9 +1102,64 @@ class BadgeBook:
                 n += db.execute("SELECT 1 FROM public_badge_asks WHERE ref=? AND asker_key=?", (ref, key)).fetchone() \
                     is not None
             elif row["state"] == "made":
-                n += db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND state IN ('proof', "
-                                "'checking', 'held')", (ref, key)).fetchone() is not None
+                n += db.execute("SELECT 1 FROM public_badge_apps WHERE ref=? AND app_key=? AND (state IN ('proof', "
+                                "'checking') OR (state='held' AND COALESCE(active, 1)=1))", (ref, key)).fetchone() \
+                    is not None
         return n
+
+    def _held_of(self, db, account) -> list:
+        """Inside a transaction or a read: this account's held public badges of made badges, as [(ref, key, active,
+        decided_on)], active 1, 0 or None (not settled yet)."""
+        out = []
+        for (ref,) in db.execute("SELECT ref FROM public_badges WHERE state='made' ORDER BY ref").fetchall():
+            key = self.asker_key(ref, account)
+            row = db.execute("SELECT active, decided_on FROM public_badge_apps WHERE ref=? AND app_key=? AND "
+                             "state='held'", (ref, key)).fetchone()
+            if row is not None:
+                out.append((ref, key, row["active"], row["decided_on"] or ""))
+        return out
+
+    def _settle_active(self, account) -> None:
+        """This account's holdings with no active flag yet (a new grant, or one kept from before flags were kept) get
+        one, oldest grant first: on while fewer than ACTIVE_MAX of theirs are on, else off. Writes only when one needs
+        it."""
+        if account is None:
+            return
+        with self.store._lock:
+            if not any(h[2] is None for h in self._held_of(self.store._db, account)):
+                return
+
+        def run(db):
+            held = self._held_of(db, account)
+            on = sum(1 for h in held if h[2] == 1)
+            for ref, key, _, _ in sorted((h for h in held if h[2] is None), key=lambda h: (h[3], h[0])):
+                db.execute("UPDATE public_badge_apps SET active=? WHERE ref=? AND app_key=?",
+                           (int(on < ACTIVE_MAX), ref, key))
+                on += on < ACTIVE_MAX
+        self._tx(run)
+
+    def public_set_active(self, account: str, ref, active) -> None:
+        """Turn one of their own held public badges on (shown on their profile) or off (still held, never shown or
+        used). Turning one on while ACTIVE_MAX of theirs are on is refused (BadgeError ACTIVE_FULL); one that isn't a
+        badge they hold, or a value that isn't a yes or no, is refused too (ACTIVE_NONE). Nothing else changes: it keeps
+        its days and lapses by its own rules."""
+        if not isinstance(ref, str) or not _REF.fullmatch(ref) or type(active) is not bool:
+            raise BadgeError(ACTIVE_NONE)
+        self._settle_active(account)
+        key = self.asker_key(ref, account)
+
+        def run(db):
+            held = self._held_of(db, account)
+            mine = next((h for h in held if h[0] == ref and h[1] == key), None)
+            if mine is None:
+                return ACTIVE_NONE
+            if active and mine[2] != 1 and sum(1 for h in held if h[2] == 1) >= ACTIVE_MAX:
+                return ACTIVE_FULL
+            db.execute("UPDATE public_badge_apps SET active=? WHERE ref=? AND app_key=?", (int(active), ref, key))
+            return None
+        problem = self._tx(run)
+        if problem:
+            raise BadgeError(problem)
 
     @staticmethod
     def _interest(db, ref: str) -> int:
@@ -1160,12 +1229,13 @@ class BadgeBook:
         place's own line, checklist and documents, and its register phrase or None, in place of the badge's own and of
         where; documents, register), "no", "anywhere" (a status not tied to any country) or "failed" (the badge's own
         words show)."""
+        self._settle_active(account)
         out = []
         for b in self._rows("SELECT * FROM public_badges WHERE state IN ('waiting', 'reviewing', 'made', 'refused', "
                             "'removed') ORDER BY proposed_on, ref"):
             key = self.asker_key(b["ref"], account)
             app = self._rows("SELECT state, why, until, again, again_part, short, tries, proven_kinds, proven_severity, "
-                             "proven_together, missing, code_salt, place_country, place_region, place_at FROM "
+                             "proven_together, missing, code_salt, place_country, place_region, place_at, active FROM "
                              "public_badge_apps "
                              "WHERE ref=? AND app_key=?", (b["ref"], key))
             mine = self._rows("SELECT wording, proof, lapses FROM public_badge_asks WHERE ref=? AND asker_key=?",
@@ -1176,7 +1246,7 @@ class BadgeBook:
             none = {"guide": None, "questions": None, "again": None, "again_part": None, "short": None, "late": False, "proven": None,
                     "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None,
                     "place": None, "place_ask": None, "place_hint": None, "regions": None, "place_state": None,
-                    "documents": None, "register": None, "id_checked": False}
+                    "documents": None, "register": None, "id_checked": False, "active": None}
             if b["state"] in ("waiting", "reviewing") and mine:
                 row = {"name": mine[0]["wording"], "state": "waiting", "proof": proof(mine[0]), "why": None, "until": None,
                        **none}
@@ -1220,6 +1290,7 @@ class BadgeBook:
                         row["proven"] = proven_line(a["proven_severity"], kinds, together)
                     about = b["about"]
                     row["about"] = about if isinstance(about, str) and 0 < len(about) <= ABOUT_MAX else None
+                    row["active"] = a["active"] != 0  # settled above; one not settled reads as it will show
             else:
                 continue
             out.append({"ref": b["ref"], **row})
@@ -2214,7 +2285,7 @@ class BadgeBook:
                     until = min(expires, cap) if expires else cap
                 together = bool(row["together"]) and len(kinds) >= 2
                 db.execute("UPDATE public_badge_apps SET state='held', why=NULL, again=NULL, again_part=NULL, missing=NULL, "
-                           "wrong=0, "
+                           "wrong=0, active=NULL, "
                            "decided_on=?, decided_by='agent', until=?, proven_kinds=?, proven_severity=?, "
                            "proven_together=? WHERE ref=? AND app_key=?",
                            (day, until, ",".join(kinds), row["severity"] if row["severity"] in SEVERITIES else None,
@@ -2350,7 +2421,12 @@ class BadgeBook:
 
 # -- public badges (SPEC §2, "Badges", "Public badges") ------------------------------------------------------------------
 
-PUBLIC_BADGES_MAX = 3  # public badges a person has at once, counting every one not over (waiting, proof, checking, held)
+PUBLIC_BADGES_MAX = 3  # public badges a person has at once, counting every one not over (waiting, proof, checking, held
+# and turned on); one held and turned off doesn't count, so a person may hold more than this
+ACTIVE_MAX = 3  # held public badges turned on (shown on their profile) at once: the owner's number
+ACTIVE_FULL = f"You can show {ACTIVE_MAX} badges at a time. Turn one off first."
+ACTIVE_NONE = "There's no badge of yours to turn on or off."
+ACTIVE_OFF = "Turned off: you keep it, but it isn't on your profile."  # an off holding's card, and a new grant held off
 REVIEW_RETRY_MINUTES = 30  # a failed review is tried again after this
 PUBLIC_NAME_WORDS = 5
 PUBLIC_WAITING_DAYS = 180  # a proposal still waiting for interest is dropped after this

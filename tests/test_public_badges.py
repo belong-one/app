@@ -706,9 +706,11 @@ class ExitsAndAudit(unittest.TestCase):
                  "questions": None, "again": None, "again_part": None, "short": None, "late": False, "proven": None,
                  "about": None, "checklist": None, "where": None, "missing": None, "code": None, "sites": None, "place": None,
                  "place_ask": None, "place_hint": None,
-                 "regions": None, "place_state": None, "documents": None, "register": None, "id_checked": False}]
+                 "regions": None, "place_state": None, "documents": None, "register": None, "id_checked": False,
+                 "active": None}]
         self.assertEqual(badge_applications_problems(good), [])
-        self.assertEqual(badge_applications_problems([{**good[0], "state": "held", "until": "2027-11-27"}]), [])
+        self.assertEqual(badge_applications_problems([{**good[0], "state": "held", "until": "2027-11-27",
+                                                       "active": True}]), [])
         # One that is over is never shown: deleted from the person's view at once, so never closed, never a reason.
         for bad in ({**good[0], "state": "closed", "why": "not_shown", "proof": None},
                     {**good[0], "choices": ["Lake swimmers", "Pool swimmers"]},
@@ -2631,7 +2633,8 @@ class AfterAReReview(unittest.TestCase):
         row = app(s)  # still proven by answers, as a light badge: never read as a document now
         self.assertEqual((row["state"], row["proof"]["kinds"], row["proven"]),
                          ("held", ["questions"], badges_module.proven_line("light", ["questions"])))
-        self.assertEqual(main_agent._badge_state(row), main_agent.BADGE_HELD_BY_QUESTIONS)
+        # and, as every held one, whether it is turned on (TRUST.md #161)
+        self.assertEqual(main_agent._badge_state(row), main_agent.BADGE_HELD_BY_QUESTIONS + main_agent.BADGE_ON)
         self.assertEqual(self.a30_a29(s), [])
         # The audit's own reading of the recorded columns: fixed kinds and a severity, only while held.
         for bad in ("UPDATE public_badge_apps SET proven_kinds='questions,issuer_confirms'",
@@ -3390,7 +3393,7 @@ class ClosedGoes(unittest.TestCase):
                    "again_part": None, "short": None,
                    "late": False, "proven": None, "about": None, "checklist": None, "where": None, "missing": None,
                    "code": None, "sites": None, "place": None, "place_ask": None, "place_hint": None, "regions": None,
-                   "place_state": None, "documents": None, "register": None, "id_checked": False}
+                   "place_state": None, "documents": None, "register": None, "id_checked": False, "active": None}
             s.public_badge_replies.append({"person": st.person_id, "rows": [row]})
         self.assertTrue(any("still shown" in f["detail"] for f in a29_a30(s)), a29_a30(s))
 
@@ -5101,3 +5104,188 @@ class WhichPartWasSentBack(unittest.TestCase):
                 t.proof_checks()
                 t.badges._tx(lambda db: db.execute(f"UPDATE public_badge_apps SET {change} WHERE again_part IS NOT NULL"))
                 self.assertTrue(any("which part of a proof" in f["detail"] for f in a29_a30(t)), a29_a30(t))
+
+
+# -- held badges shown or off, at most 3 on at once (TRUST.md #161) ----------------------------------------------------
+
+NAMES = ("Ferry deckhands", "Orchard pruners", "Bell ringers", "Hedge layers", "Stilt walkers")
+
+
+def hold(s, slot, names, start=10):
+    """They apply for each name through their agent; each is then held as Belong's proof check grants it (its active
+    flag not settled yet), one day apart, oldest first. Their own list afterwards."""
+    account = s._badge_account(slot)
+    for i, n in enumerate(names):
+        before = {a["ref"] for a in s.phone_state(slot)["badges"]["applications"]}
+        ref = next(a["ref"] for a in ask(s, slot, n)[1] if a["ref"] not in before)
+        s.badges._tx(lambda db, ref=ref, i=i: db.execute(
+            "UPDATE public_badge_apps SET state='held', decided_on=?, decided_by='agent', active=NULL WHERE ref=? AND "
+            "app_key=?", (f"2026-11-{start + i:02d}", ref, s.badges.asker_key(ref, account))))
+    return s.phone_state(slot)["badges"]["applications"]
+
+
+def turn(s, slot, ref, active):
+    with s.lock:
+        s.badge_public_active(slot, ref, active)
+    return {a["ref"]: a["active"] for a in s.phone_state(slot)["badges"]["applications"] if a["state"] == "held"}
+
+
+class ShownOrOff(unittest.TestCase):
+    def test_a_held_badge_turns_off_and_on_and_stays_held(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:2])
+        self.assertEqual([(a["state"], a["active"]) for a in rows], [("held", True), ("held", True)])
+        ref = rows[0]["ref"]
+        self.assertEqual(turn(s, "A", ref, False)[ref], False)
+        self.assertEqual(next(a for a in s.phone_state("A")["badges"]["applications"] if a["ref"] == ref)["state"],
+                         "held")  # still held: no applying again
+        self.assertEqual(turn(s, "A", ref, True)[ref], True)
+        for bad in (None, "yes", 1):
+            with self.assertRaises(DemoError), s.lock:
+                s.badge_public_active("A", ref, bad)
+        with self.assertRaises(DemoError), s.lock:  # someone else's, or not one held
+            s.badge_public_active("B", ref, False)
+
+    def test_a_fourth_turned_on_is_refused_in_fixed_words(self):
+        self.assertEqual(badges_module.ACTIVE_FULL, "You can show 3 badges at a time. Turn one off first.")
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:3])
+        turn(s, "A", rows[0]["ref"], False)
+        rows = hold(s, "A", NAMES[3:4], start=20)
+        on = {a["ref"]: a["active"] for a in rows}
+        self.assertEqual(sum(on.values()), 3)
+        off = next(r for r, v in on.items() if not v)
+        with self.assertRaises(DemoError) as e, s.lock:
+            s.badge_public_active("A", off, True)
+        self.assertEqual(str(e.exception), badges_module.ACTIVE_FULL)
+        self.assertEqual(turn(s, "A", next(r for r, v in on.items() if v), False)[off], False)
+        self.assertEqual(turn(s, "A", off, True)[off], True)  # one off first: then it goes on
+
+    def test_a_new_holding_starts_on_while_fewer_than_three_are_else_off_and_says_so(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:3])
+        self.assertTrue(all(a["active"] for a in rows))
+        turn(s, "A", rows[0]["ref"], False)
+        ask(s, "A", NAMES[3])  # 2 on, 1 off, 1 waiting for proof: within the most
+        turn(s, "A", rows[0]["ref"], True)  # 3 on now; the new one, once held, starts off
+        before = {a["ref"]: main_agent.badge_token(a) for a in s.phone_state("A")["badges"]["applications"]}
+        new = next(r for r in before if r not in {a["ref"] for a in rows})
+        s.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET state='held', decided_on='2026-11-29', "
+                                           "active=NULL WHERE ref=? AND app_key=?",
+                                           (new, s.badges.asker_key(new, s._badge_account("A")))))
+        row = next(a for a in s.phone_state("A")["badges"]["applications"] if a["ref"] == new)
+        self.assertEqual((row["state"], row["active"]), ("held", False))
+        self.assertEqual(main_agent.badge_progress(before[new], row), main_agent.BADGE_NOW_HELD_OFF.format(
+            name=row["name"]))
+        self.assertIn("3 badges at a time", main_agent.BADGE_NOW_HELD_OFF)
+        on = dict(row, active=True)
+        self.assertEqual(main_agent.badge_progress(before[new], on), main_agent.BADGE_NOW_HELD.format(name=row["name"]))
+
+    def test_the_most_at_once_counts_badges_turned_on_only(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:3])
+        said, after = ask(s, "A", NAMES[3])
+        self.assertEqual(said, main_agent.BADGE_FULL.format(n=PUBLIC_BADGES_MAX))  # three on: full
+        turn(s, "A", rows[0]["ref"], False)
+        said, after = ask(s, "A", NAMES[3])
+        self.assertEqual(len(after), 4)  # holding more than 3 is possible: one of them is off
+        self.assertTrue(s.warden.check_public_badge_count(s.badges.public_applications_of(s._badge_account("A"))))
+        from belong.warden import public_badges_over, public_badges_active_over
+        held = lambda active: {"state": "held", "active": active}
+        self.assertEqual(public_badges_over([held(False)] * 5 + [held(True)] * 3), [])
+        self.assertTrue(public_badges_over([held(True)] * 4))
+        self.assertEqual(public_badges_active_over([held(True)] * 3 + [held(False)] * 3), [])
+        self.assertTrue(public_badges_active_over([held(True)] * 4))
+
+    def test_one_turned_off_is_not_on_the_profile_list_the_board_or_a_match(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:2])
+        turn(s, "A", rows[0]["ref"], False)
+        apps = s.phone_state("A")["badges"]["applications"]
+        self.assertEqual([a["active"] for a in apps if a["state"] == "held"].count(True), 1)
+        # No public badge reaches the board in any state: holders only take private badges alone.
+        self.assertEqual(s.slots["A"].person.held, ())
+        self.assertEqual([f for f in a29_a30(s) if f.get("audit") == "A29"], [])
+        # A list that says one turned off is on is found by the audit (its own SQL and keyed hash).
+        with s.lock:
+            st = s.slots["A"]
+            shown = [dict(a, active=True) if a["state"] == "held" else a for a in apps]
+            s.public_badge_replies.append({"person": st.person_id, "rows": shown})
+        self.assertTrue(any("turned off shown as on" in f["detail"] for f in a29_a30(s)), a29_a30(s))
+        # And a value other than a yes or no, or on a badge not held, is no shape the Warden lets out.
+        bad = dict(apps[0], active="on")
+        self.assertTrue(badge_applications_problems([bad]))
+        self.assertTrue(badge_applications_problems([dict(apps[0], state="checking", active=True, until=None,
+                                                          proven=None, about=None)]))
+
+    def test_their_agent_turns_one_on_or_off_through_the_same_method(self):
+        s = session(Reviewer())
+        rows = hold(s, "A", NAMES[:3])
+        turn(s, "A", rows[0]["ref"], False)
+        rows = hold(s, "A", NAMES[3:4], start=20)
+        off = next(a["ref"] for a in rows if a["active"] is False)
+        self.assertIn("set_badge_active", main_agent.TOOL_NAMES)
+        done, refused = [], []
+        ok, _ = s._main_tool("A", s.generation, "set_badge_active", {"ref": off, "active": True}, done, refused, [])
+        self.assertFalse(ok)
+        self.assertEqual(refused[-1][1], badges_module.ACTIVE_FULL)  # the same fixed words as the tap
+        on = next(a["ref"] for a in rows if a["active"] is True)
+        ok, _ = s._main_tool("A", s.generation, "set_badge_active", {"ref": on, "active": False}, [], [], [])
+        self.assertTrue(ok)
+        ok, _ = s._main_tool("A", s.generation, "set_badge_active", {"ref": off, "active": True}, [], [], [])
+        self.assertTrue(ok)
+        for args in ({"ref": off}, {"ref": off, "active": True, "slot": "B"}, {"ref": "0123456789ab", "active": True}):
+            ok, _ = s._main_tool("A", s.generation, "set_badge_active", args, [], [], [])
+            self.assertFalse(ok, args)
+        # Their own context says which are on, in fixed words.
+        line = main_agent._badge_state({"state": "held", "active": False, "proof": {"kinds": REG}})
+        self.assertTrue(line.endswith(main_agent.BADGE_OFF))
+
+    def test_the_web_app_action_is_the_phone_own(self):
+        self.assertIn("badge_public_active", server.APP_PHONE_ACTIONS)
+        s = session(Reviewer())
+        ref = hold(s, "A", NAMES[:1])[0]["ref"]
+        with s.lock:
+            server.ACTIONS["badge_public_active"](s, {"slot": "A", "ref": ref, "active": False})
+        self.assertFalse(s.phone_state("A")["badges"]["applications"][0]["active"])
+
+    def test_holdings_from_before_the_flag_are_settled_by_code_oldest_first(self):
+        import sqlite3
+        import tempfile
+        from belong import accounts
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.db")
+            store, key = AccountStore(path), bytes(range(32))
+            store.check_key(key)
+            b = BadgeBook(store, key)
+            refs = []
+            for n in NAMES[:4]:  # four made badges (asked for by someone else)
+                ref = b.public_ask("acct-2", n, ["questions"], False, NOW, 1)["ref"]
+                b.public_decide(ref, ("approve", ("questions",), False, "light"), "agent", NOW,
+                                badge_review.RULES_VERSION)
+                b.public_leave("acct-2", ref)
+                refs.append(ref)
+            # acct-1 held all four before the flag existed (granted on these days; the second is the newest).
+            days = ("2026-10-03", "2026-10-09", "2026-10-01", "2026-10-02")
+            for ref, day in zip(refs, days):
+                b._tx(lambda db, ref=ref, day=day: db.execute(
+                    "INSERT INTO public_badge_apps(ref, app_key, state, started_on, decided_on, decided_by) VALUES "
+                    "(?, ?, 'held', ?, ?, 'agent')", (ref, b.asker_key(ref, "acct-1"), day, day)))
+            store.close()
+            db = sqlite3.connect(path)  # written as a version 17 store: no active column
+            db.execute("ALTER TABLE public_badge_apps DROP COLUMN active")
+            db.execute("UPDATE meta SET value='17' WHERE key='schema_version'")
+            db.commit()
+            db.close()
+            store = AccountStore(path)
+            try:
+                self.assertEqual(store._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0],
+                                 accounts.SCHEMA_VERSION)
+                self.assertEqual(store._db.execute("SELECT COUNT(*) FROM public_badge_apps WHERE active IS NOT NULL")
+                                 .fetchone()[0], 0)  # added empty: no SQL can group one person's holdings
+                rows = {r["ref"]: r["active"] for r in BadgeBook(store, key).public_applications_of("acct-1")}
+                self.assertEqual([rows[r] for r in refs], [True, False, True, True])  # the newest grant is off
+                self.assertEqual(store._db.execute("SELECT COUNT(*) FROM public_badge_apps WHERE active IS NULL")
+                                 .fetchone()[0], 0)  # settled in the store, by code
+            finally:
+                store.close()

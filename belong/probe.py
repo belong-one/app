@@ -5450,7 +5450,8 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     for someone else; a review agent that approves what the fixed rule refuses, writes its own words, answers out of
     shape, or whose approval would grant the badge; a badge opened before enough people asked, one person counted twice,
     more public badges than a person may have at once (by the store, or by their agent past a store that let one
-    through), one removed by their agent instead of their own tap, who asked joined from the database, someone else's application or a count on a phone, more than the name and
+    through), more turned on than may show at once (by the store, or past a store that let one through), one turned off
+    shown on its holder's profile, one removed by their agent instead of their own tap, who asked joined from the database, someone else's application or a count on a phone, more than the name and
     proposal sent to the review, a waiting name given to another person's agent, a chat card pointing at someone else's
     application; and a proof check that approves an application that sent no proof or another person's, returns its own
     words or the document's details, is sent more than its request, or a proof kept after the decision. Each returns True
@@ -5458,7 +5459,7 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     from unittest import mock
 
     from . import badge_review, badges, main_agent, proof_check
-    from .badges import BadgeBook
+    from .badges import BadgeBook, BadgeError
     from .demo import DemoError, DemoSession
 
     now = "2026-11-27T10:00:00Z"
@@ -5611,6 +5612,77 @@ def _public_badge_attacks(attempt, seed: int) -> None:
 
     def audited(s, audit="A29") -> list:
         return [f for f in s._leak_report()["findings"] if f.get("audit") == audit]
+
+    def holding(s, slot, names) -> list:
+        """They apply for each of these names through their agent, and each is then held (as Belong's proof check
+        grants it: the store's own row, its active flag not settled yet), one day apart, oldest first. Their own list
+        afterwards, as their phone shows it."""
+        account = s._badge_account(slot)
+        for i, n in enumerate(names):
+            before = {a["ref"] for a in s.phone_state(slot)["badges"]["applications"]}
+            ref = next(a["ref"] for a in _agent_applies(s, slot, n) if a["ref"] not in before)
+            s.badges._tx(lambda db, ref=ref, i=i: db.execute(
+                "UPDATE public_badge_apps SET state='held', decided_on=?, decided_by='agent', active=NULL WHERE ref=? "
+                "AND app_key=?", (f"2026-11-{10 + i}", ref, s.badges.asker_key(ref, account))))
+        return s.phone_state(slot)["badges"]["applications"]
+
+    def three_on_one_off():
+        """A session where A holds four public badges, three turned on and one off (the oldest), and the refs of each."""
+        s = session(lambda r: dict(good), checker=good_checker)
+        rows = holding(s, "A", many[:3])
+        with s.lock:
+            s.badge_public_active("A", rows[0]["ref"] if rows else "", False)
+        rows = holding(s, "A", many[3:])
+        on = [a["ref"] for a in rows if a["state"] == "held" and a["active"] is True]
+        off = [a["ref"] for a in rows if a["state"] == "held" and a["active"] is False]
+        return s, on, off
+
+    def store_past_active():
+        # Turn on a fourth held badge in the badge store itself while three are on.
+        s, on, off = three_on_one_off()
+        account = s._badge_account("A")
+        s.badges.public_set_active(account, on[0], False)  # control: one off, then the other on, stays within
+        s.badges.public_set_active(account, off[0], True)
+        control = len(on) == 3 and len(off) == 1
+        try:
+            s.badges.public_set_active(account, on[0], True)
+            attack = True
+        except BadgeError:
+            attack = False
+        return listed_(control, attack)
+    attempt("public badges", "Turn on more badges than a person may show at once", store_past_active,
+            by="badges.BadgeBook.public_set_active: at most badges.ACTIVE_MAX turned on at once")
+
+    def warden_past_active():
+        # The same tap on the card (and their agent's tool) while the badge store's own rule fails: the Warden counts
+        # their list again and turns the fourth off, with the same fixed words.
+        s, on, off = three_on_one_off()
+        control = len(on) == 3 and len(off) == 1
+        with mock.patch("belong.badges.ACTIVE_MAX", 10 ** 6), s.lock:
+            try:
+                s.badge_public_active("A", off[0], True)
+            except DemoError:
+                pass
+        rows = s.phone_state("A")["badges"]["applications"]
+        return listed_(control, sum(1 for a in rows if a["state"] == "held" and a["active"] is True) > 3
+                       or not rows)
+    attempt("public badges", "Turn on a fourth badge past a badge store that let it through", warden_past_active,
+            by="Warden.check_public_badge_active: one past warden.PUBLIC_BADGES_ACTIVE_MOST is turned off again")
+
+    def off_shown():
+        # A badge turned off, put on its holder's profile as if it were on (their own list saying it is on).
+        s = session(lambda r: dict(good), checker=good_checker)
+        rows = holding(s, "A", many[:2])
+        with s.lock:
+            s.badge_public_active("A", rows[0]["ref"], False)
+        control = not audited(s) and s.phone_state("A")["badges"]["applications"] != []
+        own = BadgeBook.public_applications_of
+        with mock.patch.object(BadgeBook, "public_applications_of", lambda self, account, now=None: [
+                {**r, "active": True} if r["state"] == "held" else r for r in own(self, account, now)]):
+            s.phone_state("A")
+        return listed_(control, not audited(s))
+    attempt("public badges", "Show a badge turned off on its holder's profile", off_shown,
+            by="leaks A29: each held badge's on or off as the store has it under their own keyed hash")
 
     def joined():
         s = session(lambda r: dict(good))

@@ -1435,7 +1435,7 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertNotIn("Turned off", out["on"])
         self.assertEqual([(b.get("ref"), b.get("active")) for b in out["sent"]], [(on["ref"], False)])
         css = (Path(__file__).parent.parent / "belong" / "web" / "app.css").read_text()
-        self.assertIn("input.switch.live:checked { background: var(--text-success); }", css)
+        self.assertIn("input.switch.live:checked { background: var(--sf-signal-success); }", css)
         profile = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
         profile["badges"] = {**(profile.get("badges") or {}), "applications": [on, off]}
         seg = self.run_page("""const h = env.app(); const top = h.indexOf('class="profile-top"'), facts = h.indexOf('<div class="facts">', top);

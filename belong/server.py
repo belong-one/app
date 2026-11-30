@@ -2647,7 +2647,23 @@ class _Handler(BaseHTTPRequestHandler):
             return self._my_badges(None)
         if path == "/staff" or path.startswith("/staff/api/"):
             with APP.lock:
-                staff = _staff_gate(APP, self._browser(APP))
+                who = self._browser(APP)
+                staff = _staff_gate(APP, who)
+                stale = None
+                if staff is None and path == "/staff":
+                    # A staff account whose session is past its staff limits (admin_people.SESSION_MAX / SESSION_IDLE):
+                    # that session ends, as Log out does, and the page goes to sign in again rather than answering as
+                    # an unknown page. Anyone not staff still gets the unknown page, so nothing says the page exists.
+                    found = who.resolve("me")
+                    if found.kind == "account" and APP.store is not None and APP.store.is_staff(found.account):
+                        APP.store.end_session(found.token)
+                        APP.challenges.forget(binding=accounts.token_hash(found.token))
+                        who.sign_out("me")
+                        APP.release(found.account)
+                        APP.changes += 1
+                        stale = True
+            if stale:
+                return self._redirect(site_origin() + "/signin.html")
             if staff is None:
                 return self.send_error(404)
             if path == "/staff":

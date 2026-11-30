@@ -1061,7 +1061,8 @@ function pickBadge(name) {
   sayFixed(`I'd like the ${name} badge.`, []);
 }
 function conciergeBubbles() {
-  const ctx = cContext(), only = ui.cRelevant && !!ctx;
+  // The "relevant history only" toggle is the dashboard's alone (the main chat has none), so it never narrows the chat.
+  const ctx = cContext(), only = ui.cRelevant && !!ctx && !chatFirst();
   let said = 0;
   const log = conciergeLog().map(m => ({ ...m, said: m.from === "me" ? ++said : null })).filter(m => !only || aboutNow(m, ctx));
   // On the chat's own screen, a listing the agent opened shows as a card under the latest reply that names it.
@@ -1109,13 +1110,16 @@ function conciergeBubbles() {
   const shownKey = side && sideNow.group ? sideNow.group.key : null, panel = side && (!!sideNow.group || sideNow.atEnd.length > 0);
   const under = n => !groups[n] ? "" : side ? " " + refButton(groups[n], groups[n].key === shownKey, panel) : "";
   const below = n => !groups[n] || side ? "" : groups[n].html();
+  // In the main chat (chat mode) one flowing conversation: no line between subjects and no listing name above them
+  // (the owner's choice); the dashboard keeps both.
   let lastLid = null;
+  const flow = only || chatFirst();
   const out = log.map((m, n) => {
-    const subject = subjectOf(m), brk = !only && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
+    const subject = subjectOf(m), brk = !flow && n > 0 && subject !== lastLid ? TOPIC_BREAK : "";
     const next = log[n + 1], runEnds = !next || (next.from === "me") !== (m.from === "me") || subjectOf(next) !== subject;
     const time = runEnds && m.at ? `<span class="msg-time ${m.from === "me" ? "me" : ""}">${esc(msgTime(m.at))}</span>` : "";
     if (m.from === "change") { lastLid = subject; return `${brk}<p class="change-line">${esc(m.text)}${under(n)}</p>${below(n)}`; }
-    const about = !only && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
+    const about = !flow && m.lid && m.lid !== lastLid && L(m.lid) ? `<p class="caption tertiary" style="margin: var(--space-3) 0 0">${esc(titleOf(L(m.lid)))}</p>` : "";
     lastLid = subject;
     return `${brk}${about}<div class="bubble ${m.from === "me" ? "me" : "agent"}">${m.from === "me" ? esc(m.text) : agentText(m.text)}${under(n)}</div>${choiceButtons(m, n)}${time}${below(n)}`;
   });
@@ -1125,7 +1129,7 @@ function conciergeBubbles() {
     if (only && !(ctx && ctx.isNew)) continue;
     const i = log.findIndex(m => m.said !== null && m.said > g.mine);
     const at = i < 0 ? out.length : i;
-    out.splice(at, 0, (at > 0 && !only ? TOPIC_BREAK : "") + greetingHtml(g));
+    out.splice(at, 0, (at > 0 && !flow ? TOPIC_BREAK : "") + greetingHtml(g));
   }
   const sending = stillSending(ui.cSending) ? `<div class="bubble me">${esc(ui.cSending.text)}</div>` : "";
   const status = assembling() ? `<div class="assembling" role="status"><span class="lines" aria-hidden="true"><span></span><span></span><span></span></span>Putting your profile together</div>`
@@ -1135,9 +1139,10 @@ function conciergeBubbles() {
   return out.join("") + end + sending + status;
 }
 function composerHtml(id, label, disabled) {
-  // The Concierge's composer has the "Show relevant chat history only" toggle above its Send button.
+  // The Concierge's composer on the dashboard has the "Show relevant chat history only" toggle above its Send button;
+  // the main chat's has none (the owner's choice).
   const send = `<button class="btn secondary" data-primary id="send-${esc(id)}" data-act="send" data-id="${esc(id)}" ${disabled ? "disabled" : ""}>Send</button>`;
-  const side = id === "main" ? `<div class="composer-side"><button class="icon-sq c-history" id="c-history" aria-pressed="${!!ui.cRelevant}" aria-label="Show relevant chat history only" title="Show relevant chat history only" data-act="c-history">${HISTORY}</button>${send}</div>` : send;
+  const side = id === "main" && !chatFirst() ? `<div class="composer-side"><button class="icon-sq c-history" id="c-history" aria-pressed="${!!ui.cRelevant}" aria-label="Show relevant chat history only" title="Show relevant chat history only" data-act="c-history">${HISTORY}</button>${send}</div>` : send;
   return `<div class="composer-bar"><textarea class="textarea" id="comp-${esc(id)}" rows="1" aria-label="${esc(label)}" placeholder="${esc(label)}"
       data-on-input="draft" data-on-key="comp-key" data-id="${esc(id)}">${esc(ui.drafts[id] || "")}</textarea>
     ${side}</div>`;

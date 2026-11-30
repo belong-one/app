@@ -164,7 +164,11 @@ class TheDashboard(_Page, unittest.TestCase):
   const log = () => {{ const el = env.ctx.document.querySelector("[data-log]"); return el ? el.innerHTML : ""; }};
   env.click("row-{lid}"); await env.advance(50);
   env.click("c-history"); await env.advance(50);
-  out.h = log();""", view)
+  out.h = log();
+  const A = env.ctx.window.BelongApp; A.ui.mode = "chat"; A.render(); await env.advance(50);
+  out.chatToggle = !!env.el("c-history"); out.chatAll = log().includes("Thinking of a pottery class");""", view)
+        self.assertFalse(out["chatToggle"])  # the main chat has no such toggle, and never narrows
+        self.assertTrue(out["chatAll"])
         for said in ("Someone to sketch buildings with", "Which city are you in?", "Lisbon please",
                      "I started your sketching listing."):
             self.assertIn(said, out["h"], said)

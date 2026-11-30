@@ -1582,9 +1582,9 @@ function badgeAppCard(b) {
   // A badge they hold is removed with a trash icon at the card's bottom right (it is an icon on their profile, not a room they
   // leave); a tap asks first, with Cancel and Remove below.
   // Its switch says whether it is on their profile (at most 3 on at once; turning on one more is refused in the server's
-  // fixed words); off, it is kept but never shown or used, and the card says so. Never coral: the switch is quiet ink.
-  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}<label class="pop-row badge-shown" for="bactive-${id}"><span class="pop-text"><span class="pop-label">Shown on your profile</span></span>
-      <input type="checkbox" class="switch quiet" id="bactive-${id}" ${b.active !== false ? "checked" : ""} data-on-change="badge-active" data-ref="${id}"></label>${b.active === false ? `<p class="caption secondary">${esc(BADGE_OFF)}</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
+  // fixed words); off, it is kept but never shown or used, and the card says so. The switch is small, at the card's top
+  // right, mint while on (never coral).
+  else if (b.state === "held") body = `${b.until ? `<p class="body-s">Until ${esc(b.until)}.</p>` : ""}${b.active === false ? `<p class="caption secondary">${esc(BADGE_OFF)}</p>` : ""}${ui.leaveAsk === b.ref ? leave("Remove") : ""}`;
   else if (b.state === "proof" && !canCheck) body = `<p class="body-s">${esc(NEEDS_AI)}</p>${leave("Withdraw")}`;
   else if (b.state === "proof") {
     const short = Array.isArray(b.short) ? b.short.map((c, n) => SHORT_WORDS[c] ? `Answer ${n + 1} ${SHORT_WORDS[c]}.` : "").filter(Boolean) : [];
@@ -1635,7 +1635,8 @@ function badgeAppCard(b) {
     body = asked ? `${said}${leave("Withdraw")}` : `${said}${fields}${send}${leave("Withdraw")}`;
   }
   const trash = b.state === "held" && ui.leaveAsk !== b.ref ? `<button class="btn ghost sm icon-only" id="bleave-${id}" data-act="leave-public-ask" data-ref="${id}" aria-label="Remove badge" title="Remove badge">${TRASH}</button>` : "";
-  return `<div class="card sm intro">${badge(tone, text)}<h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}${trash ? `<div class="row" style="justify-content: flex-end; margin-top: var(--space-2)">${trash}</div>` : ""}</div>`;
+  const shown = b.state === "held" ? `<input type="checkbox" class="switch sm live" id="bactive-${id}" ${b.active !== false ? "checked" : ""} data-on-change="badge-active" data-ref="${id}" aria-label="Shown on your profile" title="Shown on your profile">` : "";
+  return `<div class="card sm intro"><div class="row badge-head">${badge(tone, text)}${shown}</div><h3 class="heading-m" style="margin: var(--space-3) 0">${esc(b.name)}</h3>${proof}${body}${trash ? `<div class="row" style="justify-content: flex-end; margin-top: var(--space-2)">${trash}</div>` : ""}</div>`;
 }
 // A photo field in the page's own words: the browser's own file field is kept out of sight (it would say no file is
 // chosen again after every redraw), a button that opens it, and "Photo added." once one is held on this page.

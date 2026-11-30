@@ -1408,9 +1408,9 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertIn("Checking is taking longer than usual. Belong will keep trying.", out["late"])
         self.assertIn("Verified by a public register.", out["held"])
 
-    def test_a_held_badge_card_has_a_quiet_shown_switch_and_only_badges_on_are_on_the_profile(self):
-        """Each held badge's card has its "Shown on your profile" switch (quiet ink, never coral), beside the trash icon
-        at its bottom right; one turned off says so in fixed words, and only badges turned on are on their profile
+    def test_a_held_badge_card_has_a_small_shown_switch_and_only_badges_on_are_on_the_profile(self):
+        """Each held badge's card has its small "Shown on your profile" switch at its top right (mint while on, never
+        coral), and the trash icon at its bottom right; one turned off says so in fixed words, and only badges turned on are on their profile
         (TRUST.md #161). A tap sends the phone's own action."""
         held = lambda ref, name, active: {
             "ref": ref, "name": name, "state": "held", "proof": {"kinds": ["public_register"], "lapses": False,
@@ -1426,7 +1426,8 @@ class TheSidePanel(_Page, unittest.TestCase):
   out.sent = env.calls.filter(c => c.url === "/me/do/badge_public_active").map(c => c.body);""", view)
         for card in (out["on"], out["off"]):
             self.assertIn("Shown on your profile", card)
-            self.assertIn('class="switch quiet"', card)
+            self.assertIn('class="switch sm live"', card)
+            self.assertLess(card.index('id="bactive-'), card.index("<h3"))  # top right, beside the status, above the name
             self.assertIn('aria-label="Remove badge"', card)  # the trash icon stays
         self.assertIn("checked", out["on"].split('id="bactive-0123456789ab"')[1].split(">")[0])
         self.assertNotIn("checked", out["off"].split('id="bactive-ba9876543210"')[1].split(">")[0])
@@ -1434,7 +1435,7 @@ class TheSidePanel(_Page, unittest.TestCase):
         self.assertNotIn("Turned off", out["on"])
         self.assertEqual([(b.get("ref"), b.get("active")) for b in out["sent"]], [(on["ref"], False)])
         css = (Path(__file__).parent.parent / "belong" / "web" / "app.css").read_text()
-        self.assertIn("input.switch.quiet:checked { background: var(--text-primary); }", css)
+        self.assertIn("input.switch.live:checked { background: var(--accent-olive); }", css)
         profile = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
         profile["badges"] = {**(profile.get("badges") or {}), "applications": [on, off]}
         seg = self.run_page("""const h = env.app(); const top = h.indexOf('class="profile-top"'), facts = h.indexOf('<div class="facts">', top);

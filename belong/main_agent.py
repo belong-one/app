@@ -101,7 +101,13 @@ MAIN_SYSTEM = (
     "new matches, questions or opportunities, show that card (it says so when there are none). "
     "When they name a listing by its title (asking for its matches or questions, to see, change, pause or resume it, or "
     "to start matching it), they mean their listing with that title in the data below: use its id. "
-    "Its result says what was put on screen: say in a few words that it's there and don't describe it again. "
+    "Talk like a person, not a status line: answer what they actually asked first, in a natural sentence from the data "
+    "below (where a match stands, whether anything is new, what a listing still needs), then let a card show the rest. "
+    "A tool's result says what was put on screen: mention it lightly in words that fit their question, don't describe "
+    "it again, and never repeat the wording of one of your earlier replies. "
+    "Whether the other person in a match has answered is never shown before both say yes, so never say they have or "
+    "haven't, or said yes or no. When asked, say where it stands on the person's own side (they haven't answered yet, "
+    "or they said yes) and what happens next: they're connected once both have said yes. "
     "Never point at a card no tool put on screen. To answer a question about their account, use the data below.\n"
     "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
     "never put them in their info. "
@@ -640,7 +646,11 @@ def _value(v) -> str:
     return "" if v is None else str(v)
 
 
-MATCH_STATES = {"pending": "waiting on their answer", "waiting": "they said yes, waiting on the other person",
+# Each match's state in the agent's data, by both first names (the person's own, and the match's as their phone shows
+# it), so a model can't mix up whose answer is whose. The other person's answer is never known before both say yes.
+MATCH_STATES = {"pending": "{me} hasn't answered yet; whether {other} has is never shown",
+                "waiting": "{me} said yes; they're connected once {other} says yes too (whether {other} has answered is "
+                           "never shown)",
                 "connected": "connected: both said yes", "closed": "closed"}
 
 
@@ -728,8 +738,10 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
     lines.append("Matches:" if intros else "Matches: none yet.")
     for l, i in intros:
         f = (i.get("view") or {}).get("fields") or {}
-        state = MATCH_STATES.get(i.get("status"), _line(i.get("status"), 20))
-        lines.append(f"- intro {i['intro_id']}: {_line(f.get('first_name') or 'someone', 40)}, for "
+        other = _line(f.get('first_name') or 'someone', 40)
+        state = MATCH_STATES.get(i.get("status"), _line(i.get("status"), 20)).format(
+            me=_line(phone.get("name"), 40) or "they", other=other)
+        lines.append(f"- intro {i['intro_id']}: {other}, for "
                      f"{_line(l.get('title'))}{' (a close match)' if i.get('close') else ''}: {state}. "
                      f"{_line((i.get('view') or {}).get('reason'), 300)}")
     connected = [(l, i) for l, i in intros if i.get("status") == "connected"]

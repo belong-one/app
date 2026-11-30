@@ -1100,7 +1100,9 @@ def says_nothing(f: Field) -> bool:
 def comparable(want: Field, own_field: Field, strict: bool = False) -> bool:
     """Can a wish be read against this own value at all? The same compare, and for steps an own value
     on the wish's scale. "any" on either side always can, except that a strict request (strict: the wishing
-    listing's exactness is STRICT_EXACTNESS or more) can't rely on an own "any", which says nothing."""
+    listing's exactness is STRICT_EXACTNESS or more) can't rely on an own "any", which says nothing about the
+    person. Matching asks open_on first for a wish about the request itself, where an own "any" (flexible on it)
+    meets even a strict request and an unstated one is any."""
     if want.compare != own_field.compare:
         return False
     if ANY in _values(own_field):
@@ -1108,6 +1110,35 @@ def comparable(want: Field, own_field: Field, strict: bool = False) -> bool:
     if want.compare == "same" or ANY in _values(want):
         return True
     return _values(own_field) <= set(_scale(want))
+
+
+def unnamed_detail(own_shown: dict, other_shown: dict) -> bool:
+    """Does the other listing show an open detail of its own (me: or both:) whose name the wishing listing doesn't use
+    anywhere (none of its shown details, its own or its wishes, has that name)? Such a detail may be the same thing as
+    one of the wishes under another name (a time, a place or a language said as a fact about themselves, or about the
+    arrangement, under a different name), so open_on never reads that listing as open, and a wish it can't compare costs
+    a match but never makes a wrong one. Both arguments: a listing's shown fields by key; hidden ones are never read."""
+    names = {f.name for f in own_shown.values() if f.about and f.visibility == SHOWN}
+    return any(f.about in ("me", "both") and f.visibility == SHOWN and f.name not in names
+               for f in other_shown.values())
+
+
+def open_on(want: Field, own_field: Optional[Field], unnamed: bool) -> bool:
+    """Is a wish about the request itself (a both: detail) met because the other listing is open on it? Only a both:
+    wish, never a them: one (a wish on the other person's own traits still needs the trait shown). The other listing
+    is open on it when it shows no own value of that name at all: what someone doesn't state about the arrangement is
+    any (an unstated meeting arrangement is one they'd take whatever it is), whether the wishing listing is strict or
+    not, the wish required or not, but only when it shows no detail of its own the wishing listing doesn't name
+    (unnamed_detail, as unnamed: that one may be this wish under another name, so a detail named differently still
+    costs a match and never makes a wrong one). And when its own value of that name is "any" (compared the same way), even for a strict
+    request: for something about the request, "any" says they are flexible, which meets any value. Neither ever
+    claims a value they share: an open detail is never a reason (detail_reasons needs both own values). Callers pass
+    shown fields only, so a hidden value is never read: someone who hides it is read as not stating it."""
+    if want.about != "both":
+        return False
+    if own_field is None:
+        return not unnamed
+    return own_field.compare == want.compare and ANY in _values(own_field)
 
 
 def satisfies(want: Field, own_field: Field, tolerance: int = 0) -> bool:

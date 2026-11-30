@@ -5,9 +5,9 @@ objects in contract.py, and the Warden checks every one exactly as it checks the
 
   1. The rules keep everything hard and exact (OfflineMatcher.read, hard_met): narrowing (how they meet, where, the
      same kind of match), dating's genders and ages wanted, every wish on a same-named detail both can be compared
-     on, a strict listing's every wish, never one person's two listings, verified people only (both ways: a listing
-     that asks for it meets only people whose account passed the ID check, matcher.verified_ok), and the opt-in to
-     close matches. The judge never adds a pair these rules refuse.
+     on, a strict listing's every wish (but one about the request itself that the other is open on: schema.open_on),
+     never one person's two listings, verified people only (both ways: a listing that asks for it meets only people
+     whose account passed the ID check, matcher.verified_ok), and the opt-in to close matches. The judge never adds a pair these rules refuse.
   2. The judge, a callable injected from outside this package (plain data in, plain data out), judges the fuzzy part
      of each pair that passes them: does each offer what the other wants, from their shown phrases, topics, open
      details (also ones two agents named or scaled differently) and descriptions. Per direction "match", "close" or
@@ -56,8 +56,8 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from ..schema import (HIDDEN, MATCH_KINDS, STRICT_EXACTNESS, canonical, comparable, satisfies, says_nothing,
-                      value_strings)
+from ..schema import (HIDDEN, MATCH_KINDS, STRICT_EXACTNESS, canonical, comparable, open_on, satisfies, says_nothing,
+                      unnamed_detail, value_strings)
 from .contract import MatchResult, Proposal
 from .intent import ParsedIntent
 from .marketboard import Marketboard
@@ -103,13 +103,21 @@ def details_hard(av: ShownView, bv: ShownView) -> bool:
     """The part of A's shown wishes the rules decide alone: every wish B can be compared on with its own shown detail
     of the same name (schema.comparable) must be met (schema.satisfies, a wide net one step either side on the
     identical scale), required or "ideally"; and a strict A's every wish needs such a detail. A wish that says
-    nothing is always met. A wish B has no comparable detail for (named or scaled differently, or not shown) is left
-    to the judge, which may read B's other details and description for it. Shown fields only."""
+    nothing is always met, and so is a wish about the request itself ("both") that B is open on, as the rules read it
+    (schema.open_on, schema.unnamed_detail: no value of that name and no own detail whose name A's listing doesn't use, or an own
+    "any"). A wish B has no comparable detail for (named or scaled differently, or not shown) is left to the judge,
+    which may read B's other details and description for it. Shown fields only."""
     strict = av.exactness >= STRICT_EXACTNESS
+    unnamed = None
     for want in av.wishes():
         if says_nothing(want):
             continue
         theirs = bv.own(want.name)
+        if want.about == "both":
+            if unnamed is None:
+                unnamed = unnamed_detail(av.fields, bv.fields)
+            if open_on(want, theirs, unnamed):
+                continue
         if theirs is None or not comparable(want, theirs, strict):
             if strict:
                 return False

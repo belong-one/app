@@ -173,6 +173,28 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
         self.assertNotIn(frozenset(("sr1", "sr4")), got)  # a strict wish needs the detail
         self.assertIn(frozenset(("sr1", "sr3")), got)
 
+    def test_a_wish_about_the_request_is_met_by_someone_open_on_it(self):
+        """A strict "both" wish: met by someone who states nothing of it or "any", never by another value, and not
+        by someone who shows a "both" detail it doesn't name (schema.open_on, the same rule as matcher.details_ok)."""
+        study = lambda pid, *extra, name="Rui": other(pid, "Looking for a study partner in Porto.", "a study partner",
+                                                     "a study partner", *extra, name=name)
+        w, board = warden(), Marketboard()
+        admit(w, board,
+              replace(study("sp1", detail("study language", "Portuguese", about="both"), name="Ines"), exactness=0.9),
+              study("sp2"),
+              study("sp3", detail("study language", "any", about="both"), name="Joana"),
+              study("sp4", detail("study language", "Dutch", about="both"), name="Pedro"),
+              study("sp5", detail("exam board", "regional", about="both"), name="Sofia"))
+        got = pairs_of(LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board))
+        self.assertIn(frozenset(("sp1", "sp2")), got)
+        self.assertIn(frozenset(("sp1", "sp3")), got)
+        self.assertNotIn(frozenset(("sp1", "sp4")), got)
+        self.assertNotIn(frozenset(("sp1", "sp5")), got)
+        rules = pairs_of(OfflineMatcher().match(board))
+        self.assertIn(frozenset(("sp1", "sp2")), rules)
+        self.assertNotIn(frozenset(("sp1", "sp4")), rules)
+        self.assertNotIn(frozenset(("sp1", "sp5")), rules)
+
     def test_every_pair_the_rules_accept_passes_the_hard_rules(self):
         w, board = synthetic_board(200, 5)
         rules = OfflineMatcher()

@@ -1054,6 +1054,11 @@ class DemoSession:
         self._event("inside", "Matching service started",
                     "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
+        # A local test server's simulated test people (add_test_people), back on every fresh board.
+        self.test_people = {}
+        self.test_people_refused = []
+        if getattr(self, "_test_people_spec", None):
+            self._admit_test_people()
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
         self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
         self._seed_receipts = len(self.warden.receipts)
@@ -4609,6 +4614,48 @@ class DemoSession:
         finally:
             self.channel.sync()
 
+    def add_test_people(self, people) -> tuple:
+        """Call with the lock held. A local test server's simulated test people (server.load_test_people, only on a
+        server bound to this computer, BELONG_TEST_PEOPLE; TRUST.md #162), in a session of real accounts only: each
+        {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
+        no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
+        (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
+        demo's do. Kept for the session, so every reset (a fresh board) adds them again. (added, [(name, why)
+        refused])."""
+        if not self.real:
+            raise DemoError("Test people are for a local server of real accounts.")
+        self._test_people_spec = [p for p in people] if isinstance(people, list) else []
+        self._admit_test_people()
+        return len(self.test_people), list(self.test_people_refused)
+
+    def _admit_test_people(self) -> None:
+        from types import SimpleNamespace
+        self.test_people, self.test_people_refused = {}, []
+        for n, entry in enumerate(self._test_people_spec, 1):
+            name = str(entry.get("name") or "")[:30] if isinstance(entry, dict) else ""
+            pid = f"test{n}"
+            try:
+                if not isinstance(entry, dict) or not isinstance(entry.get("listing"), dict):
+                    raise DemoError("no listing")
+                first, band, gender, _ = self._stated(entry.get("name"), entry.get("birthday"), entry.get("gender"))
+                person = Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(), gender=gender,
+                                door=self.sign_up_doors[0])
+                mine = _Listing("test", n, listing_id=pid)
+                body = _without_invisible(entry["listing"])
+                mine.draft = {"fields": [f for f in body.get("fields", []) if isinstance(f, dict)]
+                              if isinstance(body.get("fields"), list) else []}
+                listing = self._listing_from_json(SimpleNamespace(person=person, person_id=pid), mine, body)
+            except DemoError as e:
+                self.test_people_refused.append((name or pid, str(e)))
+                continue
+            result = self.warden.admit(person, listing, self.board)
+            if not result.accepted:
+                self.test_people_refused.append((first, "; ".join(result.problems)))
+                continue
+            self.test_people[pid] = first
+            self._event("in", f"Test person {first}'s listing accepted",
+                        "A simulated test person on this computer's server, through the Warden's entry check.")
+
     def _board_is_real(self) -> bool:
         """In a session of real accounts: every listing on the board belongs to an account seated here, so a listing
         planted any other way never meets a real one (TRUST.md #127). Always true in the demo. A failure says so on the
@@ -4617,6 +4664,7 @@ class DemoSession:
             return True
         slots, owners = getattr(self, "slots", {}), getattr(self, "account_of", {})
         seated = {slots[s].person.id for s in owners if s in slots and slots[s].person}
+        seated |= set(getattr(self, "test_people", {}))  # a local test server's simulated test people (add_test_people)
         stray = sum(1 for l in self.board.listings() if self.board.person(l.person_id).id not in seated)
         if stray or self.personas or getattr(self, "take_overs", {}):
             print(f"Matching stopped: {stray} listing(s) on the real board belong to no account here.", file=sys.stderr,
@@ -5058,6 +5106,9 @@ class DemoSession:
         with self.lock:
             if generation != self.generation:
                 return
+            if self.real and me not in self.test_people:  # real accounts never get simulated replies (TRUST.md #132):
+                self.persona_typing.discard(intro_id)    # refused here, never left to the model's fallback below
+                return
             intro = self.intros[intro_id]
             mine = self.board.listing(me)
             # Only what this person would know: their own shown details and request, and the
@@ -5068,7 +5119,10 @@ class DemoSession:
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
-                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng, real=self.real)
+                # real accounts never get simulated replies, but a local test server's simulated test people do
+                # (add_test_people; TRUST.md #162)
+                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng,
+                                                 real=self.real and me not in self.test_people)
         except Exception:  # the model is unavailable: answer simply rather than not at all
             text, react = persona_chat.fallback(thread, me, REACTIONS, rng)
         if not self.run_inline:
@@ -8056,6 +8110,7 @@ class DemoSession:
                              if self.store is not None else None,
                              birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
                              real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
+                                   "test_people": set(self.test_people),
                                    "seated": {self.slots[s].person.id for s in self.account_of
                                               if s in self.slots and self.slots[s].person}} if self.real else None)
         if current or not self.last_proposals:

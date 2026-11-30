@@ -661,7 +661,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     account_pages: every account page reply let out, as {"reply", "own": {"login_email", "username"}} (A23).
     signin_secrets: {"db": the account store's connection, "lock": its lock} for A24; None without kept accounts.
     real: on a session of real accounts, {"personas": how many synthetic people it has, "seated": the person ids of its
-    seated accounts, "judge_requests": how many requests went to a Matchmaker AI} (A25); None on the demo.
+    seated accounts, "judge_requests": how many requests went to a Matchmaker AI, "test_people": the person ids of a local
+    test server's simulated test people} (A25); None on the demo.
     received: everything handed to a person, as {"person": their person id, "reply": what they got, "where": a label,
     and for a web app view "app": True with "account" (the signed-in account) and "account_of_slot" (the account its
     slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
@@ -3342,7 +3343,8 @@ def _real_board_problems(board, real: dict) -> list:
     out = []
     if real.get("personas"):
         out.append("synthetic people in a session of real accounts")
-    seated = set(real.get("seated") or ())
+    # A local test server's declared simulated test people own their listings too (TRUST.md #162); nobody else does.
+    seated = set(real.get("seated") or ()) | set(real.get("test_people") or ())
     stray = [l.person_id for l in board.listings() if board.person(l.person_id).id not in seated]
     if stray:
         out.append(f"{len(stray)} listing(s) on the real board belong to no seated account")

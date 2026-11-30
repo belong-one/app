@@ -428,6 +428,10 @@ A local server (`python3 -m belong serve`) keeps its own throwaway database, `ou
 `out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
 a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
 open them from the presenter's own browser, or sign in on another device with a passkey.
+To test matching and chat against someone who stays through restarts, set `BELONG_TEST_PEOPLE=out/test_people.json`
+(a file of simulated test people, each with a name, gender, birthday and listing): a server on this computer alone adds
+them at every start, and they answer matches and messages by themselves (TRUST.md #162; ignored on any other host, and
+whenever `BELONG_HOSTS`, `BELONG_DB`, `BELONG_REQUIRE_PASSWORD` or `BELONG_PASSWORD` is set, as on the hosted server).
 
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
 ([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:

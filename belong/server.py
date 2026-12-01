@@ -4174,6 +4174,22 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
     return added
 
 
+def load_local_matchmaker(app: DemoSession, host: str, environ=os.environ) -> bool:
+    """A local test server's real accounts matched by the Matchmaker AI (TRUST.md #163): BELONG_LOCAL_MATCHMAKER=ai,
+    honored only when the server is on this computer alone (local_only), refused with a printed line otherwise. Off
+    unless set. Whether it is on."""
+    if (environ.get("BELONG_LOCAL_MATCHMAKER") or "").strip().lower() != "ai":
+        return False
+    if not local_only(host, environ):
+        print("BELONG_LOCAL_MATCHMAKER is ignored: the Matchmaker AI is for real accounts only on a server on this "
+              "computer alone.", flush=True)
+        return False
+    with app.lock:
+        status = app.use_ai_matchmaker_locally()
+    print(f"Local test server: real accounts matched by {status}", flush=True)
+    return app.local_ai
+
+
 def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> list:
     """What would break the line between real accounts and the demo (TRUST.md #127, #128), in words with no data:
     serve() refuses to start with any."""
@@ -4181,9 +4197,11 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
     from .matching.matcher import OfflineMatcher
     checks = [(app.real, "the account site's session isn't one of real accounts"),
               (not app.personas, "the account site's session has synthetic people"),
-              (isinstance(app.matcher, OfflineMatcher), "real accounts aren't matched by the rules alone"),
+              (isinstance(app.matcher, OfflineMatcher) or (app.local_ai and local_only(_bound_host)),
+               "real accounts aren't matched by the rules alone"),
               (app.llm is None or isinstance(app.llm, OpenAIAgent), "real accounts have an agent other than OpenAI's"),
-              (app._judge is None, "real accounts have a Matchmaker AI's judge"),
+              (app._judge is None or (app.local_ai and local_only(_bound_host)),
+               "real accounts have a Matchmaker AI's judge"),
               (app.clock is app.wall, "real accounts don't run on real time"),
               (not getattr(app, "test_people", None) or local_only(_bound_host),
                "test people on a server that isn't on this computer alone"),
@@ -4206,6 +4224,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         load_admin(APP, _admin_path)
     open_accounts(APP)
     load_test_people(APP, host)
+    load_local_matchmaker(APP, host)
     with SESSION.lock:
         SESSION.attach_store(AccountStore(":memory:"), secrets.token_bytes(32))
         SESSION.hosts = allowed_hosts
@@ -4230,7 +4249,8 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
     print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
-          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: the rules Matchmaker, "
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + ("the Matchmaker AI (local test server), " if APP.local_ai else
+                                                  "the rules Matchmaker, ")
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),
           flush=True)
     if os.environ.get("BELONG_ADMIN_PASSWORD"):

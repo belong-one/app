@@ -752,6 +752,7 @@ class DemoSession:
         self.real = bool(real)
         if self.real:
             matchmaker = "rules"
+        self.local_ai = False  # a local test server's own choice of the Matchmaker AI (use_ai_matchmaker_locally)
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, message, AI tool or page shows a Verified mark, verified
@@ -908,9 +909,9 @@ class DemoSession:
         and decide everything hard, and the Warden checks every proposal the same way. If it can't be set up, the
         rules run and the panel says why."""
         rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=LOOK_PAST, shortlist_size=SHORTLIST)
-        if self.real:  # real accounts: the rules alone, whatever BELONG_MATCHMAKER or OPENAI_API_KEY say (TRUST #128)
+        if self.real and not self.local_ai:  # real accounts: the rules alone, whatever the settings say (TRUST #128)
             return rules, "Matchmaker: rules"
-        choice = self._matchmaker_choice
+        choice = "ai" if self.real else self._matchmaker_choice  # local_ai: a local test server's choice (TRUST #163)
         if choice is None or choice == "rules":
             return rules, "Matchmaker: rules"
         if callable(choice):
@@ -927,13 +928,13 @@ class DemoSession:
                 self._judge = self._off_lock(OpenAIJudge())
             except JudgeUnavailable as e:
                 return rules, f"Matchmaker: rules (the Matchmaker AI is off: {e})"
-        return LLMMatcher(self._judge, rules=rules), (f"Matchmaker AI: {self._judge.judge.describe()} (synthetic "
-                                                      "and test profiles only)")
+        return LLMMatcher(self._judge, rules=rules), (f"Matchmaker AI: {self._judge.judge.describe()} " + (
+            "(this computer's own accounts)" if self.real else "(synthetic and test profiles only)"))
 
     def _off_lock(self, judge) -> _JudgeOffLock:
         """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen). Never for
         real accounts."""
-        if self.real:
+        if self.real and not self.local_ai:
             raise DemoError("Real accounts are matched by the rules alone.")
         return _JudgeOffLock(judge, self._judge_answered, lambda: self.run_inline, screen=self._judge_screen,
                              lock=self.lock)
@@ -944,7 +945,7 @@ class DemoSession:
         what it kept: called with the session lock held. A request the current Matchmaker didn't keep, one built
         before a reset, or one no longer true of a listing in it (a detail hidden, a listing paused or deleted since)
         never goes."""
-        if self.real or not isinstance(self.matcher, LLMMatcher):
+        if (self.real and not self.local_ai) or not isinstance(self.matcher, LLMMatcher):
             return False  # real accounts: nothing ever goes to the Matchmaker AI, whatever self.matcher is
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
         return self.warden.exit_judge_request(request, labels, self.board)
@@ -4613,6 +4614,17 @@ class DemoSession:
             return self._run_matchmaker(quiet)
         finally:
             self.channel.sync()
+
+    def use_ai_matchmaker_locally(self) -> str:
+        """Call with the lock held. A local test server's real accounts matched by the Matchmaker AI instead of the
+        rules alone (server.load_local_matchmaker: only on a server on this computer alone, BELONG_LOCAL_MATCHMAKER=ai;
+        TRUST.md #163), its requests behind the same Warden check as the demo's. What the presenter's panel now says
+        about the Matchmaker."""
+        if not self.real:
+            raise DemoError("The local Matchmaker AI is for a local server of real accounts.")
+        self.local_ai = True
+        self.matcher, self.matchmaker_status = self._make_matchmaker()
+        return self.matchmaker_status
 
     def add_test_people(self, people) -> tuple:
         """Call with the lock held. A local test server's simulated test people (server.load_test_people, only on a

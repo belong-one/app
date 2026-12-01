@@ -585,10 +585,12 @@ class ItsContext(unittest.TestCase):
         self.assertIn(f"- intro {intro_id}: Ren", ctx)
         self.assertIn("Receipts:", ctx)
         self.assertNotIn("ADHD", ctx)  # never anyone else's hidden
-        if connected:
-            self.assertIn("Connections (their messages with each other are never given to you):", ctx)
+        if connected:  # their own chats, as data, so it can write to them for them (TRUST.md #164)
+            self.assertIn("Connections, each with its chat so far", ctx)
             self.assertIn("connected: both said yes", ctx)
-        self.assertNotIn("north wall", ctx)  # never a message between two people
+            self.assertIn("Meet at the north wall at six", ctx)
+        else:
+            self.assertNotIn("north wall", ctx)
         for line in ctx.split("\n"):
             self.assertNotIn("\r", line)
 
@@ -1355,6 +1357,71 @@ class SentBackWhichPart(unittest.TestCase):
         for code, part in (("names_differ", "id"), ("code_missing", "profile"), ("expired", "Jane Doe")):
             line = main_agent.badge_progress(("checking", None), {**row, "again": code, "again_part": part})
             self.assertEqual(line, main_agent.BADGE_SENT_BACK.format(name="Harbor pilots", again=badges.AGAIN[code]))
+
+
+
+
+class AgentSendsMessages(unittest.TestCase):
+    """The main agent sends a message to a connection when the person asks (TRUST.md #164): through send_message, only to
+    an intro their own phone shows as connected, marked on both sides as sent by their agent, the chat put under the
+    reply; anything else refused in fixed words. Their chats reach it as data in its context."""
+
+    def setUp(self):
+        s = DemoSession(seed=7, agent=None)
+        s.run_inline = True
+        climbers(s)
+        s.run_matchmaker()
+        self.intro = next(i["intro_id"] for i in s.phone_state("A")["intros"]
+                          if {s.intros[i["intro_id"]].person_a, s.intros[i["intro_id"]].person_b} == {"demoA-1", "demoB-1"})
+        self.s = s
+
+    def connect(self):
+        self.s.decide("A", self.intro, True)
+        self.s.decide("B", self.intro, True)
+
+    def thread(self, slot):
+        return next(i for i in self.s.phone_state(slot)["intros"] if i["intro_id"] == self.intro)["thread"]
+
+    def test_sends_marked_and_puts_the_chat_in_the_reply(self):
+        self.connect()
+        self.s.send_message("B", self.intro, "Free on Saturday?")
+        stub = MainStub([("send_message", {"intro_id": self.intro, "text": "Saturday at ten works for me"})])
+        self.s.llm = stub
+        self.s.main_message("A", "Tell them Saturday at ten works")
+        self.assertTrue(stub.results[0][0], stub.results[0])
+        self.assertIn("Free on Saturday?", stub.contexts[0])  # their chat, as data
+        mine, theirs = self.thread("A")[-1], self.thread("B")[-1]
+        self.assertEqual((mine["text"], mine["mine"], mine.get("agent")), ("Saturday at ten works for me", True, True))
+        self.assertEqual((theirs["mine"], theirs.get("agent")), (False, True))
+        self.assertNotIn("agent", self.thread("A")[0])  # their own Send isn't marked
+        self.assertEqual(last(self.s)["cards"], [{"kind": "match", "id": self.intro}])
+
+    def test_never_sends_one_of_their_own_hidden_values(self):
+        self.connect()
+        with self.s.lock:
+            hidden = [f["value"] for l in self.s.phone_state("A")["listings"] for f in (l.get("draft") or {}).get("fields", [])
+                      if f.get("visibility") == "hidden" and isinstance(f.get("value"), str) and len(f["value"]) > 3]
+        self.assertTrue(hidden)
+        stub = MainStub([("send_message", {"intro_id": self.intro, "text": f"By the way, {hidden[0]} here"})])
+        self.s.llm = stub
+        self.s.main_message("A", "Tell them about me")
+        self.assertFalse(stub.results[0][0])
+        self.assertIn("something you keep hidden", stub.results[0][1])
+        self.assertEqual(self.s.threads.get(self.intro, []), [])
+
+    def test_refused_before_both_said_yes_and_for_anything_not_theirs(self):
+        self.s.decide("A", self.intro, True)  # only one yes
+        for intro_id, text in ((self.intro, "Hi there"), ("nope", "Hi"), (self.intro, ""), (self.intro, 7)):
+            stub = MainStub([("send_message", {"intro_id": intro_id, "text": text})])
+            self.s.llm = stub
+            self.s.main_message("A", "Tell them hi")
+            self.assertFalse(stub.results[0][0], (intro_id, text))
+        stub = MainStub([("send_message", {"intro_id": self.intro, "text": "Hi", "to": "B"})])
+        self.s.llm = stub
+        self.s.decide("B", self.intro, True)
+        self.s.main_message("A", "Tell them hi")
+        self.assertFalse(stub.results[0][0])  # exactly its two fields
+        self.assertEqual(self.s.threads.get(self.intro, []), [])
 
 
 if __name__ == "__main__":

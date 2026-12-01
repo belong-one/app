@@ -2962,6 +2962,9 @@ AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already 
 # When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
 # in these fixed words, never what was said there (TRUST.md #133).
 AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
+# What goes with a chat link (exit_chat_link; leaks A31 keeps its own copy).
+CHAT_LINK_NOTE = ("A chat link for the person to open themselves: give it to them as it is, and to no one else. It opens "
+                  "once, in one browser, without signing in, and works while that window stays open.")
 AI_FIXED = (AI_NOTE, AI_NOTE_PLAIN, AI_CARDS_SHOWN, AI_APP_NOTE)
 
 
@@ -3021,6 +3024,10 @@ class _Fixed:
     """One of the fixed texts (AI_FIXED)."""
 
 
+class _OwnExit:
+    """A tool whose reply has an exit of its own (exit_chat_link): ai_shape_problems never passes it."""
+
+
 _AI_FIELD = {"key": _V("key"), "label": _V("label"), "values": _V("value"), "visibility": _V("visibility"),
              "sensitive": _V("sensitive"), "about": _V("about"), "name": _V("name"), "compare": _V("compare"),
              "steps": _V("steps"), "required": _V("required")}
@@ -3072,6 +3079,8 @@ AI_REPLY_SHAPES = {
     "send_message": {"match": _One("listings.*.intros", _AI_THREAD)},
     "react_to_message": {"match": _One("listings.*.intros", _AI_THREAD)},
     "settings": {"settings": _V("settings")},
+    # A chat link goes only through its own exit (exit_chat_link), never as a view's values: exit_ai_reply refuses it.
+    "chat_link": _OwnExit(),
 }
 # The view's own words of other people: inside a match's view of them (but its badge) and a conversation.
 _AI_OTHERS_AT = (("intros", "view"), ("intros", "thread"))
@@ -3833,6 +3842,20 @@ class Warden:
                 for k, v in e.items() if k not in _AI_LIST_FRAME for x in _ai_strings(v)
                 if len(x.strip()) >= 3 and canonical(x) not in _AI_FIXED_CHOICES}
 
+    def exit_chat_link(self, account_id, view, match_id, link, issuer, digest):
+        """A chat link for the person's own AI to hand them (TRUST.md #166): {"match_id", "link", "note"} if the view is
+        the token's account's, that match is one of its own connections (both said yes), and the link is exactly this
+        server's /talk/ followed by the secret whose hash was just kept for it (digest); else None and nothing goes."""
+        if not ai_holder_ok(view, account_id) or not isinstance(match_id, str) or not isinstance(link, str) \
+                or not isinstance(issuer, str) or not isinstance(digest, str):
+            return None
+        connected = any(i.get("intro_id") == match_id and i.get("status") == "connected"
+                        for l in view.get("listings") or [] for i in l.get("intros") or [])
+        m = re.fullmatch(re.escape(issuer.rstrip("/")) + r"/talk/([A-Za-z0-9_-]{43})", link)
+        if not connected or m is None or not hmac.compare_digest(hashlib.sha256(m.group(1).encode()).hexdigest(), digest):
+            return None
+        return {"match_id": match_id, "link": link, "note": CHAT_LINK_NOTE}
+
     def exit_ai_error(self, account_id, tool, message, view, args, draft: bool = False) -> str:
         """A refusal to the person's own AI (TRUST.md #107): the message as it is if ai_error_problems passes it for the
         account the token stands for, else the fixed AI_BLOCKED. Never a text of the shared list of details in use."""
@@ -3879,6 +3902,12 @@ class Warden:
         if not ai_holder_ok(view, account_id):
             return None
         return None if ai_text_problems(text, view, recently_shown) else text
+
+    def exit_agent_text(self, text, view):
+        """A message the person's main agent sends for them to someone they're connected with (TRUST.md #164): the text
+        as it is unless it holds, word for word, one of their own hidden values (ai_text_problems, as for their own AI);
+        then None and nothing is sent."""
+        return None if not isinstance(view, dict) or ai_text_problems(text, view, ()) else text
 
     def record_ai(self, check: str, account_ref) -> None:
         """A connection of the person's own AI made, ended by them, ended because an old key came back or a renewal

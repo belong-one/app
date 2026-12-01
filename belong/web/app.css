@@ -379,6 +379,10 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 }
 .paused-note { margin: 0 0 var(--space-4); }
 .in-group-thread { flex: 1; min-height: 0; }
+.chat-thread { height: auto; margin-top: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); overflow: hidden; }
+.chat-thread .thread-pane { max-height: 360px; }
+.msg-by { display: block; margin-top: 2px; }
+.msg-row.me .msg-by { text-align: right; }
 .person-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.2; letter-spacing: var(--tracking-tight); }
 .chat-empty { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--phone-bg); color: var(--text-tertiary); font: var(--text-body-s); padding: var(--space-6); text-align: center; }
 

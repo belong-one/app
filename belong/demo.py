@@ -131,6 +131,10 @@ SHORTLIST = 400  # candidates per phone listing; only the two phones are matched
 MAX_LISTINGS = MAX_LISTINGS_PER_OWNER  # the Warden's own cap on live listings per person
 CHOICES_MAX = 100  # shown or hidden choices remembered per listing (built-ins, plus open details not drafted yet)
 MESSAGE_MAX = 1000  # characters in one message to a match
+# A chat link (TRUST.md #166): how long one may wait to be opened, and how long its window may go without checking in
+# before it counts as closed (the page checks in every few seconds while it is open). Seconds.
+TALK_OPEN_WITHIN = 15 * 60
+TALK_GRACE = 90
 PERSONA_REPLIES = 30  # a simulated person replies at most this many times in one conversation
 REACTIONS = ("👍", "❤️", "😂", "😮", "🙏")  # the only reactions a message can get
 # What a listing's own agent says when Belong has news for it: (one, several), by kind (DemoSession._tell).
@@ -806,6 +810,12 @@ class DemoSession:
         # Everything a person was handed (every phone view with its effects, the web app's included; leaks A26), with
         # whose it was: the latest 1,000, in memory only.
         self.phone_replies = []
+        # Chat links (TRUST.md #166): by the hash of the link's secret, {"slot", "account", "person", "intro", "grant":
+        # the AI connection that asked, "made", "generation", "wid": its window's own id, "window": the hash of its
+        # window's secret once opened, "seen"}. The secrets themselves are never kept. With ai_audit on (never on the
+        # live server), chat_links_out holds every link handed to a connected AI, for the audit (leaks A31); every reply
+        # a window was given is kept for A26 (talk_replies). The latest 500 each, in memory only.
+        self.chat_links, self.chat_links_out, self.talk_replies = {}, [], []
         # Public badges (badges.py, "Public badges"): the reviewer's choice, every request it was sent and every list of
         # a person's own asks let out (the latest 500 each, for the audit A29), and the background review's thread.
         self._badge_reviewer_choice = badge_reviewer
@@ -5079,10 +5089,11 @@ class DemoSession:
 
     # -- 7. talking to a match -------------------------------------------------------
 
-    def send_message(self, slot: str, intro_id: str, text: str) -> None:
+    def send_message(self, slot: str, intro_id: str, text: str, by_agent: bool = False) -> None:
         """A message to someone you're connected with. Only after both said yes (the Warden's
         record of decisions), delivered only to the two of them, and never seen by matching:
-        threads are not on the Marketboard and nothing in matching can read them."""
+        threads are not on the Marketboard and nothing in matching can read them. by_agent: their main agent sent it
+        for them, as they asked (_main_send_message): marked so on both sides (TRUST.md #164)."""
         st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
@@ -5091,7 +5102,8 @@ class DemoSession:
         if not text:
             raise DemoError("Write a message first.")
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.threads.setdefault(intro_id, []).append({"from": mine.id, "text": text, "at": at, "reactions": {}})
+        self.threads.setdefault(intro_id, []).append({"from": mine.id, "text": text, "at": at, "reactions": {},
+                                                      **({"agent": True} if by_agent else {})})
         intro = self.intros[intro_id]
         other = intro.person_b if intro.person_a == mine.id else intro.person_a
         # The presenter sees that a message was delivered, never what it says.
@@ -5101,6 +5113,108 @@ class DemoSession:
         if self._slot_of(other) is None:
             self._persona_turn(intro_id, other)  # a simulated person answers, since someone wrote to them
         self.channel.sync()  # to the other person through the message channel, if on and they have updates on
+
+    # -- chat links (TRUST.md #166) ------------------------------------------------------------------------------
+
+    def chat_link_issue(self, slot: str, intro_id: str, grant_id=None) -> tuple:
+        """Call with the lock held. A chat link's secret for one of this account's connections (their own phone shows it
+        connected), for the person's own AI (its connection grant_id) to hand them: (secret, its hash). Kept only as its
+        hash; it opens once (chat_link_open), within TALK_OPEN_WITHIN."""
+        st = self._signed_up(slot)
+        self._listing_with_intro(st, intro_id)
+        if not self.warden.is_connected(intro_id):
+            raise DemoError("You can message someone once you've both said yes.")
+        secret = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(secret.encode()).hexdigest()
+        self._talk_trim()
+        self.chat_links[digest] = {"slot": slot, "account": self.account_of.get(slot), "person": st.person.id,
+                                   "intro": intro_id, "grant": grant_id, "made": time.monotonic(),
+                                   "generation": self.generation, "wid": secrets.token_urlsafe(12), "window": None,
+                                   "seen": None}
+        return secret, digest
+
+    def chat_link_drop(self, digest: str) -> None:
+        """A link the Warden didn't let out: gone before anyone could open it."""
+        self.chat_links.pop(digest, None)
+
+    def chat_link_record(self, slot: str, intro_id: str, connected: list, digest: str, reply: dict,
+                         issuer: str) -> None:
+        """With ai_audit on: a link as it went to the person's own AI, for the audit (leaks A31)."""
+        if self.ai_audit:
+            self.chat_links_out.append({"person": self.slots[slot].person.id, "intro": intro_id,
+                                        "connected": list(connected), "digest": digest, "reply": dict(reply),
+                                        "issuer": issuer})
+            del self.chat_links_out[:-500]
+
+    def chat_link_open(self, secret: str):
+        """Call with the lock held. The one opening of a chat link (the window's own POST, never a GET): (its window's
+        id, its window's own secret, for a cookie of that window alone), or None when the link is unknown, opened
+        before, past TALK_OPEN_WITHIN or no longer good (_talk_good). Opening spends it."""
+        if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
+            return None
+        self._talk_trim()
+        entry = self.chat_links.get(hashlib.sha256(secret.encode()).hexdigest())
+        if entry is None or entry["window"] is not None or not self._talk_good(entry):
+            return None
+        window = secrets.token_urlsafe(32)
+        entry["window"], entry["seen"] = hashlib.sha256(window.encode()).hexdigest(), time.monotonic()
+        return entry["wid"], window
+
+    def _talk_good(self, entry: dict) -> bool:
+        """A chat link is good while nothing it stands on has changed: the same board (no reset), the same account seated
+        in its slot, the AI connection that asked for it still there, and the two still connected."""
+        if entry.get("grant") is not None and (self.store is None or self.store.grant(entry["grant"]) is None):
+            return False
+        return entry["generation"] == self.generation and self.account_of.get(entry["slot"]) == entry["account"] \
+            and entry["slot"] in self.slots and getattr(self.slots[entry["slot"]].person, "id", None) == entry["person"] \
+            and entry["intro"] in self.intros and self.warden.is_connected(entry["intro"])
+
+    def _talk_trim(self) -> None:
+        """Ends every chat link not opened within TALK_OPEN_WITHIN, every window silent for TALK_GRACE (closed), and
+        every one no longer good."""
+        now = time.monotonic()
+        for k, e in list(self.chat_links.items()):
+            late = now - e["made"] > TALK_OPEN_WITHIN if e["window"] is None else now - e["seen"] > TALK_GRACE
+            if late or not self._talk_good(e):
+                del self.chat_links[k]
+
+    def _talk(self, wid: str, window: str):
+        """The open chat link of the window with this id, if this is its secret (its seen time renewed), or None."""
+        if not isinstance(wid, str) or not isinstance(window, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", window):
+            return None
+        self._talk_trim()
+        digest = hashlib.sha256(window.encode()).hexdigest()
+        entry = next((e for e in self.chat_links.values() if e["wid"] == wid), None)
+        if entry is None or entry["window"] is None or not hmac.compare_digest(entry["window"], digest):
+            return None
+        entry["seen"] = time.monotonic()
+        return entry
+
+    def talk_state(self, wid: str, window: str):
+        """Call with the lock held. What a chat link's window shows: that one chat as its person's own phone shows it
+        (the other person's first name, the messages, whether they're writing), nothing else of the account; None when
+        the link has ended. Kept for the audit (A26) as handed to that person."""
+        entry = self._talk(wid, window)
+        if entry is None:
+            return None
+        phone = self.phone_state(entry["slot"], effects=False)
+        item = next((i for l in phone["listings"] for i in l["intros"] if i["intro_id"] == entry["intro"]), None)
+        if item is None or item.get("status") != "connected":
+            return None
+        out = {"name": (item.get("view") or {}).get("fields", {}).get("first_name") or "", "thread": item.get("thread") or [],
+               "typing": bool(item.get("typing"))}
+        self.talk_replies.append({"person": entry["person"], "text": json.dumps(out, ensure_ascii=False),
+                                  "where": "chat link window"})
+        del self.talk_replies[:-500]
+        return out
+
+    def talk_send(self, wid: str, window: str, text: str) -> None:
+        """Call with the lock held. A message from a chat link's window: the person's own Send (send_message) for that one
+        chat, nothing else."""
+        entry = self._talk(wid, window)
+        if entry is None:
+            raise DemoError("This chat link has ended.")
+        self.send_message(entry["slot"], entry["intro"], text)
 
     def _persona_turn(self, intro_id: str, me: str) -> None:
         """A simulated person writes (and maybe reacts): a hello when a real person matches with
@@ -5649,7 +5763,8 @@ class DemoSession:
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
                   "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge",
-                  "set_badge_active": "turn that badge on or off", "remove_badge": "remove that badge"}
+                  "set_badge_active": "turn that badge on or off", "remove_badge": "remove that badge",
+                  "send_message": "send that message"}
 
     def _main_set_badge_active(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Turn one of their held public badges on or off, as they told their agent: the very method the card's switch
@@ -5668,6 +5783,31 @@ class DemoSession:
             "I turned that badge off: you keep it, but it isn't on your profile."
         done.append(said)
         return "Done: " + said
+
+    def _main_send_message(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A message to one of their connections, as they asked their agent (TRUST.md #164): the very method their own
+        Send calls (send_message), for an intro their own phone shows as connected, so it reaches only the two of them,
+        only once both said yes, and is marked on both sides as sent by their agent. Sent at once (the owner's choice);
+        where the chat draws cards, that chat's card goes under the reply. Exactly its two fields."""
+        if set(args) != main_agent.SEND_ARGS or not isinstance(args.get("text"), str) or not args["text"].strip():
+            raise DemoError("That isn't how a message is sent.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            phone = self.phone_state(slot)
+            found = next((i for l in phone["listings"] for i in l["intros"]
+                          if i["intro_id"] == args.get("intro_id") and i["status"] == "connected"), None)
+            if found is None:
+                raise DemoError(main_agent.SEND_NONE)
+            if self.warden.exit_agent_text(args["text"], phone) is None:  # their own hidden values never go
+                raise DemoError(main_agent.SEND_HIDDEN)
+            self.send_message(slot, found["intro_id"], args["text"], by_agent=True)
+            cards = st.main_cards
+        who = found["view"]["fields"].get("first_name") or "them"
+        if cards:
+            opened.append({"kind": "match", "id": found["intro_id"]})
+        done.append(main_agent.SENT.format(name=who))
+        return f"Sent to {who}, marked as sent by their agent." + (" Your chat with them is on screen under your reply."
+                                                                 if cards else "")
 
     def _main_remove_badge(self, slot, generation, args, done, refused, opened, typed) -> str:
         """Remove one of their public badges, as they asked their agent (after confirming which, by its instructions):
@@ -7713,6 +7853,7 @@ class DemoSession:
                 item.update(deleted=True, view={"fields": {"first_name": DELETED_NAME}, "reason": DELETED_NOTE})
             if status == "connected":
                 item["thread"] = [{"mine": m["from"] == mine.id, "text": m["text"], "at": m["at"],
+                                   **({"agent": True} if m.get("agent") else {}),
                                    "reactions": [{"emoji": e, "mine": who == mine.id} for who, e in m["reactions"].items()]}
                                   for m in self.threads.get(intro_id, [])]
                 item["simulated"] = self._slot_of(other) is None  # their replies are written by the AI model
@@ -7839,6 +7980,8 @@ class DemoSession:
         for n, p in enumerate(self.account_pages[-1000:]):
             if p.get("person") is not None:
                 out.append({"person": p["person"], "reply": p.get("reply"), "where": f"account page {n}"})
+        for n, r in enumerate(self.talk_replies):  # a chat link's window (TRUST.md #166)
+            out.append({"person": r["person"], "reply": json.loads(r["text"]), "where": f"chat link window {n}"})
         return out
 
     def _agent_accounts(self) -> dict:
@@ -8114,7 +8257,7 @@ class DemoSession:
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
                              ai_calls=self.ai_calls, stripe=self.stripe_audit(),
                              account_pages=self.account_pages[-1000:],
-                             received=self._received(), own_words=self._own_words(),
+                             received=self._received(), own_words=self._own_words(), chat_links=self.chat_links_out,
                              agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,

@@ -587,7 +587,8 @@ function introCard(l, i, ctx) {
   else if (i.status === "closed") action = `<p class="body-s secondary" style="margin: var(--space-4) 0 0">Not this time.</p>`;
   else if (i.status === "connected") {
     status = badge("success", "Introduced");
-    action = `<button class="btn secondary sm" style="margin-top: var(--space-4)" id="${ctx}open-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">Open chat</button>`;
+    // In the chat, the chat with them is right in the card (chatThreadHtml); elsewhere Open chat goes to it.
+    action = ctx === "c" && chatFirst() ? chatThreadHtml(i) : `<button class="btn secondary sm" style="margin-top: var(--space-4)" id="${ctx}open-${esc(i.intro_id)}" data-act="open-chat" data-id="${esc(i.intro_id)}">Open chat</button>`;
   }
   // Saying yes gives the card a green outline (kept while waiting for them); once they say yes too, the card turns green.
   // Not now blinks it red, then it fades away before it goes. The moment's animation keeps its place through a redraw
@@ -1160,10 +1161,17 @@ function messageRows(i) {
       `<button role="menuitem" id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
     const av = m.mine ? "" : last ? avatar(name) : `<span class="avatar-space"></span>`;
     const bubble = `<div class="bubble ${m.mine ? "me" : "them"}">${esc(m.text)}</div>`;
+    // A message their agent sent for them says so, on both sides.
+    const by = m.agent ? `<span class="msg-by caption tertiary">${m.mine ? "Sent by your agent" : `Sent by ${esc(name)}'s agent`}</span>` : "";
     return `<div class="msg-row ${m.mine ? "me" : "them"}${first ? " first" : ""}${last ? " last" : ""}">${av}
-      <div class="msg-col"><div class="bubble-wrap">${m.mine ? side + bubble : bubble + side}${picker}</div>${last && m.at ? `<span class="msg-time">${esc(msgTime(m.at))}</span>` : ""}</div></div>`;
+      <div class="msg-col"><div class="bubble-wrap">${m.mine ? side + bubble : bubble + side}${picker}</div>${by}${last && m.at ? `<span class="msg-time">${esc(msgTime(m.at))}</span>` : ""}</div></div>`;
   }).join("") + (stillSending(ui.tSending[i.intro_id]) ? `<div class="msg-row me first last"><div class="msg-col"><div class="bubble-wrap"><div class="bubble me">${esc(ui.tSending[i.intro_id].text)}</div></div></div></div>` : "")
     + (i.typing ? `<div class="msg-row them first last">${avatar(name)}<div class="msg-col"><div class="bubble them typing" aria-label="${esc(name)} is writing"><span></span><span></span><span></span></div></div></div>` : "");
+}
+// A connection's chat inside its card in the main chat: the same messages, reactions and composer as Found's.
+function chatThreadHtml(i) {
+  return `<div class="thread chat-thread" data-chat-thread="${esc(i.intro_id)}"><div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="clog-${esc(i.intro_id)}" data-log>
+      <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
 }
 function threadHtml(i, where) {
   const back = where === "phone" ? `<button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>` : "";
@@ -1797,6 +1805,8 @@ function render() {
   if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
   if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
   app.innerHTML = chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
+  // A chat on screen in its card in the main chat is read, as one open on Found is.
+  if (chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
   applyWidths();
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => {
     const k = el.dataset.scroll, was = scrolls[k];

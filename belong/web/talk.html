@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belong chat</title>
+<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/belong.css">
+<style>
+  /* A chat link's window (server._talk_get, DemoSession.talk_state; TRUST.md #166): one chat with one connection,
+     nothing else of the account. Opened by the person's own click (Open chat), never by loading the link. Styled only from the design system's tokens; chat bubbles 18px, as in the app. No
+     inline script: its script is /talk.js, and it is never framed. */
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--surface-card); }
+  .wrap { max-width: 560px; height: 100%; margin: 0 auto; display: flex; flex-direction: column;
+          padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); box-sizing: border-box; }
+  header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-5) 0 var(--space-4);
+           border-bottom: 1px solid var(--border-subtle); }
+  .mark { height: 22px; }
+  header h1 { margin: 0; }
+  .log { flex: 1; overflow-y: auto; padding: var(--space-4) 0; }
+  .note { margin: 0 0 var(--space-4); text-align: center; }
+  .row { display: flex; margin: 2px 0; }
+  .row.first { margin-top: var(--space-3); }
+  .row.me { justify-content: flex-end; }
+  .col { display: flex; flex-direction: column; max-width: 78%; }
+  .row.me .col { align-items: flex-end; }
+  .bubble { padding: 8px 12px; border-radius: 18px; font: var(--text-body-s); line-height: 1.4; white-space: pre-wrap;
+            overflow-wrap: anywhere; }
+  .them .bubble { background: var(--surface-bubble-them); color: var(--text-primary); }
+  .me .bubble { background: var(--surface-bubble-me); color: var(--text-primary); }
+  .by { margin-top: 2px; }
+  .typing { margin: var(--space-2) 0 0; }
+  form { display: flex; gap: var(--space-2); align-items: flex-end;
+         padding: var(--space-3) 0 max(var(--space-4), env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border-subtle); }
+  form textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 140px; resize: none; border-radius: 20px; padding: 9px 16px; }
+  form .btn { border-radius: 20px; }
+  .ended { margin: var(--space-10) 0; text-align: center; }
+  .opening { margin: var(--space-10) 0; display: flex; justify-content: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <img class="mark wordmark on-light" src="/ds/logo/belong-wordmark-ink.svg" alt="Belong"><img class="mark wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">
+    <h1 class="heading-s" id="who"></h1>
+  </header>
+  <div class="log" id="log" role="log" aria-live="polite" hidden>
+    <p class="caption tertiary note">You both said yes. Only the two of you can see this conversation.</p>
+    <div id="msgs"></div>
+    <p class="caption tertiary typing" id="typing" hidden></p>
+  </div>
+  <div class="opening" id="opening" hidden>
+    <button class="btn primary" type="button" id="open">Open chat</button>
+  </div>
+  <p class="body-m ended" id="ended" role="status" hidden>This chat link has ended. Ask your AI for a new one.</p>
+  <form id="form" hidden>
+    <textarea class="textarea" id="text" rows="1" maxlength="1000" aria-label="Message" placeholder="Message"></textarea>
+    <button class="btn primary" type="submit" id="send">Send</button>
+  </form>
+</main>
+<script src="/talk.js"></script>
+</body>
+</html>

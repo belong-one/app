@@ -207,6 +207,7 @@ PRODUCT_FILES = {
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
     "/app.js": (WEB / "app.js", _JS),
     "/app.css": (WEB / "app.css", "text/css; charset=utf-8"),
+    "/talk.js": (WEB / "talk.js", _JS),
 }
 FILES = {**DEMO_FILES, **PRODUCT_FILES}
 # The web app's tour (belong/web/tour/): a fixed list, never a path from the URL. Its sample data and the narration's
@@ -930,6 +931,8 @@ def route_kind(path: str):
         return "demo"
     if path in OLD_DEMO_PATHS:
         return "old"
+    if path == "/talk" or path.startswith("/talk/"):  # a chat link and its window (TRUST.md #166)
+        return "product"
     if path in PRODUCT_FILES or path in PRODUCT_PATHS or path in OAUTH_OPEN or \
             path.startswith(("/oauth/", "/auth/", "/me/", "/staff/api/")) or path == "/staff":
         return "product"
@@ -2175,12 +2178,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         path = self.path.split("?")[0]
+        talk = path.startswith("/talk/")  # a chat link's window and its reads (TRUST.md #166): never framed, no inline script
         strict = path in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
             if header == "Content-Security-Policy":
-                value = FRAMELESS_CSP if path in FRAMELESS_PAGES else ADMIN_CSP if strict else value
+                value = FRAMELESS_CSP if path in FRAMELESS_PAGES or talk else ADMIN_CSP if strict else value
             self.send_header(header, value)
-        if path in FRAMELESS_PAGES:
+        if path in FRAMELESS_PAGES or talk:
             self.send_header("X-Frame-Options", "DENY")
         cors = self._cors_origin(path)
         if cors is not None:
@@ -2576,6 +2580,8 @@ class _Handler(BaseHTTPRequestHandler):
         person's own AI's paths."""
         if path in OAUTH_OPEN or path.startswith("/oauth/"):
             return self._oauth_get(path)
+        if path == "/talk" or path.startswith("/talk/"):
+            return self._talk_get(path)
         if path in PRODUCT_FILES and path != "/staff":
             route = PRODUCT_FILES[path]
             if not route[0].is_file():
@@ -2680,6 +2686,63 @@ class _Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         return self.send_error(404)
 
+    # -- a chat link and its window (TRUST.md #166) -------------------------------------------------------------------
+
+    def _talk_cookie(self, wid: str) -> str:
+        """A window's own cookie: one per window, so two chat links open in one browser never share one."""
+        return ("__Host-" if self._secure() else "") + "belong_talk_" + wid
+
+    def _talk_wid(self, path: str):
+        """The window id in /talk/w/<id>[/...], or None."""
+        m = re.fullmatch(r"/talk/w/([A-Za-z0-9_-]{16})(/state|/send)?", path)
+        return (m.group(1), m.group(2) or "") if m else (None, None)
+
+    def _talk_get(self, path: str):
+        """GET /talk/<secret>: the window's page, which changes nothing (a link preview or scanner can't spend it); the
+        person's click on it opens the link (POST /talk/open). GET /talk/w/<id>: that window's page. GET
+        /talk/w/<id>/state: that one chat, for that window's own cookie only (DemoSession.talk_state)."""
+        self._who = None
+        wid, rest = self._talk_wid(path)
+        if wid is not None and rest == "/state":
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() != "same-origin":
+                return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            window = parse_cookies(self.headers.get("Cookie", "")).get(self._talk_cookie(wid))
+            with APP.lock:
+                out = APP.talk_state(wid, window)
+            return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
+        if (wid is not None and rest == "") or re.fullmatch(r"/talk/[A-Za-z0-9_-]{43}", path):
+            return self._send(200, (WEB / "talk.html").read_bytes(), _HTML)
+        return self.send_error(404)
+
+    def _talk_post(self, path: str):
+        """POST /talk/open {"link"}: the link's one opening (DemoSession.chat_link_open), from its own page: that window's
+        cookie (HttpOnly, SameSite=Strict, no lifetime, so it goes when the browser closes) and its id; a link opened
+        before, ended or unknown answers only that it has ended. POST /talk/w/<id>/send {"text"}: a message from that
+        window (DemoSession.talk_send). Same origin only."""
+        body = self._read_json()
+        if body is None:
+            return
+        if path == "/talk/open":
+            with APP.lock:
+                opened = APP.chat_link_open(body.get("link") if isinstance(body.get("link"), str) else "")
+            if opened is None:
+                return self._json(410, {"error": "This chat link has ended."})
+            wid, window = opened
+            self._extra_cookies = [f"{self._talk_cookie(wid)}={window}; Path=/; HttpOnly; SameSite=Strict"
+                                   + ("; Secure" if self._secure() else "")]
+            return self._json(200, {"window": wid})
+        wid, rest = self._talk_wid(path)
+        if wid is None or rest != "/send":
+            return self._json(404, {"error": "Not found."})
+        window = parse_cookies(self.headers.get("Cookie", "")).get(self._talk_cookie(wid))
+        with APP.lock:
+            try:
+                APP.talk_send(wid, window, body.get("text") if isinstance(body.get("text"), str) else "")
+            except DemoError as e:
+                return self._json(410 if "ended" in str(e) else 400, {"error": str(e)})
+            out = APP.talk_state(wid, window)
+        return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
+
     def _product_post(self, path: str):
         """The account site's POSTs: Stripe's webhook and the person's own AI's paths (their own checks), the sign-in
         and sign-up routes the website's page calls (/auth/...: its exact origin or the app's own), the account page's
@@ -2688,6 +2751,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._stripe_webhook()
         if path in ("/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke"):
             return self._oauth_post(path)  # called by an AI's servers: no cookie is ever read here
+        if path == "/talk/open" or path.startswith("/talk/w/"):
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._talk_post(path)
         if path == "/puzzle/solve":
             if not self._same_origin():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})

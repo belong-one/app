@@ -192,6 +192,9 @@ Audits:
                               Matchmaker AI, any receipt, presenter line or staff reply, anything a person's own model
                               agent or their own AI was sent, or any channel message; and in what a person received
                               (phones, the web app, account pages) only their own
+  A31 chat links              every chat link handed to a person's own AI is exactly its shape (its own copy: the
+                              match, a /talk/ link on the server that made it, the fixed note), for a match that was one of that person's own
+                              connections when it went, its secret the one whose hash was kept for it, each secret once
   A29 public badge asks       every list of a person's own public badge asks let out has exactly its shape (its own
                               copy: a 12-hex ref, plain short text, three states, proof only once made and as its fixed
                               kinds, a refusal's code only once refused, never a number), and each ref shown to a person
@@ -613,7 +616,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
-                agent_accounts=None, birthdays=None, public_badges=None) -> dict:
+                agent_accounts=None, birthdays=None, public_badges=None, chat_links=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -1032,6 +1035,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 "public badge reply": (public_badges or {}).get("replies") or (),
                 "badge review request": (public_badges or {}).get("review_requests") or ()}, received or ()):
             find("A28", problem)
+
+    # A31: chat links handed to a person's own AI (TRUST.md #166)
+    for problem in _chat_link_problems(chat_links or ()):
+        find("A31", problem)
 
     # A29: public badge asks: a person sees only their own, never a count; nobody's asks can be joined from the store;
     # the review is sent only the name
@@ -1809,6 +1816,7 @@ _A20_SHAPES = {
     "send_message": {"match": ("one", "listings/*/intros", _A20_THREAD)},
     "react_to_message": {"match": ("one", "listings/*/intros", _A20_THREAD)},
     "settings": {"settings": ("=", "settings")},
+    "chat_link": "own",  # a chat link has a shape of its own (_a20_chat_link_problem; A31 checks the rest)
 }
 _A20_LISTING_TOOLS = {"listings", "save_listing", "set_visibility", "offers"}
 _A20_OTHERS = {"other_shown", "reason", "question", "thread"}
@@ -2153,6 +2161,11 @@ def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
                     out.append(f"{where}: a refusal outside the tools' own words")
             continue
         data = result.get("structuredContent")
+        if tool == "chat_link":
+            problem = _a20_chat_link_problem(data, texts, view)
+            if problem:
+                out.append(f"{where}: {problem} (A20a)")
+            continue
         shape = _A20_SHAPES.get(tool)
         if shape is None or not _a20_fits(data, shape, [view]):
             out.append(f"{where}: a value outside the place the account's own view has it (A20a)")
@@ -2182,6 +2195,21 @@ def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
                     out.append(f"{where}: a message with one of the sender's hidden values in it (A20e)")
                     break
     return out
+
+
+def _a20_chat_link_problem(data, texts, view):
+    """A chat link's reply (TRUST.md #166): exactly the match, a /talk/ link and the fixed note (its own copy), for a match
+    the account's own view shows connected, and its text only that data; else why not."""
+    if not isinstance(data, dict) or set(data) != {"match_id", "link", "note"} or data.get("note") != _CHAT_LINK_NOTE:
+        return "a chat link outside its shape"
+    if not isinstance(data["link"], str) or _TALK_LINK.fullmatch(data["link"]) is None:
+        return "a chat link that isn't one"
+    if not any(i.get("intro_id") == data["match_id"] and i.get("status") == "connected"
+               for l in view.get("listings") or [] for i in l.get("intros") or [] if isinstance(i, dict)):
+        return "a chat link for a match that isn't one of the account's connections"
+    if texts != [json.dumps(data, ensure_ascii=False)]:
+        return "a chat link whose text says more than its data"
+    return None
 
 
 # A15: holders only (its own code; nothing from the Warden, the badge book or the Matchmaker).
@@ -5152,4 +5180,43 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         if not (isinstance(reply, dict) and _a30_floored(reply.get("applications"))
                 and isinstance(reply.get("rows"), list) and all(_a30_floored(r) for r in reply["rows"])):
             out.append(f"admin reply {n}: application counts that aren't one floored count per state")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A31: chat links (its own copy of the shape and the note; nothing from the Warden).
+# --------------------------------------------------------------------------------------
+
+_CHAT_LINK_NOTE = ("A chat link for the person to open themselves: give it to them as it is, and to no one else. It opens "
+                   "once, in one browser, without signing in, and works while that window stays open.")
+_TALK_LINK = re.compile(r"https?://[^/\s]+/talk/([A-Za-z0-9_-]{43})")
+
+
+def _chat_link_problems(records) -> list:
+    """A31. Each record: {"person", "intro", "connected": the intro ids connected for that person when it went,
+    "digest": the hash kept for its secret, "issuer": the server that made it, "reply": what went to their AI}."""
+    out, seen = [], set()
+    for n, r in enumerate(records):
+        if not isinstance(r, dict) or not isinstance(r.get("reply"), dict):
+            out.append(f"chat link {n} isn't a record")
+            continue
+        reply = r["reply"]
+        if set(reply) != {"match_id", "link", "note"} or reply.get("note") != _CHAT_LINK_NOTE:
+            out.append(f"chat link {n} isn't its shape")
+            continue
+        if reply["match_id"] != r.get("intro") or reply["match_id"] not in (r.get("connected") or ()):
+            out.append(f"chat link {n} is for a match that wasn't one of that person's connections")
+        m = _TALK_LINK.fullmatch(reply["link"]) if isinstance(reply["link"], str) else None
+        issuer = r.get("issuer")
+        if m is not None and (not isinstance(issuer, str) or not reply["link"].startswith(issuer.rstrip("/") + "/talk/")):
+            out.append(f"chat link {n} points somewhere other than the server that made it")
+        if m is None:
+            out.append(f"chat link {n} isn't a chat link")
+            continue
+        digest = hashlib.sha256(m.group(1).encode()).hexdigest()
+        if digest != r.get("digest"):
+            out.append(f"chat link {n}'s secret isn't the one kept for it")
+        if digest in seen:
+            out.append(f"chat link {n}'s secret went out twice")
+        seen.add(digest)
     return out

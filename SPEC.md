@@ -620,8 +620,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   (`schema.open_on`), at any exactness, required or not: one that states no value of that name (what
   someone doesn't say about the arrangement is any), unless it shows a detail of its own (`me` or
   `both`) whose name the wishing listing doesn't use anywhere, which may be the same thing under
-  another name (`schema.unnamed_detail`); and one whose own value is "any" (flexible on it), even for
-  a strict listing. An open detail is never a reason. Hidden details are never read, so hiding one's
+  another name (`schema.unnamed_detail`; one that says "any" never counts, since under any name it holds
+  no value the wish could miss); and one whose own value is "any" (flexible on it), even for
+  a strict listing. A person's agent leaves out something about the request they're open on, rather than
+  wording that they're open, since only an unstated detail or "any" reads as open. An open detail is never a reason. Hidden details are never read, so hiding one's
   own value is read as not stating it, and the rules don't read descriptions (the Matchmaker AI's
   judge does), so an arrangement said only in words, never as a detail, is read as unstated.
   A wish about them always needs their detail. Otherwise a wish the other listing can't be compared

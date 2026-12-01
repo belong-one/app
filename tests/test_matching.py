@@ -720,6 +720,19 @@ class OpenOnTheRequest(unittest.TestCase):
         self.assertEqual(self.both_ways(a, crew("pb", month("May"))), (True, True))
         self.assertEqual(self.both_ways(a, crew("pb", month("June"))), (False, False))
 
+    def test_an_any_under_another_name_is_no_stand_in(self):
+        """A detail the wishing listing doesn't name that says nothing ("any") holds no value the wish could miss,
+        whatever it's called, so the other listing is still open on the wish; one with a value under that name still
+        keeps it unmet."""
+        for exactness in (0.6, STRICT_EXACTNESS, 0.95):
+            for about in ("both", "me"):
+                a = crew("pa", tongue("Portuguese"), exactness=exactness)
+                b = crew("pb", detail("talk on board", "any", about=about))
+                self.assertEqual(self.both_ways(a, b), (True, True), (exactness, about))
+                self.assertTrue(met(a, b), (exactness, about))
+                worded = crew("pb", detail("talk on board", "whichever", about=about))
+                self.assertFalse(details_ok(ShownView(a), ShownView(worded)), (exactness, about))
+
     def test_a_wish_about_them_still_needs_their_detail(self):
         # As before: the rules fail a required one; the hybrid leaves one that isn't strict to the judge.
         for exactness, hard in ((0.6, True), (STRICT_EXACTNESS, False)):

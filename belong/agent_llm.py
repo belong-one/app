@@ -501,7 +501,9 @@ scale: write the whole scale, lowest first, two to seven short steps ("quiet", "
 the person or both, give the one step that applies; about them, every neighboring step they'd accept.
 - values: each in its plainest common form, lower case unless it's a name, a word or two. "any" on its own \
 only in a wish (about them), when they're open to anything; about the person or the request, give the value \
-that applies.
+that applies. When something about the request is open to them (any value would do), leave that detail out: a \
+detail they don't state is read as open to any value, while a value that only says they're open, in any words, \
+is read as one value like any other and misses everyone who states theirs.
 - required: true only when they said it must be met; otherwise false. A must stays one only if one of its \
 values is in their own words, so give a must at least one value as they wrote it for what must be met, next to \
 any common form; else it is saved as ideally and you're told. Then ask them whether it must be met: if they say \

@@ -1117,9 +1117,10 @@ def unnamed_detail(own_shown: dict, other_shown: dict) -> bool:
     anywhere (none of its shown details, its own or its wishes, has that name)? Such a detail may be the same thing as
     one of the wishes under another name (a time, a place or a language said as a fact about themselves, or about the
     arrangement, under a different name), so open_on never reads that listing as open, and a wish it can't compare costs
-    a match but never makes a wrong one. Both arguments: a listing's shown fields by key; hidden ones are never read."""
+    a match but never makes a wrong one. One that says nothing (says_nothing: "any") never counts: under whatever name,
+    it holds no value a wish could miss. Both arguments: a listing's shown fields by key; hidden ones are never read."""
     names = {f.name for f in own_shown.values() if f.about and f.visibility == SHOWN}
-    return any(f.about in ("me", "both") and f.visibility == SHOWN and f.name not in names
+    return any(f.about in ("me", "both") and f.visibility == SHOWN and f.name not in names and not says_nothing(f)
                for f in other_shown.values())
 
 

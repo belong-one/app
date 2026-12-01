@@ -777,7 +777,8 @@ here so nobody mistakes the prototype for the finished service.
     someone who states nothing of it (unstated is any) or "any" (`schema.open_on`), but never while
     they show a detail of their own, about themselves or the arrangement, whose name the wishing
     listing doesn't use (`schema.unnamed_detail`), since that may be the same thing under another
-    name. Matching reads shown details only: hiding your own value is read as not stating it, and
+    name; one that says "any" never counts, since it holds no value the wish could miss
+    (`OpenOnTheRequest.test_an_any_under_another_name_is_no_stand_in`). Matching reads shown details only: hiding your own value is read as not stating it, and
     an arrangement you say only in your description, never as a detail, is read as unstated by the
     rules (the Matchmaker AI's judge reads descriptions), so there it can let through someone it
     doesn't suit. A wish kept as "ideally" because the person's own words

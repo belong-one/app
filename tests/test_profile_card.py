@@ -134,6 +134,12 @@ const CHOIR = { listing_id: "L1", kind: "other", live: false, active: true, can_
 const hasClass = (e, c) => typeof e.className === "string" && e.className.split(" ").includes(c);
 const outside = e => hasClass(e, "hidden-band") ? [] : [e.textContent, ...(e.children || []).flatMap(outside)].filter(Boolean);
 const button = label => find(root, e => e.tag === "button" && e.textContent === label);
+const now = async l => {  /* the host answers the card's ask for the listing as it is now */
+  const ask = calls().pop();
+  host({ jsonrpc: "2.0", id: ask.id, result: { structuredContent: { note: "n", listings: l ? [l] : [] } } });
+  await tick(); await tick();
+  return ask.params;
+};
 const opened = async name => {
   const init = posted.find(m => m.method === "ui/initialize");
   host({ jsonrpc: "2.0", id: init.id, result: { hostContext: name ? { toolInfo: { id: 1, tool: { name } } } : {} } });
@@ -176,14 +182,17 @@ await opened("save_listing");
 host(result({ listing: CHOIR }));
 button("Start matching").on.click();
 const busy = button("Start matching").disabled;
+const check = await now(CHOIR);
 const call = calls().pop();
 host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listing:
   { listing_id: "L1", live: true, active: true, entry: { accepted: true } } } } });
 await tick(); await tick();
-console.log(JSON.stringify({ busy, call: call.params, after: texts(root), left: !!button("Start matching"),
+await now({ ...CHOIR, live: true, can_start_matching: false });  /* the whole profile again, as it now is */
+console.log(JSON.stringify({ busy, check, call: call.params, after: texts(root), left: !!button("Start matching"),
   messages: posted.filter(m => m.method === "ui/message").length }));
 """)
         self.assertTrue(got["busy"])
+        self.assertEqual(got["check"], {"name": "listings", "arguments": {"listing_id": "L1"}})
         self.assertEqual(got["call"], {"name": "start_matching", "arguments": {"listing_id": "L1"}})
         self.assertIn("Matching", got["after"])
         self.assertFalse(got["left"])
@@ -194,6 +203,7 @@ console.log(JSON.stringify({ busy, call: call.params, after: texts(root), left: 
 await opened("listings");
 host(result({ listings: [CHOIR] }));
 button("Start matching").on.click();
+await now(CHOIR);
 let call = calls().pop();
 host({ jsonrpc: "2.0", id: call.id, result: { isError: true, content: [{ type: "text",
   text: "The Warden didn't accept this listing: something only Belong says." }] } });
@@ -202,14 +212,18 @@ const refused = { drawn: texts(root), enabled: !button("Start matching").disable
                   messages: posted.filter(m => m.method === "ui/message").length };
 button("Start matching").on.click();
 call = calls().pop();
+const refusedAsk = call.params;
 host({ jsonrpc: "2.0", id: call.id, error: { code: -32601, message: "Not supported" } });
 await tick(); await tick();
+const started = calls().filter(c => c.params.name === "start_matching").length;
 const message = posted.filter(m => m.method === "ui/message").pop();
 host({ jsonrpc: "2.0", id: message.id, result: {} });
 await tick(); await tick();
 console.log(JSON.stringify({ refused, text: message.params.content[0].text, role: message.params.role,
-  after: texts(root), left: !!button("Start matching") }));
+  after: texts(root), left: !!button("Start matching"), refusedAsk, started }));
 """)
+        self.assertEqual(got["refusedAsk"], {"name": "listings", "arguments": {"listing_id": "L1"}})
+        self.assertEqual(got["started"], 1)  # only the first click's, which Belong refused
         self.assertIn("Matching didn't start. Ask your AI why.", got["refused"]["drawn"])
         self.assertFalse(any("only Belong says" in t for t in got["refused"]["drawn"]))
         self.assertTrue(got["refused"]["enabled"])
@@ -218,6 +232,60 @@ console.log(JSON.stringify({ refused, text: message.params.content[0].text, role
         self.assertEqual(got["role"], "user")
         self.assertIn("Sent to your AI", got["after"])
         self.assertFalse(got["left"])
+
+    def test_a_listing_changed_since_it_was_drawn_is_drawn_again_and_starts_only_on_another_click(self):
+        got = self.card(r"""
+await opened("save_listing");
+host(result({ listing: CHOIR }));
+/* Since the card was drawn, the rehearsal night became shown: the card must not start what it no longer shows. */
+const shownNow = { ...CHOIR, fields: CHOIR.fields.map(f => f.key === "both:rehearsal night" ? { ...f, visibility: "shown" } : f) };
+button("Start matching").on.click();
+await now(shownNow);
+const band = find(root, e => hasClass(e, "hidden-band"));
+const first = { started: calls().filter(c => c.params.name === "start_matching").length, drawn: texts(root),
+                band: texts(band), enabled: !button("Start matching").disabled };
+button("Start matching").on.click();
+await now(shownNow);
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listing:
+  { listing_id: "L1", live: true, active: true, entry: { accepted: true } } } } });
+await tick(); await tick();
+console.log(JSON.stringify({ first, call: call.params, after: texts(root), left: !!button("Start matching") }));
+""")
+        self.assertEqual(got["first"]["started"], 0)
+        self.assertIn("Your profile changed. Check it, then start matching.", got["first"]["drawn"])
+        self.assertFalse(any("Tuesday" in t for t in got["first"]["band"]))  # drawn as it now is: shown, not hidden
+        self.assertTrue(any("Tuesday" in t for t in got["first"]["drawn"]))
+        self.assertTrue(got["first"]["enabled"])
+        self.assertEqual(got["call"], {"name": "start_matching", "arguments": {"listing_id": "L1"}})
+        self.assertIn("Matching", got["after"])
+        self.assertFalse(got["left"])
+
+    def test_a_card_drawn_again_from_an_old_result_starts_nothing_once_live_or_unanswered(self):
+        got = self.card(r"""
+await opened("listings");
+host(result({ listings: [CHOIR] }));   /* the host replays a result from before the listing went live */
+button("Start matching").on.click();
+await now({ ...CHOIR, live: true, can_start_matching: false });
+const live = { drawn: texts(root), left: !!button("Start matching"),
+               started: calls().filter(c => c.params.name === "start_matching").length };
+host(result({ listings: [{ ...CHOIR, listing_id: "L7" }] }));
+button("Start matching").on.click();
+const ask = calls().pop();
+timers.filter(t => t.ms === 8000).forEach(t => t.f());   /* the host never answers the check */
+await tick(); await tick();
+console.log(JSON.stringify({ live, ask: ask.params, drawn: texts(root), enabled: !button("Start matching").disabled,
+  started: calls().filter(c => c.params.name === "start_matching").length,
+  messages: posted.filter(m => m.method === "ui/message").length }));
+""")
+        self.assertIn("Matching", got["live"]["drawn"])
+        self.assertFalse(got["live"]["left"])
+        self.assertEqual(got["live"]["started"], 0)
+        self.assertEqual(got["ask"], {"name": "listings", "arguments": {"listing_id": "L7"}})
+        self.assertIn("Matching didn't start. Ask your AI why.", got["drawn"])
+        self.assertTrue(got["enabled"])
+        self.assertEqual(got["started"], 0)
+        self.assertEqual(got["messages"], 0)
 
     def test_no_start_button_until_it_can_start_or_once_live_and_a_dating_listing_reads_as_dating(self):
         got = self.card(r"""

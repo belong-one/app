@@ -64,7 +64,8 @@ body { background: transparent; background-image: none; padding: 0; }
    A listing's profile is drawn as the phone draws it: "Hi, I'm" and their first name, their age band, the shown details
    in a few first-person sentences, the other shown details as labeled facts, and hidden details only in their own red
    band. Its one primary button, Start matching (only while the listing can start and isn't live), calls start_matching
-   through the host on the person's own click; a host that refuses to run it gets the ask as the person's own message to
+   through the host on the person's own click, only once Belong says the listing is still as drawn (else it draws the
+   listing as it now is and waits for another click), and draws the whole profile again after; a host that refuses to run it gets the ask as the person's own message to
    their AI (ui/message) in fixed words and the listing's id alone. Belong refusing it shows one fixed line, never its
    reasons, and the button stays. A profile card asks for nothing again while it is on screen.
 
@@ -93,12 +94,14 @@ const answering = new Map();  /* match id -> "yes" or "no", while its answer cal
    that doesn't say which tool opened the card), and the listings drawn, in the result's order. */
 const PROFILE_TOOLS = ["listings", "save_listing", "set_visibility", "offers"];
 const PROFILE_INPUT = ["listing", "person_message", "visibility", "keys"];
-const START = "Start matching", START_FAILED = "Matching didn't start. Ask your AI why.";
+const START = "Start matching", START_FAILED = "Matching didn't start. Ask your AI why.",
+      START_CHANGED = "Your profile changed. Check it, then start matching.";
 const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
 let mode = null, toolName = null, inputArgs = {};
 const profiles = new Map();
 const profileOrder = [];
-const starting = new Map();  /* listing id -> "out" while its start_matching call is out, "failed" or "sent" after */
+const starting = new Map();  /* listing id -> "checking" while the card asks for the listing as it is now, "out" while
+   its start_matching call is out, "changed" when the listing differed from what was drawn, "failed" or "sent" after */
 
 function send(message) { window.parent.postMessage(message, "*"); }
 function request(method, params) {
@@ -274,18 +277,38 @@ function drawProfile(l, focusable) {
   }
   const state = starting.get(l.listing_id);
   const foot = el("div", "foot");
-  const where = state === "sent" ? STATES.sent : state === "failed" ? START_FAILED : standing(l);
+  const where = state === "sent" ? STATES.sent : state === "failed" ? START_FAILED :
+                state === "changed" && l.can_start_matching === true && !l.live ? START_CHANGED : standing(l);
   foot.append(el("span", "caption where", where));
   if (l.can_start_matching === true && !l.live && state !== "sent") {
     const b = el("button", "btn sm", START);
     b.type = "button";
-    if (state === "out") { b.disabled = true; b.setAttribute("aria-busy", "true"); }
+    if (state === "out" || state === "checking") { b.disabled = true; b.setAttribute("aria-busy", "true"); }
     b.addEventListener("click", () => startMatching(l.listing_id));
     focusable.set("start:" + l.listing_id, b);
     foot.append(b);
   }
   if (where || foot.children.length > 1) block.append(foot);
   return block;
+}
+
+/* What a profile card shows of a listing, to tell whether the listing has changed since it was drawn. */
+function drawnOf(l) {
+  const fields = (Array.isArray(l.fields) ? l.fields : []).map(f => isDetail(f) ? {
+    key: f.key, label: f.label, values: f.values, visibility: f.visibility, about: f.about, name: f.name } : null);
+  return JSON.stringify({ kind: l.kind, live: l.live, active: l.active, ready: l.can_start_matching,
+                          needs: l.still_needed, fields });
+}
+/* The listing as it is now, from Belong (listings, for this listing alone): the listing, REFUSED if the host won't run
+   the card's calls, or null if no listing came (slow, or Belong gave none). */
+const REFUSED = "refused";
+async function current(id) {
+  try {
+    const r = await within(request("tools/call", { name: "listings", arguments: { listing_id: id } }), ANSWER_WAIT, true);
+    if (!r || r.isError) return null;
+    const got = ((r.structuredContent || {}).listings || []).find(l => isDetail(l) && l.listing_id === id);
+    return got || null;
+  } catch (e) { return e === LATE ? null : REFUSED; }
 }
 
 /* A start_matching result: Belong took it (null, with where the listing now stands put into its profile) or refused it
@@ -301,20 +324,44 @@ function settleStart(id, result) {
   }
   return null;
 }
+/* After Belong took it: the whole profile again as it now is, so the card never keeps showing an older one. */
+async function redraw(id) {
+  const now = await current(id);
+  if (isDetail(now) && profiles.has(id)) { profiles.set(id, now); render(); }
+}
 
+/* Start matching, on the person's click. The listing starts only as the card shows it: the card first asks Belong for
+   the listing as it is now, and if that differs from what is drawn (changed since, or already live, as on a card the
+   host drew again from an old result) it draws the listing as it now is and starts nothing, so the person sees it and
+   clicks again. With no answer to that ask it starts nothing either; a host that refuses the card's calls gets the
+   person's own message below. */
 async function startMatching(id) {
-  if (starting.get(id) === "out") return;
-  starting.set(id, "out");
+  if (starting.get(id) === "out" || starting.get(id) === "checking") return;
+  const drawn = profiles.get(id);
+  starting.set(id, "checking");
   focusAfter = "start:" + id;
   render();
-  const call = request("tools/call", { name: "start_matching", arguments: { listing_id: id } });
-  let refused = null, state = null;
-  try {
-    state = settleStart(id, await within(call, ANSWER_WAIT, false));
-  } catch (e) {
-    if (e === LATE) call.then(r => { const s = settleStart(id, r); if (s) starting.set(id, s); else starting.delete(id); render(); },
-                              () => {});  /* slow, not refused */
-    else refused = e;
+  const now = await current(id);
+  let refused = now === REFUSED ? now : null, state = null;
+  if (!refused && (!isDetail(now) || !drawn || drawnOf(now) !== drawnOf(drawn))) {
+    if (isDetail(now)) profiles.set(id, now);
+    starting.set(id, isDetail(now) ? "changed" : "failed");
+    focusAfter = "start:" + id;
+    render();
+    return;
+  }
+  if (!refused) {
+    starting.set(id, "out");
+    const call = request("tools/call", { name: "start_matching", arguments: { listing_id: id } });
+    try {
+      state = settleStart(id, await within(call, ANSWER_WAIT, false));
+      if (!state) redraw(id);
+    } catch (e) {
+      if (e === LATE) call.then(r => { const s = settleStart(id, r); if (s) starting.set(id, s); else { starting.delete(id); redraw(id); }
+                                       render(); },
+                                () => {});  /* slow, not refused */
+      else refused = e;
+    }
   }
   if (refused && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     /* The host refused to run the card's call: the ask goes as the person's own message, for their AI to send. Fixed

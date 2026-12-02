@@ -1284,8 +1284,10 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   open detail by its name and whose it is), every other shown detail as a labeled fact, hidden details only in their
   own red band ("Other people never see this", the Hidden badge, "Used for matching, never shown"), and where it
   stands ("Ready to start matching", "Still needed: ...", "Matching", "Paused"). Its one primary button, Start matching,
-  shows while `can_start_matching` and not live, and calls `start_matching` through the host on the person's click (off
-  while the call is out); Belong refusing it shows "Matching didn't start. Ask your AI why." and the button stays; a host
+  shows while `can_start_matching` and not live, and on the person's click first calls `listings` for that listing: if
+  what comes back differs from what is drawn (or nothing comes), it starts nothing, draws the listing as it now is
+  ("Your profile changed. Check it, then start matching.") and waits for another click; otherwise it calls
+  `start_matching` through the host (off while the calls are out) and then draws the whole profile again from `listings`; Belong refusing it shows "Matching didn't start. Ask your AI why." and the button stays; a host
   that refuses the call gets "Start matching listing <id>." as the person's own message (`ui/message`). A profile card
   never refreshes; with no result within 2 seconds it calls `listings` once (the listing its call named, else all).
   Each of these replies carries a fixed `note` (`Warden.AI_PROFILE_SHOWN`, held exactly by `AI_REPLY_SHAPES`, its own

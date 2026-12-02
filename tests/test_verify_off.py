@@ -1,5 +1,6 @@
 """Text messages and the ID check off (belong/switches.py; TRUST.md #122). Off is the default: unset, or anything but
-BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number or an identity document, nothing makes or
+BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number, opening an account asks for no identity document (a
+public badge's proof may still be a photo of one: #157), nothing makes or
 sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or trust
 page shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
 same caps on new accounts; badges are issued from accounts on Monthly; verified people only is never on; stored
@@ -561,8 +562,9 @@ class Pages(unittest.TestCase):
                       "a code to a phone number", "Verified by hand"):
             self.assertNotIn(words, off)
             self.assertIn(words, on)
-        self.assertIn("Belong never asks for a phone number or an identity document", off)
-        self.assertNotIn("Belong never asks for a phone number or an identity document", on)
+        self.assertIn("Opening an account never asks for a phone number or an identity document", off)
+        self.assertNotIn("Opening an account never asks for a phone number or an identity document", on)
+        self.assertNotIn("Belong never asks for a phone number or an identity document", off)  # badges take an ID photo
 
     def test_the_inspector_and_presenter_say_nothing_of_it_while_off(self):
         inspector = (WEB / "index.html").read_text()

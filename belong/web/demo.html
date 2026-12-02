@@ -272,6 +272,25 @@
   .monogram { width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
               border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
               font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+  /* The person's own profile icon (chosen in the web app's Settings; TRUST.md #138), drawn only for themselves. */
+  .monogram[class*=" av-"] { border-radius: var(--radius-md); --av-cream: var(--surface-raised); --av-ink: var(--surface-inverse); --av-ink-line: transparent; --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
+  :root[data-theme="dark"] .monogram[class*=" av-"] { --av-cream: var(--sf-paper-300); --av-ink: var(--sf-azure-800); --av-ink-line: var(--text-tertiary); --av-ember: var(--sf-ember-650); --av-peach: var(--sf-ember-200); --av-forest: var(--sf-olive-700); --av-seafoam: var(--sf-olive-200); --av-sand: var(--sf-paper-500); --av-slate: var(--sf-char-500); --av-paper: var(--sf-paper-100); --av-dark: var(--sf-ink-900); --av-azure: var(--sf-azure-400); --av-white: var(--sf-paper-050); }
+  .monogram.av-coral { background: var(--accent-default); color: var(--text-on-accent); }
+  .monogram.av-mint { background: var(--accent-olive); color: var(--text-on-accent); }
+  .monogram.av-ink { background: var(--av-ink); color: var(--text-inverse); box-shadow: inset 0 0 0 1px var(--av-ink-line); }
+  .monogram.av-cream { background: var(--av-cream); color: var(--text-on-accent); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .monogram.av-split { background: linear-gradient(135deg, var(--accent-default) 50%, var(--accent-olive) 50%); color: var(--text-on-accent); }
+  .monogram.av-rings { background: radial-gradient(circle closest-side, var(--accent-default) 0 52%, var(--av-cream) 52% 66%, var(--accent-default) 66% 80%, var(--av-cream) 80% 90%, var(--accent-default) 90%);
+                       color: var(--text-on-accent); }
+  .monogram.av-ember { background: var(--av-ember); color: var(--av-paper); }
+  .monogram.av-peach { background: var(--av-peach); color: var(--av-dark); }
+  .monogram.av-forest { background: var(--av-forest); color: var(--av-paper); }
+  .monogram.av-seafoam { background: var(--av-seafoam); color: var(--av-dark); }
+  .monogram.av-sand { background: var(--av-sand); color: var(--av-dark); }
+  .monogram.av-slate { background: var(--av-slate); color: var(--av-paper); }
+  .monogram.av-dusk { background: linear-gradient(135deg, var(--accent-default) 50%, var(--av-ink) 50%); color: var(--av-white); }
+  .monogram.av-stripes { background: repeating-linear-gradient(135deg, var(--accent-olive) 0 6px, var(--av-cream) 6px 12px); color: var(--text-on-accent); }
+  .monogram.av-azure { background: var(--av-azure); color: var(--av-white); }
   .profile-line { display: grid; grid-template-columns: 84px 1fr; gap: var(--space-2); margin-top: var(--space-3); align-items: baseline; }
   .progress-row { margin-top: var(--space-4); }
   .progress { height: 4px; background: var(--surface-sunken); border-radius: var(--radius-pill); overflow: hidden; margin-top: var(--space-2); }
@@ -576,6 +595,8 @@
 // ---------------------------------------------------------------------------------
 // Sign-up's three choices, and how the account shows the gender the ID check gave (schema.GENDERS).
 const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];
+// The profile icon's styles (schema.AVATAR_STYLES), the first the default: the person's own icon, drawn only for them.
+const AVATARS = ["coral", "mint", "ink", "cream", "split", "rings", "ember", "peach", "forest", "seafoam", "sand", "slate", "dusk", "stripes", "azure"];
 const genderLabel = g => (GENDER_CHOICES.find(([v]) => v === g) || [g, g || ""])[1];
 const SCENARIOS = {
   blank: { label: "Blank (type your own)", A: {}, B: {} },
@@ -1269,15 +1290,14 @@ const SCREENS = {
       <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
-          ${p.birthday ? `<div class="profile-line"><span class="label tertiary">Birthday</span><span class="body-s">${esc(birthdayText(p.birthday))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
       ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
-      ${hiddenItems.length ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
-          <div style="margin-top: var(--space-2)">${hiddenItems.map(row).join("")}</div>
+      ${hiddenItems.length || p.birthday ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Only you can see this</span>${badge("ai", "Hidden")}</div>
+          <div style="margin-top: var(--space-2)">${p.birthday ? `<div class="profile-line"><span class="label tertiary">Birthday</span><span class="body-s">${esc(birthdayText(p.birthday))}</span></div>` : ""}${hiddenItems.map(row).join("")}</div>
           <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}</div>
       ${infoChatHtml(slot, p, L)}`;
   },
@@ -1355,7 +1375,7 @@ const SCREENS = {
   me(slot, p, L) {
     const live = p.listings.filter(l => l.listed).length, found = connected(p).length;
     return `<h2 class="heading-s page-title">Profile</h2>
-      <div class="card md"><div class="row"><span class="monogram" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
+      <div class="card md"><div class="row"><span class="monogram av-${AVATARS.includes(p.avatar) ? p.avatar : AVATARS[0]}" aria-hidden="true">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span>
         <div class="grow"><div class="heading-m">${esc(p.name)}</div><div class="caption secondary">${esc(p.age_band)}${p.gender ? ` · ${esc(genderLabel(p.gender))}` : ""}</div></div>${verifyOn(p) ? badge("", p.id_verified ? "Verified" : "Not verified") : ""}</div>
         <div class="form-row" style="margin-top: var(--space-5)"><label class="field-label" for="pname-${slot}">First name</label>
           <input class="input" id="pname-${slot}" value="${esc(L.pname ?? p.name)}" maxlength="30"
@@ -1514,10 +1534,10 @@ const BADGE_STATE = {
 function badgeRow(slot, h, L) {
   const ask = L.badgeAsk === h.number;
   const actions = h.state === "paused"
-    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
+    ? `<button class="btn ghost sm" onclick="leaveBadge('${slot}',${h.number})">Remove</button><button class="btn secondary sm" onclick="confirmBadge('${slot}',${h.number})">Keep</button>`
     : h.state === "leaving" ? ""
-    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Leave</button>`
-    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Leave</button>`;
+    : ask ? `<button class="btn secondary sm" onclick="local['${slot}'].badgeAsk=null; renderPhone('${slot}')">Cancel</button><button class="btn destructive sm" onclick="leaveBadge('${slot}',${h.number})">Remove</button>`
+    : `<button class="btn ghost sm" onclick="local['${slot}'].badgeAsk=${h.number}; renderPhone('${slot}')">Remove</button>`;
   return `<div class="card md badge-card"${ask ? ` role="alertdialog" aria-labelledby="bl-${slot}-${h.number}"` : ""}>
     <div class="row"><span class="heading-s grow" id="bl-${slot}-${h.number}">${ask ? `Leave ${esc(h.name)}?` : esc(h.name)}</span><span class="caption secondary">No. ${esc(h.number)}</span></div>
     <p class="caption secondary" style="margin: var(--space-1) 0 0">Issued by ${esc(h.issuer_name)}</p>

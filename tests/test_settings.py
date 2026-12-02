@@ -197,7 +197,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
                 self.assertEqual(l["followups"], [])  # not asked: turned on instead
                 self.assertEqual(l["intros"], [])
                 self.assertEqual(l["chat"][-1], {"from": "agent", "text": CLOSE_NOTICE, "notice": "close", "count": 1})
-                self.assertIn("gear on this listing", CLOSE_NOTICE)  # and how to turn them off
+                self.assertIn("turn them off on this listing", CLOSE_NOTICE)  # and how to turn them off
                 # Only once the Warden's checks for the question passed, then the update was re-checked like any.
                 event = next(e for e in s.events if e["title"] == "Close matches for Ines, by their settings")
                 checks = {r["check"]: r["result"] for r in event["receipts"]}
@@ -556,6 +556,15 @@ console.log(JSON.stringify({{ asked, back, closed, focused, calls }}));""")
                           {"always_close": True, "always_questions": False, "always_verified": True}])
         self.assertRegex(out["out"], r'data-switch="always_close" class="switch" checked')
         self.assertRegex(out["out"], r'data-switch="always_verified" class="switch" checked')
+
+    def test_the_profile_page_draws_their_own_profile_icon(self):
+        state = json.loads(json.dumps(self.two))
+        state["phones"]["A"]["avatar"] = "mint"
+        page = self.phone(state, 'menuGo("A", "me"); var out = phone("A");')["out"]
+        self.assertIn('class="monogram av-mint"', page)
+        self.assertEqual(page.count("av-mint"), 1)
+        state["phones"]["A"]["avatar"] = "neon"  # off the list: the default
+        self.assertIn('class="monogram av-coral"', self.phone(state, 'menuGo("A", "me"); var out = phone("A");')["out"])
 
     def test_the_settings_page_has_one_switch_for_close_matches_off_by_default(self):
         out = self.phone(self.two, 'menuGo("A", "settings"); var out = phone("A");')

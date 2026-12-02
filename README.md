@@ -108,6 +108,16 @@ their region, and plain Python.
   tells both people they both hold it. Holders-only matching waits for 20 other holders, each holding for a week, who
   could meet the listing, so the demo's seeded badge is the one to try it with. The presenter panel shows
   the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #97.
+- **Public badges.** Tell your agent in the chat what you want a badge for; your agent picks the badge's name and the
+  proof it proposes, and applies for it for you. A badge that doesn't exist yet opens once enough different people
+  asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
+  Public badges card) approves it, choosing case by case the proof that fits that badge and whether its kinds go
+  together; then everyone who asked has an application. Every public badge is verified: answers to questions are never
+  proof, and a badge nothing Belong can verify shows is refused. Send your proof (a photo, two photos together, a register number,
+  or the link to your public profile with your one-time code on it) on the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
+  with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
+  everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application
+  against it too, which can only refuse more. TRUST.md #141 to #147, #157, #158.
 - **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
   proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
   **Take over** on a person opens their phone in a small window, so you can answer as them in the live
@@ -306,8 +316,8 @@ OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, 
 
 **Text messages and the ID check** are off unless the server's environment has `BELONG_VERIFY=on`
 (exactly "on"; in `.env` locally, or `/etc/belong/env` on the VM, then `sudo systemctl restart belong`). Off is the
-default, so a deploy never turns them on by accident: nothing asks for a phone number or an identity document, no
-text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
+default, so a deploy never turns them on by accident: nothing asks for a phone number, opening an account never asks
+for an identity document (a public badge's proof may still be a photo of one), no text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
 every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
 with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
@@ -419,7 +429,6 @@ A local server (`python3 -m belong serve`) keeps its own throwaway database, `ou
 `out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
 a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
 open them from the presenter's own browser, or sign in on another device with a passkey.
-
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
 ([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:
 the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
@@ -453,7 +462,7 @@ The connector demo is off.
 http://localhost:8100/account.html on the website, the demo at
 http://localhost:8000/demo), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
 then `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
-Locally both parts share one name; on the VM they don't. A new account's first visit offers the tour (it runs in the browser and sends nothing; the menu's Tour item replays it, and `localStorage["belong.tour"]` remembers that it was seen); wide windows get the dashboard, narrower than 1024 px the phone's layout, and the rail's last button switches light and dark.
+Locally both parts share one name; on the VM they don't. The web app opens on one chat with the person's agent, full screen; the menu's Dashboard item opens the dashboard (wide windows get the desktop one, narrower than 1024 px the phone's layout, and its rail's last button switches light and dark) and its Chat item goes back. Settings' Tour row starts the tour of the dashboard (it runs in the browser and sends nothing, plays on the dashboard alone and pauses on a narrower window; nothing offers it by itself, and `localStorage["belong.tour"]` remembers that it was seen).
 
 **Before merging this change**, on the VM, in this order:
 1. DNS: an `A` record for `app.belong.one` pointing at the VM's static IP. (`belong.one` itself stays on GitHub Pages.)

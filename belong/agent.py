@@ -2850,7 +2850,8 @@ def _exact(exactness) -> bool:
 def ground_exactness(exactness, rows, words: set, their_words=None, before=None, before_exactness=None,
                      answers=None) -> tuple:
     """At exactness STRICT_EXACTNESS or more a listing fails everyone who doesn't show something to meet each of its
-    wishes, "ideally" ones too (matcher.details_ok), so there every wish shuts people out as a must does. So such an
+    wishes, "ideally" ones too (matcher.details_ok; a wish about the request itself spares only someone open on it,
+    schema.open_on), so there every wish shuts people out as a must does. So such an
     exactness stays only when every wish on the listing stays a must by the three rules of ground_wishes, each read as
     one (the draft it replaces too, when that was as exact: its wishes were musts then); otherwise it is lowered to
     UNSTRICT, where an "ideally" wish shuts nobody out for not showing the detail. It is never raised, and nothing else

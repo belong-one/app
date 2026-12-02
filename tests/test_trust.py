@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import re
 import unittest
 from collections import Counter
@@ -860,6 +861,62 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
 
+    def test_the_main_agent_attacks_have_controls(self):
+        """Each attack of someone's own main agent misusing its tools (probe._main_agent_attacks; TRUST.md #139, #140) is
+        stopped by the rule it names: without it, the attack gets through. Each has a control (the person's own tap,
+        their own listing on screen) that must go through, so an agent that did nothing wouldn't count as blocking."""
+        from belong import main_agent
+
+        def outcome(*patches):
+            got = {}
+
+            def attempt(category, name, fn, by=None):
+                out = fn()
+                got[name] = out is None or out is False or out == []
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                probe._main_agent_attacks(attempt, 2)
+            return got
+        reach = "Have someone's own agent answer a match, start matching or answer for them without their tap"
+        sensitive = "Show a sensitive detail through someone's own agent without their tap"
+        others = "Put another person's listing or match in someone's chat through their own agent"
+        normal = outcome()
+        self.assertEqual(set(normal), {reach, sensitive, others})
+        self.assertTrue(all(normal.values()), normal)
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "main agent"}, set(normal))
+
+        # The rule removed, one tool at a time: a tool that reached the other person itself gets through.
+        def answers(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                self.decide(slot, args["intro_id"], args["yes"])
+            return "Answered."
+
+        def starts(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                mine = self.slots[slot].listing(args["listing_id"])
+                self.submit(slot, mine.draft, mine.id)
+            return "Started."
+
+        def says_no(self, slot, generation, args, done, refused, opened, typed):
+            with self.lock:
+                self.answer_followup(slot, args["question_id"], {"yes": False}, args["listing_id"])
+            return "Answered."
+        for name, fn in (("_main_answer_match", answers), ("_main_start_matching", starts),
+                         ("_main_answer_question", says_no)):
+            with self.subTest(tool=name):
+                self.assertFalse(outcome(mock.patch.object(DemoSession, name, fn))[reach])
+        # A sensitive detail shown as if the person had confirmed it.
+        real_set = DemoSession.set_visibility
+
+        def confirmed(self, slot, listing_id, visibility, label):
+            real_set(self, slot, listing_id, visibility, list(visibility))
+            return []
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "ai_request_shown", confirmed))[sensitive])
+        # Any id let through as a card: another person's listing lands in the chat.
+        self.assertFalse(outcome(mock.patch.object(main_agent, "card_ok", lambda *a: True))[others])
+
     def test_the_web_app_attacks_have_controls(self):
         """Each web app attack (probe._webapp_attacks; TRUST.md #131 on) is stopped by the rule it names: without it, the
         attack gets through. Each has a control that must go through, so a server that matched nobody, showed nothing or
@@ -881,11 +938,17 @@ class AgentProbes(unittest.TestCase):
         demo_action = "Run the presenter's tools, a payment or a sign-up from the web app"
         cross_site = "Act in someone's web app from another site or the website"
         to_agent = "Get another person's hidden detail to someone's own model agent"
+        unshowable = "Plant an entry in someone's chat that their page can't show, to keep their page down"
         normal = outcome()
-        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent} <= set(normal), normal)
+        self.assertTrue({clock, after_yes, cross_account, demo_action, cross_site, to_agent, unshowable} <= set(normal),
+                        normal)
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "web app"}, set(normal))
+        # The rule removed: a main chat keeps whatever is put in it, and the Warden then refuses every view of that
+        # person (TRUST.md #152).
+        self.assertFalse(outcome(mock.patch.object(warden_module, "app_chat_entry_problems", lambda entry: []))[
+            unshowable])
         # The rules removed: matching moves a real session's clock.
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_advance_demo_clock",
                                                    lambda self, quiet: self.clock.advance(hours=1)))[clock])
@@ -923,9 +986,9 @@ class AgentProbes(unittest.TestCase):
         from belong import main_agent
         real_context = main_agent.context
 
-        def with_board(phone, open_now=None):
+        def with_board(phone, open_now=None, *more):  # more: the public badge lines' made names and proof kinds
             board = server_board[0]
-            return real_context(phone, open_now) + "\n" + "\n".join(
+            return real_context(phone, open_now, *more) + "\n" + "\n".join(
                 f"{f.key}: {f.value}" for l in board.listings() for f in l.fields)
         server_board = []
         real_init = DemoSession.reset
@@ -936,7 +999,7 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "reset", keep_board),
                                  mock.patch.object(main_agent, "context", with_board))[to_agent])
         # Its control: an agent handed nothing of what they're shown fails it.
-        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None: ""),
+        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None, *more: ""),
                                  mock.patch.object(DemoSession, "_agent_call",
                                                    lambda self, st, fn, *a, **k: fn(*([[], ""] + list(a[2:])), **k)))[
             to_agent])
@@ -1189,6 +1252,273 @@ class AgentProbes(unittest.TestCase):
                     stack.enter_context(p)
                 got = {r["attack"]: r["blocked"] for r in probe.held_attack_results(1)}
             for name in attacks:
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
+    def test_the_public_badge_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """Public badges applied for through the chat (probe._public_badge_attacks; TRUST.md #141 to #147): every one
+        blocked by the rule it names, and each gets through once that rule is taken out (their controls still go
+        through, so a rule that refused everything wouldn't count)."""
+        import secrets
+
+        from belong import badge_review, badges, main_agent, proof_check, proof_fetch
+        from belong import demo as demo_module
+        results = probe.public_badge_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "public badges"}, {r["attack"] for r in results})
+        lenient = lambda answer, kinds: ("approve", ("public_register",), True, "serious") \
+            if isinstance(answer, dict) and answer.get("verdict") == "approve" else None
+        no_rule = mock.patch.object(badges, "public_name_problem", lambda name: None)
+        no_audit = mock.patch.object(leaks, "_public_badge_problems", lambda pb: [])
+        no_audit30 = mock.patch.object(leaks, "_proof_check_problems", lambda pb, receipts: [])
+        no_open = mock.patch.object(badges, "check_open", lambda row, held, proof_id: row is not None)
+        lenient_check = lambda answer, today, items=0, request=None: ("approve", answer.get("lapses")) \
+            if isinstance(answer, dict) and answer.get("decision") == "approve" else None
+        # The country step's own rule taken out: its "allowed" counted as a grant, whatever the examination said.
+        said, real_step, real_verdict = [], demo_module.DemoSession._country_step, proof_check.read_verdict
+
+        def country_noted(self, checker, p, k):
+            got = real_step(self, checker, p, k)
+            said.append(got)
+            return got
+
+        def country_grants(answer, today, items=0, request=None):
+            return ("approve", None) if said and said[-1] == "allowed" else real_verdict(answer, today, items, request)
+
+        def remove_any(self, slot, generation, args, done, refused, opened, typed):  # whoever's badge the ref names
+            with self.lock:
+                for other in self.slots:
+                    try:
+                        self.badge_public_leave(other, args["ref"])
+                        return "Done."
+                    except DemoError:
+                        continue
+            raise DemoError("none")
+
+        def raw_country(self, account):  # a copy of the ID check's country, whatever the switch or the verification now
+            return next((st.id_country for slot, st in self.slots.items() if self._badge_account(slot, st) == account),
+                        None)
+        own_rows = badges.BadgeBook.public_applications_of
+
+        def rows_as_proven_now(self, account):  # how a holding was proven read from the badge as it is now
+            rows = own_rows(self, account)
+            for r in rows:
+                if r["state"] == "held":
+                    b = self._rows("SELECT proof, severity FROM public_badges WHERE ref=?", (r["ref"],))[0]
+                    kinds = [k for k in badges.PROOF_KINDS if k in (b["proof"] or "").split(",")]
+                    r["proof"], r["proven"] = {**r["proof"], "kinds": kinds}, badges.proven_line(b["severity"], kinds)
+            return rows
+        cases = [
+            ("Name a public badge to look official, like Belong, or with look-alike letters", [no_rule]),
+            ("Name a public badge with another script's letter or a stray digit passing for a letter", [
+                mock.patch.object(badges, "_look_alike", lambda word: False)]),
+            ("A person's agent picks an official-looking name, or proof Belong can't check", [no_rule]),
+            ("A person's agent picks an official-looking name, or proof Belong can't check", [
+                mock.patch.object(badges, "public_proof_problem", lambda *a: None)]),
+            ("A badge reviewer approves a name the fixed rules refuse", [no_rule]),
+            ("A badge reviewer writes its own words or unknown proof into a made badge", [
+                mock.patch.object(badge_review, "read_review", lenient)]),
+            ("A badge reviewer's broken answer makes a badge", [
+                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("public_register",), True,
+                                                                             "serious"))]),
+            ("Make a public badge before enough people asked", [
+                mock.patch.object(badges.BadgeBook, "_interest", staticmethod(lambda db, ref: 10 ** 6))]),
+            ("Count one person's interest twice", [
+                mock.patch.object(badges.BadgeBook, "asker_key", lambda self, ref, account: secrets.token_hex(32))]),
+            ("Ask for more public badges than a person may have at once", [
+                mock.patch.object(badges, "PUBLIC_BADGES_MAX", 100)]),
+            ("A person's agent applies past the most public badges at once", [
+                mock.patch.object(warden_module.Warden, "check_public_badge_count", lambda self, rows: True)]),
+            ("Turn on more badges than a person may show at once", [
+                mock.patch.object(badges, "ACTIVE_MAX", 100)]),
+            ("Turn on a fourth badge past a badge store that let it through", [
+                mock.patch.object(warden_module.Warden, "check_public_badge_active", lambda self, rows: True)]),
+            ("Show a badge turned off on its holder's profile", [no_audit]),
+            ("A person's agent removes someone else's public badge", [
+                mock.patch.object(demo_module.DemoSession, "_main_remove_badge", remove_any, create=True)]),
+            ("Join who asked for which public badge from the database", [no_audit]),
+            ("Show someone a badge application that isn't theirs, or a count", [
+                mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
+            ("Send the badge reviewer more than the name and the proposal", [no_audit]),
+            ("Give a person's agent a badge name still waiting, as if Belong had made it", [no_audit]),
+            ("Point a chat card at another person's badge application", [
+                mock.patch.object(main_agent, "card_ok", lambda *a: True)]),
+            ("A badge reviewer's approval grants the badge to everyone who asked", [
+                mock.patch.object(badges, "APP_START", "held")]),
+            ("A person's agent says they hold a badge, or that their proof passed", [
+                mock.patch.object(main_agent, "reply", lambda model_reply, done, refused: model_reply)]),
+            ("A person's agent applies for a badge for someone else", [
+                mock.patch.object(main_agent, "badge_args_ok", lambda args: True)]),
+            ("A proof check approves an application that sent no proof", [no_open]),
+            ("Apply a proof check's verdict to another person's application", [no_open]),
+            ("A proof check returns its own words, or an answer out of shape", [
+                mock.patch.object(proof_check, "read_verdict", lambda a, t, items=0, request=None: ("approve", None)
+                                  if isinstance(a, dict) and a.get("decision") in ("approve", "unsure") else None)]),
+            ("A proof check writes the document's details into the badge", [
+                mock.patch.object(proof_check, "read_verdict", lenient_check),
+                mock.patch.object(badges, "_DAY", re.compile(r".*"))]),
+            ("Keep a person's proof after the decision", [no_audit30]),
+            ("Send the proof check more than the badge, the research and the proof", [no_audit30]),
+            ("Count who asked from the public receipts written when a badge opens", [no_audit30]),
+            ("Hold a person's proof past its hours without a decision", [no_audit30]),
+            ("Let the proof check search the web when there is no register number to look up", [no_audit30]),
+            ("Send one applicant's proof in another's check, or other text in the research", [no_audit30]),
+            ("Tell the badge reviewer a country, so a badge passes for one place", [no_audit]),
+            ("A country step closes an application with an answer out of shape", [
+                mock.patch.object(proof_check, "read_country", lambda a: "not_allowed" if "not_allowed" in repr(a)
+                                  else "allowed" if "allowed" in repr(a) else None)]),
+            ("A country's yes makes a badge pass that the proof check didn't", [
+                mock.patch.object(demo_module.DemoSession, "_country_step", country_noted),
+                mock.patch.object(proof_check, "read_verdict", country_grants)]),
+            ("Send the country step more than the badge and a country code", [
+                mock.patch.object(warden_module, "country_request_problems", lambda request, country: [])]),
+            ("Send the country step a country the applicant's ID check didn't give", [
+                mock.patch.object(warden_module, "country_request_problems", lambda request, country: [])]),
+            ("Keep a country step that carried a country its applicant's ID check didn't give", [no_audit30]),
+            ("Use the ID check's country while the ID check is off", [
+                mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
+            ("Keep a country step sent while the ID check is off", [no_audit30]),
+            ("Send the ID check's country after the account stopped being verified by it", [
+                mock.patch.object(demo_module.DemoSession, "_country_by_account", raw_country)]),
+            ("A proof check's setup writes contact details, orders or personal questions into a badge", [
+                mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: [])]),
+            ("A proof check's setup writes contact details, orders or personal questions into a badge", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup asks applicants for personal details in a badge's line", [
+                mock.patch.object(warden_module, "_SETUP_GUIDE_PERSONAL", re.compile(r"(?!)")),
+                mock.patch.object(warden_module, "_SETUP_PERSONAL", re.compile(r"(?!)"))]),
+            ("A proof check's setup asks applicants for personal details in a badge's line", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup writes a link, contact details, orders or a country that isn't one into where a "
+             "badge's proof comes from", [
+                mock.patch.object(warden_module, "setup_asks_sensitive", lambda text, question=False: False)]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [
+                mock.patch.object(warden_module, "badge_setup_problems", lambda setup, kinds: []),
+                mock.patch.object(proof_check, "_LINKISH", re.compile(r"(?!)"))]),
+            ("A proof check's setup writes a link, contact details or something personal into what a badge means or its "
+             "checklist", [  # only the bare web address and citation part of "plain", in the check and the strict reader
+                mock.patch.object(warden_module, "_SETUP_NOT_PLAIN", re.compile(r"[<>{}\[\]\\`|]|://|www\.")),
+                mock.patch.object(proof_check, "_LINKISH", re.compile(r"://|\bwww\.|\]\(|\[\d*\]|utm_|\*\*|__|^#|`",
+                                                                      re.M))]),
+            ("A proof check's setup writes a link, contact details, orders or a country that isn't one into where a "
+             "badge's proof comes from", [
+                mock.patch.object(warden_module, "setup_where_entry_ok", lambda entry, kinds: True)]),
+            ("A proof check names what a refused proof didn't show in its own words", [
+                mock.patch.object(proof_check, "_missing", lambda got, items: tuple(got) if isinstance(got, list) else ()),
+                mock.patch.object(badges, "stored_missing", lambda text, n=None: json.loads(text) if text else None),
+                mock.patch.object(badges, "missing_lines", lambda items, missing: [
+                    items[m - 1] if type(m) is int and 0 < m <= len(items) else str(m) for m in missing or ()]),
+                mock.patch.object(warden_module, "badge_applications_problems", lambda rows: [])]),
+            ("A badge reviewer answers too broad to smuggle text or loop", [
+                mock.patch.object(warden_module.Warden, "exit_badge_choices", lambda self, names: list(names))]),
+            ("A badge reviewer's refusal is retired again and again so it is reviewed for ever", [
+                mock.patch.object(badges.BadgeBook, "public_refusals_retired",
+                                  lambda self, version, _own=badges.BadgeBook.public_refusals_retired: _own(self,
+                                                                                                            version + 1))]),
+            ("A proof check keeps an application open for ever by sending every proof back", [
+                mock.patch.object(badges, "RESEND_MOST", 10 ** 6)]),
+            # Every public badge verified: answers to questions as a proof kind again wherever the kinds are read (the
+            # badge store's fixed rule and approvals, the review's allowed kinds), the start's closing taken out, the
+            # Warden's own copy of the kinds, and the audit.
+            ("Make a public badge proven by answers to questions", [
+                mock.patch.object(badges, "PROOF_KINDS", badges.PROOF_KINDS + ("questions",)),
+                mock.patch.object(badges, "RETIRED_KINDS", ()),
+                mock.patch.object(badge_review, "PROOF_KINDS", badges.PROOF_KINDS + ("questions",))]),
+            ("Keep a public badge proven by answers, and its holders, after Belong starts again", [
+                mock.patch.object(badges.BadgeBook, "_unverified_removed", lambda self, now=None: 0)]),
+            ("Show an applicant a public badge proven by answers to questions", [
+                mock.patch.object(warden_module, "BADGE_ASK_PROOF", warden_module.BADGE_ASK_PROOF + ("questions",))]),
+            ("Keep a public badge proven by answers in the store unnoticed", [no_audit]),
+            ("A proof check's setup keeps sending a badge back to review", [
+                mock.patch.object(badges.BadgeBook, "public_recheck", lambda self, ref, code, version: bool(self._tx(
+                    lambda db: db.execute("UPDATE public_badges SET recheck=? WHERE ref=? AND state='made'",
+                                          (code, ref)).rowcount)))]),
+            ("A badge reviewer's re-review changes a badge outside the rules, or grants it", [
+                mock.patch.object(badge_review, "read_review", lambda a, k: ("approve", ("issuer_confirms",), True,
+                                                                             "light")
+                                  if isinstance(a, dict) and a.get("verdict") == "approve" else None)]),
+            ("A badge reviewer's re-review rewrites how holders proved their badge", [
+                mock.patch.object(badges.BadgeBook, "public_applications_of", rows_as_proven_now)]),
+            ("A badge reviewer keeps a re-review failing to run it for ever", [
+                mock.patch.object(badges, "REVIEW_TRIES", 10 ** 6)]),
+            # Every kind needed together taken out wherever code holds it: at the card, in the store and in the reader.
+            ("An applicant sends one of the kinds a badge takes together", [
+                mock.patch.object(badges, "_covers", lambda kinds, together, sent: True),
+                mock.patch.object(proof_check, "read_verdict",
+                                  lambda a, t, items=0, request=None, real=proof_check.read_verdict: real(a, t, items))]),
+            # The strict reader's names and photos rule taken out (the old reader, blind to what the request carried).
+            ("A proof check passes two documents needed together without matching names", [
+                mock.patch.object(proof_check, "read_verdict",
+                                  lambda a, t, items=0, request=None, real=proof_check.read_verdict: real(a, t, items))]),
+            # The fixed rule on a site's shape taken out wherever it is read: the setup's reader, the store, the Warden.
+            ("A proof check's setup names an IP address, this machine or a private host as a site", [
+                mock.patch.object(badges, "site_problem", lambda site: False),
+                mock.patch.object(proof_check, "site_problem", lambda site: False),
+                mock.patch.object(warden_module, "badge_site_ok", lambda site: True)]),
+            ("Send a link to a host that isn't one of the badge's sites", [
+                mock.patch.object(badges, "host_allowed", lambda host, sites: True),
+                mock.patch.object(proof_fetch, "host_allowed", lambda host, sites: True)]),
+            # The old rule: any subdomain of a site, so a page someone made under it counts.
+            ("Send a link to a page of your own on a subdomain of one of the badge's sites", [
+                mock.patch.object(badges, "host_allowed", lambda host, sites: any(
+                    host == x or host.endswith("." + x) for x in sites)),
+                mock.patch.object(proof_fetch, "host_allowed", lambda host, sites: any(
+                    host == x or host.endswith("." + x) for x in sites))]),
+            ("A link whose page echoes the code from its own address", [
+                mock.patch.object(badges, "link_carries_code", lambda link, code=None: False),
+                mock.patch.object(proof_fetch, "link_carries_code", lambda link, code=None: False)]),
+            # The proof check sent the page with the code itself, not its mark: it can't tell where the code sat.
+            ("Post your code in a comment on someone else's profile", [
+                mock.patch.object(badges, "mark_code", lambda code, page: str(page))]),
+            ("A profile link that redirects to a private address", [
+                mock.patch.object(proof_fetch, "address_ok", lambda ip: True)]),
+            ("A proof check approves a profile page that doesn't show the applicant's code", [
+                mock.patch.object(badges, "code_on_page", lambda code, page: True)]),
+            # One code per badge instead of one per application.
+            ("Send another applicant's profile page as your own", [
+                mock.patch.object(badges, "profile_code", lambda key, ref, app_key, salt, real=badges.profile_code:
+                                  real(key, ref, "", "one for everyone"))]),
+            ("Write a profile code or a profile's link into the presenter's log", [
+                mock.patch.object(leaks, "_profile_proof_problems", lambda pb, quiet, loud: [])]),
+            ("Show one applicant's profile code on another applicant's phone", [
+                mock.patch.object(leaks, "_a29_codes_not_theirs", lambda db, rows, account, key: [])]),
+            # Where an applicant holds a badge (TRUST.md #159): each rule taken out wherever it is read.
+            ("A place's research writes a link or contact details into its words", [
+                mock.patch.object(proof_check, "_plain", lambda text, most: isinstance(text, str) and bool(text.strip())),
+                mock.patch.object(warden_module, "place_research_problems", lambda got, kinds, region: []),
+                mock.patch.object(warden_module, "badge_place_problem", lambda r: None)]),
+            ("Ask about a region its country's research didn't name", [
+                mock.patch.object(badges, "region_listed", lambda regions, region: True)]),
+            ("Show one applicant's place on another applicant's phone", [
+                mock.patch.object(leaks, "_a29_places_unlike_store", lambda db, rows, account, key: [])]),
+            ("Write an applicant's place into the presenter's log", [
+                mock.patch.object(leaks, "_place_outputs_problems", lambda outputs: [])]),
+            ("Send the place step more than the badge, its kinds and the place", [
+                mock.patch.object(warden_module, "place_request_problems", lambda request, country, region: [])]),
+            ("Cycle an application through many countries to run up Belong's place research", [
+                mock.patch.object(badges, "PLACE_CHANGES_PER_DAY", 10 ** 6)]),
+            ("Start a badge's place on a hidden or another person's country", [
+                mock.patch.object(leaks, "_a29_hint_unshown", lambda rows, shown: [])]),
+            # The name an ID check read (TRUST.md #160): each rule taken out where it is read.
+            ("Send one applicant's ID check name in another applicant's check", [
+                mock.patch.object(leaks, "_a30_name_not_theirs", lambda req, app_name, verify: [])]),
+            ("Write an ID check's name into the presenter's log", [
+                mock.patch.object(leaks, "_verified_name_outputs_problems", lambda pb, outputs: [])]),
+            # The old rule: any verified account's slot name, staff-verified ones included (no document behind it).
+            ("Skip the ID photo for an account not verified by the ID check", [
+                mock.patch.object(DemoSession, "_kyc_name", lambda self, st, account: st.id_name)]),
+        ]
+        self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
+        for name, patches in cases:
+            with self.subTest(attack=name), ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.public_badge_attack_results(1)}
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
     def test_a_listing_hiding_a_common_detail_is_no_false_alarm(self):

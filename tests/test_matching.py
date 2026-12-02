@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 from belong.matching.intent import parse_intent
+from belong.matching.hybrid import LLMMatcher, details_hard
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import (OfflineMatcher, ShownView, details_ok, detail_refs, intent_met, reason_fields,
                                      understood)
@@ -572,12 +573,12 @@ class OpenDetails(unittest.TestCase):
         self.assertTrue(met(boat("pa", ("dinghy", "Keelboat"), "them"), boat("pb", "keelboat")))
 
     def test_what_the_request_is_about_must_be_shared(self):
-        """A "both" detail is about the request itself: both people's must agree, and someone who
-        doesn't show it can't meet a required one."""
+        """A "both" detail is about the request itself: both people's values must agree, and someone who
+        doesn't state it is open on it (unstated is any; OpenOnTheRequest has the rest)."""
         race = lambda pid, *value: crew(pid, *(detail("race", v, about="both") for v in value))
         self.assertTrue(met(race("pa", "autumn regatta"), race("pb", "Autumn Regatta")))
         self.assertFalse(met(race("pa", "autumn regatta"), race("pb", "spring series")))
-        self.assertFalse(met(race("pa", "autumn regatta"), race("pb")))
+        self.assertTrue(met(race("pa", "autumn regatta"), race("pb")))
         self.assertTrue(met(race("pb"), race("pa", "autumn regatta")))  # no wish of their own
 
     def test_details_decide_in_dating_too(self):
@@ -643,6 +644,136 @@ class OpenDetails(unittest.TestCase):
                 self.assertFalse([r for r in p.reason_fields if "mooring" in r], p.reason_fields)
                 self.assertTrue(w.exit_introduction(p, board))
 
+
+
+
+def tongue(value, about="both", required=True, compare="same", steps=()):
+    """The language the crew would talk on board: a wish about the request itself, or (about "me") someone's own."""
+    return detail("crew language", value, about=about, required=required, compare=compare, steps=steps)
+
+
+class OpenOnTheRequest(unittest.TestCase):
+    """A wish about the request itself ("both") is met by someone who doesn't state that detail: what they don't say
+    about the arrangement is any (schema.open_on), strict or not, required or not. And by an own "any", which for the
+    request says they are flexible, even for a strict request. Never when they show a "both" detail none of the
+    wishing listing names (it may be the same thing under another name: schema.unnamed_detail), never for a wish about them, and
+    the rules and the hybrid's hard rules read it the same way (hybrid.details_hard)."""
+
+    def both_ways(self, a, b):
+        va, vb = ShownView(a), ShownView(b)
+        return details_ok(va, vb), details_hard(va, vb)
+
+    def test_someone_who_states_nothing_about_the_request_is_open_on_it(self):
+        for exactness in (0.3, 0.6, STRICT_EXACTNESS, 0.95):
+            for required in (True, False):
+                a = crew("pa", tongue("Portuguese", required=required), exactness=exactness)
+                self.assertEqual(self.both_ways(a, crew("pb")), (True, True), (exactness, required))
+                self.assertTrue(met(a, crew("pb")), (exactness, required))
+                # Their own detail on something the wishing listing names too doesn't change that.
+                self.assertTrue(met(crew("pa", tongue("Portuguese", required=required), sea("some"),
+                                         exactness=exactness), crew("pb", sea("some"))), (exactness, required))
+                # But a detail of theirs the wishing listing doesn't name at all may be the wish under another name
+                # (a fact about themselves, or about the arrangement): never read as open then.
+                if exactness >= STRICT_EXACTNESS or required:
+                    self.assertFalse(met(a, crew("pb", sea("some"))), (exactness, required))
+                    self.assertEqual(self.both_ways(a, crew("pb", detail("talk", "Japanese", about="me"))),
+                                     (False, False) if exactness >= STRICT_EXACTNESS else (False, True))
+
+    def test_an_own_any_on_the_request_meets_even_a_strict_wish(self):
+        for exactness in (0.6, STRICT_EXACTNESS, 0.95):
+            a = crew("pa", tongue("Portuguese"), exactness=exactness)
+            for about in ("both", "me"):
+                self.assertEqual(self.both_ways(a, crew("pb", tongue("any", about=about))), (True, True),
+                                 (exactness, about))
+        # Steps too: a strict wish for one step, against "any" on the same scale.
+        levels = ("first", "second", "third")
+        a = crew("pa", tongue("second", compare="steps", steps=levels), exactness=0.95)
+        self.assertEqual(self.both_ways(a, crew("pb", tongue("any", compare="steps", steps=levels))), (True, True))
+
+    def test_a_different_value_still_fails(self):
+        for exactness in (0.3, 0.6, STRICT_EXACTNESS):
+            for required in (True, False):
+                a = crew("pa", tongue("Portuguese", required=required), exactness=exactness)
+                self.assertEqual(self.both_ways(a, crew("pb", tongue("Japanese"))), (False, False),
+                                 (exactness, required))
+                self.assertFalse(met(a, crew("pb", tongue("Japanese", about="me"))), (exactness, required))
+        a = crew("pa", tongue("Portuguese"), exactness=0.95)
+        self.assertEqual(self.both_ways(a, crew("pb", tongue("portuguese"))), (True, True))
+
+    def test_a_both_detail_the_wishes_dont_name_keeps_the_wish_unmet(self):
+        """It may be the same thing under another name, so a detail named differently costs a match, never makes
+        a wrong one: a required or strict wish fails as before, and the hybrid leaves an "ideally" one to the
+        judge."""
+        renamed = crew("pb", detail("talk on board", "Japanese", about="both"))
+        for exactness in (0.6, STRICT_EXACTNESS):
+            a = crew("pa", tongue("Portuguese"), exactness=exactness)
+            self.assertFalse(details_ok(ShownView(a), ShownView(renamed)), exactness)
+            self.assertFalse(met(a, renamed), exactness)
+        strict = crew("pa", tongue("Portuguese"), exactness=STRICT_EXACTNESS)
+        self.assertEqual(self.both_ways(strict, renamed), (False, False))
+        ideally = crew("pa", tongue("Portuguese", required=False))
+        self.assertEqual(self.both_ways(ideally, renamed), (True, True))  # as before: an "ideally" wish, not strict
+        self.assertEqual(self.both_ways(crew("pa", tongue("Portuguese")), renamed), (False, True))  # judge's call
+        # A "both" detail one of A's wishes does name is no stand-in for this one: B is open on the language.
+        month = lambda value: detail("start month", value, about="both")
+        a = crew("pa", tongue("Portuguese"), month("May"), exactness=STRICT_EXACTNESS)
+        self.assertEqual(self.both_ways(a, crew("pb", month("May"))), (True, True))
+        self.assertEqual(self.both_ways(a, crew("pb", month("June"))), (False, False))
+
+    def test_an_any_under_another_name_is_no_stand_in(self):
+        """A detail the wishing listing doesn't name that says nothing ("any") holds no value the wish could miss,
+        whatever it's called, so the other listing is still open on the wish; one with a value under that name still
+        keeps it unmet."""
+        for exactness in (0.6, STRICT_EXACTNESS, 0.95):
+            for about in ("both", "me"):
+                a = crew("pa", tongue("Portuguese"), exactness=exactness)
+                b = crew("pb", detail("talk on board", "any", about=about))
+                self.assertEqual(self.both_ways(a, b), (True, True), (exactness, about))
+                self.assertTrue(met(a, b), (exactness, about))
+                worded = crew("pb", detail("talk on board", "whichever", about=about))
+                self.assertFalse(details_ok(ShownView(a), ShownView(worded)), (exactness, about))
+
+    def test_a_wish_about_them_still_needs_their_detail(self):
+        # As before: the rules fail a required one; the hybrid leaves one that isn't strict to the judge.
+        for exactness, hard in ((0.6, True), (STRICT_EXACTNESS, False)):
+            a = crew("pa", tongue("Portuguese", about="them"), exactness=exactness)
+            self.assertEqual(self.both_ways(a, crew("pb")), (False, hard), exactness)
+            self.assertFalse(met(a, crew("pb")), exactness)
+        strict_any = crew("pa", tongue("Portuguese", about="them"), exactness=STRICT_EXACTNESS)
+        self.assertEqual(self.both_ways(strict_any, crew("pb", tongue("any", about="me"))), (False, False))
+
+    def test_a_hidden_value_is_never_read(self):
+        """Qualifying reads shown fields only: hiding one's own value of it decides the same as not having one."""
+        a = crew("pa", tongue("Portuguese"), exactness=STRICT_EXACTNESS)
+        hidden = crew("pb", detail("crew language", "Japanese", visibility=HIDDEN))
+        self.assertEqual(self.both_ways(a, hidden), self.both_ways(a, crew("pb")))
+
+    def test_two_listings_one_without_the_detail_are_introduced_and_the_reason_claims_nothing_of_it(self):
+        w, board = warden(), Marketboard()
+        # Both show their own detail of the same name (as two people with the same kind of listing do); only A states
+        # the arrangement.
+        a, b = crew("pa", tongue("Portuguese"), sea("some"), exactness=STRICT_EXACTNESS), crew("pb", sea("some"))
+        for l in (a, b):
+            self.assertTrue(w.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board).accepted,
+                            l.person_id)
+        for matcher in (OfflineMatcher(), LLMMatcher(judge=lambda request: {"pairs": [
+                {"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                for c in request["candidates"]]}, max_pairs_per_run=10_000)):
+            props = [p for p in matcher.match(board).proposals if {p.person_a, p.person_b} == {"pa", "pb"}]
+            self.assertTrue(props, type(matcher).__name__)
+            for p in props:
+                self.assertFalse([r for r in p.reason_fields if "crew language" in str(r)], p.reason_fields)
+                self.assertTrue(w.exit_introduction(p, board))
+        # The same pair where B states another language is not.
+        board2, w2 = Marketboard(), warden()
+        for l in (a, crew("pb", tongue("Japanese"))):
+            self.assertTrue(w2.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board2).accepted)
+        self.assertFalse(OfflineMatcher().match(board2).proposals)
+        # Nor where B shows a detail A's listing doesn't name at all (it may be the language under another name).
+        board3, w3 = Marketboard(), warden()
+        for l in (a, crew("pb", sea("some"), detail("talk", "Japanese", about="me"))):
+            self.assertTrue(w3.admit(Person(l.person_id, True, "25-29", "t", gender_on(l)), l, board3).accepted)
+        self.assertFalse(OfflineMatcher().match(board3).proposals)
 
 
 def repair(pid, seeking, offering, *details, close=False, questions=False, exactness=0.6):

@@ -12,6 +12,10 @@ ExecStart=/usr/bin/python3 -u -m belong serve --port 8000
 Environment=BELONG_REQUIRE_PASSWORD=1
 # Caddy on this machine is the only way in, so its forwarded https header is believed (from loopback only).
 Environment=BELONG_BEHIND_PROXY=1
+# Public badges as they really work (the owner's choice): Belong's AI reviews each new badge, and checks each
+# application's proof, a photo included, with OpenAI's model (TRUST.md #145). Both need OPENAI_API_KEY in .env.
+Environment=BELONG_BADGE_REVIEW=ai
+Environment=BELONG_PROOF_CHECK=ai
 # The accounts: BELONG_ACCOUNT_KEY, BELONG_DB=/var/lib/belong/belong.db and BELONG_HOSTS (this site's name), in a
 # root-only file made once by deploy/setup.sh, apart from the code and from anything a deploy replaces. Without it the
 # service doesn't start.

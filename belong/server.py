@@ -98,9 +98,11 @@ password can open the panel (TRUST.md, limit 34):
   POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
                                         each change a receipt in the log, and kept in out/admin.json (git-ignored) by
                                         the running server only
-  GET  /api/admin/badges                private badges: counts only, floored (admin_badges)
+  GET  /api/admin/badges                private badges: counts only, floored; public badges: names, states and
+                                        floored interest, never who asked (admin_badges)
   POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
-                                        at once (admin_badges_post); holders keep their accounts
+                                        at once (admin_badges_post); holders keep their accounts. {public: approve |
+                                        refuse | remove | clear, ref, ...}: Belong's review of a public badge by hand
 
 Belong staff's person tools (admin_people.py; TRUST.md #103 to #105, #126): on the account site (above), each a
 POST with a JSON body from the app's own pages, for a fresh staff session: /staff/api/people/search {q},
@@ -149,6 +151,7 @@ Trust API (for people and their agents; see the trust page for examples):
 """
 from __future__ import annotations
 
+import base64
 import collections
 import hashlib
 import hmac
@@ -167,6 +170,7 @@ from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
                passkeys, payments, places, plans, probe, signin, stripe_api, switches, tour_agent, usage, usernames)
+from . import badges as badges_module
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
@@ -203,6 +207,7 @@ PRODUCT_FILES = {
     "/apple-touch-icon.png": (WEB / "apple-touch-icon.png", "image/png"),
     "/app.js": (WEB / "app.js", _JS),
     "/app.css": (WEB / "app.css", "text/css; charset=utf-8"),
+    "/talk.js": (WEB / "talk.js", _JS),
 }
 FILES = {**DEMO_FILES, **PRODUCT_FILES}
 # The web app's tour (belong/web/tour/): a fixed list, never a path from the URL. Its sample data and the narration's
@@ -225,11 +230,13 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 
 # How many synthetic people the demo starts with (BELONG_PEOPLE; tests use DemoSession's own 300).
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
-SESSION = DemoSession(people=PEOPLE)
+SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto")
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
 # synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
-# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True)
+# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
+# badge applications is opt-in here as everywhere (BELONG_PROOF_CHECK=ai with OPENAI_API_KEY; TRUST.md #145): a key alone
+# never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
+APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto", proof_checker="auto")
 
 # action -> function(session, body)
 ACTIONS = {
@@ -260,6 +267,8 @@ ACTIONS = {
                                           {"notify_close": b["close"] is True, "notify_questions": b["close"] is True}
                                           if isinstance(b.get("close"), bool) else b.get("prefs")),
     "settings": lambda s, b: s.set_settings(b.get("slot"), b.get("settings")),
+    # The person's profile icon's style, one of schema.AVATAR_STYLES (TRUST.md #138).
+    "set_avatar": lambda s, b: s.set_avatar(b.get("slot"), b.get("style")),
     "message": lambda s, b: s.send_message(b.get("slot"), b.get("intro_id"), b.get("text")),
     "react": lambda s, b: s.react(b.get("slot"), b.get("intro_id"), b.get("index"), b.get("emoji")),
     "open_listing": lambda s, b: s.open_listing(b.get("slot"), b.get("listing_id")),
@@ -291,7 +300,8 @@ ACTIONS = {
     "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
     "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
     # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
-    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context")),
+    # "_cards": set by the server, True only from the web app, whose chat draws the cards (never the request's own).
+    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context"), b.get("_cards") is True),
     "suggest_ask": lambda s, b: s.suggest_ask(b.get("slot")),
     "app_opened": lambda s, b: s.app_opened(b.get("slot")),
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
@@ -316,6 +326,15 @@ ACTIONS = {
     "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
     "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
     "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
+    # Public badges (badges.py, "Applying"): leave one held, or withdraw an application. Proof goes only through the web
+    # app's own upload path (POST /me/proof), never through an action.
+    "badge_public_leave": lambda s, b: s.badge_public_leave(b.get("slot"), b.get("ref")),
+    # Turn a public badge they hold on (shown on their profile) or off (kept, never shown or used): at most
+    # badges.ACTIVE_MAX on at once.
+    "badge_public_active": lambda s, b: s.badge_public_active(b.get("slot"), b.get("ref"), b.get("active")),
+    # Where they hold a badge they applied for (a country, and a region from its research's list when it asks one).
+    "badge_public_place": lambda s, b: s.badge_public_place(b.get("slot"), b.get("ref"), b.get("country"),
+                                                            b.get("region")),
     # Stripe (payments.py): back from Stripe's page (the page's own same-origin check: a ref, or none for the account's
     # own ID check under way), and the person's own gender when their document gave none. Only with Stripe keys and
     # kept accounts (_pay_post); otherwise there is nothing to finish.
@@ -332,7 +351,7 @@ APP_PHONE_ACTIONS = frozenset({
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday"})
+    "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})
 
 
 class AppLimits(connected.Limits):
@@ -353,7 +372,7 @@ def app_action(name):
 def app_body(body: dict, slot: str, peer) -> dict:
     """A web app action's body, its slot the signed-in account's own (never one the body names) and its peer the
     server's."""
-    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer}
+    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer, "_cards": True}
 
 
 def same_origin_ok(fetch_site, origin, own: str) -> bool:
@@ -912,6 +931,8 @@ def route_kind(path: str):
         return "demo"
     if path in OLD_DEMO_PATHS:
         return "old"
+    if path == "/talk" or path.startswith("/talk/"):  # a chat link and its window (TRUST.md #166)
+        return "product"
     if path in PRODUCT_FILES or path in PRODUCT_PATHS or path in OAUTH_OPEN or \
             path.startswith(("/oauth/", "/auth/", "/me/", "/staff/api/")) or path == "/staff":
         return "product"
@@ -1795,23 +1816,64 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
     return {"banned_extra": banned_rows_shown()}
 
 
+# Proof for a public badge application (POST /me/proof): at most two images as data URLs (the credential document's and,
+# for a badge whose two document kinds are needed together, an identity document's: badges.two_slots), its body at most this.
+PROOF_BODY_MAX = 2 * ((badges_module.PROOF_MAX_BYTES * 4) // 3) + 8 * 1024
+
+
+def proof_photo(value) -> tuple:
+    """A proof photo sent as a data URL ("data:image/jpeg;base64,..."): (bytes, its type), (None, None) when none was
+    sent, or (False, None) when it isn't one of badges.PROOF_TYPES in base64. badges.proof_problem checks the bytes."""
+    if value is None or value == "":
+        return None, None
+    if not isinstance(value, str) or not value.startswith("data:") or ";base64," not in value[:40]:
+        return False, None
+    head, data = value[5:].split(";base64,", 1)
+    if head not in badges_module.PROOF_TYPES:
+        return False, None
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        return False, None
+    return raw, head
+
+
 def admin_badges(session: DemoSession = None) -> dict:
     """Private badges, for the admin panel: counts only (badges by status, holdings in all), each under COUNT_FLOOR said
-    only as "fewer than 20". Never a badge's holders."""
+    only as "fewer than 20". Never a badge's holders. And public badges: counts by state and each proposal's name, state,
+    interest (floored the same way), days, proof and refusal, with the number of people who must ask and whether a
+    review agent runs. Never who asked."""
     session = SESSION if session is None else session
     with session.lock:
-        return {"badges": floored(session.badges.counts())}
+        return {"badges": floored(session.badges.counts()), "public": _public_admin(session)}
+
+
+def _public_admin(session: DemoSession) -> dict:
+    """Call with the session's lock held: the admin panel's public badges (TRUST.md #141: names and floored interest,
+    never who asked)."""
+    from . import badge_review
+    apps, per = session.public_admin_applications(floored)
+    rows = [{**r, "asks": floored(r["asks"]), "applications": per.get(r["ref"])} for r in session.badges.public_rows()]
+    return {"counts": floored(session.badges.public_counts()), "rows": rows, "applications": apps,
+            "threshold": session.plan_numbers["public_badge_interest"], "reviewer": session.badge_reviewer is not None,
+            "checker": session.proof_checker is not None,
+            "kinds": list(badge_review.allowed_kinds(session.verify_on)), "reasons": list(badge_review.REVIEW_CODES)}
 
 
 def admin_badges_post(body: dict, session: DemoSession = None) -> dict:
     """{"find": number}: whether a badge with that number is live, and its name and issuer name (what anyone it was
     offered to saw), so Belong can act on a report; {"revoke": number, "confirm": true}: Belong removes the whole badge
     at once (holders keep their accounts), with an admin_badge_revoked receipt whose commitment alone holds the
-    number."""
+    number. {"public": "approve" | "refuse" | "remove" | "clear", "ref", ...}: Belong's review of a public badge by
+    hand (DemoSession.public_badge_admin), each an admin_public_badge receipt."""
+    session = SESSION if session is None else session
+    if "public" in body:
+        with session.lock:
+            done = session.public_badge_admin(body)
+            return {"badges": floored(session.badges.counts()), "public": _public_admin(session), **done}
     number = body.get("revoke", body.get("find"))
     if not isinstance(number, int) or isinstance(number, bool):
         raise DemoError("Give a badge's number.")
-    session = SESSION if session is None else session
     with session.lock:
         if "revoke" in body:
             if body.get("confirm") is not True:
@@ -2116,12 +2178,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         path = self.path.split("?")[0]
+        talk = path.startswith("/talk/")  # a chat link's window and its reads (TRUST.md #166): never framed, no inline script
         strict = path in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
             if header == "Content-Security-Policy":
-                value = FRAMELESS_CSP if path in FRAMELESS_PAGES else ADMIN_CSP if strict else value
+                value = FRAMELESS_CSP if path in FRAMELESS_PAGES or talk else ADMIN_CSP if strict else value
             self.send_header(header, value)
-        if path in FRAMELESS_PAGES:
+        if path in FRAMELESS_PAGES or talk:
             self.send_header("X-Frame-Options", "DENY")
         cors = self._cors_origin(path)
         if cors is not None:
@@ -2465,6 +2528,7 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json(400, {"error": "Bad request."})
         body["_peer"] = self._peer()  # the server's own, whatever the request said
+        body["_cards"] = False  # the demo's phone draws no chat cards (only the web app's, app_body)
         if path.removeprefix("/api/") in PRESENTER_ONLY and phone is not None:
             return self._json(403, {"error": "Only the presenter's page can do that."})
         if session.store is not None:
@@ -2516,6 +2580,8 @@ class _Handler(BaseHTTPRequestHandler):
         person's own AI's paths."""
         if path in OAUTH_OPEN or path.startswith("/oauth/"):
             return self._oauth_get(path)
+        if path == "/talk" or path.startswith("/talk/"):
+            return self._talk_get(path)
         if path in PRODUCT_FILES and path != "/staff":
             route = PRODUCT_FILES[path]
             if not route[0].is_file():
@@ -2587,7 +2653,23 @@ class _Handler(BaseHTTPRequestHandler):
             return self._my_badges(None)
         if path == "/staff" or path.startswith("/staff/api/"):
             with APP.lock:
-                staff = _staff_gate(APP, self._browser(APP))
+                who = self._browser(APP)
+                staff = _staff_gate(APP, who)
+                stale = None
+                if staff is None and path == "/staff":
+                    # A staff account whose session is past its staff limits (admin_people.SESSION_MAX / SESSION_IDLE):
+                    # that session ends, as Log out does, and the page goes to sign in again rather than answering as
+                    # an unknown page. Anyone not staff still gets the unknown page, so nothing says the page exists.
+                    found = who.resolve("me")
+                    if found.kind == "account" and APP.store is not None and APP.store.is_staff(found.account):
+                        APP.store.end_session(found.token)
+                        APP.challenges.forget(binding=accounts.token_hash(found.token))
+                        who.sign_out("me")
+                        APP.release(found.account)
+                        APP.changes += 1
+                        stale = True
+            if stale:
+                return self._redirect(site_origin() + "/signin.html")
             if staff is None:
                 return self.send_error(404)
             if path == "/staff":
@@ -2604,6 +2686,63 @@ class _Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         return self.send_error(404)
 
+    # -- a chat link and its window (TRUST.md #166) -------------------------------------------------------------------
+
+    def _talk_cookie(self, wid: str) -> str:
+        """A window's own cookie: one per window, so two chat links open in one browser never share one."""
+        return ("__Host-" if self._secure() else "") + "belong_talk_" + wid
+
+    def _talk_wid(self, path: str):
+        """The window id in /talk/w/<id>[/...], or None."""
+        m = re.fullmatch(r"/talk/w/([A-Za-z0-9_-]{16})(/state|/send)?", path)
+        return (m.group(1), m.group(2) or "") if m else (None, None)
+
+    def _talk_get(self, path: str):
+        """GET /talk/<secret>: the window's page, which changes nothing (a link preview or scanner can't spend it); the
+        person's click on it opens the link (POST /talk/open). GET /talk/w/<id>: that window's page. GET
+        /talk/w/<id>/state: that one chat, for that window's own cookie only (DemoSession.talk_state)."""
+        self._who = None
+        wid, rest = self._talk_wid(path)
+        if wid is not None and rest == "/state":
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() != "same-origin":
+                return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            window = parse_cookies(self.headers.get("Cookie", "")).get(self._talk_cookie(wid))
+            with APP.lock:
+                out = APP.talk_state(wid, window)
+            return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
+        if (wid is not None and rest == "") or re.fullmatch(r"/talk/[A-Za-z0-9_-]{43}", path):
+            return self._send(200, (WEB / "talk.html").read_bytes(), _HTML)
+        return self.send_error(404)
+
+    def _talk_post(self, path: str):
+        """POST /talk/open {"link"}: the link's one opening (DemoSession.chat_link_open), from its own page: that window's
+        cookie (HttpOnly, SameSite=Strict, no lifetime, so it goes when the browser closes) and its id; a link opened
+        before, ended or unknown answers only that it has ended. POST /talk/w/<id>/send {"text"}: a message from that
+        window (DemoSession.talk_send). Same origin only."""
+        body = self._read_json()
+        if body is None:
+            return
+        if path == "/talk/open":
+            with APP.lock:
+                opened = APP.chat_link_open(body.get("link") if isinstance(body.get("link"), str) else "")
+            if opened is None:
+                return self._json(410, {"error": "This chat link has ended."})
+            wid, window = opened
+            self._extra_cookies = [f"{self._talk_cookie(wid)}={window}; Path=/; HttpOnly; SameSite=Strict"
+                                   + ("; Secure" if self._secure() else "")]
+            return self._json(200, {"window": wid})
+        wid, rest = self._talk_wid(path)
+        if wid is None or rest != "/send":
+            return self._json(404, {"error": "Not found."})
+        window = parse_cookies(self.headers.get("Cookie", "")).get(self._talk_cookie(wid))
+        with APP.lock:
+            try:
+                APP.talk_send(wid, window, body.get("text") if isinstance(body.get("text"), str) else "")
+            except DemoError as e:
+                return self._json(410 if "ended" in str(e) else 400, {"error": str(e)})
+            out = APP.talk_state(wid, window)
+        return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
+
     def _product_post(self, path: str):
         """The account site's POSTs: Stripe's webhook and the person's own AI's paths (their own checks), the sign-in
         and sign-up routes the website's page calls (/auth/...: its exact origin or the app's own), the account page's
@@ -2612,6 +2751,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._stripe_webhook()
         if path in ("/mcp", "/mcp/", "/oauth/register", "/oauth/token", "/oauth/revoke"):
             return self._oauth_post(path)  # called by an AI's servers: no cookie is ever read here
+        if path == "/talk/open" or path.startswith("/talk/w/"):
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            return self._talk_post(path)
         if path == "/puzzle/solve":
             if not self._same_origin():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -2631,6 +2774,12 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._same_origin():
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
             return self._tour_concierge()
+        if path == "/me/proof":
+            if not self._same_origin():
+                return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
+            if self._no_store():
+                return
+            return self._proof_upload()
         if path.startswith("/me/"):
             if not (self._same_origin() or (site_me(path) and self._from_site())):
                 return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
@@ -2875,6 +3024,52 @@ class _Handler(BaseHTTPRequestHandler):
                 if st is not None and meter is not None:
                     APP._charge(st, meter.tokens, st.main_chat)  # its plan's notice where the Concierge's turns put it
         return self._json(200, out)
+
+    def _proof_upload(self):
+        """POST /me/proof, from the web app's own page only: {"ref", "photo": a data URL of an image or null, "id_photo": a
+        data URL of an identity document's photo or null (a badge whose two document kinds are needed together:
+        badges.two_slots), "link": the https link to their own public profile or null (a badge proven by a code on one), "text": a
+        line or null, "answers": refused for every badge, as no public badge is proven by answers (badges.RETIRED_KINDS)}, the signed-in account's proof for its own application (DemoSession.badge_proof), in a body of at
+        most PROOF_BODY_MAX (the only route that takes more than MAX_BODY). Decoded here and handed on in memory: never
+        written to disk or logged, never in an answer. The reply is the new view."""
+        length = self._body_length()
+        if length is None:
+            return self._json(400, {"error": "Bad request: Content-Length"})
+        if length > PROOF_BODY_MAX:
+            return self._json(413, {"error": badges_module.PROOF_PROBLEMS["photo"]})
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self._json(400, {"error": "Bad request."})
+        photo, mime = proof_photo(body.get("photo"))
+        id_photo, id_mime = proof_photo(body.get("id_photo"))
+        if photo is False or id_photo is False:
+            return self._json(400, {"error": badges_module.PROOF_PROBLEMS["photo"]})
+        session = APP
+        with session.lock:
+            who = self._browser(session)
+            phone = who.resolve("me")
+            if phone.kind != "account":
+                return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
+            if not APP_LIMITS.allow([("any", phone.account), ("write", phone.account)]):
+                return self._json(429, {"error": connected.TOO_MANY})
+            try:
+                answers = body.get("answers")
+                link = body.get("link")
+                session.badge_proof(phone.slot, body.get("ref"), photo, mime, body.get("text"),
+                                    answers if isinstance(answers, list) else None, id_photo, id_mime,
+                                    link if isinstance(link, str) else None)
+            except DemoError as e:
+                return self._json(400, {"error": str(e)})
+            finally:
+                body = photo = id_photo = answers = link = None  # the request's own copy of the proof goes now
+            session.changes += 1
+            found = self._app_view(session, who, phone)
+        if found is None:
+            return self._json(500, {"error": "Belong couldn't show that safely."})
+        return self._json(200, {"phone": found[0], "version": found[1], "result": None})
 
     def _me_post(self, name: str):
         """/me/<name>: the account page's changes, each for this browser's own signed-in account, the reply its new
@@ -3844,6 +4039,8 @@ def _match_if_due(session: DemoSession) -> None:
     a tool (connected.Tools' tick), so nothing runs while nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
     its last run sent something, plus once a minute anyway. Call with the session's lock held."""
     session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
+    session._reviews_soon()  # Belong's review of public badges waiting for it, on a thread of its own
+    session._checks_soon()  # Belong's proof checks of applications waiting for it, likewise
     now, last = time.monotonic(), _last_match.get(id(session))
     if last is not None:
         changed = last["more"] or _activity(session) != last["seen"]
@@ -4004,6 +4201,74 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     return store
 
 
+# The addresses a server on this computer alone listens on: the only ones the local Matchmaker AI switch works on.
+LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+# What a hosted server sets (deploy/setup.sh, deploy/belong.service), whatever address it listens on: the hosted VM
+# listens on loopback behind its proxy, so the address alone never says a server is on this computer alone.
+HOSTED_SETTINGS = ("BELONG_HOSTS", "BELONG_DB", "BELONG_REQUIRE_PASSWORD", "BELONG_PASSWORD")
+
+
+def local_only(host: str, environ=os.environ) -> bool:
+    """Whether a server is on this computer alone: it listens on loopback and none of a hosted
+    server's settings (HOSTED_SETTINGS) is set to anything."""
+    return host in LOOPBACK_HOSTS and not any((environ.get(k) or "").strip() for k in HOSTED_SETTINGS)
+
+
+# Pre-alpha testing (the owner's choice): this many simulated test people in San Francisco, every last
+# name a color ("Sam Fuchsia") so anyone can tell them apart, are added to the real accounts' session on every server,
+# the live one included, each time it starts. They are never written to the accounts' database, so they're gone on the
+# next start without them. To remove all of them: set this to "" (or delete the file) and deploy; or, without a
+# deploy, set BELONG_TEST_PEOPLE=off in the server's .env and restart it. Built by tools/make_test_people.py.
+PRE_ALPHA_TEST_PEOPLE = "test_people_sf.json.gz"
+
+
+def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
+    """The simulated test people: BELONG_TEST_PEOPLE names a JSON file (.gz too)
+    {"people": [{"name", "gender", "birthday", "listing": the body DemoSession.submit takes}]}, "off" turns them off,
+    and unset it is the packaged pre-alpha file (PRE_ALPHA_TEST_PEOPLE) while there is one. Added to the real accounts'
+    session (DemoSession.add_test_people) and back after every reset, on any server (the owner's choice for pre-alpha
+    testing). How many were added."""
+    import gzip
+    path = (environ.get("BELONG_TEST_PEOPLE") or "").strip()
+    if path.lower() == "off":
+        print("Test people: off (BELONG_TEST_PEOPLE=off).", flush=True)
+        return 0
+    if not path:
+        packaged = Path(__file__).resolve().parent / PRE_ALPHA_TEST_PEOPLE if PRE_ALPHA_TEST_PEOPLE else None
+        if not packaged or not packaged.is_file():
+            return 0
+        path = str(packaged)
+    try:
+        raw = Path(path).read_bytes()
+        data = json.loads((gzip.decompress(raw) if path.endswith(".gz") else raw).decode("utf-8"))
+    except (OSError, ValueError, EOFError) as e:
+        print(f"Test people: none added, {path} can't be read ({e.__class__.__name__}).", flush=True)
+        return 0
+    people = data.get("people") if isinstance(data, dict) else None
+    with app.lock:
+        added, refused = app.add_test_people(people if isinstance(people, list) else [])
+    for name, why in refused:
+        print(f"Test person {name} skipped: {why}", flush=True)
+    print(f"Test people: {added} simulated people added from {Path(path).name}", flush=True)
+    return added
+
+
+def load_local_matchmaker(app: DemoSession, host: str, environ=os.environ) -> bool:
+    """A local test server's real accounts matched by the Matchmaker AI (TRUST.md #163): BELONG_LOCAL_MATCHMAKER=ai,
+    honored only when the server is on this computer alone (local_only), refused with a printed line otherwise. Off
+    unless set. Whether it is on."""
+    if (environ.get("BELONG_LOCAL_MATCHMAKER") or "").strip().lower() != "ai":
+        return False
+    if not local_only(host, environ):
+        print("BELONG_LOCAL_MATCHMAKER is ignored: the Matchmaker AI is for real accounts only on a server on this "
+              "computer alone.", flush=True)
+        return False
+    with app.lock:
+        status = app.use_ai_matchmaker_locally()
+    print(f"Local test server: real accounts matched by {status}", flush=True)
+    return app.local_ai
+
+
 def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> list:
     """What would break the line between real accounts and the demo (TRUST.md #127, #128), in words with no data:
     serve() refuses to start with any."""
@@ -4011,9 +4276,11 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
     from .matching.matcher import OfflineMatcher
     checks = [(app.real, "the account site's session isn't one of real accounts"),
               (not app.personas, "the account site's session has synthetic people"),
-              (isinstance(app.matcher, OfflineMatcher), "real accounts aren't matched by the rules alone"),
+              (isinstance(app.matcher, OfflineMatcher) or (app.local_ai and local_only(_bound_host)),
+               "real accounts aren't matched by the rules alone"),
               (app.llm is None or isinstance(app.llm, OpenAIAgent), "real accounts have an agent other than OpenAI's"),
-              (app._judge is None, "real accounts have a Matchmaker AI's judge"),
+              (app._judge is None or (app.local_ai and local_only(_bound_host)),
+               "real accounts have a Matchmaker AI's judge"),
               (app.clock is app.wall, "real accounts don't run on real time"),
               (app is not demo, "the account site and the demo are one session"),
               (app.store is None or app.store is not demo.store, "the account site and the demo share a store"),
@@ -4033,6 +4300,8 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     with APP.lock:
         load_admin(APP, _admin_path)
     open_accounts(APP)
+    load_test_people(APP, host)
+    load_local_matchmaker(APP, host)
     with SESSION.lock:
         SESSION.attach_store(AccountStore(":memory:"), secrets.token_bytes(32))
         SESSION.hosts = allowed_hosts
@@ -4057,7 +4326,8 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
     print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
-          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: the rules Matchmaker, "
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + ("the Matchmaker AI (local test server), " if APP.local_ai else
+                                                  "the rules Matchmaker, ")
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),
           flush=True)
     if os.environ.get("BELONG_ADMIN_PASSWORD"):

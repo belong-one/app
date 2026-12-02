@@ -270,3 +270,8 @@ def canonical_place(city, country_text) -> tuple:
         if place:
             return place.name, place.country
     return city, (country_name(country_text) or country_text) if country_text else None
+
+
+def countries() -> list:
+    """Every country in the list as (two-letter code, English name), once each, in no particular order."""
+    return sorted(set(_data().countries.values()))

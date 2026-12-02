@@ -36,11 +36,11 @@ let missed = [];        // anything a step could not find to press or type into:
 const App = () => window.BelongApp;
 const steps = () => data.steps;
 const groupOf = i => data.legend.findIndex(g => g.steps.includes(steps()[i].id));
-// The dashboard and the phone's layout draw different controls, so a step may say what it presses on the phone
-// (phone_do) and what it points at there (phone_ring); otherwise the same serves both.
-const onPhone = () => !App().isDesk();
-const doOf = s => (onPhone() && s.phone_do) || s.do;
-const ringOf = s => (onPhone() && s.phone_ring !== undefined ? s.phone_ring : s.ring);
+// The tour plays on the dashboard's layout alone (the owner's choice): on a narrower window it pauses and says so
+// (narrowCheck), and the page never offers it there.
+const narrow = () => !App().isDesk();
+const doOf = s => s.do;
+const ringOf = s => s.ring;
 // A ring is a selector, {in: an id, up: the nearest enclosing selector}, {last: a selector's last match}, or a list of
 // those (the first one on screen).
 function findRing(spec) {
@@ -208,6 +208,7 @@ const ACTIONS = {
   info_remove(b) { state.info = state.info.filter(x => !(x.key === b.key && x.visibility === b.visibility)); return true; },
   settings(b) { Object.assign(state.settings, b.settings || {}); return true; },
   tab_settings(b) { Object.assign(state.tab, b.settings || {}); return true; },
+  set_avatar(b) { state.avatar = b.style; return true; },  // the sample's own profile icon, in this browser alone
   suggest_ask() {
     if (state.suggestion) { state.offered_suggestion = clone(state.suggestion); reply(fill(data.concierge.suggest, state.suggestion), { about: "suggest", at: new Date().toISOString() }); }
     return true;
@@ -557,7 +558,7 @@ function setCam(c) {
 function zoomOut() { if (cam.s !== 1 || cam.x || cam.y) setCam({ s: 1, x: 0, y: 0 }); }
 // Zoom so el fills at most `share` of the window (never past `most`), centered on it.
 async function zoomOn(el, most = 1.5, share = 0.6, recenter = false) {
-  if (fast || onPhone()) { zoomOut(); return; }
+  if (fast) { zoomOut(); return; }
   if (!el || !el.getBoundingClientRect) return;  // nothing to show yet: the camera stays where it is
   const r = el.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
   // Already zoomed in and it's wholly in view (a detail on the profile it is showing, the next step's part of the same
@@ -579,13 +580,8 @@ async function zoomOn(el, most = 1.5, share = 0.6, recenter = false) {
   await sleep(CAM_MS);
   placeRing();
 }
-// What the tour shows or presses is brought on screen first (a match card below a listing's profile on the phone).
-// Only on the phone's layout: on the dashboard the camera shows things, and scrolling a zoomed page would pan it under the
-// pointer.
-function bringIn(el, where) { if (!onPhone()) return; try { if (el && el.scrollIntoView) el.scrollIntoView({ block: where, inline: "nearest" }); } catch (e) { /* older browsers */ } }
 async function pointAt(el, press = true) {
   if (fast || !el || !el.getBoundingClientRect) return;
-  bringIn(el, "center");
   // Something inside the part a step is about (a detail on the profile, the Concierge's box): the camera frames that part
   // once and holds; anything else (the menu button, New listing) it zooms in on itself.
   // Once a part of the list has framed what it is about, the camera stays fixed for the rest of it: whatever is pressed
@@ -738,7 +734,6 @@ async function run(a, g0) {
     if (fast) return;
     const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (still) { await pointAt(el, false); pointed = null; return; }
-    bringIn(el, "nearest");
     const W = window.innerWidth, H = window.innerHeight;
     const r = el.getBoundingClientRect(), pad = typeof a.pad === "number" ? a.pad : 14;   // (pad: a tighter loop)
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rx = r.width / 2 + pad, ry = r.height / 2 + pad;
@@ -812,13 +807,12 @@ async function run(a, g0) {
 class Missed extends Error {}
 function miss(what) {
   const step = current >= 0 ? steps()[current].id : null;
-  missed.push({ step, what, phone: onPhone() });
+  missed.push({ step, what });
   if (typeof console !== "undefined" && console.warn) console.warn(`Tour step ${step}: ${what} isn't on screen`);
   throw new Missed(what);
 }
-// Checkpoints remember the layout they were made in: a screen saved on the dashboard means nothing on the phone.
-// (never with the Concierge busy: an answer on its way when a step is saved is let go when it is put back)
-function save(i) { const c = clone(state); c.main_busy = false; checkpoints[i] = { state: c, seq, ui: App().snapshot(), desk: App().isDesk() }; }
+// (A checkpoint is never saved with the Concierge busy: an answer on its way when a step is saved is let go when it is put back)
+function save(i) { const c = clone(state); c.main_busy = false; checkpoints[i] = { state: c, seq, ui: App().snapshot() }; }
 function restore(i) {
   const c = checkpoints[i]; if (!c) return false;
   settle();
@@ -835,7 +829,7 @@ function restore(i) {
 // The checkpoint for step i: saved when the step before it finished, else made by replaying from the nearest one. The
 // replay belongs to its play (my): one a newer play took over from stops at once.
 async function reach(i, my) {
-  const desk = App().isDesk(), usable = k => checkpoints[k] && (k === 0 || checkpoints[k].desk === desk);
+  const usable = k => !!checkpoints[k];
   if (usable(i)) return restore(i);
   let k = i; while (k > 0 && !usable(k)) k--;
   restore(k);
@@ -855,7 +849,7 @@ async function playStep(i, my) {
   const voice = playAudio(s.audio);
   // After the step's presses: the camera stays while what the step is about is still partly in view; otherwise it frames it.
   const focus = async () => {
-    const el = findRing(ringOf(s)); bringIn(el, "nearest"); placeRing();
+    const el = findRing(ringOf(s)); placeRing();
     if (!alive(my) || !el || !el.getBoundingClientRect) return;
     const r = el.getBoundingClientRect(), seen = r.right > 0 && r.bottom > 0 && r.left < window.innerWidth && r.top < window.innerHeight;
     if (!(cam.s > 1 && seen) && !holds(i, el)) await zoomOn(el, 1.35, 0.9);
@@ -989,7 +983,7 @@ async function begin(welcome) {
   gen++; stopAudio(); closeCard();
   { const c = $("tour-cursor"); if (c) c.remove(); hand.shown = false; hand.moving = 0; clearHover(); }
   state = fresh(); current = -1; played = new Set(); lastDone = false; checkpoints = {}; running = false; playAll = false; missed = []; legendPos = null; paused = null;
-  App().useTour(view(), transport); deskWas = App().isDesk();
+  App().useTour(view(), transport);
   Object.assign(App().ui, { nav: "belong", page: null, selected: "t-movies", drafting: null, thread: null, phone: { screen: "belong" } });
   // Maya has read her chat with Inés already (Found shows it read, at the bottom); Rafael's last message is new to her.
   App().ui.seen = Object.fromEntries((data.read || []).map(id => [id, ((intro(id)[1] || {}).thread || []).length]));
@@ -997,11 +991,12 @@ async function begin(welcome) {
   save(0);
   drawLegend();
   if (welcome) card("welcome");
+  narrowCheck();
 }
 function leave() {
   gen++; running = false; playAll = false; stopAudio(); settle();
   setCam({ s: 1, x: 0, y: 0 });
-  for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm"]) { const el = $(id); if (el) el.remove(); }
+  for (const id of ["tour-legend", "tour-card", "tour-cursor", "tour-ring", "tour-caption", "tour-confirm", "tour-narrow"]) { const el = $(id); if (el) el.remove(); }
   clearHover();
   setPref("seen", true);
   active = false; syncPointer();
@@ -1010,24 +1005,27 @@ function leave() {
 let active = false;
 document.addEventListener("click", e => { if (active) onClick(e); }, true);
 document.addEventListener("pointerdown", e => { if (active) onDown(e); });
-// A resize or a rotation: the ring and the legend follow at once. Crossing between the dashboard and the phone's layout
-// mid-step draws different controls, so the step starts again from its checkpoint in the new layout (after the page
-// has redrawn itself for it).
-let deskWas = null, relayout = 0;
+// A resize or a rotation: the ring and the legend follow at once. Narrower than the dashboard's layout, the tour pauses
+// where it is and says it needs a wider window; wide again, the notice goes and Resume plays on from that step.
+let relayout = 0;
+function narrowCheck() {
+  const el = $("tour-narrow");
+  if (!active || !narrow()) { if (el) el.remove(); return; }
+  if (running) pause();
+  if (el) return;
+  const box = document.createElement("div"); box.id = "tour-narrow"; box.className = "tour-welcome tour-narrow";
+  box.innerHTML = `<div class="card md" role="alertdialog" aria-modal="true" aria-labelledby="tour-narrow-t">
+    <p class="body-l" id="tour-narrow-t" style="margin:0">The tour plays in a wider window.</p>
+    <div class="row"><button class="btn ghost" id="tour-narrow-leave" data-tour="leave">Leave the tour</button></div></div>`;
+  document.body.appendChild(box);
+}
 window.addEventListener("resize", () => {
   if (!active) return;
   zoomOut();
   if (hand.shown) { drawHand(drawn.x, drawn.y); if (!hand.moving) { hand.x = drawn.x; hand.y = drawn.y; } }   // back inside the window
   placeRing();
   clearTimeout(relayout);
-  relayout = setTimeout(() => {
-    const d = App().isDesk(), was = deskWas; deskWas = d;
-    placeRing();
-    if (was === null || was === d || !running || current < 0) return;
-    const g = groupOf(current), all = playAll;
-    gen++; running = false; settle();
-    playAll = all; playGroup(g);
-  }, 120);
+  relayout = setTimeout(() => { placeRing(); narrowCheck(); }, 120);
 });
 // What a step points at can move as the page settles (a box growing, a pane sliding): the ring follows it.
 setInterval(() => { if (active && running) placeRing(); if (active) { showProgress(); drawCaption(); } }, 250);

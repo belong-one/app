@@ -114,6 +114,18 @@
       <p class="ok" id="badge-status" role="status"></p>
       <p class="note">Counts only, never a holder. Revoking ends a badge for every holder at once; they keep their accounts.</p>
     </section>
+    <!-- Public badges (SPEC §2, "Badges", "Public badges"): names and floored interest, never who asked; Belong's
+         review by hand when no review agent runs. -->
+    <section class="card" aria-labelledby="public-title">
+      <h2 class="heading-s" id="public-title">Public badges</h2>
+      <dl class="counts" id="public-counts"></dl>
+      <p class="note" id="public-review"></p>
+      <h3 class="label">Applications</h3>
+      <dl class="counts" id="public-apps"></dl>
+      <ul id="public-list" style="list-style: none; padding: 0; margin: var(--space-4) 0 0; display: grid; gap: var(--space-3)"></ul>
+      <p class="ok" id="public-status" role="status"></p>
+      <p class="note">Names and counts only, never who asked or applied, and never a proof.</p>
+    </section>
     <!-- Words that aren't allowed (banned.py; SPEC §2): Belong staff's additions to the published list, each masked. -->
     <section class="card" aria-labelledby="words-title">
       <h2 class="heading-s" id="words-title">Words not allowed</h2>

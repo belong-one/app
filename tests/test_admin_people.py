@@ -444,11 +444,21 @@ class Served(unittest.TestCase):
         now = datetime.fromisoformat(self.session._real_now().rstrip("Z"))
         stale = (now - timedelta(hours=9)).isoformat() + "Z"
         for b in (self.browser(), self.browser(self.slot), self.browser(self.staff_slot, stale)):
-            self.assertEqual(b.get("/staff")[0], 404)
             self.assertEqual(b.get("/staff/api/numbers")[0], 404)
             status, out = b.post("/staff/api/people/search", {"q": "odi"})
             self.assertEqual((status, out), (404, Browser(self.port).post("/staff/api/nothing", {})[1]))
+        for b in (self.browser(), self.browser(self.slot)):
+            self.assertEqual(b.get("/staff")[0], 404)  # not staff: no such page
         self.assertEqual(self.staff().get("/staff")[0], 200)
+
+    def test_a_staff_session_past_its_limits_is_signed_out_and_sent_to_sign_in(self):
+        from datetime import datetime, timedelta
+        now = datetime.fromisoformat(self.session._real_now().rstrip("Z"))
+        b = self.browser(self.staff_slot, (now - timedelta(hours=9)).isoformat() + "Z")
+        status, _ = b.get("/staff")
+        self.assertEqual(status, 303)
+        self.assertTrue(b.last_headers["Location"].endswith("/signin.html"))
+        self.assertEqual(b.get("/staff")[0], 404)  # its session ended: now just a browser signed out
 
     def test_the_mark_is_set_only_on_the_server(self):
         account = self.session.account_of[self.slot]

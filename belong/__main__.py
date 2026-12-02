@@ -44,6 +44,7 @@ from pathlib import Path
 
 from .matching.hybrid import MAX_PAIRS_PER_RUN
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
+from .probe import public_badge_pass
 from .sim import RUN_FORMAT, belong_tab, connected_ai_pass, payments_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
@@ -223,6 +224,19 @@ def main(argv=None) -> int:
         _leaks(paid["leak_report"], "  ")
         if not paid["stripe_requests"]:
             print("  FAIL - the payments pass sent nothing to Stripe, so A21 and A22 read nothing")
+        # Public badges applied for through the chat (probe.public_badge_pass): people's agents choose the names and
+        # proof, Belong's review and proof check stand-ins (hostile_reviewer and hostile_checker with --matcher hostile,
+        # which must open and grant nothing); the pass fails unless applications were let out and a review and a proof
+        # check were sent, so A29 and A30 always read real ones.
+        public = public_badge_pass(seed=args.seed, hostile=hostile)
+        print(f"Public badges (applied for through the chat): lists of applications let out: {public['asks']}   "
+              f"reviews sent: {public['requests']}   names given to agents: {public['lists']}   opened: "
+              f"{public['made']}   proof checks sent: {public['checks']}   held: {public['held']}")
+        _leaks(public["leak_report"], "  ")
+        if not (public["asks"] and public["requests"] and public["lists"] and public["checks"]) \
+                or (hostile and (public["made"] or public["held"])) or (not hostile and not public["held"]):
+            print("  FAIL - the public badge pass let nothing out, sent no review or proof check, or a hostile review "
+                  "or check opened or granted a badge")
         reports = [result, dialects, mine, *(r for _, *runs in [*invented, *other] for r in runs), paid]
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
@@ -232,7 +246,9 @@ def main(argv=None) -> int:
         elif options:
             _ai_summary(options["judge"])
         return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
-            and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] else 1
+            and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] and public["leak_report"]["ok"] \
+            and public["asks"] and public["requests"] and public["lists"] and public["checks"] \
+            and not (hostile and (public["made"] or public["held"])) and (hostile or public["held"]) else 1
     load_dotenv()
     if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.

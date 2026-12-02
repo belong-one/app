@@ -57,6 +57,9 @@ ACCOUNT_FILES = [
     "accounts.py",
     "passkeys.py",
     "badges.py",  # private badges: kept with the accounts, issuers, codes and holders only as keyed hashes
+    "badge_review.py",  # Belong's review of a public badge's name: what it is sent, and its answer read strictly
+    "proof_check.py",  # Belong's proof check of a public badge application: what it is sent, and its answer read strictly
+    "proof_fetch.py",  # the fetch of a public profile page sent as badge proof: its sites only, public addresses only
     "usernames.py",  # usernames: the shape, reserved names, and the availability check's rate limit
     "admin_people.py",  # Belong staff's person tools: staff accounts marked on the server, their caps
     "signin.py",  # email and password (a keyed scrypt hash), the rules, the limits and the one answer; Google's claims
@@ -222,7 +225,8 @@ def file_sha256(rel: str) -> str:
 # published policy says what is in force then, not what would be with them on.
 ACCOUNTS_WITHOUT_VERIFY = {
     "doors": ["a compute puzzle the server signs and the browser solves, each usable once, under the caps on new "
-              "accounts; Belong never asks for a phone number or an identity document",
+              "accounts; opening an account never asks for a phone number or an identity document (some public badges "
+              "take a photo of an identity document as proof)",
               "accounts opened before through a text message code or a registered AI client keep their door"],
     "verified": "none: no ID check runs, no account is verified and no Verified mark is shown; verification stored "
                 "before is kept untouched and unused",

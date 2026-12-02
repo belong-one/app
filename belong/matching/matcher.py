@@ -48,7 +48,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, HIDDEN, K_CROWD, STRICT_EXACTNESS, Listing, canonical,
-                      comparable, detail_reasons, satisfies, says_nothing, split_key)
+                      comparable, detail_reasons, open_on, satisfies, says_nothing, split_key, unnamed_detail)
 from .contract import FollowUp, MatchResult, Matcher, Proposal  # noqa: F401 (re-exported)
 from .intent import GENDERS, ParsedIntent, default_age_range, parse_intent, read_listing  # noqa: F401
 from .marketboard import Marketboard
@@ -376,18 +376,30 @@ WIDE_NET_STEPS = 1
 def details_ok(av: ShownView, bv: ShownView) -> bool:
     """Are A's shown wishes met by B? For each of A's shown "them" and "both" details, B's own shown
     detail of that name ("me" or "both"). A wish that says nothing (schema.says_nothing: "any", or every
-    step of its scale) is always met, so it never asks B to show that detail. One B doesn't show, or
-    that can't be read against the wish (another way of comparing, a step not on the wish's scale, or
-    for a strict A an own "any", which says nothing: schema.comparable), meets it only if A said
-    "ideally" (not required) and isn't strict: a required wish never meets a detail it can't compare,
-    so a detail named or scaled differently costs a match but never makes a wrong one. Otherwise B's
-    value must satisfy the wish (schema.satisfies): a shared value, an own "any" (A not strict), or one
-    of the wished steps, or for a wide net a step next to one on the identical scale. Shown fields only."""
+    step of its scale) is always met, so it never asks B to show that detail. A wish about the request
+    itself ("both") that B is open on is met, strict or not, required or not (schema.open_on): B states
+    no value of that name (unstated is any), unless B shows a detail of its own ("me" or "both") whose
+    name A's listing doesn't use (schema.unnamed_detail: it may be this one under another name), or B's
+    own value is "any". A time or the like said only in B's description isn't read by the rules (the
+    Matchmaker AI's judge reads descriptions). Otherwise
+    one B doesn't show, or that can't be read against the wish (another way of comparing, a step not on
+    the wish's scale, or for a strict A an own "any" on a wish about them, which says nothing:
+    schema.comparable), meets it only if A said "ideally" (not required) and isn't strict: a required
+    wish never meets a detail it can't compare, so a detail named or scaled differently costs a match
+    but never makes a wrong one. Otherwise B's value must satisfy the wish (schema.satisfies): a shared
+    value, an own "any" (A not strict), or one of the wished steps, or for a wide net a step next to one
+    on the identical scale. Shown fields only."""
     strict = av.exactness >= STRICT_EXACTNESS
+    unnamed = None
     for want in av.wishes():
         if says_nothing(want):
             continue
         theirs = bv.own(want.name)
+        if want.about == "both":
+            if unnamed is None:
+                unnamed = unnamed_detail(av.fields, bv.fields)
+            if open_on(want, theirs, unnamed):
+                continue
         if theirs is None or not comparable(want, theirs, strict):
             if want.required or strict:
                 return False

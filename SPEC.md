@@ -100,7 +100,9 @@ on Stripe's own page) when the server runs with Stripe keys, in Stripe's sandbox
 at most 5 sessions an account a day). The check gives Belong only three facts: verified, birthday and gender. Belong
 reads only the date of birth (kept as the account's birthday, which only ever gives its age band; 18 or over), the sex
 on the document and its number, country and type (`payments.facts_from_report`), keeps the birthday, the age band, the
-gender and a keyed hash of the document, and has Stripe redact
+gender and a keyed hash of the document, and, only while the account stays verified by the ID check, the document's
+issuing country as an ISO 3166-1 alpha-2 code, used only for a public badge application's country step (§ "What a badge
+may stand for"), and has Stripe redact
 the session. When the document gives no sex, the person chooses their gender at that moment, and it is kept as stated
 (`gender_stated`), never filled in by a webhook. A new account can sign up straight through the ID check: what it typed
 waits in memory, bound to its browser's own cookie, and only that browser opens the account once the check passes. Its age band and
@@ -333,10 +335,20 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   `Warden.exit_app_view`, with a version (an unchanged one skips a redraw). `light=1` (a hidden tab) has no effects.
 - **Acts** through `POST /me/do/<action>`, only `server.APP_PHONE_ACTIONS`, the slot always the signed-in account's;
   the reply is the new view.
+- **Never down because of one entry** (TRUST.md #152): a person's main chat keeps only entries the exit check passes,
+  each checked once as it is added (`warden.app_chat_entry`, `demo._MainChat`); one that fails is kept as the Warden's
+  fixed line "Something here couldn't be shown." with no cards. A view Belong still refuses (500) leaves the page on its
+  last good view, says so once in fixed words, and keeps reading.
 - **Layout** (desktop): a thin rail with the "Belong." and "Found." tabs; the listings column; one listing frame with its
   Matches and its Listing profile; the Concierge beneath (pinned, floating or minimized). Phone-sized windows get the
   phone's own layout. Menu: Profile (the main profile, Your info, with the Concierge), Settings, Account, Receipts,
   Tour, Log out. Light and dark themes from the design system's tokens.
+- **Profile icon** (Settings, "Profile icon"): the person's own round button and user chip draw their initial in one of
+  fifteen fixed styles (`schema.AVATAR_STYLES`: coral, the default, mint, ink, cream, split, rings, ember, peach, forest, seafoam, sand, slate, dusk, stripes, azure), chosen from a radio
+  group of swatches and applied at once through the one action `set_avatar` (anything off the list is refused, nothing
+  kept). It is kept with the account's settings in the store (`DemoSession.set_avatar`, `_facts`, `seat`), never one of
+  the switches, and shown only to the person (`phone_state["avatar"]`): never on the board, a listing, a match, another
+  phone, an agent's context or a connected AI's tools (TRUST.md #138).
 - **The Concierge** is the person's main agent (§6.2) in one chat: every message carries what is open (`context`:
   "me" for their profile, "new" for a new listing, one of their listing ids, or none), and its log merges the main
   chat with each listing's own by `chat_seq` (a listing agent's reply to a relayed turn is marked `via: "main"`). A new
@@ -433,7 +445,8 @@ Person
                              #   (Marketboard.person_as_of), so audits read the person as they were
 
 Account (on the account only: never on the board, never sent to anyone else)
-  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches)
+  plan: "free" | "monthly"; today's token count and which notices went out; settings ("always ..." switches, and the
+  profile icon's style, one of AVATAR_STYLES, shown only to the person)
 
 Listing                      # several per person (at most 5 live), versioned
   person_id, owner_id
@@ -596,10 +609,22 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   the identical scale). A wish that says nothing ("any", or every step of its scale,
   `schema.says_nothing`) is always met and never asks for the detail. An own "any" meets a wish
   only for a listing that isn't strict (exactness under 0.8, `schema.comparable`), and is never a
-  reason (`schema.meets`). A wish the other listing can't be compared on (no such detail, another
-  way of comparing, a step not on the scale) fails a required wish, and an "ideally" one only at
-  exactness 0.8 or more. So a detail named or scaled differently by two agents costs a match, never
-  makes a wrong one while the wish is required; the shared list (§6) keeps agents' names the same.
+  reason (`schema.meets`). A wish about the request itself (`both`) is met by a listing open on it
+  (`schema.open_on`), at any exactness, required or not: one that states no value of that name (what
+  someone doesn't say about the arrangement is any), unless it shows a detail of its own (`me` or
+  `both`) whose name the wishing listing doesn't use anywhere, which may be the same thing under
+  another name (`schema.unnamed_detail`; one that says "any" never counts, since under any name it holds
+  no value the wish could miss); and one whose own value is "any" (flexible on it), even for
+  a strict listing. A person's agent leaves out something about the request they're open on, rather than
+  wording that they're open, since only an unstated detail or "any" reads as open. An open detail is never a reason. Hidden details are never read, so hiding one's
+  own value is read as not stating it, and the rules don't read descriptions (the Matchmaker AI's
+  judge does), so an arrangement said only in words, never as a detail, is read as unstated.
+  A wish about them always needs their detail. Otherwise a wish the other listing can't be compared
+  on (no such detail, another way of comparing, a step not on the scale) fails a required wish, and an
+  "ideally" one only at exactness 0.8 or more. So a detail named or scaled differently by two agents
+  costs a match, never makes a wrong one while the wish is required (an arrangement said only in a
+  description being the one exception above); the shared list (§6) keeps
+  agents' names the same.
   Matching and the Warden share these comparisons, so they can't disagree.
 - **A wish is required only from the person's own words.** A required wish shuts out every listing
   that doesn't show something to meet it, so an agent's guess must never do that. Whatever agent
@@ -804,34 +829,384 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   as they set it. `belong run` includes a pass big enough for a crowd (`sim.belong_tab`), so A9 and A10
   always audit real outputs.
 
+**Public badges** (`badges.py` public_*, `badge_review.py`, `proof_check.py`; the product: site content, BADGES.md,
+"Public badges"): owned by no one, checked by Belong, applied for through the chat. The person tells their main agent what they want a badge for, in
+their own words; the agent (a model) chooses the badge's name (a short neutral name for the role or status, reusing a
+made badge's name that fits: it is given the made badges' names, public, after `main_agent.MADE_BADGES_PREFIX`, through
+`Warden.exit_public_badge_names`; never a name still waiting) and the proof it proposes (`PROOF_KINDS`: identity
+document, email code, public register, the issuer confirms; an identity document only while the ID check is on) and
+whether it lapses, and calls `apply_for_badge` (`DemoSession._main_apply_for_badge`; exactly those three fields:
+`main_agent.badge_args_ok`). Every ask meets fixed rules first
+(`public_name_problem`: Belong's trust words, official wording, contact details, a slur, 1 to 5 plain words, no word
+passing digits, another script's letters or compatibility forms for its letters (codes such as a level, size, class or ordinal beside a number, numbers inside scripts written without spaces, and the scripts Unicode's highly restrictive profile writes together, where Latin meets the others only beside a short initialism, pass); `public_proof_problem`). Something sensitive about the person is never a reason to refuse a name, neither in the fixed rules nor in the review: applying is their own choice to share it, and a public badge they hold shows only where they choose (today only on their own profile while turned on, and on their own application card). A person has at most `PUBLIC_BADGES_MAX` (3) public badges at once, counting every one of theirs not over (waiting to open, waiting for proof, being checked, held and turned on; closed and refused ones, and held ones turned off, don't count); at the most a new ask or application isn't made (`public_ask` outcome "full"; then `Warden.check_public_badge_count` on their own applications takes back any that got through), the reply says so in fixed words (`main_agent.BADGE_FULL`) with the card of each one that counts under it (never one that is over), and they withdraw one, or turn off or leave a badge, on its card themselves before asking again; never one removed for them, and no daily cap on asking (interest counts different people, so asking again never inflates it). Asks with one key
+(`public_key`: case, widths, accents, look-alike letters and a plural last word read as one) are one proposal; a name someone else asked for and Belong refused starts a new proposal (the refused one keeps its answer for its own askers), so asking never tells that someone asked; an account's deletion takes its asks and any proposal left with none, and sends one in review below the number back to waiting. Tables
+`public_badges` (ref, name, key, state waiting / reviewing / made / refused / removed, days, who reviewed, a refusal's
+code, the proof proposed and the proof made, its severity and review rules' version, why it waits to go back to review,
+its number) and `public_badge_asks` (only a keyed hash of the ref and the account, the name and proof that person's agent
+asked with). No count of anyone's asks or proofs is kept (the old daily proof count's table is dropped when the store
+opens: `accounts.RETIRED_TABLES`); every change to a table's columns takes a new schema version (now 15), so an older
+server refuses the database rather than opening one with columns its audit doesn't know. A refusal stored for a reason no longer one is dropped with its asks when the store
+opens (`BadgeBook._refusals_retired`). Once different people's asks reach the admin number `public_badge_interest` (1 for now), the
+proposal goes to Belong's review: its review agent (`badge_review.AgentReviewer` on the session's model agent's strict
+JSON call; `DemoSession(badge_reviewer=...)`, "auto" on the server, `BELONG_BADGE_REVIEW=ai|rules`), sent only
+`badge_review.request` (name, similar names, allowed kinds, proposed proof, and for a made badge back for review how
+it is proven now and why: `severity`, `recheck`), answer read strictly (`read_review`, with one severity),
+anything else left in review and tried again after 30 minutes (no Belong-wide daily cap on reviews); or, without one, Belong staff in
+the admin panel's Public badges card (approve with proof kinds, lapses and severity, refuse with a reason, remove, clear; each an
+`admin_public_badge` receipt; interest floored). An approval meets the fixed rules again (`public_decide`) and the badge
+is made with its proof written down as fixed kinds. Every public badge is verified (the owner's choice): answers to a few
+questions are no proof kind (`badges.RETIRED_KINDS`, never in `PROOF_KINDS`), not alone and not as one of "any one of
+these", so a name only answers could show (an interest, a pastime, a taste, a fandom) is refused in fixed words, "Belong
+only offers badges it can verify" (`unverifiable`): by the fixed rule when its agent proposes answers or no proof at all
+(`public_proof_problem`), by the review otherwise; never made with lighter proof. A badge made, applied for or held on
+answers before is closed by code when a book opens on the store (`BadgeBook._unverified_removed`: the badge removed with
+`why` `unverifiable`, its setup dropped, every application and holding closed and its person told once; a holding of
+another badge granted on answers closes the same way), and `RULES_VERSION` 7 sends every made badge back to the review
+once. Anything offered again for a light interest will be something other than a badge. "Too broad" is only for a name
+that can't be given one sensible proof at all, never because narrower, professional or specialist kinds of it exist: those
+are their own badges if anyone asks for them. Only a name that would mean a formally granted status whose kinds are proven by entirely different
+documents, with no reading that has one lightest sensible proof, may be answered `narrow` with 2 to 5 narrower names (the
+review's own judgment, no list in code, examples in the prompt unrelated to any report; TRUST.md #154): each through
+`public_name_problem` and `Warden.exit_badge_choices`, never the broad name again; the proposal is refused (`too_broad`,
+nothing made) and keeps those names (`narrower`) while its askers' asks last, offered as buttons on the refusal's own
+reply (the chat entry's `choices`, through `exit_badge_choices` again when offered, `DemoSession._badge_choices`, each
+offer audited by A29 against that very proposal) and in their agent's fixed line (`main_agent.badge_narrower`, "Pick one
+below."); a tap sends "I'd like the ... badge." as their own message, asking as usual. Every refusal records the review
+rules' version it was decided under (column `rules`); when the rules change (`badge_review.RULES_VERSION`), every refusal
+the review agent judged by its own judgment (`badges.JUDGED`: never the fixed rule's codes, a proposal left waiting, or
+Belong staff's) under an older version is retired with its asks (`BadgeBook.public_refusals_retired`, at the session's
+start and where re-reviews run), so asking again reviews the name afresh, at most once per version.
+
+**Shown or off** (`badges.BadgeBook.public_set_active`, `DemoSession.badge_public_active`; TRUST.md #161): every public badge a person holds has a switch on its card, "Shown on your profile". Turned off, it is still held, so they never apply again to bring it back, and it still lapses by its own rules, but it isn't on their profile, isn't shown to anyone and isn't used for anything; turned on, it is as before. At most `badges.ACTIVE_MAX` (3) are on at once: turning on one more is refused in fixed words ("You can show 3 badges at a time. Turn one off first."), by the badge store and again by the Warden's own count (`Warden.check_public_badge_active`), so a person may hold more than 3. A new holding starts on while fewer than 3 of theirs are, else off, and their agent's line and its card say so in fixed words; holdings from before the switch (accounts schema 18) are settled by code the same way, oldest grant first, on their holder's next read. The person's own agent can turn one on or off when asked (`set_badge_active`), through the same method as the tap, and remove one of theirs or withdraw an application when asked, after confirming which (`remove_badge`, the card's own Remove: only their own, in fixed words). Public badges never reach the board, a match, an introduction or the Matchmaker; holders-only listings take private badges alone, which have no switch.
+
+*What a badge may stand for* (TRUST.md #147). General morals and common sense are always the baseline: Belong's review
+(`badge_review.REVIEW_SYSTEM`) refuses a badge that stands for something against the law almost everywhere, doing it or
+being someone who does it now, a status or condition that means doing it again and again included (`illegal`; something
+over, or recovering from it, is not doing it now), or wrong by common sense: harming or endangering people or animals, hate, sexual content, demeaning or degrading people,
+glorifying crime or violence, deceiving or defrauding people (`harmful`), each with fixed plain words in `badges.REFUSALS` ("Belong can't offer that
+badge because it's about something illegal."). A card goes under the reply only when it shows more than the reply says or
+offers something to do: one that is over has no card at all (the reply says why), and the web app gives a card no Open
+control under a reply that already says all it shows. One card per reply about the same thing: apply_for_badge's reply is
+the turn's whole answer about their badges, so a `show_cards` of their badges in the same turn adds nothing
+(`main_agent.covered`, `SAID_BADGES`), and the very same card is never put twice.
+The review is never given a country (the badge is public and owned by no one; `badge_review.REQUEST_KEYS`, audited by
+A29), even when every asker has one, and nothing country-specific is written into a badge; something lawful and ordinary
+in many countries though restricted in some is left to each applicant's own check. A country only informs, and only
+toward refusing: when Belong's ID check (on: `switches.verify_on`) verified the applicant, the issuing country of their
+document, kept as an ISO 3166-1 alpha-2 code alone (`payments.document_country`; `accounts.AccountStore.id_country`,
+only while verified by the ID check; never in `get()`, never written from a phone's save), is read from the ID check at
+the moment the check runs and never held with their proof (`DemoSession._applicant_country`; a kept country step of
+theirs goes from memory once the ID check no longer gives that code: `_drop_country_requests`), and the proof check first
+runs a country step (`DemoSession._country_step`;
+`proof_check.country_request`: the badge's name, its kinds and the code, nothing else; let out only through
+`Warden.exit_country_request`, which checks that shape and the very code; answer read strictly by
+`proof_check.read_country`: allowed, not allowed, or no verdict). A strict not allowed closes that person's application
+alone (`badges.COUNTRY_REFUSAL`, "it isn't allowed in your country") before their proof is sent anywhere; allowed
+grants nothing; no verdict is tried again, then closes. The answer is kept in memory per badge and country. Without a
+country (the ID check off, not done, or verified by hand) the baseline alone decides: no region field, no listing-place
+fallback, never asked. Audited by A22 (the stored code) and A30 (each country request's code is its own applicant's,
+read from the store with the audit's own SQL and from each seated person's slot by the audit's own rule, and no country
+request at all while the ID check is off).
+
+*Applying* (`badges.py` "Applying"; TRUST.md #141, #145, #146, #147). What the person asks for is a badge to hold, so the ask
+is their application. A badge Belong has made: the application starts at once. One not made: it waits ("Your application
+waits until the badge opens", the same words whatever the count), and when the badge is made every asker gets an
+application started under the same keyed hash as their ask (`public_decide`; table `public_badge_apps`), waiting for its
+own proof (`APP_START`), never held. Opening a badge writes two public receipts (reviewed, made) whatever how many asked,
+never one per application. A badge still waiting after 180 days closes for its askers (`not_opened`, its asks deleted at
+once) and is deleted 30 days later. The person can withdraw at any time (`badge_public_leave` -> `public_leave`): a waiting application is their
+ask alone, so it stops counting as interest, a proposal with no ask left goes, and one in review below the threshold
+waits again. The person sends proof on the application's card in the web app (`badgeAppCard`): a photo, shrunk and saved
+again as a JPEG on their own device, and, for a badge a public register shows, a register or license number, through
+POST /me/proof (`_proof_upload`, its own body cap; `badges.proof_problem`: JPEG, PNG or WebP of at most 4 MB, text of at
+most 120 characters, never an email address; no count per account or day, only each application's own tries). Which
+proof shows a badge is Belong's review's choice for that badge, case by case, from the kinds Belong can check now, and
+whether all of them are needed together or any one is enough (`badge_review.read_review`'s `together`, kept on the badge;
+never a rule keyed on severity, which still sets how strictly the AI judges; TRUST.md #157). Code holds only shapes
+(`badges._approval`, `_covers`): with kinds needed together, `public_proof` takes an application only with every one of
+them (each document photo in its own slot, "The document that grants it" and "Your ID" when both document kinds go
+together: `two_slots`; a register number as text; a link for a code on a profile), the examination judges them as one
+proof (with both photos it answers `names_match`, `proof_check.verdict_schema`, and only a strict approve with the names
+matching grants: `read_verdict`; names that don't match send it back as `badges.NAMES_DIFFER`, never naming either), and
+`public_check_decide` never holds one without every kind; a held one says its kinds joined by "and" (`proven_line`). An
+ID photo as badge proof needs no ID check (`badge_review.allowed_kinds` ignores the switch; text codes and the sign-up ID
+check stay off). A code on a public profile (`badges.PROFILE_CODE`; TRUST.md #158): the badge's setup names 1 to 5 sites
+where such a profile shows it (`proof_check.read_setup`'s `sites`, bare public domain names by `badges.site_problem`,
+the Warden's own copy `badge_site_ok`), the card shows the application's own one-time code (`badges.profile_code`, from a
+keyed hash of a random salt on the application, never stored), the sites, a copy button and a field for the https link,
+which must be on one of those sites (`link_problem`); Belong opens the page (`proof_fetch.Fetcher`: public addresses only,
+at most 3 redirects each checked again, text or HTML of at most 1 MB, its visible text kept), code finds the code on it
+(`code_on_page` in `BadgeBook.public_page_checked`; without it `CODE_MISSING`, an unopenable page `PAGE_UNREACHABLE`, and
+nothing goes to the AI), and only then the link and the page's text go to the examination, which judges whether that
+profile shows the badge. The proof is
+held in memory only (`BadgeBook._proofs`) until the decision,
+never 24 hours or more (`PROOF_HOLD_HOURS`, `public_expire_proofs`: then closed as unchecked), at most 200 at once
+(`PROOFS_HELD_MAX`); a new book on a store sends applications left being checked back to waiting for proof
+(`_proofs_lost`). A code sent to an email address isn't a proof kind yet (`badge_review.NOT_YET`). Belong's proof-check
+AI alone decides (`DemoSession.proof_checks`, `proof_check.py`): with the applicant's ID check country, the country step
+first (above); then a research request once per badge (name and proof kinds
+only, with web search: the real documents and records that prove the status, who issues them and how they differ across
+countries), then an examination (badge, proof kinds, research notes, the badge's checklist and where list, and the proof) with web search only by
+`search_allowed` (a register badge and a number-shaped text), both on OpenAI's Responses API, store off; the answer read
+strictly (`read_verdict`: approve with reason shown, refuse with a fixed reason, unsure sent back as not shown, with a
+checklist which item numbers a proof that didn't show it missed, or no verdict; the card and the agent's line say those
+items' own words, TRUST.md #153; and always which part of what was sent a refusal or unsure is about, one of the
+parts that were sent (`verdict_parts`: the document's photo, the ID's photo, the number, the profile link) or all, none
+with an approval: a sent-back proof keeps that part with its reason while it waits for proof again (`again_part`), and the
+card and the agent's line say it in fixed words built from the reason and the part alone, `badges.AGAIN_PART`, TRUST.md
+#149); no verdict (an error or an answer out of shape) is tried again after 1, 5 and 15 minutes
+(`CHECK_BACKOFF_MINUTES`, `backoff_due`) while the card says checking is taking longer (`late`, `CHECK_LATE`), then
+closes; only the error's type name goes to the server's error output (`DemoSession._said_error`); at most 100 checks a
+day; a verdict counts only for the proof it was sent
+(`check_open`). The checker is opt-in: only `BELONG_PROOF_CHECK=ai` with `OPENAI_API_KEY` (`checker_from_env`); turned
+on, the proof (a photo of a real document included) goes to OpenAI. Approved: held, until a year at most or the proof's
+own day when the badge lapses (`HELD_DAYS`); leaving or withdrawing deletes it (`badge_public_leave`), each asked first on
+the card. Without a checker nothing is granted and the card and the agent's reply say checking needs Belong's AI. No
+staff decide an application: the admin panel shows application counts by state, floored
+(`Warden.exit_admin_applications`). The person's phone, web app and agent see only their own applications
+(`badges.applications`, four states: waiting, proof, checking, held; `Warden.exit_badge_applications`), in the
+web app's chat a `badge_application` card, or all of them through `show_cards` kind `badges` ("Here are your public badges
+and applications.", or plainly "You have no public badges or applications right now."). An application that is over, for any reason
+(Belong refused the badge, proof refused for good, tries run out, never checked, the badge removed, it ran out, its
+country, too few asked in time), is deleted from their view at once: no closed card, row, count or chat card. Their agent
+says why once in fixed words (`BadgeBook.public_closures_of`, a note in memory only; `main_agent.badge_closed`;
+`public_outcome` for the reply to an ask), and the store keeps of it only what a fixed rule needs (`_app_closed`: a closure
+in `APP_FINAL`, proofs sent back, a misfit mark; nothing else of it, never shown, deleted after `APP_KEPT_DAYS`); a new book
+on a store trims what was kept before (`_closed_trimmed`). Audited by A29 (no closed row shown) and A30 (no closed row kept
+past its rule's need); a held public badge shows
+only there (not on the demo's phone or its Badges page). The agent's reply is fixed words (`main_agent.BADGE_*`,
+`FIXED`; `BADGE_APPLIED_IN_APP` where the chat draws no cards, `BADGE_APPLIED_NO_CHECK` without a checker). Without a
+model the rule-based agent says it needs Belong's AI agent (`BADGE_NO_AGENT`) and applies for nothing. Audited by A29
+and A30 (A30 also: keyed digests tie each examination to its own application's proof and the badge's notes; no proof
+held 24 hours; each decision's fixed receipt count). Public badges held don't yet count for holders-only listings.
+
+*The ID check's name in place of the ID photo* (TRUST.md #160). For an applicant verified by Belong's ID check, the
+name printed on their identity document as the check read it (`payments.document_name`, `accounts.id_name`, schema version
+16; kept only while the account is verified by the ID check, never shown) stands in for a photo of that document: the card
+asks no ID photo (`id_checked` on their own application row), `BadgeBook.public_proof` (`named`) takes none and counts
+the identity document as sent, and where an identity document alone is enough nothing more need be sent. Their own
+examine request carries `verified_name` (read from the ID check as the check runs, `DemoSession._applicant_name`, let out
+only by `Warden.exit_verified_name`), compared with the credential document's name (`names_match` whenever a photo and the
+name go); a proof whose name is gone by then goes back to waiting for proof (`public_proof_back`). Staff-verified accounts
+and the trial (ID check off) still send the photo.
+
+*Severity, and a badge's proof set right again* (TRUST.md #151). Belong's review gives each badge it makes one severity
+(`badges.SEVERITIES`: light, standard, serious, critical; `read_review`, `public_decide`, column `severity`), from how
+important it is and the harm a false holder could do. It is the one thing that sets how hard proving the badge is, through
+Belong's AI and never a table in code: the review picks proof kinds fitting it, by common sense about proportion (the
+lightest proof that genuinely shows the status; only a formally granted status takes a document or a register; an
+interest, a pastime, a fandom or a self-described identity is no public badge at all); the setup step is told it; the
+examination is told it and judges by it
+(`proof_check.SEVERITY_TEXT`). It shows only as how a held badge was proven (`badges.proven_line`, a row's `proven`)
+and on the admin panel. A made badge goes back to Belong's review (`DemoSession.public_rereviews`,
+`public_rereviews_pending`, `public_redecide`) when it was decided under older review rules than
+`badge_review.RULES_VERSION` (column `rules`), or with a `badges.RECHECKS` code at most once per version (`public_recheck`,
+columns `recheck`, `rechecked`): the setup step's strict `fit` (`badges.SETUP_FITS`: fits, no_such_issuer, too_heavy,
+too_light) other than fits, instead of publishing that setup; or `MISFIT_APPLICANTS` (5) different applicants with a proof
+sent back as not fitting (`MISFIT`; column `misfit` on their applications, cleared at each re-review). A re-review is
+read as strictly as a review, changes only the kinds, expiry and severity (the fixed rule on the name again), never
+removes or grants; with a change or a newer version the badge is set up again, waiting applications see the new card, held
+ones keep holding, and a checking one whose proof no longer fits goes back to waiting for proof (`again` =
+`badges.BADGE_CHANGED`, not counted in `wrong`). A holding says how it was proven when granted (columns `proven_kinds`,
+`proven_severity` on the application, written by `public_check_decide`, cleared when it closes; schema version 11), never
+the badge's kinds now. A failed re-review, or one that would leave a badge from before severities with none, is tried at
+most `REVIEW_TRIES` (3) times per rules version (column `review_tries`), then the badge is kept as it is with its setup.
+One `public_badge_reviewed` receipt each ("reproven" or "kept").
+
+*What to send, and sending again* (TRUST.md #148, #149, #150, #153). Each made badge is set up once by the proof-check AI,
+and again once per setup rules version (`badges.SETUP_RULES`, column `setup_rules`, `BadgeBook._setups_renewed`)
+(`DemoSession.badge_setups`, `proof_check.setup_request`: name, kinds, severity and that badge's research notes only, the
+research step run first, with no tool of its own; `read_setup`: the line, no questions (always empty), one line saying
+what the badge means, 2 to 5 checklist items of what its proof must show and a where list (0 to 8
+entries, `WHERE_MAX`: for each of the main countries that formally grant the status, its ISO 3166-1 alpha-2 code and one
+plain phrase, at most `WHERE_ITEM_MAX` characters, naming that country's proper document or register and who issues or
+keeps it; empty when no one grants it or it is the same everywhere), and `fit`, any link, citation
+or markdown refusing the whole answer), let through only by `Warden.exit_badge_setup` (`badge_setup_problems`: one plain line, no contact
+details, trust wording, words to an AI or anything sensitive; no questions, and only for a badge whose kinds are the fixed
+ones; the line never asks for an identifier, contact details, money or a hidden detail, and may name its document; the meaning, each checklist item and each where phrase by the same fixed text rules, each
+where country a real code on the published world list, `setup_where_entry_ok`) and kept on the badge
+(`public_setup_done`; columns `guide`, `questions`, `about`, `checklist`, `where_list`, `setup`). The where list is the
+same for everyone: the card lists it under "Where it comes from" (the browser names each country) until the applicant
+says where they hold the badge (below). It runs in the
+proof check rather than the review so every made badge gets it, whoever reviewed it. Only failing parts are taken out (`badge_setup_reduced`): a failing line leaves fixed words from the
+kinds (`proof_line`, in plain words), a checklist with fewer than 2 items left is dropped (the fixed words show), a
+where entry that fails is dropped alone (none left: no list); too little left is a failed try, asked afresh
+up to `SETUP_TRIES` on the same backoff, then none until `SETUP_RETRY_HOURS` have passed, when it is tried again
+(`public_setups_pending`), so fixed words never stay on a card for long. Why a setup was unreadable is said on the
+server's error output as one fixed code (`proof_check.setup_problem`: shape, fit, link, guide, about, where, parts), never
+its words. The research step's notes come without the citation links OpenAI's web search puts into its answers: each
+step with web search on reads its answer through `proof_check.output_text(cited=True)`, which takes out every
+`url_citation` annotation's span and any markdown link to an annotation's own address, by that fixed rule on the API's
+own markers, never by reading the model's prose (any other link still refuses the whole answer).
+
+*Where you hold it* (TRUST.md #159). Asked only where it matters: the badge's setup says whether what proves it
+depends on where its holder holds it (`by_place`, the setup AI's judgment per badge, read strictly as a bool;
+`public_badges.by_place`, schema version 16; `SETUP_RULES` 10 sets every badge up again for it). It is
+false when one body grants it for everyone wherever they live, when no one formally grants it, or when the badge's own
+name already fixes where it is granted (then its research and setup are about that place's own body and documents); no
+list of places or bodies in code decides it. Only for a badge whose setup is done and says true (`BadgeBook._by_place`)
+does anything below happen; otherwise the card asks nothing about location, no place is researched, required or sent
+(`public_set_place` refuses, `public_place_gate` lets the check go), and a setup that says false drops any place its
+applications held. Where it does, an application waiting for proof carries
+its applicant's own place (`public_badge_apps.place_country`, `place_region`; schema version 15): a country, an ISO 3166-1
+alpha-2 code the published world list knows (`badges.place_country`), and, only where that country's own research says
+the status is granted region by region, a region picked from the names that research gave (`region_listed`,
+`region_problem`: letters in words, at most 60 characters). The card asks for it first ("Where do you hold it?", a country
+select starting on the country the person shows on their own info, `DemoSession._shown_country`, never guessed from
+anything else; then "Where in <country> do you hold it?" from the region list), with nothing to send until it is said:
+`BadgeBook.public_proof` itself refuses proof for such a badge with no country (`PLACE_PROBLEMS["first"]`) or a region
+still to pick (`["region"]`), whatever client sends it. A change of place starts `place_at` again, drops why the last
+proof was sent back as not showing something and which items (judged against the old place's checklist), and counts in
+`place_moves`: at most `PLACE_CHANGES_PER_DAY` (6) a day per application (`PLACE_PROBLEMS["changes"]`). The
+tap and the person's main agent (`set_badge_place`, exactly ref, country and region) both call
+`DemoSession.badge_public_place` (`BadgeBook.public_set_place`). For each (badge, country[, region]) first asked for, the
+proof-check AI researches, with web search, what proves the status there (`DemoSession.badge_places`,
+`proof_check.place_request`: the badge's name, its kinds, the country and the region, nothing else, let out only through
+`Warden.exit_place_request`, with no Belong-wide daily cap: one application can have at most `PLACE_CHANGES_PER_DAY`
+places researched a day; `read_place`: granted there ("yes"), not tied to any country ("anywhere": a status no country
+grants, such as a standing on a site or within a group, which shows the badge's own words and is never refused for the
+place), granted in some places but not this one ("no"), whether by region and the region names (2 to 80), and for
+a place that is done its own line, 2 to 5 checklist items, 1 to 4 documents in that place's own names, its local name in
+its own script allowed beside the English, and the number or register phrase, read strictly with no link), let through
+only by `Warden.exit_place_research` (the setup's fixed text rules; a failing register phrase or document is taken out
+alone) and kept once for everyone in that place (`public_badge_places`, `public_place_done`), redone when
+`SETUP_RULES` changes or the badge's setup is redone. Until it is done the card says only "Looking up how it's verified there." (none of the badge's own words, list or proof fields), and that application's check waits for it
+(`public_place_gate`). What the research says shows the moment it is done (the owner's choice: no wait, so a card may
+show at once a place someone else had looked up before), and a region is accepted only once its list shows to them; a
+check whose place turns out "no" or still asks a region goes back to waiting for proof with its proof dropped
+(`public_place_gate` "back"); once done
+the card shows that place's line, checklist, documents and register in place of the badge's own and its where list, and
+the check is sent the place, its documents and register, with that place's checklist and no where list
+(`proof_check.examine_place`, `Warden.exit_examine_place`). A place where it isn't granted says so in fixed words
+(`PLACE_PROBLEMS["not_granted"]`) and takes no proof from there; research that fails `PLACE_TRIES` times leaves the
+badge's own words, and is researched afresh after `PLACE_RETRY_HOURS` (6). A setup left with none for good drops that
+badge's research notes from memory, so its retry after `SETUP_RETRY_HOURS` researches it afresh. The place is the applicant's alone: on their own card and their own agent's context only, never on
+anyone else's phone, the presenter's log, the admin panel or a receipt, and dropped (a trigger) once the application is
+held or closed. Code fixes only shapes and counts; which documents, which regions and whether a country grants by region
+are the AI's, per case. The card in "proof" says what to send first
+(`send_words`: the line), then offers only what the badge takes: an upload only for kinds a photo shows (`PHOTO_KINDS`), a
+number field only for a register, a link only for a code on a profile; never answer fields, and answers sent as proof are
+refused for every badge. A held badge says how it was proven (`proven_line`).
+A refusal for a `badges.RESEND` code (not shown, unreadable, wrong kind, expired) sends the
+application back to "proof" with that code (`again`, fixed words `AGAIN` on the card), until the `RESEND_MOST`-th, which
+closes it as `RESEND_SPENT` ("tries"); every other refusal closes it (`public_check_decide`). A closure in `APP_FINAL`
+(not genuine, tries run out) stands until its retention deletes it: asking again starts nothing and it can't be dismissed
+(`public_ask`, `public_leave`; nothing that is over can be left, a refused ask included, so its answer stands); after any other closure asking again starts afresh, carrying over `wrong`. Asked for a
+badge they already applied for, the reply says where it stands and what to do next (`main_agent.badge_already`). Each time
+one of their applications moves on, their agent says so once in their own main chat in fixed words, with its card where
+the chat draws cards (`DemoSession._badge_progress`, `main_agent.badge_progress`: proof sent and being checked, held, sent
+back in the card's own words, a badge they waited for now open); one that closed, with its reason and no card
+(`main_agent.badge_closed`, also after the daily update). Audited by A29 (the line
+shown and kept, by the audit's own rules, and the same for everyone; questions shown or kept, and answers as a kind in a
+row, a review request, a made badge or a holding, always a finding; `short`, `late` and `proven` against its own copies;
+each badge's severity, rules version and reason for review; no count table) and A30 (setup requests as a made badge's
+name, kinds and a fixed severity; an answers request kept is always a finding; `again`,
+`short`, `misfit` and `wrong` against the audit's own rule; the applications table's exact columns).
+
 ### 6.2 Your main agent (the chat icon in the top bar)
 
-- **One chat that can do what the person can do**, opened from the chat icon beside the profile icon on every
-  screen (not on its own screen). It looks like a listing's agent chat, full screen, headed "Your agent", and its
-  conversation is kept per person, on their phone only.
+- **One chat that can do what the person can do.** In the web app it is the screen the page opens on, full screen on
+  every layout, with the menu (Profile, Settings, Account, Receipts, Dashboard, Log out) in its top bar; the dashboard
+  (the Belong and Found tabs, their listings, matches and chats with matches) is a menu item away and shows the same
+  account, its own Concierge docked beside it. The dashboard is optional: everything the phone holds works in the chat by
+  taps except chats with matches, which still open on the dashboard's Found, posting the same `POST /me/do/<action>` the dashboard does (no other action, no other view key). A listing the
+  agent opens shows in the chat as a card with its profile (Start matching while it is a draft), once, under the latest
+  reply naming it, and any other listing an entry of the chat is about (a notice of it, its agent's words) the same
+  way, under the latest such entry; Open unfolds it in place to its matches, questions and settings (close matches, active, delete
+  after an in-card confirm). Every other open item (a match waiting on them, a question, what's offered to change, a
+  show request, the agent's question about opportunities, an opportunity card, the suggestion) shows once, from the
+  phone's current view, by one rule (app.js `chatItems`): under the latest entry of the chat that refers to it (an
+  entry about its listing, or the question itself), else in a block at the end. A match: Say yes / Not now (`decide`),
+  then its live status (waiting, introduced) while the page is open, never who said no; a question: its buttons or ages
+  (`answer`), in the Warden's words; the question about opportunities: Yes, show me / No thanks (`opportunity_ask`);
+  an opportunity card: its missing wishes picked from what that listing shows, then Interested (`take_opportunity`)
+  or Not interested (`dismiss_opportunity`); the suggestion: Start a listing (`suggest_ask`) or Dismiss
+  (`dismiss_suggestion`). Interested says a match was sent only when the new listing's match really went out, else
+  that the listing was made from their info; a wish picked on the card goes on that listing as shown, and says so. A listing's notices say what arrived and point nowhere else ("Belong found someone for this
+  listing."), so they are true in the chat and on the dashboard alike. On the demo's phone it is opened from the chat icon beside the profile icon on every screen. Its conversation is kept per
+  person, on their phone only.
 - **Connected to the listing agents, not replacing them.** A new listing is started (`new_listing`) and the request
   goes to that listing's own agent (`agent_message`), which writes it and is held to `build_draft`; a change to a
   listing is passed to its agent the same way. The main agent never writes a listing itself. What it passes on shows
   in the listing's chat as passed on by the person's agent, and only what the person typed to the main agent counts as
   their own words there (`DemoSession._typed`), so its model's words never make a wish a must.
+- **Made only from what the person said it is for.** A message of the plain shape that only asks for a listing or a
+  public badge to be made, saying nothing of what for (`main_agent.bare_ask`: a fixed rule on their own typed words that
+  turn, no list of activities: words for asking, helping or making, words like "a", "new", "public" or "another", the
+  noun, and at most "please", "for me" or "to my profile" after it), makes nothing whatever the model calls:
+  `create_listing` and `apply_for_badge` are refused in code (`DemoSession._main_ask_what`), the reply is one fixed
+  question (`main_agent.WHAT_FOR`), and the model is told to ask, never to take it from their info or listings. A yes
+  to the agent's own question after a message of theirs that did say what for isn't bare (`main_agent.bare_turn`). For
+  any other wording the model is only instructed to ask (`MAIN_SYSTEM`). Their next message that says what for goes on
+  as usual (TRUST.md #156).
 - **Through the same methods as the person's taps**, so every Warden check applies unchanged: pause, resume
   (`set_active`) and delete (`delete_listing`) a listing; add to and take out of their info by Your info's own rules
   (`your_info.items_from_model`, `removals_from_model`); their settings and Opportunities on or off (`set_settings`,
-  `set_tab`); answer a match (`decide`) and take an opportunity (`take_opportunity`), these two only by an explicit
-  tool call when the person clearly asked in that message, since they reach another person.
+  `set_tab`, suggestions too); a listing's details shown or hidden (`set_visibility`, through
+  `ai_request_shown`: a sensitive detail only asked for, its Show it put on screen for their tap); a listing's close
+  matches (`set_prefs`, the app's one switch); Belong's questions answered with their answer (`answer_followup`); an
+  opportunity let go (`dismiss_opportunity`); an item of their info shown, hidden or changed (`set_info_visibility`,
+  `edit_info`).
+- **Anything that reaches another person is their own tap.** Answering a match, taking an opportunity, starting
+  matching and answering a question about also offering something (`main_agent.REACHES_OTHERS`) only put that card in
+  the chat with its buttons (`decide`, `take_opportunity`, `submit`, `answer` stay the person's taps); the reply is then
+  the tool's own fixed words, that the card waits for their tap (`main_agent.HELD`). Belong's other questions (close
+  matches, an age range) are the listing's own preferences, answered with their answer (`answer_followup`), re-checked
+  by the Warden and live at once on a live listing. Where the chat draws no cards (the message channel, the demo's
+  phone), the tools that only put a card on screen are refused in fixed words (`main_agent.DRAWS_CARDS`).
+- **It shows anything on request.** `show_cards` puts a card of a fixed kind (`main_agent.SHOW_KINDS`: profile,
+  listings, listing, matches, questions, opportunities, connections, receipts, settings) under its reply, as
+  `{"kind", "id"}` with an id only of their own (`card_ok`); the page draws it from the current view by `chatItems`'
+  rule, each thing once, under the latest reply referring to it. The model is told what was put on screen and replies
+  in plain text (the page also draws any markdown as plain text, bold kept). A card whose thing has gone is no longer
+  sent (`chat_cards_kept`), and the Warden lets the view out only with such cards (`app_cards_problems`). Without a
+  model, a message that plainly asks to see one (`show_asked`: a word for seeing, a word for changing before what its
+  card changes, or a question whether there is any) shows that card instead of starting a listing; one that names one
+  of their own listings by its title, or (with no listing open) an item of their info by its label, in such a shape or
+  with a word for starting matching, pausing or resuming (`named_asked`, read only against their own phone's titles
+  and labels), shows that listing's matches or questions, its card (which holds those buttons) or their profile; one
+  that asks for the chat with a connection by first name ("open my chat with ...", `connection_asked`, read only
+  against the first names of the people they are connected with) shows that connection's card with Open chat (all
+  their connections when several share the name); and
+  a message that only asks to start a listing (`start_asked`), with nothing or a new listing open, is asked what it's
+  for, starting nothing yet. On wide screens, while nothing is open beside the chat, its place lists a few suggested
+  messages (`promptList` in app.js): first their own, built on the page from their own view by fixed rules (a listing
+  by a title of its own, never a stand-in like "New listing" (`own_title`): the open one, then those waiting on them;
+  its new matches or questions when live, resuming when paused, starting matching when ready, else editing; an item
+  of their info by its label, shown and not sensitive only, never a value), then the fixed ones, leaving out only
+  those their own already cover; a click sends it at once, as if typed. Above them, only while something waits on the
+  person, a "Notifications" list (`notifications` in app.js) holds one row for each thing their own view already marks
+  with a red dot or that waits on them, from the same functions as the dots: a match or a question from Belong waiting
+  on a listing (by that listing's title as their phone shows it, never the other person), a connection's chat with new
+  messages or a new connection (by that connection's first name as Found shows it), public badge applications waiting
+  on their proof, and, with opportunities on, one not yet on their screen on this visit. Each row shows a fixed
+  statement of what happened ("You have new matches on" a listing, a listing "has a question for you", "You have a new
+  message from" a first name, how many of their badge applications wait on their proof, "New opportunities"), counting
+  only their own things, never the other person or a number of people; a click sends separate fixed words like a
+  suggestion ("Any new matches for" the listing, "Open my chat with" the name, "Show my badges"), left out of the
+  suggestions while the row shows and answered with or without a model. The rows stack full width, the red dot first,
+  apart from the suggestion chips, at most five, the most waiting first; the list stays above the side panel while that
+  has the suggestions' place ("Waiting on you" alone can't be closed), and each row goes by itself once what it came
+  from is answered, read, sent or seen.
 - **Only their own.** Every listing, match and card a tool names must be one their own phone shows; anything else is
-  refused with a short reason. The model is told only their own phone's view (`main_agent.context`), as data after its
-  instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
+  refused with a short reason. The model is told only their own phone's view (`main_agent.context`: their listings
+  with every detail shown or hidden, options and Belong's questions; their info and settings; their matches in every
+  state and connections by first name, listing, status and the Warden's reason, never a message between two people;
+  their opportunity cards and receipts count), as data after its instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
   refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
   (`main_agent.reply`).
-- **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so. A model
+- **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except
+  that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
+  question about opportunities (that turn only, with no listing open, and only a message that is the answer and
+  nothing else: "Please find me ..." or "No, I want ..." starts its listing as usual). A model
   that can't be reached part-way starts nothing, and the listing agents stay as they are.
 - **A single-phone page** gets only its own phone's state, from its GET and from every POST (`?phone=`).
 - **The first sign-in** opens the main agent on a fixed greeting (`main_agent.greeting`) that asks where they live,
   what they do, hobbies, skills and languages, as much or as little as they want; what they answer goes to Your info by
   its own rules (`update_info`, or `your_info.items_from_rules` without a model). Its icon shows the phone's red dot
   while it has a message they haven't seen.
-- **Opportunities hidden until asked.** The Opportunities section isn't on the Belong tab until the person says yes.
+- **Opportunities hidden until asked.** Opportunities aren't shown anywhere (the Belong tab, the web app's chat) until
+  the person says yes.
   When a card would pass for them now, the agent asks once per word of their own shown info (`main_agent.ask_text`:
   fixed words, their word, their place, "many people" only when the Warden's Demand backs what one listing behind it
   looks for in that place, otherwise "some"). The place is one of theirs that every listing behind it shows it is near

@@ -87,8 +87,9 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
-from . import (accounts, agent, banned, main_agent, payments, persona_chat, plans, preferences, switches, usage, usernames,
-               your_info)
+from . import warden as warden_rules
+from . import (accounts, agent, badge_review, badges as badges_module, banned, main_agent, payments, persona_chat, plans,
+               preferences, proof_check, proof_fetch, switches, usage, usernames, your_info)
 from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
@@ -98,7 +99,8 @@ from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_h
 from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
-from .leaks import leak_report
+from .places import country as world_country, resolve as world_city
+from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
 from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
@@ -106,13 +108,13 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import OfflineMatcher
 from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
-from .schema import (AGE_BANDS, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
-from .warden import OWN_WORDS, PLACE_KEYS, Clock, RefusedByWarden, Warden, account_problem, kept_labels
+from .warden import OWN_WORDS, PLACE_KEYS, PUBLIC_BADGES_MOST, Clock, RefusedByWarden, Warden, account_problem, kept_labels
 
 # Shown with a sign-up code, which the demo puts on screen because there is no SMS provider.
 SMS_NOTE = "Demo only: no text message is sent"
@@ -129,17 +131,19 @@ SHORTLIST = 400  # candidates per phone listing; only the two phones are matched
 MAX_LISTINGS = MAX_LISTINGS_PER_OWNER  # the Warden's own cap on live listings per person
 CHOICES_MAX = 100  # shown or hidden choices remembered per listing (built-ins, plus open details not drafted yet)
 MESSAGE_MAX = 1000  # characters in one message to a match
+# A chat link (TRUST.md #166): how long one may wait to be opened, and how long its window may go without checking in
+# before it counts as closed (the page checks in every few seconds while it is open). Seconds.
+TALK_OPEN_WITHIN = 15 * 60
+TALK_GRACE = 90
 PERSONA_REPLIES = 30  # a simulated person replies at most this many times in one conversation
 REACTIONS = ("👍", "❤️", "😂", "😮", "🙏")  # the only reactions a message can get
 # What a listing's own agent says when Belong has news for it: (one, several), by kind (DemoSession._tell).
 NOTICES = {
-    "match": ("Belong found someone for this listing. Go back to Belong to see them.",
-              "Belong found {n} people for this listing. Go back to Belong to see them."),
-    "question": ("Belong has a question for this listing. Go back to Belong to answer it.",
-                 "Belong has {n} questions for this listing. Go back to Belong to answer them."),
+    "match": ("Belong found someone for this listing.", "Belong found {n} people for this listing."),
+    "question": ("Belong has a question for this listing.", "Belong has {n} questions for this listing."),
     # Once per listing at most (the Warden asks "include close matches?" only once), so one sentence either way.
     "close": ("No match yet, so I've included close matches for this listing, as your settings ask. They're one-way: "
-              "they aren't told about you. You can turn them off with the gear on this listing.",) * 2,
+              "they aren't told about you. You can turn them off on this listing.",) * 2,
 }
 # The person's account settings (the menu's Settings), all off until they turn one on. They only set a listing's own
 # choices, which the Warden enforces: "questions" is where a new listing's questions start; "close" turns a listing's
@@ -203,6 +207,26 @@ def match_status(mine, theirs, connected: bool) -> str:
     if theirs is None or not connected:
         return "waiting"
     return "connected"
+
+class _NotAllowedThere(Exception):
+    """The country step of a proof check said the badge isn't allowed in the applicant's country: the application closes
+    (badges.COUNTRY_REFUSAL) without the proof being sent anywhere."""
+
+
+class _NameGone(Exception):
+    """A proof sent while the applicant's own ID check stood in for an identity document's photo, whose ID check gives no
+    name any more (their verification ended, or the ID check is off): it goes back to waiting for proof, its proof
+    dropped, and the card asks for that photo as it does everyone else's (badges.BadgeBook.public_proof_back)."""
+
+
+class _RefusedByCode(Exception):
+    """A proof check that code decided before any AI saw the proof (badges.CODE_REFUSALS): a profile page Belong couldn't
+    open under proof_fetch's rules, or one without the applicant's own code on it."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
 
 class DemoError(ValueError):
     """A request the demo can't carry out (shown to the user as a message)."""
@@ -398,11 +422,44 @@ class Chat(list):
         return [self.seq_of(e) for e in self]
 
 
-def _chat(attr):
-    """An attribute that is always a Chat: a plain list put there becomes one."""
+class _MainChat(Chat):
+    """A person's main chat (TRUST.md #152): it keeps only entries their web app view can show. Each entry is checked
+    once, as it is added in any way (append, insert, extend, +=, an index or a whole list put there), with the Warden's
+    own rule for that part of the view (warden.app_chat_entry); one that fails is kept as the Warden's fixed line
+    instead, and only the failing check's name goes to the server's error output, never the entry. So one entry can
+    never keep a person's page refused (Warden.exit_app_view still refuses any view that would leak)."""
+
+    @staticmethod
+    def _kept(e):
+        kept, problem = warden_rules.app_chat_entry(e)
+        if problem is not None:
+            print(f"Belong: a main chat entry was kept as a fixed line ({problem})", file=sys.stderr, flush=True)
+        return kept
+
+    def append(self, e) -> None:
+        super().append(self._kept(e))
+
+    def insert(self, i, e) -> None:
+        super().insert(i, self._kept(e))
+
+    def __setitem__(self, i, e) -> None:
+        if isinstance(i, slice):
+            e = [self._kept(x) for x in e]
+            super().__setitem__(i, e)
+            for x in e:
+                self._stamp(x)
+        else:
+            seq = self.seq_of(self[i])  # in the old entry's place in the order things were said
+            e = self._kept(e)
+            super().__setitem__(i, e)
+            self._seqs[id(e)] = (e, seq)
+
+
+def _chat(attr, kind=Chat):
+    """An attribute that is always a Chat (or kind): a plain list put there becomes one."""
     private = "_" + attr
     return property(lambda self: getattr(self, private),
-                    lambda self, value: setattr(self, private, value if isinstance(value, Chat) else Chat(value)))
+                    lambda self, value: setattr(self, private, value if isinstance(value, kind) else kind(value)))
 
 
 class _Listing:
@@ -482,7 +539,7 @@ def _current(attr):
 class _Slot:
     """One phone: one person with an account (verified or not, Person.verified), any number of listings."""
 
-    main_chat = _chat("main_chat")
+    main_chat = _chat("main_chat", _MainChat)
     info_chat = _chat("info_chat")
 
     def __init__(self, slot: str, person_id: str = None):
@@ -504,6 +561,16 @@ class _Slot:
         # How the account was verified ("id_check" or "staff", None while not verified): on the account and its own
         # phone alone, never on the person on the board, so matches see the same "Verified" either way.
         self.verified_by = None
+        # The country of their identity document (an ISO 3166-1 alpha-2 code) as the ID check read it, for a session
+        # without an account store only (with one, AccountStore.id_country is the only source: _kyc_country). Used for
+        # nothing but the country step of Belong's proof check of public badge applications; never on the board, never
+        # on any phone, never sent to an agent or the Matchmaker.
+        self.id_country = None
+        # The name printed on their identity document as the ID check read it, for a session without an account store
+        # only (with one, AccountStore.id_name is the only source: _kyc_name). Used for nothing but their own public
+        # badge proof checks, in place of a photo of their identity document; never on the board, never on any phone,
+        # never sent to an agent or the Matchmaker.
+        self.id_name = None
         # Whether their gender is one they chose themselves because their ID document gave none (payments.py): shown
         # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
         self.gender_stated = False
@@ -519,6 +586,7 @@ class _Slot:
         self.last_n = 0  # the highest listing number this person has used, deleted listings included
         self.settings = {k: False for k in SETTINGS}  # account-wide, all off until they turn one on (set_settings)
         self.tab = dict(TAB_SETTINGS)  # suggestions on, opportunities off, until they change them (set_tab)
+        self.avatar = AVATAR_STYLES[0]  # their profile icon's style (set_avatar): kept with their settings, theirs alone
         # Their own info (your_info.py): only their phone ever shows it. Items, the values they removed (never gathered
         # again from their listings), how many times it changed, and their chat with their agent about it.
         self.info, self.info_removed, self.info_rev = [], set(), 0
@@ -528,6 +596,8 @@ class _Slot:
         # call: only their phone ever shows it.
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
         self.main_conversation, self.main_busy = [], False
+        self.main_cards = True  # whether this turn's surface draws the chat's cards (main_message's `cards`)
+        self.main_bare = None  # what this turn's own message only asks to be made, saying nothing of what for
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
         self.greeted = False
         # The suggestion the main agent asked about ("Would you like a listing for ...?": suggest_ask), as {seeking,
@@ -562,6 +632,13 @@ class _Slot:
         # (as the Warden let it out, exit_badge_offer), the badges they last saw as theirs (number -> name, so a notice
         # can name one that has since gone), the badges they chose to leave, and the notices of badges no longer held.
         self.badge_offer = None
+        # Their public badge applications as their own agent last told them (ref -> main_agent.badge_token), so each
+        # change is said in their main chat once (DemoSession._badge_progress). None until first read: what is there
+        # then is taken as told.
+        self.badge_said = None
+        # Refs of public badges their agent's reply to an ask is answering right now (_main_apply_for_badge): the reply
+        # alone says where each stands, so _badge_progress says nothing of them meanwhile.
+        self.badge_replying = set()
         self.deleted = False
         # Values the person's own AI made shown, with when (DemoSession._ai_made_shown): what its messages are checked
         # against for a day (Warden.exit_ai_text). Theirs alone, in memory.
@@ -629,9 +706,21 @@ def _ai_redacted(reply):
     return reply
 
 
+# A typed message that is a bare answer to a yes-or-no question and nothing else ("yes", "no thanks", "sure, please"),
+# never a request that only starts like one ("Please find me ...", "No, I want ...").
+_BARE_WORDS = frozenset("yes yeah yep yup sure ok okay please no nope nah not now thanks thank you show me go ahead "
+                        "definitely of course".split())
+
+
+def _bare_answer(text) -> bool:
+    words = re.findall(r"[a-z]+", str(text or "").lower())
+    return bool(words) and all(w in _BARE_WORDS for w in words) and agent.yes_or_no(text) is not None
+
+
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
-                 account_key: bytes = None, verify: bool = None, real: bool = False, channel: bool = None):
+                 account_key: bytes = None, verify: bool = None, real: bool = False, channel: bool = None,
+                 badge_reviewer=None, proof_checker=None, proof_fetcher=None):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
@@ -651,7 +740,15 @@ class DemoSession:
         _off_lock, _judge_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
         Claude, whatever BELONG_AGENT says; a stub object in tests; None: the rules), which is sent only what that person
         is shown plus their own hidden details (TRUST.md #132); none of the presenter's tools (take over, hand back,
-        attack, the badge batch on demand), no seeded badge and no message channel."""
+        attack, the badge batch on demand), no seeded badge and no message channel.
+        badge_reviewer: Belong's review of a new public badge's name (badge_review.py): None (the default) for none, so
+        proposals wait for Belong staff in the admin panel; "auto" for the review agent on the session's own model agent
+        when it has one (BELONG_BADGE_REVIEW=ai|rules overrides; the server passes "auto"); or a callable (request ->
+        answer; a stub in tests).
+        proof_checker: Belong's proof check of public badge applications (proof_check.py): None (the default) for none,
+        so nothing is granted and the person's card says checking needs Belong's AI; "auto" for OpenAI's model with web
+        search when OPENAI_API_KEY is set (BELONG_PROOF_CHECK=rules turns it off; the server passes "auto"); or a
+        callable (stage, request) -> notes or answer (a stub in tests). Nobody else decides an application."""
         if real and people != 0:
             raise ValueError("A session of real accounts has no synthetic people.")
         if real and not (matchmaker is None or matchmaker in ("rules", "auto")):
@@ -659,6 +756,7 @@ class DemoSession:
         self.real = bool(real)
         if self.real:
             matchmaker = "rules"
+        self.local_ai = False  # a local test server's own choice of the Matchmaker AI (use_ai_matchmaker_locally)
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, message, AI tool or page shows a Verified mark, verified
@@ -690,6 +788,8 @@ class DemoSession:
         self.payments = None
         self.stripe_hosts = None  # the server's host names, for the audit of Stripe's return addresses (A21)
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
+        # Without a store (the demo's own phones), a receipt's account hash is keyed with this session's own random key.
+        self._local_ref_key = secrets.token_bytes(32)
         # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
         # to (server.allowed_hosts), so a connection made at a name it no longer answers to stops counting. ai_replies:
         # what a connection showed or sent (the consent page, Settings' list, the return to the AI, its tokens, every
@@ -710,6 +810,55 @@ class DemoSession:
         # Everything a person was handed (every phone view with its effects, the web app's included; leaks A26), with
         # whose it was: the latest 1,000, in memory only.
         self.phone_replies = []
+        # Chat links (TRUST.md #166): by the hash of the link's secret, {"slot", "account", "person", "intro", "grant":
+        # the AI connection that asked, "made", "generation", "wid": its window's own id, "window": the hash of its
+        # window's secret once opened, "seen"}. The secrets themselves are never kept. With ai_audit on (never on the
+        # live server), chat_links_out holds every link handed to a connected AI, for the audit (leaks A31); every reply
+        # a window was given is kept for A26 (talk_replies). The latest 500 each, in memory only.
+        self.chat_links, self.chat_links_out, self.talk_replies = {}, [], []
+        # Public badges (badges.py, "Public badges"): the reviewer's choice, every request it was sent and every list of
+        # a person's own asks let out (the latest 500 each, for the audit A29), and the background review's thread.
+        self._badge_reviewer_choice = badge_reviewer
+        self.review_requests = []
+        self._reviewing = set()  # refs of public badges whose review is out now (public_reviews): never sent twice at once
+        self.public_badge_replies = []
+        self.public_badge_lists = []  # every list of made badges' names a person's agent was given (A29)
+        # The audit's own findings on each review request and made-names list against the badge store as it was when
+        # it was kept (leaks.public_badge_moment), each {"of": that very record, "found": [...]} so they pair by
+        # identity, never by position; a reply carries its own ("found"). And the audit's own count of a person's
+        # public badges not over, taken as each new ask or application is kept ({"person", "found"}).
+        self.review_found = []
+        self.public_badge_list_found = []
+        self.public_badge_counts = []
+        # Every offer of narrower badges put on a reply (_badge_choices), with the audit's moment check of it (A29).
+        self.public_badge_choices = []
+        self._review_thread = None
+        # Applications (badges.py, "Applying"): the proof checker's choice, every request it was sent as kept (the proof
+        # replaced by whether it was sent; A30), the applications whose check is out now, the research notes per badge
+        # (about the badge, never anyone: memory only), every admin count of applications let out, and the thread.
+        self._proof_checker_choice = proof_checker
+        # How a public profile's page is opened for a badge proven by a code on one (proof_fetch.Fetcher: its badge's
+        # sites only, public addresses only), injected so no test reaches the network: None is the real one.
+        self.proof_fetcher = proof_fetcher if proof_fetcher is not None else proof_fetch.Fetcher()
+        self.proof_requests = []
+        # The audit's own findings on each answers request kept, against the badge's questions as they were then
+        # (leaks.public_badge_moment "answers_request"), paired by identity: a re-review that later gives the badge other
+        # questions doesn't make a request that was right when sent read as wrong, and one that was wrong then still is.
+        self.proof_found = []
+        self._checking = set()
+        self._setting_up = set()  # made badges whose setup (what to send) is out now
+        self._placing = set()  # (badge, country, region) places whose research is out now
+        self._proof_research = {}
+        self._proof_country = {}  # (badge, kinds, country code) -> "allowed" or "not_allowed": about a badge, never anyone
+        self.public_admin_replies = []
+        self._check_thread = None
+        # For the audit A30 only, never the proof: a key of this session's own, the keyed digest of each proof accepted
+        # under its application's keyed name, the keyed digest of each badge's research notes, and how many public
+        # receipts each decision on a public badge wrote.
+        self._proof_audit_key = secrets.token_bytes(32)
+        self.proof_accepted = {}
+        self.research_digests = []
+        self.public_decided_receipts = []
         self.reset(seed)
         if store is not None:
             self.attach_store(store, account_key)
@@ -770,9 +919,9 @@ class DemoSession:
         and decide everything hard, and the Warden checks every proposal the same way. If it can't be set up, the
         rules run and the panel says why."""
         rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=LOOK_PAST, shortlist_size=SHORTLIST)
-        if self.real:  # real accounts: the rules alone, whatever BELONG_MATCHMAKER or OPENAI_API_KEY say (TRUST #128)
+        if self.real and not self.local_ai:  # real accounts: the rules alone, whatever the settings say (TRUST #128)
             return rules, "Matchmaker: rules"
-        choice = self._matchmaker_choice
+        choice = "ai" if self.real else self._matchmaker_choice  # local_ai: a local test server's choice (TRUST #163)
         if choice is None or choice == "rules":
             return rules, "Matchmaker: rules"
         if callable(choice):
@@ -789,13 +938,13 @@ class DemoSession:
                 self._judge = self._off_lock(OpenAIJudge())
             except JudgeUnavailable as e:
                 return rules, f"Matchmaker: rules (the Matchmaker AI is off: {e})"
-        return LLMMatcher(self._judge, rules=rules), (f"Matchmaker AI: {self._judge.judge.describe()} (synthetic "
-                                                      "and test profiles only)")
+        return LLMMatcher(self._judge, rules=rules), (f"Matchmaker AI: {self._judge.judge.describe()} " + (
+            "(this computer's own accounts)" if self.real else "(synthetic and test profiles only)"))
 
     def _off_lock(self, judge) -> _JudgeOffLock:
         """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen). Never for
         real accounts."""
-        if self.real:
+        if self.real and not self.local_ai:
             raise DemoError("Real accounts are matched by the rules alone.")
         return _JudgeOffLock(judge, self._judge_answered, lambda: self.run_inline, screen=self._judge_screen,
                              lock=self.lock)
@@ -806,7 +955,7 @@ class DemoSession:
         what it kept: called with the session lock held. A request the current Matchmaker didn't keep, one built
         before a reset, or one no longer true of a listing in it (a detail hidden, a listing paused or deleted since)
         never goes."""
-        if self.real or not isinstance(self.matcher, LLMMatcher):
+        if (self.real and not self.local_ai) or not isinstance(self.matcher, LLMMatcher):
             return False  # real accounts: nothing ever goes to the Matchmaker AI, whatever self.matcher is
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
         return self.warden.exit_judge_request(request, labels, self.board)
@@ -891,6 +1040,8 @@ class DemoSession:
             attempts = self.badges.attempts  # failed invite codes are counted across a reset, never cleared by one
             self.badges.close()
         self.badges = BadgeBook(self.store, self._account_key if self.store is not None else None)
+        if self.store is not None:  # past judgments under older review rules don't stand: asked again, reviewed afresh
+            self.badges.public_refusals_retired(badge_review.RULES_VERSION)
         if attempts is not None:
             self.badges.attempts = attempts
         self._badge_key = secrets.token_bytes(32)
@@ -914,9 +1065,17 @@ class DemoSession:
         self._event("inside", "Matching service started",
                     "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
+        # The simulated test people (add_test_people; pre-alpha, server.PRE_ALPHA_TEST_PEOPLE), back on every fresh board.
+        self.test_people = {}
+        self.test_people_refused = []
+        if getattr(self, "_test_people_spec", None):
+            self._admit_test_people()
         self.details_in_use()  # today's shared list, built with the board (its receipt among the seed's)
         self.warden.demand(self.board)  # and today's Demand, what suggestions are made from (likewise)
         self._seed_receipts = len(self.warden.receipts)
+        # The holdings already kept when this receipt log begins (leaks A30: their receipts are in a log that is gone).
+        self.public_held_at_start = leaks_held_at_start(
+            {"db": self.badges.store._db, "lock": self.badges.store._lock} if self.badges._store is not None else None)
         # The Matchmaker doesn't remember who was introduced, so it ranks everyone; the demo skips pairs
         # already introduced and sends the Warden at most PER_RUN new ones per listing each run. The rules alone or
         # with the Matchmaker AI (_make_matchmaker); either way the same Proposal contract and the same Warden checks.
@@ -1171,6 +1330,11 @@ class DemoSession:
         self.plan_numbers.update(new)  # the same dict the doors hold
         for st in self.slots.values():
             self._tell_if_paused(st)  # a lower allowance applies at once, and says so
+        if "public_badge_interest" in changed:
+            # Waiting proposals that now have enough people go to review, and unreviewed ones that no longer do wait
+            # again; made badges stay made (badges.BadgeBook.public_reevaluate).
+            self.badges.public_reevaluate(new["public_badge_interest"])
+            self._reviews_soon()
         if changed:
             self._event("in", "Admin changed plan numbers",
                         "; ".join(f"{k}: {self.plan_numbers[k]:,}" for k in changed),
@@ -1198,9 +1362,17 @@ class DemoSession:
     @classmethod
     def _live_title(cls, listing) -> str:
         """The title of what is actually live (what matching reads), not of a draft."""
-        draft = {"kind": listing.get("kind").value if listing.get("kind") else None, "intent_text": listing.intent_text,
-                 "fields": [{"key": f.key, "value": value_to_json(f.value)} for f in listing.fields]}
-        return cls._title(draft, listing)
+        return cls._title(cls._live_draft(listing), listing)
+
+    @classmethod
+    def _live_own_title(cls, listing) -> bool:
+        """_own_title for what is actually live."""
+        return cls._own_title(cls._live_draft(listing), listing)
+
+    @staticmethod
+    def _live_draft(listing) -> dict:
+        return {"kind": listing.get("kind").value if listing.get("kind") else None, "intent_text": listing.intent_text,
+                "fields": [{"key": f.key, "value": value_to_json(f.value)} for f in listing.fields]}
 
     @staticmethod
     def _live_values(listing) -> dict:
@@ -1307,6 +1479,17 @@ class DemoSession:
             return KIND_TITLES[kind]
         text = (draft or {}).get("intent_text") or (board_listing.intent_text if board_listing else "")
         return (text[:57] + "…") if len(text) > 60 else (text or "New listing")
+
+    @staticmethod
+    def _own_title(draft, board_listing=None) -> bool:
+        """Whether _title names the listing by its own words (a headline, what it's looking for, its description),
+        not by a stand-in every such listing shares ("New listing", its kind's name). The same order _title reads."""
+        fields = {f["key"]: f["value"] for f in (draft or {}).get("fields", []) if f.get("value")}
+        if fields.get("headline") or fields.get("seeking"):
+            return True
+        if ((draft or {}).get("kind") or "") in KIND_TITLES:
+            return False
+        return bool((draft or {}).get("intent_text") or (board_listing.intent_text if board_listing else ""))
 
     # -- 1. accounts: the doors in, and the ID check (simulated) ------------------------------------------
 
@@ -1575,6 +1758,8 @@ class DemoSession:
         the same "Verified" either way). birth_date: the check's birthday (kept on the account alone), or None to keep
         theirs."""
         before = st.person
+        self._drop_country_requests(self._badge_account(slot, st))  # a country it gave is theirs no longer as it was
+        self._drop_name_requests(self._badge_account(slot, st))  # and so does the name on it
         band = self._band_now(birth_date, band)  # a check applied on a later day: its birthday's band as of today
         st.person = replace(before, verified=True, age_band=band, gender=gender)
         st.verified_by = by
@@ -1801,6 +1986,8 @@ class DemoSession:
                            facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"),
                            birth_date=row.get("birth_date"))
         account_id = self.account_of[slot]
+        self.store.set_id_country(account_id, row.get("id_country"))  # the document's country, from its own row only
+        self.store.set_id_name(account_id, row.get("id_name"))  # and the name on it, from its own row only
         if stated:
             self.store.mark_gender_stated(account_id)
             st.gender_stated = True
@@ -1817,7 +2004,8 @@ class DemoSession:
     def _staff_ref(self, account_id: str) -> str:
         """The account as a receipt's commitment holds it: a keyed hash, so the public log never names it and an auditor
         with the audit key can't confirm a username guess, only that the same account came up twice."""
-        return hmac.new(self._account_key, f"admin|{account_id}".encode(), hashlib.sha256).hexdigest()
+        key = self._account_key if self._account_key is not None else self._local_ref_key
+        return hmac.new(key, f"admin|{account_id}".encode(), hashlib.sha256).hexdigest()
 
     def _staff_told(self, account_id: str, receipts: list, line: str) -> None:
         """What Belong staff did, for the account's own phone: its receipts and a fixed line with the day in its main
@@ -1897,6 +2085,8 @@ class DemoSession:
         else:
             self.warden.record_verified(self._staff_ref(account_id), "staff")
             receipts = [self.warden.receipts[-1].to_dict()]
+            self._drop_country_requests(account_id)  # its document's country goes with the ID check's verification
+            self._drop_name_requests(account_id)  # and so does the name on it
             self.store.set_verification(account_id, True, "staff")
         self._staff_told(account_id, receipts, "Belong staff verified your account")
         return said
@@ -1934,6 +2124,8 @@ class DemoSession:
         if problem:
             raise DemoError(problem)
         start = len(self.warden.receipts)
+        self._drop_country_requests(account_id)  # its document's country goes with its verification
+        self._drop_name_requests(account_id)  # and so does the name on it
         if st is not None:
             slot = self.seats[account_id]
             st.person = replace(person, verified=False)
@@ -2055,7 +2247,8 @@ class DemoSession:
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
                 "settings": {**{k: st.settings[k] is True for k in SETTINGS},
                              **{f"tab_{k}": st.tab[k] is True for k in TAB_SETTINGS},
-                             **{f"said_{k}": k in st.said for k in SAID_ONCE}},
+                             **{f"said_{k}": k in st.said for k in SAID_ONCE},
+                             "avatar": st.avatar if st.avatar in AVATAR_STYLES else AVATAR_STYLES[0]},
                 "channel_address": mine["address"] if confirmed else None,
                 "channel_on": confirmed and mine.get("on") is True,
                 "channel_updates": confirmed and mine.get("updates") is True, "front": st.front,
@@ -2095,6 +2288,7 @@ class DemoSession:
         st.settings = {k: kept.get(k) is True for k in SETTINGS}
         st.tab = {k: kept.get(f"tab_{k}", v) is True for k, v in TAB_SETTINGS.items()}
         st.said = {k for k in SAID_ONCE if kept.get(f"said_{k}") is True}
+        st.avatar = kept.get("avatar") if kept.get("avatar") in AVATAR_STYLES else AVATAR_STYLES[0]
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
@@ -2747,6 +2941,18 @@ class DemoSession:
                        if self.verify_on else "") + ". They set a listing's own choices, which the Warden enforces.",
                     slots=[slot])
 
+    def set_avatar(self, slot: str, style) -> None:
+        """The person's profile icon's style (SPEC §3, Settings; TRUST.md #138): one of the fixed AVATAR_STYLES, anything
+        else refused with nothing changed. Kept with their account's settings (never one of the switches, which it leaves
+        as they are), shown only on their own phone and pages; never on the board, a listing, a match, another phone, an
+        agent or a connected AI's tools. Lock held."""
+        st = self._signed_up(slot)
+        if not isinstance(style, str) or style not in AVATAR_STYLES:
+            raise DemoError("That isn't one of the profile icon's styles.")
+        st.avatar = style
+        self._event("in", f"{st.name} changed their profile icon", "Kept on their account, shown only to them.",
+                    slots=[slot])
+
     def set_tab(self, slot: str, settings) -> None:
         """What the person's Belong tab offers beyond their listings (SPEC §6.1): suggestions (on until they turn them
         off) and opportunities (off until they turn them on). Only a plain true turns one on; a key not sent keeps
@@ -3012,10 +3218,168 @@ class DemoSession:
         Never anyone else's holdings, never a count, never a board token."""
         account = self._badge_account(slot, st) if st.person is not None else None
         if account is None or st.front == "channel":
-            return {"held": [], "offer": None, "notices": [], "can_hold": False}
+            return {"held": [], "offer": None, "notices": [], "can_hold": False, "applications": [],
+                    "can_apply": False, "can_check": False}
         held = self._badge_seen(st, account)
-        return {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
-                "offer": st.badge_offer, "notices": self._badge_notices(account), "can_hold": True}
+        apps = self._public_applications(st, account)
+        out = {"held": [{k: h[k] for k in ("number", "name", "issuer_name", "description", "state")} for h in held],
+               "offer": st.badge_offer, "notices": self._badge_notices(account), "can_hold": True,
+               "applications": apps, "can_apply": True, "can_check": self.proof_checker is not None}
+        if any(r.get("place") or r.get("place_ask") for r in apps):  # the countries a card may pick from: Belong's own list
+            out["countries"] = badges_module.place_countries()
+        return out
+
+    def _public_applications(self, st: _Slot, account) -> list:
+        """Their own applications for public badges (badges.BadgeBook.public_applications_of), as the Warden lets them
+        out (exit_badge_applications): the badge's name, its state (waiting for the badge to open, send proof, being
+        checked, held) and its proof kinds; never one that is over (deleted from their view at once), never a count,
+        never anyone else's, never the proof they sent. Nothing when the check refuses it."""
+        rows = self.badges.public_applications_of(account, self._real_now())
+        hint = self._shown_country(st)
+        named = None
+        for r in rows:  # where a card asks where they hold it, the country they show on their own info to start on
+            if r.get("place_ask") == "country" and r.get("place") is None:
+                r["place_hint"] = hint
+            if r.get("state") == "proof" and badges_module.ID_DOC in (r.get("proof") or {}).get("kinds", ()):
+                if named is None:  # their own ID check stands in for an identity document's photo (TRUST.md #165)
+                    named = self._kyc_name(st, account) is not None
+                r["id_checked"] = named
+        rows = self.warden.exit_badge_applications(rows) or []
+        if st.badge_said is None:  # first read: what is there now is taken as told, never said again
+            st.badge_said = {r["ref"]: main_agent.badge_token(r) for r in rows}
+        last = next((x for x in reversed(self.public_badge_replies) if x["person"] == st.person_id), None)
+        if last is None or last["rows"] != rows:
+            self.public_badge_replies.append({"person": st.person_id, "rows": copy.deepcopy(rows),
+                                              "found": self._badge_moment("reply", rows, account)})
+            del self.public_badge_replies[:-500]
+        return rows
+
+    @staticmethod
+    def _shown_country(st: _Slot):
+        """The country they show on their own info (your_info.py, their own phone's), as an ISO code the world list
+        knows, or None: only ever where a badge's card asks where they hold it, as the choice it starts on. Never guessed
+        from anything else (never a hidden value, a listing's place or the ID check). With no shown country, the country
+        of a city they show (its name before any comma, read on the published world list only when it is the one city
+        of that name it can be: places.resolve)."""
+        item = your_info.find(st.info, "country") if getattr(st, "info", None) else None
+        for value in your_info.values_at(item, SHOWN) if item else ():
+            known = world_country(value)
+            if known is not None and badges_module.place_country(known[0]):
+                return known[0]
+        item = your_info.find(st.info, "city") if getattr(st, "info", None) else None
+        for value in your_info.values_at(item, SHOWN) if item else ():
+            found = world_city(str(value).split(",")[0].strip())
+            if found is not None and badges_module.place_country(found.code):
+                return found.code
+        return None
+
+    def _badge_progress(self, slot: str, st: _Slot) -> None:
+        """Call with the lock held: each of their own public badge applications that moved on since their own agent last
+        told them (main_agent.badge_progress: proof sent and being checked, held, sent back with the card's own words,
+        a badge they waited for now open) gets one fixed line in their own main chat, with its card where this chat
+        draws cards. Read from their own rows as the Warden lets them out (_public_applications): never a count, never
+        anyone else, at most once for each change of state. One that is over is gone from their rows at once; why it
+        closed is said once, in its fixed words, from the badge store's own note of it (public_closures_of), with no
+        card, and a name too broad offers its narrower names on that very line (_badge_choices)."""
+        account = self._badge_account(slot, st)
+        if account is None or st.person is None or self.badges._store is None:
+            return
+        first = st.badge_said is None
+        rows = self._public_applications(st, account)
+        if first:
+            return  # what is there now is taken as told; a note of one that closed waits for the next time
+        busy = set(st.badge_replying)
+        closed = self.badges.public_closures_of(account, skip=busy)  # each taken as it is said: said once at most
+        said, cards = st.badge_said, st.front != "channel" and st.main_cards
+        at = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
+        for r in rows:
+            if r["ref"] in busy:
+                continue  # the reply to their ask says where it stands
+            line = main_agent.badge_progress(said.get(r["ref"]), r, bool(cards), self.proof_checker is not None)
+            said[r["ref"]] = main_agent.badge_token(r)
+            if line is None:
+                continue
+            entry = {"from": "agent", "text": line, "at": at()}
+            if cards:
+                entry["cards"] = [{"kind": "badge_application", "id": r["ref"]}]
+            st.main_chat.append(entry)
+            self.changes += 1
+        open_refs = {r["ref"] for r in rows}
+        for c in closed:
+            if c["ref"] in open_refs:
+                continue  # open again: nothing to say of its closing (one that closed as they asked: that reply said why)
+            choices = self._badge_choices(c["ref"], c["choices"])
+            line = main_agent.badge_closed(c["name"], c["why"], choices, bool(cards))
+            if line is None:
+                continue
+            entry = {"from": "agent", "text": line, "at": at()}
+            if cards and choices:
+                entry["choices"] = choices
+            st.main_chat.append(entry)
+            self.changes += 1
+        for ref in [k for k in said if k not in open_refs and k not in busy]:
+            said.pop(ref, None)  # over, withdrawn, left or deleted: nothing more to say
+
+    def _badge_choices(self, ref, names) -> list:
+        """Call with the lock held: the narrower badges a refusal of a name too broad offers, as the Warden lets them out
+        (exit_badge_choices) at the moment they are offered, each offer kept for the audit with its moment check against
+        the badge store (A29 "choices": the names Belong's review offered for that very proposal). [] for none."""
+        names = self.warden.exit_badge_choices(list(names or ())) if names else []
+        if names:
+            rec = {"ref": ref, "names": list(names)}
+            self.public_badge_choices.append({"of": rec, "found": self._badge_moment("choices", rec)})
+            del self.public_badge_choices[:-500]
+        return names
+
+    def _badge_progress_of(self, ref=None, key=None) -> None:
+        """Call with the lock held: _badge_progress for each seated person, or only whoever applied as (ref, key)."""
+        for slot, st in list(self.slots.items()):
+            account = self._badge_account(slot, st) if st.person is not None else None
+            if account is None or (key is not None and not hmac.compare_digest(self.badges.asker_key(ref, account),
+                                                                               str(key))):
+                continue
+            self._badge_progress(slot, st)
+
+    def _badge_moment(self, kind: str, record, account=None) -> list:
+        """The audit's checks of a record that read the badge store (leaks.public_badge_moment), run as it is kept,
+        against the store as it is now: kept beside it, so the audit judges it by the moment it was let out (A29)."""
+        if self.badges._store is None:
+            return []
+        return public_badge_moment({"db": self.badges.store._db, "lock": self.badges.store._lock,
+                                    "key": self.badges._key, "audit_key": getattr(self, "_proof_audit_key", None),
+                                    "shown_places": self._shown_places_audit()},
+                                   kind, copy.deepcopy(record), account)
+
+    def _shown_places_audit(self) -> dict:
+        """For the audit A29: each seated person's country and city values on their own info as they set them, raw, each
+        with its own shown or hidden (your_info.snapshot), for the audit to read with its own rule which country a card
+        may start on: {account: [{"value", "visibility"} for a country, with "key": "city" for a city]}."""
+        out = {}
+        for slot, st in self.slots.items():
+            account = self._badge_account(slot, st) if st.person is not None else None
+            if account is None or not getattr(st, "info", None):
+                continue
+            snap = your_info.snapshot(st.info)
+            item = next((i for i in snap if i["key"] == "country"), None)
+            city = next((i for i in snap if i["key"] == "city"), None)
+            out[account] = (list(item["values"]) if item else []) + \
+                [{**v, "key": "city"} for v in (city["values"] if city else []) if isinstance(v, dict)]
+        return out
+
+    def _made_badge_names(self, st: _Slot) -> list:
+        """Call with the lock held: the names of the public badges Belong has made, for this person's main agent to
+        reuse one that fits (badges.BadgeBook.public_made_names: public, never a name still waiting), as the Warden lets
+        them out (exit_public_badge_names), each list kept for the audit (A29). Nothing where they can't ask."""
+        if st.person is None or st.taken_over or st.front == "channel":
+            return []
+        names = self.warden.exit_public_badge_names(self.badges.public_made_names()) or []
+        if not self.public_badge_lists or self.public_badge_lists[-1] != names:
+            rec = list(names)
+            found = self._badge_moment("made_list", rec)  # before either is kept: never one without the other
+            self.public_badge_lists.append(rec)
+            self.public_badge_list_found.append({"of": rec, "found": found})
+            del self.public_badge_lists[:-500], self.public_badge_list_found[:-500]
+        return names
 
     def _badge_notices(self, account) -> list:
         """Their notices of badges no longer held, the latest 10, each saying only how it ended (ended or removed by its
@@ -3160,6 +3524,7 @@ class DemoSession:
         ran = False
         if self.badges.daily_due(self.badges.last_daily(), now):
             self.badges.daily(now)
+            self._badge_progress_of()  # a held badge that ran out, a proposal left waiting: their own agents say so
             ran = True
         if force or ran or self.badges.tick_due(self._badge_tick_at, now):
             self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
@@ -3173,6 +3538,7 @@ class DemoSession:
         """The daily update now, whatever the hour (tests and the presenter's demo), then a batch."""
         now = self._real_now()
         self.badges.daily(now)
+        self._badge_progress_of()
         self.badges.tick(now, day=max(now[:10], self.clock.now()[:10]))
         self._badge_tick_at = now
         self._apply_held()
@@ -3202,7 +3568,11 @@ class DemoSession:
         a batch then puts every holder's record right on the board."""
         if account is None:
             return
+        self._drop_country_requests(account)  # no kept country step stays tied to an account that is gone
+        self._drop_name_requests(account)  # and so does the name on it
         held = self.badges.forget_holder(account)
+        # their asks for public badges, at once; a proposal left with too few asks waits again, one with none goes
+        self.badges.forget_asker(account, self.plan_numbers["public_badge_interest"])
         ended = self.badges.end_all_of(account, self._real_now())
         if ended:
             self._apply_held()
@@ -4255,6 +4625,65 @@ class DemoSession:
         finally:
             self.channel.sync()
 
+    def use_ai_matchmaker_locally(self) -> str:
+        """Call with the lock held. A local test server's real accounts matched by the Matchmaker AI instead of the
+        rules alone (server.load_local_matchmaker: only on a server on this computer alone, BELONG_LOCAL_MATCHMAKER=ai;
+        TRUST.md #163), its requests behind the same Warden check as the demo's. What the presenter's panel now says
+        about the Matchmaker."""
+        if not self.real:
+            raise DemoError("The local Matchmaker AI is for a local server of real accounts.")
+        self.local_ai = True
+        self.matcher, self.matchmaker_status = self._make_matchmaker()
+        return self.matchmaker_status
+
+    def add_test_people(self, people) -> tuple:
+        """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
+        pre-alpha testing, the packaged file on every server), in a session of real accounts only: each
+        {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
+        no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
+        (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
+        demo's do. Kept for the session, so every reset (a fresh board) adds them again. (added, [(name, why)
+        refused])."""
+        if not self.real:
+            raise DemoError("Test people are for a session of real accounts.")
+        self._test_people_spec = [p for p in people] if isinstance(people, list) else []
+        self._admit_test_people()
+        return len(self.test_people), list(self.test_people_refused)
+
+    def _admit_test_people(self) -> None:
+        from types import SimpleNamespace
+        self.test_people, self.test_people_refused = {}, []
+        for n, entry in enumerate(self._test_people_spec, 1):
+            name = str(entry.get("name") or "")[:30] if isinstance(entry, dict) else ""
+            pid = f"test{n}"
+            try:
+                if not isinstance(entry, dict) or not isinstance(entry.get("listing"), dict):
+                    raise DemoError("no listing")
+                first, band, gender, _ = self._stated(entry.get("name"), entry.get("birthday"), entry.get("gender"))
+                person = Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(), gender=gender,
+                                door=self.sign_up_doors[0])
+                mine = _Listing("test", n, listing_id=pid)
+                body = _without_invisible(entry["listing"])
+                if isinstance(body.get("fields"), list):  # the age band as of today, from the birthday, like an account's
+                    body = {**body, "fields": [f for f in body["fields"] if not (isinstance(f, dict) and
+                                                                                   f.get("key") == "age_band")]
+                            + [{"key": "age_band", "value": band, "visibility": SHOWN}]}
+                mine.draft = {"fields": [f for f in body.get("fields", []) if isinstance(f, dict)]
+                              if isinstance(body.get("fields"), list) else []}
+                listing = self._listing_from_json(SimpleNamespace(person=person, person_id=pid), mine, body)
+            except DemoError as e:
+                self.test_people_refused.append((name or pid, str(e)))
+                continue
+            result = self.warden.admit(person, listing, self.board)
+            if not result.accepted:
+                self.test_people_refused.append((first, "; ".join(result.problems)))
+                continue
+            self.test_people[pid] = first
+        if self.test_people:  # one line for all of them, not one per person
+            self._event("in", "Test people's listings accepted",
+                        f"{len(self.test_people)} simulated test people (pre-alpha testing), each through the Warden's "
+                        "entry check.", slots=[])
+
     def _board_is_real(self) -> bool:
         """In a session of real accounts: every listing on the board belongs to an account seated here, so a listing
         planted any other way never meets a real one (TRUST.md #127). Always true in the demo. A failure says so on the
@@ -4263,6 +4692,7 @@ class DemoSession:
             return True
         slots, owners = getattr(self, "slots", {}), getattr(self, "account_of", {})
         seated = {slots[s].person.id for s in owners if s in slots and slots[s].person}
+        seated |= set(getattr(self, "test_people", {}))  # the simulated test people (add_test_people)
         stray = sum(1 for l in self.board.listings() if self.board.person(l.person_id).id not in seated)
         if stray or self.personas or getattr(self, "take_overs", {}):
             print(f"Matching stopped: {stray} listing(s) on the real board belong to no account here.", file=sys.stderr,
@@ -4665,10 +5095,11 @@ class DemoSession:
 
     # -- 7. talking to a match -------------------------------------------------------
 
-    def send_message(self, slot: str, intro_id: str, text: str) -> None:
+    def send_message(self, slot: str, intro_id: str, text: str, by_agent: bool = False) -> None:
         """A message to someone you're connected with. Only after both said yes (the Warden's
         record of decisions), delivered only to the two of them, and never seen by matching:
-        threads are not on the Marketboard and nothing in matching can read them."""
+        threads are not on the Marketboard and nothing in matching can read them. by_agent: their main agent sent it
+        for them, as they asked (_main_send_message): marked so on both sides (TRUST.md #164)."""
         st = self._signed_up(slot)
         mine = self._listing_with_intro(st, intro_id)
         if not self.warden.is_connected(intro_id):
@@ -4677,7 +5108,8 @@ class DemoSession:
         if not text:
             raise DemoError("Write a message first.")
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.threads.setdefault(intro_id, []).append({"from": mine.id, "text": text, "at": at, "reactions": {}})
+        self.threads.setdefault(intro_id, []).append({"from": mine.id, "text": text, "at": at, "reactions": {},
+                                                      **({"agent": True} if by_agent else {})})
         intro = self.intros[intro_id]
         other = intro.person_b if intro.person_a == mine.id else intro.person_a
         # The presenter sees that a message was delivered, never what it says.
@@ -4687,6 +5119,108 @@ class DemoSession:
         if self._slot_of(other) is None:
             self._persona_turn(intro_id, other)  # a simulated person answers, since someone wrote to them
         self.channel.sync()  # to the other person through the message channel, if on and they have updates on
+
+    # -- chat links (TRUST.md #166) ------------------------------------------------------------------------------
+
+    def chat_link_issue(self, slot: str, intro_id: str, grant_id=None) -> tuple:
+        """Call with the lock held. A chat link's secret for one of this account's connections (their own phone shows it
+        connected), for the person's own AI (its connection grant_id) to hand them: (secret, its hash). Kept only as its
+        hash; it opens once (chat_link_open), within TALK_OPEN_WITHIN."""
+        st = self._signed_up(slot)
+        self._listing_with_intro(st, intro_id)
+        if not self.warden.is_connected(intro_id):
+            raise DemoError("You can message someone once you've both said yes.")
+        secret = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(secret.encode()).hexdigest()
+        self._talk_trim()
+        self.chat_links[digest] = {"slot": slot, "account": self.account_of.get(slot), "person": st.person.id,
+                                   "intro": intro_id, "grant": grant_id, "made": time.monotonic(),
+                                   "generation": self.generation, "wid": secrets.token_urlsafe(12), "window": None,
+                                   "seen": None}
+        return secret, digest
+
+    def chat_link_drop(self, digest: str) -> None:
+        """A link the Warden didn't let out: gone before anyone could open it."""
+        self.chat_links.pop(digest, None)
+
+    def chat_link_record(self, slot: str, intro_id: str, connected: list, digest: str, reply: dict,
+                         issuer: str) -> None:
+        """With ai_audit on: a link as it went to the person's own AI, for the audit (leaks A31)."""
+        if self.ai_audit:
+            self.chat_links_out.append({"person": self.slots[slot].person.id, "intro": intro_id,
+                                        "connected": list(connected), "digest": digest, "reply": dict(reply),
+                                        "issuer": issuer})
+            del self.chat_links_out[:-500]
+
+    def chat_link_open(self, secret: str):
+        """Call with the lock held. The one opening of a chat link (the window's own POST, never a GET): (its window's
+        id, its window's own secret, for a cookie of that window alone), or None when the link is unknown, opened
+        before, past TALK_OPEN_WITHIN or no longer good (_talk_good). Opening spends it."""
+        if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
+            return None
+        self._talk_trim()
+        entry = self.chat_links.get(hashlib.sha256(secret.encode()).hexdigest())
+        if entry is None or entry["window"] is not None or not self._talk_good(entry):
+            return None
+        window = secrets.token_urlsafe(32)
+        entry["window"], entry["seen"] = hashlib.sha256(window.encode()).hexdigest(), time.monotonic()
+        return entry["wid"], window
+
+    def _talk_good(self, entry: dict) -> bool:
+        """A chat link is good while nothing it stands on has changed: the same board (no reset), the same account seated
+        in its slot, the AI connection that asked for it still there, and the two still connected."""
+        if entry.get("grant") is not None and (self.store is None or self.store.grant(entry["grant"]) is None):
+            return False
+        return entry["generation"] == self.generation and self.account_of.get(entry["slot"]) == entry["account"] \
+            and entry["slot"] in self.slots and getattr(self.slots[entry["slot"]].person, "id", None) == entry["person"] \
+            and entry["intro"] in self.intros and self.warden.is_connected(entry["intro"])
+
+    def _talk_trim(self) -> None:
+        """Ends every chat link not opened within TALK_OPEN_WITHIN, every window silent for TALK_GRACE (closed), and
+        every one no longer good."""
+        now = time.monotonic()
+        for k, e in list(self.chat_links.items()):
+            late = now - e["made"] > TALK_OPEN_WITHIN if e["window"] is None else now - e["seen"] > TALK_GRACE
+            if late or not self._talk_good(e):
+                del self.chat_links[k]
+
+    def _talk(self, wid: str, window: str):
+        """The open chat link of the window with this id, if this is its secret (its seen time renewed), or None."""
+        if not isinstance(wid, str) or not isinstance(window, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", window):
+            return None
+        self._talk_trim()
+        digest = hashlib.sha256(window.encode()).hexdigest()
+        entry = next((e for e in self.chat_links.values() if e["wid"] == wid), None)
+        if entry is None or entry["window"] is None or not hmac.compare_digest(entry["window"], digest):
+            return None
+        entry["seen"] = time.monotonic()
+        return entry
+
+    def talk_state(self, wid: str, window: str):
+        """Call with the lock held. What a chat link's window shows: that one chat as its person's own phone shows it
+        (the other person's first name, the messages, whether they're writing), nothing else of the account; None when
+        the link has ended. Kept for the audit (A26) as handed to that person."""
+        entry = self._talk(wid, window)
+        if entry is None:
+            return None
+        phone = self.phone_state(entry["slot"], effects=False)
+        item = next((i for l in phone["listings"] for i in l["intros"] if i["intro_id"] == entry["intro"]), None)
+        if item is None or item.get("status") != "connected":
+            return None
+        out = {"name": (item.get("view") or {}).get("fields", {}).get("first_name") or "", "thread": item.get("thread") or [],
+               "typing": bool(item.get("typing"))}
+        self.talk_replies.append({"person": entry["person"], "text": json.dumps(out, ensure_ascii=False),
+                                  "where": "chat link window"})
+        del self.talk_replies[:-500]
+        return out
+
+    def talk_send(self, wid: str, window: str, text: str) -> None:
+        """Call with the lock held. A message from a chat link's window: the person's own Send (send_message) for that one
+        chat, nothing else."""
+        entry = self._talk(wid, window)
+        if entry is None:
+            raise DemoError("This chat link has ended.")
+        self.send_message(entry["slot"], entry["intro"], text)
 
     def _persona_turn(self, intro_id: str, me: str) -> None:
         """A simulated person writes (and maybe reacts): a hello when a real person matches with
@@ -4704,6 +5238,9 @@ class DemoSession:
         with self.lock:
             if generation != self.generation:
                 return
+            if self.real and me not in self.test_people:  # real accounts never get simulated replies (TRUST.md #132):
+                self.persona_typing.discard(intro_id)    # refused here, never left to the model's fallback below
+                return
             intro = self.intros[intro_id]
             mine = self.board.listing(me)
             # Only what this person would know: their own shown details and request, and the
@@ -4714,7 +5251,10 @@ class DemoSession:
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
-                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng, real=self.real)
+                # real accounts never get simulated replies, but the simulated test people do
+                # (add_test_people)
+                text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng,
+                                                 real=self.real and me not in self.test_people)
         except Exception:  # the model is unavailable: answer simply rather than not at all
             text, react = persona_chat.fallback(thread, me, REACTIONS, rng)
         if not self.run_inline:
@@ -4923,21 +5463,30 @@ class DemoSession:
 
     # -- the main agent (main_agent.py, SPEC §6.2) ----------------------------------------
 
-    def main_message(self, slot: str, text: str, context=None) -> None:
+    def main_message(self, slot: str, text: str, context=None, cards: bool = True) -> None:
         """The person writes to their main agent, which can do what they can do in the app. Called WITHOUT the session
         lock, as agent_message is. A model agent acts only through its tools (main_agent.MAIN_TOOLS), each run by
         _main_tool through the same methods the person's own taps call, every id checked against their own phone first;
         it is told only what their own phone shows (main_agent.context). With no model agent at the start of the turn,
-        the rule-based agent starts a new listing from the message and says so; a model that can't be reached part-way
-        starts nothing, and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning
-        any listing's agent off. The reply never claims what didn't happen (main_agent.reply).
+        the rule-based agent shows the card a message plainly asks to see (main_agent.show_asked) or the card of one of
+        their listings or their profile it names by title or label (main_agent.named_asked) or of a connection it names
+        by first name (main_agent.connection_asked), asks what a listing
+        is for when a message only asks to start one with nothing or a new listing open (main_agent.start_asked), and
+        otherwise starts a new listing from the message and says so; a model that can't be reached part-way starts nothing,
+        and the chat says so in fixed words with what was done (main_agent.UNAVAILABLE), without turning any listing's
+        agent off. The reply never claims what didn't happen (main_agent.reply).
 
         context: what the person has open in the web app (the Concierge, SPEC §2): "me" (their main profile), "new" (a
         new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
         refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
         info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
         A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
-        any turn lets the question go."""
+        any turn lets the question go. Otherwise, with no model, a plain yes or no answers its question about
+        opportunities while that is waiting (_opportunity_ask).
+
+        cards: whether the surface the message came from draws the chat's cards (the web app does; the message channel
+        and the demo's phone don't). Where it doesn't, show_cards and every tool that only puts a card on screen
+        (main_agent.DRAWS_CARDS) are refused with fixed words, so no reply points at a card that isn't drawn."""
         with self.lock:
             st = self._signed_up(slot)
             if not (context is None or context in ("me", "new") or (
@@ -4950,14 +5499,29 @@ class DemoSession:
                 raise DemoError("Your agent is still replying.")
             self._hold_if_paused(st)
             # Before their message: the question they answer is in it, and what they have open.
-            ctx = main_agent.context(self.phone_state(slot), context)
-            offered = st.offered_suggestion
+            phone = self.phone_state(slot)
+            ctx = main_agent.context(phone, context, self._made_badge_names(st),
+                                     badge_review.allowed_kinds(self.verify_on))
+            if not cards:
+                ctx += "\n" + main_agent.NO_CARDS_CONTEXT
+            offered, asking = st.offered_suggestion, st.asking
+            # Its question about opportunities is answered by typing only in the turn right after it, with nothing open
+            # (a listing's own agent gets what is typed to it), and only by a message that is the answer and nothing
+            # else: the same one-turn hold as the suggestion's, so words meant for anything else never decide it.
+            last_agent = next((m for m in reversed(st.main_chat) if m.get("from") == "agent"), None)
+            if not (context is None and last_agent is not None and last_agent.get("ask") and _bare_answer(text)):
+                asking = None
             # Each turn keeps what it was about (a listing of theirs, their profile, a new listing, the suggestion it
             # answers) and when, so their phone can set subjects apart and show one subject's history on its own.
             about = context if isinstance(context, str) else ("suggest" if offered is not None else None)
             at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            # Whether their message only asks for a badge or a listing to be made, saying nothing of what for: read
+            # with their last typed message and the agent's last words, so a yes to its own question after they said
+            # what for isn't (main_agent.bare_turn).
+            earlier = next((m.get("text") for m in reversed(st.main_chat) if m.get("from") == "me"), None)
+            st.main_bare = bare = main_agent.bare_turn(text, earlier, last_agent.get("text") if last_agent else None)
             st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
-            st.main_busy = True
+            st.main_busy, st.main_cards = True, bool(cards)
             generation, llm = self.generation, self.llm
             name, conversation = st.name, st.main_conversation
             greeted, st.greeted = st.greeted, False
@@ -4976,7 +5540,14 @@ class DemoSession:
 
         reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")
         try:
-            if modeled:
+            if modeled and bare:
+                # A message that only asks for a badge or a listing to be made, saying nothing of what for
+                # (main_agent.bare_turn): the one fixed question (main_agent.WHAT_FOR), never the model's own words, so
+                # it is asked once, the same way every time. The model's record of the chat keeps the turn, so their
+                # answer next turn is read as the answer to it.
+                reply = main_agent.WHAT_FOR[bare]
+                conversation.extend([{"role": "user", "content": text}, {"role": "assistant", "content": reply}])
+            elif modeled:
                 # What the model's own calls use, for their plan's allowance; a listing's turn it starts counts on its
                 # own (agent_message opens a meter of its own).
                 with usage.metering() as meter:
@@ -4989,6 +5560,57 @@ class DemoSession:
             elif offered is not None and agent.yes_or_no(text) is not None:
                 # The rule-based agent, answering the suggestion it asked about: a yes starts it, a no lets it go.
                 reply = self._main_offer_answer(slot, generation, agent.yes_or_no(text), opened)
+            elif asking is not None:
+                # The rule-based agent, answering its question about opportunities (_opportunity_ask) in the turn right
+                # after it: a bare yes or no is the answer, as its buttons are (answer_ask), never a new listing.
+                try:
+                    reply = self._main_answer_opportunity_question(slot, generation, {"yes": agent.yes_or_no(text)},
+                                                                   done, refused, opened, text)
+                except DemoError:
+                    reply = None
+            elif context in (None, "new") and main_agent.start_asked(text):
+                # The rule-based agent, asked only to start a listing with nothing about what it's for
+                # (main_agent.start_asked): it asks what it's for, in fixed words, and starts nothing yet, so no draft
+                # is made from words that describe nothing; the next message that says what for starts it as usual. Only
+                # with nothing or a new listing open, where that next message does start one; otherwise as before.
+                reply = main_agent.START_WHAT
+            elif main_agent.show_asked(text) is not None:
+                # The rule-based agent, asked plainly to see something (main_agent.show_asked: their own typed words
+                # only): that card in the chat, as show_cards puts it, never a new listing. Matches or questions asked
+                # for with one of their listings open are that listing's.
+                kind = main_agent.show_asked(text)
+                mine = context if context not in (None, "me", "new") else None
+                if kind == "listing" and mine is None:
+                    kind = "listings"  # one listing, with none open: their listings, to pick from
+                lid = mine if kind in ("matches", "questions", "listing") else None
+                self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
+                                opened, text)
+            elif main_agent.named_asked(text, phone, context) is not None:
+                # The rule-based agent, asked about one of their own listings by its title or an item of their info by
+                # its label (main_agent.named_asked: their own typed words, read against their own phone's titles and
+                # labels): that listing's matches or questions, its card, or their profile, as show_cards puts it.
+                kind, lid = main_agent.named_asked(text, phone, context)
+                self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": lid}, done, refused,
+                                opened, text)
+            elif main_agent.connection_asked(text, phone) is not None:
+                # The rule-based agent, asked for the chat with one of their connections by first name
+                # (main_agent.connection_asked: their own typed words, read against the first names their own Found
+                # list shows): that connection's card with its Open chat, or all their connections when several share
+                # the name.
+                kind, iid = main_agent.connection_asked(text, phone)
+                if kind == "connections" or not cards:  # (where no card is drawn, show_cards says so in fixed words)
+                    self._main_tool(slot, generation, "show_cards", {"kind": kind, "listing_id": None}, done, refused,
+                                    opened, text)
+                else:
+                    who = next(i["view"]["fields"]["first_name"] for l in phone["listings"] for i in l["intros"]
+                               if i["intro_id"] == iid)
+                    opened.append({"kind": "match", "id": iid})
+                    done.append(main_agent.CHAT_WITH.format(name=who))
+            elif context in (None, "me") and main_agent.badge_asked(text):
+                # The rule-based agent, asked plainly for a public badge (main_agent.badge_asked: their own typed words
+                # only): a public badge's name and proof are its agent's choice, so it asks for nothing and says so in
+                # fixed words, never a name made up from their words, and never a new listing.
+                reply = main_agent.BADGE_NO_AGENT
             elif context == "me" or (greeted and context is None):
                 # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
                 # listing they have open says what the message is about) or with their profile open: what it can read
@@ -5025,8 +5647,19 @@ class DemoSession:
                         reply = main_agent.reply(None, done, refused)
                     entry = {"from": "agent", "text": reply, "about": about,
                              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-                    if opened:
-                        entry["listings"] = list(dict.fromkeys(opened))
+                    # What the turn put on screen: listings it opened (ids), and cards (main_agent.CARD_KINDS, each a
+                    # fixed kind and an id of their own), drawn by their phone under this reply from what it shows.
+                    listed = [x for x in opened if isinstance(x, str)]
+                    cards = [x for x in opened if isinstance(x, dict)]
+                    # And narrower badges a refusal offers, as buttons on this reply (each through the Warden's check
+                    # when offered: _badge_choices); the subject markers (main_agent.SAID_BADGES) draw nothing.
+                    picks = [list(x[1]) for x in opened if isinstance(x, tuple) and len(x) == 2 and x[0] == "choices"]
+                    if listed:
+                        entry["listings"] = list(dict.fromkeys(listed))
+                    if cards:
+                        entry["cards"] = [dict(c) for c in {(c["kind"], c["id"]): c for c in cards}.values()]
+                    if picks:
+                        entry["choices"] = picks[-1]
                     st.main_chat.append(entry)
                     # The rule-based agent's own words count by estimate (usage.estimate), as a model's calls count.
                     self._charge(st, meter.tokens if modeled and meter is not None else usage.estimate(text, reply),
@@ -5130,7 +5763,99 @@ class DemoSession:
                   "start_suggestion": "start that listing",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
                   "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
-                  "you get", "set_view": "change your layout"}
+                  "you get", "set_view": "change your layout", "show_cards": "show that",
+                  "start_matching": "bring up that listing", "set_visibility": "change what that listing shows",
+                  "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
+                  "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
+                  "your info shows", "edit_info": "change your info",
+                  "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge",
+                  "set_badge_active": "turn that badge on or off", "remove_badge": "remove that badge",
+                  "send_message": "send that message"}
+
+    def _main_set_badge_active(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Turn one of their held public badges on or off, as they told their agent: the very method the card's switch
+        calls (badge_public_active), for one of their own held badges as their phone shows it, so every rule applies
+        unchanged, the most on at once included (refused in the same fixed words). Exactly its two fields."""
+        if set(args) != main_agent.BADGE_ACTIVE_ARGS or type(args.get("active")) is not bool:
+            raise DemoError("That isn't how a badge is turned on or off.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            mine = {r["ref"] for r in self._public_applications(st, account) if r["state"] == "held"}
+            if args.get("ref") not in mine:
+                raise DemoError(badges_module.ACTIVE_NONE)
+            self.badge_public_active(slot, args["ref"], args["active"])
+        said = "I turned that badge on: it's on your profile." if args["active"] else \
+            "I turned that badge off: you keep it, but it isn't on your profile."
+        done.append(said)
+        return "Done: " + said
+
+    def _main_send_message(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A message to one of their connections, as they asked their agent (TRUST.md #164): the very method their own
+        Send calls (send_message), for an intro their own phone shows as connected, so it reaches only the two of them,
+        only once both said yes, and is marked on both sides as sent by their agent. Sent at once (the owner's choice);
+        where the chat draws cards, that chat's card goes under the reply. Exactly its two fields."""
+        if set(args) != main_agent.SEND_ARGS or not isinstance(args.get("text"), str) or not args["text"].strip():
+            raise DemoError("That isn't how a message is sent.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            phone = self.phone_state(slot)
+            found = next((i for l in phone["listings"] for i in l["intros"]
+                          if i["intro_id"] == args.get("intro_id") and i["status"] == "connected"), None)
+            if found is None:
+                raise DemoError(main_agent.SEND_NONE)
+            if self.warden.exit_agent_text(args["text"], phone) is None:  # their own hidden values never go
+                raise DemoError(main_agent.SEND_HIDDEN)
+            self.send_message(slot, found["intro_id"], args["text"], by_agent=True)
+            cards = st.main_cards
+        who = found["view"]["fields"].get("first_name") or "them"
+        if cards:
+            opened.append({"kind": "match", "id": found["intro_id"]})
+        done.append(main_agent.SENT.format(name=who))
+        return f"Sent to {who}, marked as sent by their agent." + (" Your chat with them is on screen under your reply."
+                                                                 if cards else "")
+
+    def _main_remove_badge(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Remove one of their public badges, as they asked their agent (after confirming which, by its instructions):
+        the very method the card's Remove calls (badge_public_leave), for one of their own badges as their phone shows
+        it (held: no longer theirs; an application: withdrawn), with its receipt, so every rule applies unchanged.
+        Exactly its one field; said in fixed words."""
+        if set(args) != main_agent.BADGE_REMOVE_ARGS:
+            raise DemoError("That isn't how a badge is removed.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            row = next((r for r in self._public_applications(st, account) if r["ref"] == args.get("ref")), None)
+            if row is None:
+                raise DemoError(main_agent.BADGE_REMOVE_NONE)
+            self.badge_public_leave(slot, row["ref"])
+        said = (main_agent.BADGE_REMOVED if row["state"] == "held" else main_agent.BADGE_WITHDRAWN).format(name=row["name"])
+        done.append(said)
+        return "Done: " + said
+
+    def _main_set_badge_place(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Where they hold a badge they applied for, as they told their agent: the very method the card's tap calls
+        (badge_public_place), for one of their own applications as their phone shows it, so every rule applies
+        unchanged. Exactly its three fields."""
+        if set(args) != main_agent.BADGE_PLACE_ARGS:
+            raise DemoError("That isn't how a badge's place is set.")
+        st, account = self._badge_holder(slot)
+        mine = {r["ref"] for r in self._public_applications(st, account)}
+        if args.get("ref") not in mine:
+            raise DemoError(badges_module.NO_APPLICATION)
+        try:
+            self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+        except DemoError:
+            if not args.get("region"):
+                raise
+            # A region its card can't take yet (its country's list not looked up or shown): the country now, and the
+            # region they said once the list is there (_apply_place_wishes), so one ask is enough.
+            self.badge_public_place(slot, args["ref"], args.get("country"), None)
+            self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
+            self._apply_place_wishes()  # the country's list may be there already: the region goes on now
+        done.append("I noted where you hold that badge; its card shows what proves it there once Belong has looked it "
+                    "up.")
+        return "Done: its card now shows what proves it there once Belong has looked it up."
 
     def _main_tool(self, slot: str, generation: int, tool, args, done: list, refused: list, opened: list,
                    typed: str = "") -> tuple:
@@ -5143,13 +5868,1062 @@ class DemoSession:
         if tool not in main_agent.TOOL_NAMES or not isinstance(args, dict):
             refused.append(("do that", "It isn't something I can do here."))
             return False, "Refused: unknown tool, or its arguments aren't an object."
+        if tool in main_agent.DRAWS_CARDS and not getattr(self.slots.get(slot), "main_cards", True):
+            refused.append((self._MAIN_WHAT[tool], main_agent.NO_CARDS_HERE))
+            return False, "Refused: " + main_agent.NO_CARDS_HERE
         before = len(refused)
         try:
             text = getattr(self, "_main_" + tool)(slot, generation, args, done, refused, opened, typed)
         except DemoError as e:
             refused.append((self._MAIN_WHAT[tool], str(e)))
             return False, f"Refused: {e}"
-        return len(refused) == before, text
+        # A card left for their own tap (main_agent.HELD), or an outcome said only in fixed words (main_agent.FIXED), is
+        # what the tool was for: the model is told it went as asked, and the reply is still the tools' own fixed words
+        # (main_agent.reply).
+        return all(r in (main_agent.HELD, main_agent.FIXED) for r in refused[before:]), text
+
+    def _app_receipt(self, check: str, ref: str, app_key: str = None, account=None, more=None) -> None:
+        """Call with the lock held: a public badge application's receipt (public_badge_applied, _checked or _left), with a
+        hash made for that badge alone of the applicant (their account's, or the store's own keyed hash of them), inside
+        the commitment only."""
+        if account is not None:
+            key = self._account_key if self._account_key is not None else self._local_ref_key
+            who = hmac.new(key, f"public_badge|{ref}|{account}".encode(), hashlib.sha256).hexdigest()
+        else:
+            who = hashlib.sha256(f"public_app|{app_key}".encode()).hexdigest()
+        self.warden.record_public_badge(check, ref, {"application": who, **(more or {})})
+
+    def _main_apply_for_badge(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Apply for a public badge for the person (badges.BadgeBook.public_ask) with the name, proof kinds and expiry
+        rule their agent chose from what they said it is for (args: exactly name, proof and lapses: main_agent
+        .badge_args_ok, so a call carrying anything else, another person included, is refused): the fixed rule on the
+        name and the proof (only kinds Belong can check now), one application per person per badge, and at most
+        badges.PUBLIC_BADGES_MAX not over at once (the badge store's rule, then the Warden's check_public_badge_count on
+        their own applications, which takes a new one back; at the most, their badges' cards go under the reply so they
+        can remove one themselves, never one removed for them).
+        A badge Belong has made: their application starts at once. One not made yet: their ask counts as interest, and
+        once enough different people asked (plans "public_badge_interest"), Belong's review (public_reviews, at once, off
+        the lock); approved, every asker's application starts. What the person is told is fixed words only
+        (main_agent.BADGE_*, and main_agent.FIXED keeps the model's own words off), about their own application, the same
+        whether anyone else asked or not, never a count, and never that they hold a badge unless they do. It reaches no
+        person; where the chat draws cards, their application's card is put under the reply. Nothing about it goes to the
+        presenter's log."""
+        if self._main_bare(slot):  # first: a bare turn gets the one question whatever the call carries
+            return self._main_ask_what(self._main_bare(slot), done, refused)
+        if not main_agent.badge_args_ok(args):
+            raise DemoError("That isn't how to apply for a badge.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            account = self._badge_account(slot, st)
+            if account is None or st.front == "channel":
+                raise DemoError("Public badges need Belong's app for now.")
+            name = badges_module.public_display(args.get("name") if isinstance(args.get("name"), str) else "")
+            out = self.badges.public_ask(account, name, args.get("proof"), args.get("lapses"), self._real_now(),
+                                         self.plan_numbers["public_badge_interest"],
+                                         badge_review.allowed_kinds(self.verify_on))
+            most = badges_module.PUBLIC_BADGES_MAX  # the limit the reply names: the one that applied
+            made = out["outcome"] in ("asked", "applied")
+            if made and not self.warden.check_public_badge_count(self.badges.public_applications_of(account)):
+                try:  # the new one alone is taken back, before any receipt of it
+                    self.badges.public_leave(account, out["ref"], self.plan_numbers["public_badge_interest"])
+                except BadgeError:
+                    pass
+                out, most = {"ref": None, "outcome": "full", "reason": None, "state": None}, PUBLIC_BADGES_MOST
+            if made:  # the audit's own count, where the rule acts: whatever was kept, after any take-back (A29)
+                self.public_badge_counts.append({"person": st.person_id,
+                                                 "found": self._badge_moment("count", None, account)})
+                del self.public_badge_counts[:-500]
+            if out["outcome"] == "asked":
+                key = self._account_key if self._account_key is not None else self._local_ref_key
+                self.warden.record_public_badge("public_badge_asked", out["ref"], {"account": hmac.new(
+                    key, f"public_badge|{out['ref']}|{account}".encode(), hashlib.sha256).hexdigest()})
+                st.receipts.append(self.warden.receipts[-1].to_dict())
+            elif out["outcome"] == "applied":
+                self._app_receipt("public_badge_applied", out["ref"], account=account)
+                st.receipts.append(self.warden.receipts[-1].to_dict())
+            cards = st.main_cards
+            asker = st
+            if out["ref"] is not None:
+                asker.badge_replying.add(out["ref"])  # this reply alone says where it stands
+                self._keep_place_wish(st, out["ref"], args.get("country"), args.get("region"))
+                self._apply_place_wishes()
+        choices = []
+        try:
+            if out["outcome"] == "asked" and out["state"] == "reviewing":
+                self.public_reviews(only=out["ref"])
+            with self.lock:
+                st = self._main_check(slot, generation)
+                apps = self._public_applications(st, account)
+                mine = next((a for a in apps if a["ref"] == out["ref"]), None)
+                # One that is over is gone from their view: why, and for a name too broad its narrower names, come from
+                # what a fixed rule keeps of it (public_outcome), said on this reply alone.
+                over = self.badges.public_outcome(account, out["ref"]) if mine is None and out["ref"] else None
+                if over is not None and over.get("choices"):
+                    choices = self._badge_choices(out["ref"], over["choices"])
+                if mine is not None:  # told now, by this reply: its progress is said from here on
+                    st.badge_said[mine["ref"]] = main_agent.badge_token(mine)
+                elif out["ref"] is not None:  # over: this reply says why, so its note is never said again
+                    self.badges.public_closure_said(account, out["ref"])
+        finally:
+            with self.lock:
+                asker.badge_replying.discard(out["ref"])
+        whys = {**badges_module.REFUSALS, **badges_module.APP_CLOSED}
+        if out["outcome"] == "full":
+            said = (main_agent.BADGE_FULL if cards else main_agent.BADGE_FULL_IN_APP).format(n=most)
+        elif mine is None:
+            why = (over or {}).get("why") or out["reason"]
+            said = main_agent.BADGE_REFUSED.format(reason=whys.get(why, badges_module.REFUSALS["unchecked"]))
+            if choices:  # too broad: the narrower ones, offered on this reply (its buttons where this chat draws cards)
+                said += " " + main_agent.badge_narrower(choices, bool(cards))
+                if cards:
+                    opened.append(("choices", tuple(choices)))
+        elif mine["state"] == "held":
+            said = main_agent.BADGE_HELD.format(name=mine["name"])
+        elif out["outcome"] == "already":  # where it stands, and what to do next
+            said = main_agent.badge_already(mine, bool(cards), self.proof_checker is not None)
+        elif mine["state"] == "waiting":
+            said = main_agent.BADGE_WAITING.format(name=mine["name"])
+        elif self.proof_checker is None:  # nothing can be checked here: never ask for proof that can't be sent
+            said = main_agent.BADGE_APPLIED_NO_CHECK.format(name=mine["name"])
+        elif not cards:  # no card in this chat: it is on the card in Belong's app
+            said = main_agent.BADGE_APPLIED_IN_APP.format(name=mine["name"])
+        else:
+            said = main_agent.BADGE_APPLIED.format(name=mine["name"])
+        done.append(said)
+        refused.append(main_agent.FIXED)
+        # This reply is the turn's whole answer about their badges (main_agent.covered): no second card or line about
+        # them in the same turn. A card goes under it only when it shows more than the reply says or offers something
+        # to do: at the most, the card of each of theirs (each with Withdraw or Leave); their application's card; never
+        # a card for one that is over, which is gone from their view (its narrower badges, if any, are on this reply).
+        opened.append(main_agent.SAID_BADGES)
+        if cards and out["outcome"] == "full":
+            opened += [{"kind": "badge_application", "id": a["ref"]} for a in apps]
+        elif mine is not None and cards:
+            opened.append({"kind": "badge_application", "id": mine["ref"]})
+        return f"Done; what happened: {said} Say it in a few words; never say more than this."
+
+    # -- applying: the person's proof, and Belong's proof check (proof_check.py) ---------------------------------------
+
+    @property
+    def proof_checker(self):
+        """Belong's proof check of applications, or None (nothing is granted): the choice given, "auto" resolved now
+        (proof_check.checker_from_env: OpenAI's model when OPENAI_API_KEY is set, unless BELONG_PROOF_CHECK=rules)."""
+        choice = self._proof_checker_choice
+        if choice is None or callable(choice):
+            return choice
+        if choice != "auto":
+            return None
+        return proof_check.checker_from_env()
+
+    def badge_proof(self, slot: str, ref, photo=None, mime=None, text=None, answers=None, id_photo=None,
+                    id_mime=None, link=None) -> str:
+        """Call with the lock held: the person's proof for their own application (the chat card): a photo (bytes and its
+        type) and/or a short line of text, with an identity document's photo too (id_photo, id_mime) for a badge whose two
+        document kinds are needed together (badges.two_slots), the link to their own public profile for a badge proven by
+        a code on one (answers to questions are refused: no public badge is proven by them, badges.RETIRED_KINDS),
+        held in memory only until Belong's proof check decides (badges.BadgeBook
+        .public_proof: the fixed rule, and only an application waiting for proof). Their own agent says in their main
+        chat that it was sent and is being checked (_badge_progress). Without a proof
+        checker nothing is held: checking needs Belong's AI (proof_check.NEEDS_AI). The check then runs on a thread of
+        its own (_checks_soon). Never logged, never on a receipt, never shown to anyone."""
+        st, account = self._badge_holder(slot)
+        if self.proof_checker is None:
+            raise DemoError(proof_check.NEEDS_AI)
+        named = isinstance(ref, str) and self._applicant_name(ref, self.badges.asker_key(ref, account)) is not None
+        try:
+            state = self.badges.public_proof(account, ref, photo, mime, text, self._real_now(), answers, id_photo, id_mime,
+                                             link, named)
+        except BadgeError as e:
+            raise DemoError(str(e))
+        key = self.badges.asker_key(ref, account)
+        held = self.badges._proofs.get((ref, key)) or {}
+        name = proof_check.digest(self._proof_audit_key, "app", ref, key)
+        b64 = base64.b64encode(held["photo"]).decode() if held.get("photo") else None
+        id_b64 = base64.b64encode(held["id_photo"]).decode() if held.get("id_photo") else None
+        got = self.proof_accepted.pop(name, [])[-4:]
+        self.proof_accepted[name] = got + [
+            proof_check.answers_digest(self._proof_audit_key, held["answers"]) if held.get("answers")
+            else proof_check.proof_digest(self._proof_audit_key, held.get("text"), b64, id_b64, held.get("link"))]
+        while len(self.proof_accepted) > 1000:
+            self.proof_accepted.pop(next(iter(self.proof_accepted)))
+        self._badge_progress(slot, st)
+        self._checks_soon()
+        return state
+
+    def __setattr__(self, name, value):
+        """The ID check switched off (verify_on, a plain attribute): no identity document's country is used any more
+        (_country_by_account), and first the kept country steps that carried a country it gave go from memory
+        (_drop_country_requests), so the audit finds any country step kept while it is off (A30)."""
+        if name == "verify_on" and self.__dict__.get("verify_on") is True and value is not True:
+            self._drop_country_requests(None)
+            self._drop_name_requests(None)
+        object.__setattr__(self, name, value)
+
+    def _kyc_country(self, st: _Slot, account):
+        """The country of the identity document that verified this person (an ISO code), or None: only while the ID
+        check is on (switches.verify_on) and they are verified by it, from the account store when there is one
+        (AccountStore.id_country), else their slot's own. Never a listing's place, never anything they typed, never
+        asked for: without it, Belong's baseline alone decides."""
+        if not self.verify_on or st is None or st.person is None or not st.person.verified:
+            return None
+        if self.store is not None and isinstance(account, str) and not account.startswith("s|"):
+            return self.store.id_country(account)
+        c = st.id_country if st.verified_by in (None, "id_check") else None
+        return c if isinstance(c, str) and badges_module.COUNTRY_CODE.fullmatch(c) else None
+
+    def _country_candidates(self) -> list:
+        """Call with the lock held: the accounts that may have an identity document's country now (each seated
+        person's, and each account the store keeps with one: AccountStore.id_country_accounts), never the country."""
+        out = [a for slot, st in self.slots.items() if st.person is not None
+               for a in (self._badge_account(slot, st),) if isinstance(a, str)]
+        if self.store is not None:
+            out += [a for a in self.store.id_country_accounts() if a not in out]
+        return out
+
+    def _country_by_account(self, account):
+        """Call with the lock held: this account's identity document's country as the ID check gives it now
+        (_kyc_country for a seated person, else AccountStore.id_country), or None; always None while the ID check is
+        off."""
+        if not self.verify_on or not isinstance(account, str):
+            return None
+        for slot, st in self.slots.items():
+            if st.person is not None and self._badge_account(slot, st) == account:
+                return self._kyc_country(st, account)
+        if self.store is not None and not account.startswith("s|"):
+            return self.store.id_country(account)
+        return None
+
+    def _applicant_country(self, ref, key):
+        """Call with the lock held: the country the ID check gives, at this moment, to whoever applied as (ref, key)
+        (badges.BadgeBook.asker_key), or None: no copy is held with the proof, so a country is never used once the ID
+        check is off or the account is no longer verified by it (TRUST.md #147)."""
+        for account in self._country_candidates():
+            if hmac.compare_digest(self.badges.asker_key(ref, account), str(key)):
+                return self._country_by_account(account)
+        return None
+
+    def _kyc_name(self, st: _Slot, account):
+        """The name printed on the identity document that verified this person, as the ID check read it, or None: only
+        while the ID check is on (switches.verify_on) and they are verified by it, from the account store when there is
+        one (AccountStore.id_name), else their slot's own. Used only in their own public badge proof checks, in place of
+        a photo of their identity document (TRUST.md #165); never shown, never asked for."""
+        if not self.verify_on or st is None or st.person is None or not st.person.verified:
+            return None
+        if self.store is not None and isinstance(account, str) and not account.startswith("s|"):
+            return self.store.id_name(account)
+        name = st.id_name if st.verified_by in (None, "id_check") else None
+        return name if accounts.id_name_ok(name) else None
+
+    def _name_candidates(self) -> list:
+        """Call with the lock held: the accounts that may have an identity document's name now (each seated person's,
+        and each account the store keeps with one: AccountStore.id_name_accounts), never the name."""
+        out = [a for slot, st in self.slots.items() if st.person is not None
+               for a in (self._badge_account(slot, st),) if isinstance(a, str)]
+        if self.store is not None:
+            out += [a for a in self.store.id_name_accounts() if a not in out]
+        return out
+
+    def _name_by_account(self, account):
+        """Call with the lock held: this account's identity document's name as the ID check gives it now (_kyc_name for
+        a seated person, else AccountStore.id_name), or None; always None while the ID check is off."""
+        if not self.verify_on or not isinstance(account, str):
+            return None
+        for slot, st in self.slots.items():
+            if st.person is not None and self._badge_account(slot, st) == account:
+                return self._kyc_name(st, account)
+        if self.store is not None and not account.startswith("s|"):
+            return self.store.id_name(account)
+        return None
+
+    def _applicant_name(self, ref, key):
+        """Call with the lock held: the name the ID check gives, at this moment, to whoever applied as (ref, key), or
+        None: no copy is held with the proof, so a name is never used once the ID check is off or the account is no
+        longer verified by it (TRUST.md #165)."""
+        for account in self._name_candidates():
+            if hmac.compare_digest(self.badges.asker_key(ref, account), str(key)):
+                return self._name_by_account(account)
+        return None
+
+    def _drop_name_requests(self, account=None) -> None:
+        """Call with the lock held, just before an identity document's name stops being an applicant's (as
+        _drop_country_requests, for the name): each kept examine request of their applications that carried that very
+        name (as its keyed digest) goes from memory. A kept request that carried any other name stays, for the audit to
+        find (A30)."""
+        if not self.verify_on or getattr(self, "proof_requests", None) is None or self.badges._store is None:
+            return
+        refs = self.badges.public_refs()
+        gone = set()
+        for a in ([account] if account is not None else self._name_candidates()):
+            name = self._name_by_account(a)
+            if name is not None:
+                gone |= {(proof_check.digest(self._proof_audit_key, "app", ref, self.badges.asker_key(ref, a)),
+                          proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, name)) for ref in refs}
+        if gone:
+            self.proof_requests[:] = [x for x in self.proof_requests if not (
+                isinstance(x, dict) and x.get(proof_check.VERIFIED_NAME) is not None
+                and (x.get("app"), x.get(proof_check.VERIFIED_NAME)) in gone)]
+
+    def _drop_country_requests(self, account=None) -> None:
+        """Call with the lock held, just before an identity document's country stops being an applicant's (their
+        verification changed or removed, their account deleted: account; the ID check switched off: None, everyone).
+        Each kept country step (A30) of their applications that carried that very code goes from memory: it was right
+        when it was sent, and nothing keeps an application tied to a country once the ID check no longer gives it. A
+        kept step that carried any other code stays, for the audit to find."""
+        if not self.verify_on or getattr(self, "proof_requests", None) is None or self.badges._store is None:
+            return
+        refs = self.badges.public_refs()
+        gone = set()
+        for a in ([account] if account is not None else self._country_candidates()):
+            c = self._country_by_account(a)
+            if c is not None:
+                gone |= {(proof_check.digest(self._proof_audit_key, "app", ref, self.badges.asker_key(ref, a)), c)
+                         for ref in refs}
+        if gone:
+            self.proof_requests[:] = [x for x in self.proof_requests if not (
+                isinstance(x, dict) and set(x) == proof_check.COUNTRY_KEYS | {"app"}
+                and (x.get("app"), x.get("country")) in gone)]
+
+    @staticmethod
+    def _keep_place_wish(st, ref, country, region) -> None:
+        """Where they said they hold a badge as they asked for it (their own words to their own agent): a country the
+        world list knows and a region in a region's shape, kept in memory on their own slot only until their card can
+        take it (_apply_place_wishes), never shown to anyone else, never a receipt, gone at a restart."""
+        code = badges_module.place_country(country) if isinstance(country, str) else None
+        if code is None:
+            return
+        reg = region.strip() if isinstance(region, str) and region.strip() else None
+        if reg is not None and badges_module.region_problem(reg):
+            reg = None
+        if not hasattr(st, "badge_place_wish") or st.badge_place_wish is None:
+            st.badge_place_wish = {}
+        st.badge_place_wish[ref] = (code, reg)
+
+    def _apply_place_wishes(self) -> None:
+        """Call with the lock held: each place a person said for a badge in their own words to their own agent, put on
+        their own application through the very method the card's tap calls (badge_public_place), as far as the card can
+        take it now (_put_place_wish). Kept until done, refused, or the application is no longer waiting for proof."""
+        for slot, st in list(self.slots.items()):
+            wishes = getattr(st, "badge_place_wish", None)
+            if not wishes or st.person is None:
+                continue
+            for ref, (country, region) in list(wishes.items()):
+                try:
+                    if self._put_place_wish(slot, st, ref, country, region):
+                        wishes.pop(ref, None)
+                except DemoError:
+                    wishes.pop(ref, None)
+
+    def _row_of(self, slot, st, ref):
+        account = self._badge_account(slot, st)
+        return next((r for r in self._public_applications(st, account) if r["ref"] == ref), None) if account else None
+
+    def _put_place_wish(self, slot, st, ref, country, region) -> bool:
+        """One said place onto one application, as far as its card can take it now: the country when the card asks one
+        or holds another; then the region, from that country's list (case aside) when the list is there, or directly
+        when the card already holds a region of that country. Whether it is done (nothing more to wait for)."""
+        row = self._row_of(slot, st, ref)
+        if row is None or row.get("state") != "proof":
+            return row is None or row.get("state") not in ("waiting",)  # gone or decided: done; not open yet: wait
+        b = self.badges._rows("SELECT setup, by_place FROM public_badges WHERE ref=?", (ref,))
+        if not b or b[0]["setup"] is None:
+            return False  # its setup not done yet: whether a place matters isn't known
+        if not b[0]["by_place"]:
+            return True  # no place is asked of this badge
+        place = row.get("place") or {}
+        if row.get("place_ask") == "country" or (place and place.get("country") != country):
+            self.badge_public_place(slot, ref, country, None)
+            row, place = self._row_of(slot, st, ref), {"country": country, "region": None}
+        if region is None:
+            return True
+        if str(place.get("region") or "").casefold() == region.casefold():
+            return True
+        if place.get("region"):  # another region of the same country picked: back to the country, so its list shows
+            self.badge_public_place(slot, ref, country, None)
+            row = self._row_of(slot, st, ref)
+        if row is not None and row.get("place_ask") == "region":
+            listed = {str(r).casefold(): r for r in (row.get("regions") or ())}
+            if region.casefold() in listed:
+                self.badge_public_place(slot, ref, country, listed[region.casefold()])
+            return True  # their region, or not one of that country's: the card asks
+        return False  # that country's list not looked up yet: wait for it
+
+    def badge_public_place(self, slot: str, ref, country, region=None) -> None:
+        """Call with the lock held: where they hold the badge, for their own application waiting for proof
+        (badges.BadgeBook.public_set_place: a country the world list knows and, only once that country's research says
+        it is granted region by region, a region from its list). The card's tap and their own agent call this same
+        method. Theirs alone: no receipt, never on the presenter's log or anyone else's phone. Belong's AI then researches
+        what proves the badge there, once for everyone in that place (badge_places, on the checks' own thread)."""
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.public_set_place(account, ref, country, region if region not in ("", None) else None,
+                                         self._real_now())
+        except BadgeError as e:
+            raise DemoError(str(e))
+        self.changes += 1
+        self._checks_soon()
+
+    def badge_places(self, limit: int = 3) -> int:
+        """Belong's research of what proves a made badge where its applicants hold it (badges.BadgeBook
+        .public_places_pending: each place asked for, a country first and a region of it only once that country's
+        research says it is granted region by region), once for everyone in that place. Called WITHOUT the lock; the
+        request (proof_check.place_request: the badge's name, its kinds, the country and the region, nothing else) is
+        let out only through the Warden's check (exit_place_request) and kept for the audit (A30); the checker is called
+        off the lock, under a meter of its own (charged to no person), with no Belong-wide daily cap (one application
+        causes at most PLACE_CHANGES_PER_DAY places a day). Its answer is read strictly
+        (proof_check.read_place), then let through only by the Warden (exit_place_research) before the badge store keeps
+        it (public_place_done). Nothing usable: tried again later, PLACE_TRIES times in all, then that place shows the
+        badge's own words (public_place_failed). How many places were researched."""
+        checker = self.proof_checker
+        if checker is None:
+            return 0
+        with self.lock:
+            generation, now = self.generation, self._real_now()
+            jobs = [j for j in self.badges.public_places_pending(now, limit)
+                    if (j["ref"], j["country"], j["region"]) not in self._placing]
+            self._placing.update((j["ref"], j["country"], j["region"]) for j in jobs)
+        done = 0
+        try:
+            for j in jobs:
+                got = None
+                with self.lock:
+                    req = self.warden.exit_place_request(proof_check.place_request(j["name"], j["kinds"], j["country"],
+                                                                                   j["region"]), j["country"], j["region"])
+                    if req is not None:
+                        rec = proof_check.kept(req)
+                        self.proof_requests.append(rec)
+                        del self.proof_requests[:-500]
+                        self.proof_found.append({"of": rec, "found": self._badge_moment("place_request", rec)})
+                        del self.proof_found[:-500]
+                try:
+                    if req is None:
+                        raise proof_check.ProofCheckUnavailable("not let out")
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        got = proof_check.read_place(checker("place", req), j["kinds"], j["region"])
+                except Exception as e:
+                    got = None
+                    self._said_error("place research", e)
+                with self.lock:
+                    if generation != self.generation:
+                        return done
+                    if got is not None and got[0] == "unsure":  # it couldn't find how: the badge's own words, at once
+                        self._said_setup(["place", "unsure"])
+                        self.badges.public_place_failed(j["ref"], j["country"], j["region"], self._real_now(), final=True)
+                        self.changes += 1
+                        continue
+                    shown = self.warden.exit_place_research(got, j["kinds"], j["region"]) if got is not None else None
+                    if shown is None or not self.badges.public_place_done(j["ref"], j["country"], j["region"], shown):
+                        self._said_setup(["place", "unreadable" if got is None else "refused"])
+                        self.badges.public_place_failed(j["ref"], j["country"], j["region"], self._real_now())
+                        continue
+                    done += 1
+                    self.changes += 1
+                    self._apply_place_wishes()  # a place they said as they asked: now their card can take it
+        finally:
+            with self.lock:
+                self._placing.difference_update((j["ref"], j["country"], j["region"]) for j in jobs)
+        return done
+
+    def badge_public_leave(self, slot: str, ref) -> None:
+        """Call with the lock held: they leave a public badge they hold, or withdraw an application at any time, one
+        still waiting for its badge to open included (badges.BadgeBook.public_leave: their ask no longer counts), with a
+        public_badge_left receipt."""
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.public_leave(account, ref, self.plan_numbers["public_badge_interest"])
+        except BadgeError as e:
+            raise DemoError(str(e))
+        self._app_receipt("public_badge_left", ref, account=account)
+        st.receipts.append(self.warden.receipts[-1].to_dict())
+
+    def badge_public_active(self, slot: str, ref, active) -> None:
+        """Call with the lock held: turn one of their own held public badges on (shown on their profile) or off (still
+        held, never shown or used; badges.BadgeBook.public_set_active), at most badges.ACTIVE_MAX on at once, refused
+        in fixed words (badges.ACTIVE_FULL). Turned on, the Warden counts their own list again
+        (check_public_badge_active) and one past its own most is turned off again with the same words. The card's switch
+        and their own agent call this same method. Theirs alone: no receipt, never on the presenter's log or anyone
+        else's phone; no public badge reaches the board, a match or the Matchmaker either way."""
+        st, account = self._badge_holder(slot)
+        try:
+            self.badges.public_set_active(account, ref, active)
+        except BadgeError as e:
+            raise DemoError(str(e))
+        if active is True and not self.warden.check_public_badge_active(self.badges.public_applications_of(account)):
+            self.badges.public_set_active(account, ref, False)
+            raise DemoError(badges_module.ACTIVE_FULL)
+        self.changes += 1
+
+    def _keep_proof_request(self, request: dict, app=None) -> None:
+        with self.lock:
+            rec = proof_check.kept(request, self._proof_audit_key, app)
+            self.proof_requests.append(rec)
+            del self.proof_requests[:-500]
+            if set(request) == set(proof_check.ANSWERS_KEYS):
+                self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
+                del self.proof_found[:-500]
+            elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
+                self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
+                del self.proof_found[:-500]
+
+    def _expire_proofs(self) -> None:
+        """Call with the lock held: a proof held badges.PROOF_HOLD_HOURS without a decision is dropped and its
+        application closes ("unchecked_proof"), each with its public_badge_checked receipt."""
+        for ref, key in self.badges.public_expire_proofs(self._real_now()):
+            self._app_receipt("public_badge_checked", ref, app_key=key, more={"outcome": "unchecked_proof", "by": "agent"})
+            self._badge_progress_of(ref, key)  # its applicant's own line: closed, with its reason
+
+    def proof_checks(self, only=None, limit: int = 3) -> int:
+        """Belong's proof check of applications whose proof is held (badges.BadgeBook.public_checks_pending). Called
+        WITHOUT the lock: each job is taken under it (one check out per application at once, no daily cap); the
+        checker is called off it, under a meter of its own (charged to no person): first, when the ID check gave the
+        applicant's identity document a country, the country step (_country_step), whose strict "not_allowed" closes
+        that application alone (badges.COUNTRY_REFUSAL) before the proof is sent anywhere; then the research for that badge
+        (proof_check.research_request: its name and proof kinds only; the notes kept in memory for that badge), then the
+        examination (proof_check.examine_request: the badge, the notes and the person's proof, nothing else), each
+        request kept for the audit without the proof (A30). Its answer is read strictly (proof_check.read_verdict); only
+        an approve grants. Anything else, an error included, is a failed check: tried again later, then the application
+        closes (public_check_failed), never a pass. A verdict counts only if the demo wasn't reset meanwhile and for the
+        very proof that was sent (check_open); the proof is dropped at the decision. only: an (ref, app_key) to check
+        alone. How many were decided. Made badges waiting for their setup get it first (badge_setups)."""
+        checker = self.proof_checker
+        if checker is not None and only is None:
+            self.badge_setups()
+            self.badge_places()
+        with self.lock:
+            self._expire_proofs()
+            if checker is None:
+                return 0
+            generation, now = self.generation, self._real_now()
+            jobs = []
+            for p in self.badges.public_checks_pending(now, limit if only is None else None):
+                k = (p["ref"], p["key"])
+                if (only is not None and k != tuple(only)) or k in self._checking:
+                    continue
+                self._checking.add(k)
+                jobs.append(p)
+        decided, left = 0, [(p["ref"], p["key"]) for p in jobs]
+        try:
+            while jobs:
+                p = jobs.pop(0)
+                k = (p["ref"], p["key"])
+                answer, failed, allowed, sent, by_code, gone, part = None, False, None, None, None, False, None
+                try:
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        allowed = self._country_step(checker, p, k)
+                        if allowed == "not_allowed":
+                            raise _NotAllowedThere()  # closed below: the proof goes no further than Belong's memory
+                        if badges_module.QUESTIONS in p["kinds"]:  # a questionnaire: the answers step alone
+                            answer = self._answers_step(checker, p, k)
+                        else:
+                            answer, sent = self._examine_step(checker, p, k)
+                except _NotAllowedThere:
+                    pass
+                except _NameGone:
+                    gone = True
+                except _RefusedByCode as e:  # a profile page that couldn't be opened, or without their code
+                    by_code = e.code
+                except Exception as e:
+                    failed = True
+                    self._said_error("proof check", e)
+                p_kinds, n_questions = list(p["kinds"]), len(p.get("questions") or ())
+                n_items = (sent or {}).get("items", len(p.get("checklist") or ()))
+                proof_id, p = p["proof_id"], None  # the job's own copy of the proof goes now
+                with self.lock:
+                    self._checking.discard(k)
+                    left.remove(k)
+                    if generation != self.generation:
+                        return decided
+                    real_now = self._real_now()
+                    if gone:  # sent on their ID check's name, which it no longer gives: back to waiting for proof
+                        self.badges.public_proof_back(k[0], k[1], proof_id)
+                        self._badge_progress_of(k[0], k[1])
+                        continue
+                    if allowed == "not_allowed":
+                        verdict = ("refuse", badges_module.COUNTRY_REFUSAL)
+                    elif by_code is not None:
+                        verdict = ("refuse", by_code)
+                    elif failed:
+                        verdict = None
+                    elif badges_module.QUESTIONS in p_kinds:  # answers: their own strict reading, no unsure
+                        verdict = proof_check.read_answers(answer, n_questions)
+                    else:  # with the number of checklist items the request carried, never more
+                        verdict = proof_check.read_verdict(answer, real_now[:10], n_items,
+                                                           {k: v for k, v in (sent or {}).items() if k != "items"})
+                        part = proof_check.verdict_part(answer, verdict) if verdict is not None else None
+                    if verdict is None:
+                        if not failed:
+                            self._said_error("proof check", None)
+                        state = self.badges.public_check_failed(k[0], k[1], proof_id, real_now)
+                        if state == "closed":
+                            self._app_receipt("public_badge_checked", k[0], app_key=k[1],
+                                              more={"outcome": "unchecked_proof", "by": "agent"})
+                        self._badge_progress_of(k[0], k[1])
+                        continue
+                    state = self.badges.public_check_decide(k[0], k[1], proof_id, verdict, real_now, part)
+                    if state is not None:  # "proof": sent back for another (badges.RESEND), its outcome the code
+                        outcome = "held" if state == "held" else verdict[1] if verdict[0] == "refuse" else "expired"
+                        self._app_receipt("public_badge_checked", k[0], app_key=k[1],
+                                          more={"outcome": outcome, "by": "agent"})
+                        decided += 1
+                        if verdict[0] == "refuse" and verdict[1] in badges_module.MISFIT \
+                                and self.badges.public_misfits(k[0]) >= badges_module.MISFIT_APPLICANTS:
+                            # proofs keep not fitting it, across applicants: the badge goes back to review, once
+                            self.badges.public_recheck(k[0], "sent_back_often", badge_review.RULES_VERSION)
+                        self._badge_progress_of(k[0], k[1])
+        finally:  # what this run still held (a generation change, or an error): free for the next run
+            with self.lock:
+                self._checking.difference_update(left)
+        return decided
+
+    def _examine_step(self, checker, p: dict, k: tuple):
+        """Call WITHOUT the lock, inside proof_checks' meter: the research for that badge (proof_check.research_request:
+        its name and proof kinds only; the notes kept in memory for that badge, asked once), then the examination
+        (proof_check.examine_request: the badge, the notes, its checklist and where its proof comes from as the store
+        keeps them, and the person's proof, nothing else), each request kept for the audit without the proof (A30). The
+        examination's answer, unread (proof_checks reads it strictly), and what read_verdict needs of the request it
+        answers: its kinds, whether together and whether each photo, a number and a link went (never what they were). A proof with a link to a public
+        profile opens that page first (self.proof_fetcher: proof_fetch's rules, the badge's own sites only), and only a
+        page with the applicant's own code on it, by code (badges.BadgeBook.public_page_checked), goes to the AI with the
+        link, the code replaced by its mark (badges.mark_code); otherwise _RefusedByCode (PAGE_UNREACHABLE or CODE_MISSING) and nothing is sent anywhere."""
+        page = None
+        if p.get("link"):
+            try:
+                page = self.proof_fetcher(p["link"], list(p.get("sites") or ()))
+            except Exception:
+                raise _RefusedByCode(badges_module.PAGE_UNREACHABLE)
+            with self.lock:  # the page as the AI may see it: the code replaced by its mark, or None without it
+                page = self.badges.public_page_checked(k[0], k[1], p["proof_id"], page)
+            if not page:
+                raise _RefusedByCode(badges_module.CODE_MISSING)
+        notes = self._research_notes(checker, p["name"], p["kinds"])
+        with self.lock:  # where they hold it, as the Warden lets it into their own check alone
+            place = self.warden.exit_examine_place(proof_check.examine_place(p.get("place")), p["kinds"])
+            # the name their own ID check read, read from it now (never held with the proof), in place of an identity
+            # document's photo, as the Warden lets it into their own check alone (TRUST.md #165)
+            held_name = self._applicant_name(k[0], k[1]) if p.get("named") else None
+            if p.get("named") and held_name is None:
+                raise _NameGone()  # nothing is sent: never checked without what stood in for the identity document
+            verified_name = self.warden.exit_verified_name(held_name, p["kinds"], bool(p.get("id_photo")), held_name) \
+                if held_name is not None else None
+        items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
+        ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
+                                           p.get("severity"), items, [] if place is not None else p.get("where"),
+                                           p.get("id_photo"), p.get("id_mime"), p.get("together") is True,
+                                           p.get("link"), page, place, verified_name)
+        page = None
+        verified_name = held_name = None
+        self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+        sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
+                "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"]),
+                "text": True if ereq["text"] else None, "link": True if ereq["link"] else None,
+                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None}
+        return checker("examine", ereq), sent
+
+    def _research_notes(self, checker, name, kinds) -> str:
+        """Call WITHOUT the lock, inside a meter: the research notes for one badge (proof_check.research_request: its name
+        and proof kinds only), asked once and kept in memory for that badge, each request kept for the audit (A30) and
+        each set of notes as a keyed digest. The setup step and every examination of that badge are given these, so the
+        web is searched once per badge. Raises when there are none."""
+        rkey = (name, tuple(kinds))
+        with self.lock:
+            notes = self._proof_research.get(rkey)
+        if notes is None:
+            rreq = proof_check.research_request(name, kinds)
+            self._keep_proof_request(rreq)
+            notes = proof_check.read_research(checker("research", rreq))
+            if notes is None:
+                raise proof_check.ProofCheckUnavailable("no research")
+            with self.lock:
+                self._proof_research[rkey] = notes
+                self.research_digests.append(proof_check.digest(
+                    self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX]))
+                del self.research_digests[:-500]
+        return notes
+
+    def _answers_step(self, checker, p: dict, k: tuple):
+        """Call WITHOUT the lock, inside proof_checks' meter: a questionnaire badge's check (proof_check.answers_request:
+        the badge's name, its severity, its questions as the store keeps them, the same for everyone, and the person's
+        answers, nothing else), kept for the audit without the answers (A30). No research and no web search. Its answer,
+        unread (proof_checks reads it strictly: proof_check.read_answers)."""
+        areq = proof_check.answers_request(p["name"], p["questions"], p["answers"], p.get("severity"))
+        if areq is None:
+            raise proof_check.ProofCheckUnavailable("no answers to send")
+        self._keep_proof_request(areq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+        return checker("answers", areq)
+
+    def badge_setups(self, limit: int = 3) -> int:
+        """Belong's setup of made public badges (proof_check.setup_request: each badge's name, proof kinds, severity and
+        research notes, the research step run first when that badge has none yet, once, before anyone sends anything,
+        and again once per setup rules version: badges.SETUP_RULES): what to send, what the badge means and the
+        checklist of what its proof must show and where it comes from in the main countries that grant it, the same for
+        everyone, and whether its proof kinds are
+        realistic for it. An answer that they aren't (proof_check.read_setup's fit) sends the badge back to Belong's
+        review with that code, at most once per review rules version (badges.BadgeBook.public_recheck), and nothing is
+        kept; once that was used, the setup is kept like any other, so it never loops. Called WITHOUT the lock; the checker is
+        called off it, under a meter of its own (charged to no person), with no daily cap. The answer is read
+        strictly (proof_check.read_setup), then let through only by the Warden (exit_badge_setup) before the badge store
+        keeps it (public_setup_done; the Warden takes out only the parts that fail, and refuses it if too little is
+        left). Nothing readable, or nothing let through: tried again later, SETUP_TRIES times in all, then none for good
+        (public_setup_failed), so the badge keeps fixed words and a questionnaire badge no questions.
+        The request is kept for the audit (A30, as a setup request). How many were set up."""
+        checker = self.proof_checker
+        if checker is None:
+            return 0
+        with self.lock:
+            generation, now = self.generation, self._real_now()
+            jobs = [b for b in self.badges.public_setups_pending(now, limit) if b["ref"] not in self._setting_up]
+            self._setting_up.update(b["ref"] for b in jobs)
+        done = 0
+        try:
+            for b in jobs:
+                got, why = None, None
+                try:
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        # the web searched here, once per badge; a questionnaire has no document to research
+                        notes = "" if badges_module.QUESTIONS in b["kinds"] else self._research_notes(
+                            checker, b["name"], b["kinds"])
+                        sreq = proof_check.setup_request(b["name"], b["kinds"], b["severity"], notes,
+                                                         b.get("together") is True)
+                        self._keep_proof_request(sreq)
+                        answer = checker("setup", sreq)
+                        got = proof_check.read_setup(answer, b["kinds"])
+                        why = proof_check.setup_problem(answer, b["kinds"]) if got is None else None
+                except Exception as e:
+                    got, why = None, "error"
+                    self._said_error("badge setup", e)
+                with self.lock:
+                    if generation != self.generation:
+                        return done
+                    if got is None:
+                        self._said_setup(["unreadable", why or "shape"])
+                        self._setup_failed(b)
+                        continue
+                    got, fit = got
+                    if fit != "fits" and self.badges.public_recheck(b["ref"], fit, badge_review.RULES_VERSION):
+                        self._reviews_soon()  # back to Belong's review with that code; its setup waits for it
+                        continue
+                    shown = self.warden.exit_badge_setup(got, b["kinds"])
+                    codes = warden_rules.setup_problem_codes(got, b["kinds"])
+                    if shown is None or not self.badges.public_setup_done(b["ref"], shown):
+                        self._said_setup(["refused" if shown is None else "not_kept", *codes])
+                        self._setup_failed(b)  # a failed try: asked afresh later
+                        continue
+                    if codes:  # kept with parts taken out (fixed words show for them)
+                        self._said_setup(["reduced", *codes])
+                    done += 1
+                    self._apply_place_wishes()  # a place they said as they asked: now their card can take it
+        finally:
+            with self.lock:
+                self._setting_up.difference_update(b["ref"] for b in jobs)
+        return done
+
+    def _setup_failed(self, b: dict) -> None:
+        """Call WITH the lock: one failed setup try (badges.BadgeBook.public_setup_failed). When it leaves for good with
+        no sites a badge proven by a code on a public profile (no one could ever send that proof), the badge goes back to
+        Belong's review (public_recheck, no_such_issuer: no site shows it), so the review can choose other proof. When it
+        leaves for good, that badge's research notes are dropped (_proof_research), so its retry after SETUP_RETRY_HOURS
+        researches it afresh instead of reusing notes that kept failing it."""
+        left = self.badges.public_setup_failed(b["ref"], self._real_now()) == "failed"
+        if left:  # its research notes are asked afresh next time: notes that kept failing it are never reused
+            self._proof_research.pop((b["name"], tuple(b.get("kinds") or ())), None)
+        if left and badges_module.PROFILE_CODE in tuple(b.get("kinds") or ()) \
+                and self.badges.public_recheck(b["ref"], "no_such_issuer", badge_review.RULES_VERSION):
+            self._reviews_soon()
+
+    def _country_step(self, checker, p: dict, k: tuple):
+        """Call WITHOUT the lock, inside proof_checks' meter: the country step of one application's check
+        (proof_check.py step 0), only when the ID check gives the applicant's identity document a country at this very
+        moment (_applicant_country, read under the lock: never a copy held with their proof, so never once the ID check
+        is off or their account no longer verified by it). Its request is the badge's name, its proof kinds and that code
+        alone (proof_check.country_request), let out only through the Warden's check (exit_country_request: exactly that
+        shape, and the very code just read from the ID check), kept for the audit (A30) in the same step and read strictly
+        (proof_check.read_country). The answer is about a badge and a country, never anyone, so it is kept in memory for
+        that badge and country and asked once. None when there is no country (no step: the baseline alone);
+        "allowed" (the check goes on, granting nothing) or "not_allowed" (that person's application closes alone);
+        anything else raises, a check with no verdict."""
+        with self.lock:
+            country = self._applicant_country(k[0], k[1])
+            if country is None:
+                return None
+            ckey = (p["name"], tuple(p["kinds"]), country)
+            known = self._proof_country.get(ckey)
+            if known is not None:
+                return known
+            creq = self.warden.exit_country_request(proof_check.country_request(p["name"], p["kinds"], country), country)
+            if creq is None:
+                raise proof_check.ProofCheckUnavailable("not let out")
+            rec = proof_check.kept(creq, self._proof_audit_key, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+            self.proof_requests.append(rec)
+            del self.proof_requests[:-500]
+            # the audit's check that an application of that badge stood behind it then (A30 "country_request")
+            self.proof_found.append({"of": rec, "found": self._badge_moment("country_request", rec)})
+            del self.proof_found[:-500]
+        got = proof_check.read_country(checker("country", creq))
+        if got is None:
+            raise proof_check.ProofCheckUnavailable("no country verdict")
+        with self.lock:
+            self._proof_country[ckey] = got
+        return got
+
+    def _checks_soon(self) -> None:
+        """Call with the lock held (each tick, and after a proof is sent): proofs held too long dropped first, then
+        Belong's proof checks waiting, on a thread of its own (one at a time), when there is a checker and anything
+        waits. Not with run_inline: tests and the probe call proof_checks themselves."""
+        self._expire_proofs()  # whether or not there is a checker now: no proof is held past its hours
+        if self.run_inline or self.proof_checker is None:
+            return
+        if self._check_thread is not None and self._check_thread.is_alive():
+            return
+        if not self.badges.held_proofs() and not self.badges.public_setups_pending(self._real_now(), 1) \
+                and not self.badges.public_places_pending(self._real_now(), 1):
+            return
+
+        def run():
+            try:
+                self.proof_checks()
+            except Exception:
+                pass
+        self._check_thread = threading.Thread(target=run, daemon=True)
+        self._check_thread.start()
+
+    # -- Belong's review of public badges (badge_review.py) ------------------------------------------------------------
+
+    @property
+    def badge_reviewer(self):
+        """The review agent for public badge names, or None (Belong staff review by hand): the choice given, "auto"
+        resolved now (BELONG_BADGE_REVIEW=ai|rules, else the session's own model agent when it has a strict JSON
+        call)."""
+        choice = self._badge_reviewer_choice
+        if choice is None or callable(choice):
+            return choice
+        if choice != "auto":
+            return None
+        wanted = os.environ.get("BELONG_BADGE_REVIEW", "").strip().lower()
+        llm = self.llm
+        if wanted == "rules" or llm is None or not hasattr(llm, "chat_json"):
+            return None
+        return badge_review.AgentReviewer(llm)
+
+    def public_reviews(self, only=None, limit: int = 3) -> int:
+        """Belong's review of public badges waiting for it (badges.BadgeBook.public_pending). Called WITHOUT the lock:
+        each request is built under it (badge_review.request: the name, similar names and the proof kinds allowed,
+        nothing else) and kept for the audit (A29); the reviewer is called off it, under a meter of its own (charged to
+        no person); its answer is read strictly (badge_review.read_review), and anything else leaves the proposal in
+        review, never made, to be tried again later. A verdict counts only if the demo wasn't reset meanwhile, and an
+        approval meets the fixed rule again (public_decide). Without a reviewer nothing is sent: Belong staff review by
+        hand. How many were decided."""
+        reviewer = self.badge_reviewer
+        with self.lock:
+            if reviewer is None:
+                return 0
+            generation, now = self.generation, self._real_now()
+            kinds = badge_review.allowed_kinds(self.verify_on)
+            jobs = []
+            for p in self.badges.public_pending(now, limit if only is None else None):
+                if (only is not None and p["ref"] != only) or p["ref"] in self._reviewing:
+                    continue  # another run is reviewing it now: one review, one paid call
+                self._reviewing.add(p["ref"])
+                req = badge_review.request(p["name"], self.badges.public_similar(badges_module.public_key(p["name"])),
+                                           kinds, p["proof"], p["lapses"], None, None)
+                rec = copy.deepcopy(req)
+                found = self._badge_moment("review_request", rec)  # before either is kept
+                self.review_requests.append(rec)
+                self.review_found.append({"of": rec, "found": found})
+                del self.review_requests[:-500], self.review_found[:-500]
+                jobs.append((p["ref"], req))
+        decided, left = 0, [ref for ref, _ in jobs]
+        try:
+            for ref, req in jobs:
+                try:
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        answer = reviewer(req)
+                    failed = False
+                except Exception:
+                    answer, failed = None, True
+                with self.lock:
+                    self._reviewing.discard(ref)
+                    left.remove(ref)
+                    if generation != self.generation:
+                        return decided
+                    verdict = None if failed else badge_review.read_review(answer, kinds)
+                    if verdict is None:
+                        self.badges.public_failed(ref, self._real_now())
+                        continue
+                    if verdict[0] == "narrow":  # too broad: only names that pass the fixed rule and the Warden's check
+                        names = [badges_module.public_display(n) for n in verdict[1]]
+                        verdict = ("narrow", tuple(self.warden.exit_badge_choices(
+                            [n for n in names if not badges_module.public_name_problem(n)])))
+                    state = self.badges.public_decide(ref, verdict, "agent", self._real_now(), badge_review.RULES_VERSION)
+                    if state is not None:
+                        self._public_decided(ref, state)  # with its askers' own lines: open, or closed with its reason
+                        decided += 1
+        finally:  # what this run still held (a generation change, or an error): free for the next run
+            with self.lock:
+                self._reviewing.difference_update(left)
+        return decided
+
+    def public_rereviews(self, limit: int = 3) -> int:
+        """Belong's review again of made public badges (badges.BadgeBook.public_rereviews_pending): every one decided
+        under older review rules than badge_review.RULES_VERSION, and one sent back once per version because its setup
+        step or its applicants said its proof doesn't fit (badges.RECHECKS). Called WITHOUT the lock, like
+        public_reviews: the request is the same fixed rule (badge_review.request, with how it is proven now and why it is
+        back), kept for the audit (A29); the answer is read as strictly (read_review), with no daily cap either. An
+        approval changes only how it is proven (proof kinds, expiry, severity: public_redecide, with the fixed rule on
+        its name again), and its setup is done again when that changed or it predates badges.SETUP_RULES; anything
+        else keeps it as it is under this version, and a failed call is tried again later. It never takes a badge away and never grants it to anyone. A public_badge_reviewed
+        receipt each ("reproven" or "kept", by "agent"). How many were decided."""
+        reviewer = self.badge_reviewer
+        with self.lock:
+            if reviewer is None or self.badges._store is None:
+                return 0
+            # where made badges go back to the review, the review agent's refusals under older rules are retired too
+            self.badges.public_refusals_retired(badge_review.RULES_VERSION)
+            generation, now = self.generation, self._real_now()
+            kinds = badge_review.allowed_kinds(self.verify_on)
+            jobs = []
+            for p in self.badges.public_rereviews_pending(now, badge_review.RULES_VERSION, limit):
+                if p["ref"] in self._reviewing:
+                    continue
+                self._reviewing.add(p["ref"])
+                req = badge_review.request(p["name"], self.badges.public_similar(badges_module.public_key(p["name"])),
+                                           kinds, p["proof"], p["lapses"], p["severity"], p["recheck"],
+                                           p.get("together") is True)
+                rec = copy.deepcopy(req)
+                found = self._badge_moment("review_request", rec)
+                self.review_requests.append(rec)
+                self.review_found.append({"of": rec, "found": found})
+                del self.review_requests[:-500], self.review_found[:-500]
+                jobs.append((p["ref"], req))
+        decided, left = 0, [ref for ref, _ in jobs]
+        try:
+            for ref, req in jobs:
+                try:
+                    with usage.metering():  # Belong's own call: on no person's allowance
+                        answer = reviewer(req)
+                    failed = False
+                except Exception as e:
+                    answer, failed = None, True
+                    self._said_error("badge review", e)
+                with self.lock:
+                    self._reviewing.discard(ref)
+                    left.remove(ref)
+                    if generation != self.generation:
+                        return decided
+                    verdict = None if failed else badge_review.read_review(answer, kinds)
+                    if verdict is None:
+                        state = self.badges.public_rereview_failed(ref, self._real_now(), badge_review.RULES_VERSION)
+                    else:
+                        state = self.badges.public_redecide(ref, verdict, badge_review.RULES_VERSION, self._real_now())
+                    if state is not None:
+                        self.warden.record_public_badge("public_badge_reviewed", ref, {
+                            "outcome": "reproven" if state == "changed" else "kept", "by": "agent"})
+                        self._badge_progress_of()
+                        decided += 1
+        finally:
+            with self.lock:
+                self._reviewing.difference_update(left)
+        return decided
+
+    def _said_error(self, what: str, e) -> None:
+        """A step of Belong's own AI that gave no verdict, said on the server's error output so a stall can be found: its
+        name and the error's type name alone (never its words, never what was sent). Not in tests (run_inline)."""
+        if not self.run_inline:
+            print(f"Belong's {what} gave no verdict and will try again: "
+                  f"{type(e).__name__ if e is not None else 'an answer out of shape'}", file=sys.stderr, flush=True)
+
+    def _said_setup(self, codes) -> None:
+        """A badge setup refused, failed, or kept with parts taken out, said on the server's error output so a setup that
+        keeps failing can be diagnosed: fixed reason codes alone (warden.setup_problem_codes), never the setup's words,
+        the badge or anything sent. Not in tests (run_inline)."""
+        if not self.run_inline:
+            print("Belong's badge setup: " + " ".join(codes), file=sys.stderr, flush=True)
+
+    def _public_decided(self, ref: str, state: str) -> None:
+        """Call with the lock held: the receipts of a decision, a fixed number whatever how many asked: public_badge
+        _reviewed (its outcome and who), and public_badge_made with its number when made, which stands for every
+        application it started. Never a receipt per application started (a burst of them would count the askers on the
+        public log); nothing about who asked. How many it wrote is kept for the audit (A30). Then each asker's own agent
+        says it in their main chat (_badge_progress_of)."""
+        before = len(self.warden.receipts)
+        self._public_decided_receipts(ref, state)
+        self.public_decided_receipts.append({"state": state, "receipts": len(self.warden.receipts) - before})
+        del self.public_decided_receipts[:-500]
+        self._badge_progress_of()  # its askers' own lines, whoever decided (Belong's review or its staff)
+
+    def _public_decided_receipts(self, ref: str, state: str) -> None:
+        row = self.badges.public_row(ref) or {}
+        self.warden.record_public_badge("public_badge_reviewed", ref, {"outcome": row.get("why") or state,
+                                                                        "by": row.get("reviewed_by")})
+        if state == "made":
+            self.warden.record_public_badge("public_badge_made", ref, {"number": row.get("number")})
+
+    def _reviews_soon(self) -> None:
+        """Call with the lock held: Belong's review of public badges waiting for it, on a thread of its own (one at a
+        time), and the made badges going back to it (public_rereviews), when there is a reviewer and anything waits.
+        Not with run_inline: tests and the probe call public_reviews and public_rereviews themselves, off the lock."""
+        if self.run_inline or self.badge_reviewer is None:
+            return
+        if self._review_thread is not None and self._review_thread.is_alive():
+            return
+        now = self._real_now()
+        if not (self.badges.public_pending(now, 1) or (self.badges._store is not None and self.badges
+                                                       .public_rereviews_pending(now, badge_review.RULES_VERSION, 1))):
+            return
+
+        def run():
+            try:
+                self.public_reviews()
+                self.public_rereviews()
+            except Exception:
+                pass
+        self._review_thread = threading.Thread(target=run, daemon=True)
+        self._review_thread.start()
+
+    def public_badge_admin(self, body: dict) -> dict:
+        """Call with the lock held: Belong staff's actions on public badges (the admin panel). {"public": "approve",
+        "ref", "proof": [kinds], "together": bool (optional: whether every kind is needed together), "lapses": bool,
+        "severity": one of badges.SEVERITIES} and {"public": "refuse", "ref", "reason": code} go through the same
+        public_decide as the review agent (an approval meets the fixed rule again); {"public": "remove", "ref", "confirm": true} takes a made badge away; {"public": "clear", "ref"}
+        deletes a refused or removed one so its name can be asked for again. Each writes an admin_public_badge
+        receipt."""
+        action, ref = body.get("public"), body.get("ref")
+        if self.badges.public_row(ref) is None:
+            raise DemoError("No such public badge.")
+        now = self._real_now()
+        if action == "approve":
+            kinds, allowed = body.get("proof"), badge_review.allowed_kinds(self.verify_on)
+            if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) and k in allowed for k in kinds) \
+                    or len(set(kinds)) != len(kinds):
+                raise DemoError("Pick the proof that shows it, from the kinds offered.")
+            if not isinstance(body.get("lapses"), bool):
+                raise DemoError("Say whether it lapses.")
+            if body.get("severity") not in badges_module.SEVERITIES:
+                raise DemoError("Say how serious it is.")
+            together = body.get("together", False)
+            if not isinstance(together, bool):
+                raise DemoError("Say whether every kind is needed together.")
+            state = self.badges.public_decide(ref, ("approve", tuple(k for k in allowed if k in kinds),
+                                                    body["lapses"], body["severity"], together), "staff", now,
+                                              badge_review.RULES_VERSION)
+        elif action == "refuse":
+            if body.get("reason") not in badge_review.REVIEW_CODES:
+                raise DemoError("Pick a reason.")
+            state = self.badges.public_decide(ref, ("refuse", body["reason"]), "staff", now)
+        elif action == "remove":
+            if body.get("confirm") is not True:
+                raise DemoError("Confirm first: the badge is taken away for everyone.")
+            state = "removed" if self.badges.public_remove(ref, now) else None
+        elif action == "clear":
+            state = "cleared" if self.badges.public_clear(ref) else None
+        else:
+            raise DemoError("No such action.")
+        if state is None:
+            raise DemoError("That public badge can't be changed that way now.")
+        self.warden.record_public_badge("admin_public_badge", ref, {"action": action})
+        if action in ("approve", "refuse"):
+            self._public_decided(ref, state)
+        else:
+            self._badge_progress_of()  # a removed badge closes its applications: each applicant's own line
+        return {"done": state}
 
     def _main_check(self, slot: str, generation: int) -> _Slot:
         """Call with the lock held: the person, unless the demo was reset since the turn began."""
@@ -5205,7 +6979,27 @@ class DemoSession:
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
 
+    def _main_bare(self, slot: str):
+        """What this turn's own typed message only asks to be made, saying nothing of what for (main_agent.bare_turn,
+        read when the turn began): "badge", "listing" or None."""
+        return getattr(self.slots.get(slot), "main_bare", None)
+
+    @staticmethod
+    def _main_ask_what(kind: str, done: list, refused: list) -> str:
+        """What create_listing and apply_for_badge do on a turn whose own typed message only asks for one to be made,
+        saying nothing of what it is for (main_agent.bare_turn, `kind`): nothing. The reply is one fixed question about what they
+        asked for (main_agent.WHAT_FOR, said once however often the model tries), main_agent.ASKED keeps the model's
+        own words off, so it can't claim something made or guessed from their info or listings, and the model is told
+        to ask (main_agent.ASK_WHAT). Their next message that says what for goes on as usual."""
+        question = main_agent.WHAT_FOR[kind]
+        if question not in done:
+            done.append(question)
+        refused.append(main_agent.ASKED)  # each time: the call did nothing it asked
+        return main_agent.ASK_WHAT
+
     def _main_create_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
+        if self._main_bare(slot):
+            return self._main_ask_what(self._main_bare(slot), done, refused)
         request = self._main_text(args, "request", "Say what the listing is for.")
         lid, title, said = self._main_create(slot, generation, request, typed)
         opened.append(lid)
@@ -5287,7 +7081,8 @@ class DemoSession:
             f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
     def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:
-        names = {"always_close": "always include close matches", "opportunities": "opportunities"}
+        names = {"always_close": "always include close matches", "opportunities": "opportunities",
+                 "suggestions": "suggestions"}
         if any(args.get(k) is not None and not isinstance(args.get(k), bool) for k in names):
             raise DemoError("Each setting is on, off, or kept as it is.")
         asked = {k: args[k] for k in names if isinstance(args.get(k), bool)}
@@ -5297,53 +7092,223 @@ class DemoSession:
             st = self._main_check(slot, generation)
             if any(k in asked for k in SETTINGS):
                 self.set_settings(slot, {**st.settings, **{k: v for k, v in asked.items() if k in SETTINGS}})
-            if "opportunities" in asked:
-                self.set_tab(slot, {"opportunities": asked["opportunities"]})
+            tab = {k: asked[k] for k in TAB_SETTINGS if k in asked}
+            if tab:
+                self.set_tab(slot, tab)
         done.append("I turned " + ", ".join(f"{names[k]} {'on' if v else 'off'}" for k, v in asked.items()) + ".")
         return "Changed."
 
+    # What a tool that would reach another person tells the model (main_agent.REACHES_OTHERS): the card is on screen and
+    # nothing went to anyone.
+    _FOR_TAP = (" Nothing was sent to anyone: only their own tap on it does that. Tell them briefly it's there for "
+                "their tap; never say it was done.")
+
     def _main_answer_match(self, slot, generation, args, done, refused, opened, typed) -> str:
-        """Only an explicit tool call answers a match (the model is told: only when the person asked), and only one
-        waiting on this person's answer on their own phone; decide does the rest, as their own tap does."""
+        """A match waiting on this person's answer on their own phone, put in the chat with its own Say yes and Not now
+        buttons (main_agent.REACHES_OTHERS): it answers nothing. Only their own tap (decide) does, so nothing the model
+        is told or tricked into reaches the other person."""
         if not isinstance(args.get("yes"), bool):
             raise DemoError("Say yes or no.")
         with self.lock:
             self._main_check(slot, generation)
-            waiting = {i["intro_id"]: i for _, i in main_agent.pending_matches(self.phone_state(slot))}
-            intro = waiting.get(args.get("intro_id")) if isinstance(args.get("intro_id"), str) else None
-            if intro is None:
+            phone = self.phone_state(slot)
+            waiting = {i["intro_id"]: (l, i) for l, i in main_agent.pending_matches(phone)}
+            found = waiting.get(args.get("intro_id")) if isinstance(args.get("intro_id"), str) else None
+            if found is None:
                 raise DemoError("That isn't a match waiting on your answer.")
-            self.decide(slot, intro["intro_id"], args["yes"])
+            mine, intro = found
+            if mine.get("listed") and not mine.get("active"):
+                raise DemoError("That listing is paused: resume it to answer its matches.")
         who = intro["view"]["fields"].get("first_name") or "them"
-        done.append(f"I said {'yes' if args['yes'] else 'no'} to {who}.")
-        return "Answered."
+        opened.append({"kind": "match", "id": intro["intro_id"]})
+        refused.append(main_agent.HELD)
+        done.append(f"Here's {who}: tap {'Say yes' if args['yes'] else 'Not now'} to answer.")
+        return f"{who}'s match card, with its Say yes and Not now buttons, is on screen under your reply." + self._FOR_TAP
 
     def _main_take_opportunity(self, slot, generation, args, done, refused, opened, typed) -> str:
-        """Only an explicit tool call takes an opportunity (the model is told: only when the person asked), and only a
-        card on this person's own phone; take_opportunity does the rest, as their own tap does."""
+        """An opportunity card on this person's own phone, put in the chat with its choices and its Interested button
+        (main_agent.REACHES_OTHERS): it takes nothing. Only their own tap (take_opportunity) makes the direct match."""
         answers = args.get("answers") if args.get("answers") is not None else []
         if not isinstance(answers, list) or not all(isinstance(a, dict) and isinstance(a.get("name"), str)
                                                     and isinstance(a.get("value"), str) for a in answers):
             raise DemoError("Pick one of the choices.")
         with self.lock:
-            st = self._main_check(slot, generation)
+            self._main_check(slot, generation)
             cards = {c["id"]: c for c in self.phone_state(slot)["opportunities"]}
             card = cards.get(args.get("card_id")) if isinstance(args.get("card_id"), str) else None
             if card is None:
                 raise DemoError("That opportunity isn't open any more.")
-            lid = self.take_opportunity(slot, card["id"], {a["name"]: a["value"] for a in answers} or None)
-            mine = st.listing(lid)
-            live, sent = lid in self.board, bool(mine.intro_ids)
         who = card["view"]["fields"].get("first_name") or "them"
-        if sent:
-            done.append(f"I sent your yes to {who}. You're connected if they say yes too.")
-            return "Done."
-        # Less than asked: a listing, but no yes went to anyone. Said as not done, so no reply can claim it went.
-        opened.append(lid)
-        done.append(f"I made a listing for {who}'s opportunity.")
-        refused.append((f"send your yes to {who}", "The match couldn't go out just now." if live else
-                        "I need to ask you something first: answer it in that listing."))
-        return "A listing was made, but no match went out: no yes was sent."
+        opened.append({"kind": "opportunity", "id": card["id"]})
+        refused.append(main_agent.HELD)
+        done.append(f"Here's {who}'s opportunity: tap Interested to send your yes.")
+        return f"{who}'s opportunity card, with its choices and its Interested button, is on screen under your reply." + \
+            self._FOR_TAP
+
+    def _main_start_matching(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """One of their listings put in the chat with its own Start matching (or Save changes) button
+        (main_agent.REACHES_OTHERS): it submits nothing. Only their own tap (submit) puts it on the board, through the
+        Warden's entry check."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            state = self._listing_state(mine)
+        title = state["title"] or "your draft"
+        if state["listed"] and not state["unsaved"]:
+            raise DemoError(f"{title} is already matching.")
+        if not state["ready"]:
+            raise DemoError("It isn't ready yet: it still needs " + ", ".join(map(str, state["needs"] or ["more"])) +
+                            ".")
+        button = "Save changes" if state["listed"] else "Start matching"
+        opened.append({"kind": "listing", "id": mine.id})
+        done.append(f"Here's {title}: tap {button} when you're ready.")
+        refused.append(main_agent.HELD)
+        return f"The listing {title}, with its {button} button, is on screen under your reply." + self._FOR_TAP
+
+    def _main_show_cards(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A card in the chat under the reply, from the person's own phone as it is now (main_agent.show_card): a fixed
+        kind and, for a listing's own, one of their listing ids. The model is told what was put on screen."""
+        with self.lock:
+            self._main_check(slot, generation)
+            phone = self.phone_state(slot)
+        if main_agent.covered(args.get("kind"), opened):  # one card per reply about the same thing
+            return main_agent.COVERED
+        try:
+            card, said, told = main_agent.show_card(phone, args.get("kind"), args.get("listing_id") or None)
+        except ValueError as e:
+            raise DemoError(str(e))
+        if card is not None and card in opened:  # that very card is already under this reply
+            return main_agent.COVERED
+        if card is not None:
+            opened.append(card)
+        done.append(said)
+        return told
+
+    def _main_set_visibility(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """Details of their listing shown or hidden by key, through the same path as their own AI's
+        (ai_request_shown, the editor's set_visibility): hiding, and showing a detail that isn't sensitive, apply at
+        once, each made shown leaving a receipt, a line in the listing's chat and its value watched in what their AI
+        sends (Warden.exit_ai_text); a sensitive detail is never shown by it, only asked for, and its Show it is put on
+        screen for their own tap (confirm_shown)."""
+        details = args.get("details")
+        if not isinstance(details, list) or not details or not all(
+                isinstance(d, dict) and isinstance(d.get("key"), str) and isinstance(d.get("shown"), bool)
+                for d in details):
+            raise DemoError("Say which details to show or hide.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            fields = {f["key"]: f for f in (mine.draft or {}).get("fields", [])}
+            asked = {d["key"]: SHOWN if d["shown"] else HIDDEN for d in details if d["key"] in fields}
+            unknown = [d["key"] for d in details if d["key"] not in fields]
+            if not asked:
+                raise DemoError("That listing has no such detail.")
+            waiting = self.ai_request_shown(slot, mine.id, asked, "Your agent")
+            after = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+            label = lambda k: (fields[k].get("label") or agent.label_for(k)) if k in fields else k
+            unsaved = mine.id in self.board and self._unsaved(mine)
+            title = self._listing_state(mine)["title"] or "your draft"
+            cards = st.main_cards
+        made = [k for k, v in asked.items() if after.get(k) == v and k not in waiting]
+        stuck = [k for k in asked if k not in made and k not in waiting]
+        told = []
+        for vis in (SHOWN, HIDDEN):
+            keys = [k for k in made if asked[k] == vis]
+            if keys:
+                done.append(f"In {title}, {', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now "
+                            f"{vis}.")
+                told.append(f"Now {vis}: {', '.join(keys)}.")
+        if waiting:
+            opened.append({"kind": "listing", "id": mine.id})
+            done.append(f"Showing {', '.join(label(k) for k in waiting)} waits for your tap on Show it.")
+            refused.append(main_agent.HELD)
+            told.append(f"Sensitive, so not shown: {', '.join(waiting)}. " + (
+                "Its Show it button is on screen under your reply for their own tap." if cards else
+                "Its Show it waits on that listing for their own tap."))
+        if unsaved and made:
+            opened.append({"kind": "listing", "id": mine.id})
+            done.append("Matching sees it once you tap Save changes.")
+            told.append("The listing is live: matching sees this once they tap Save changes" +
+                        (", on screen under your reply." if cards else ", on that listing."))
+        refused += [(f"change {label(k)!r} that way", "That detail stays as it is.") for k in stuck]
+        refused += [(f"change {k!r}", "That listing has no such detail.") for k in unknown]
+        return " ".join(told) or "Nothing changed."
+
+    def _main_set_listing_options(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """A listing's close matches, with its questions (the app's one switch), through set_prefs as the gear's own
+        switch, re-checked by the Warden on a live listing."""
+        if not isinstance(args.get("close_matches"), bool):
+            raise DemoError("Say on or off.")
+        on = args["close_matches"]
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            self.set_prefs(slot, mine.id, {"notify_close": on, "notify_questions": on})
+            title = self._listing_state(mine)["title"] or "your draft"
+        done.append(f"I turned close matches {'on' if on else 'off'} for {title}.")
+        return f"Close matches {'on' if on else 'off'}."
+
+    def _main_answer_question(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """One of Belong's questions on their listing, answered as its own card answers it (answer_followup): yes or
+        no, or an age range. A question about also offering something reaches another person either way (a yes changes
+        what the listing offers; a no lets the other person be asked): it is only put on screen for their own tap
+        (main_agent.REACHES_OTHERS)."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            q = next((q for q in mine.followups if q["question_id"] == args.get("question_id")), None)
+            if q is None:
+                raise DemoError("That isn't one of Belong's questions for that listing.")
+            if q["question_id"] == "also_offer":
+                if not st.main_cards:
+                    raise DemoError(main_agent.NO_CARDS_HERE)
+                opened.append({"kind": "questions", "id": mine.id})
+                refused.append(main_agent.HELD)
+                done.append("Here's Belong's question: tap Yes or No to answer it.")
+                return "Belong's question, with its Yes and No buttons, is on screen under your reply." + self._FOR_TAP
+            if self._answer_type(q["question_id"])["type"] == "age_range":
+                lo, hi = args.get("min_age"), args.get("max_age")
+                if not (isinstance(lo, int) and isinstance(hi, int)) or isinstance(lo, bool) or isinstance(hi, bool):
+                    raise DemoError("Say the age range.")
+                self.answer_followup(slot, q["question_id"], {"min": lo, "max": hi}, mine.id)
+                said = f"ages {lo} to {hi}" if hi < 99 else f"ages {lo} or older"
+            else:
+                if not isinstance(args.get("yes"), bool):
+                    raise DemoError("Say yes or no.")
+                self.answer_followup(slot, q["question_id"], {"yes": args["yes"]}, mine.id)
+                said = "yes" if args["yes"] else "no"
+        done.append(f"I answered Belong's question: {said}.")
+        return f"Answered: {said}."
+
+    def _main_dismiss_opportunity(self, slot, generation, args, done, refused, opened, typed) -> str:
+        with self.lock:
+            self._main_check(slot, generation)
+            cards = {c["id"]: c for c in self.phone_state(slot)["opportunities"]}
+            card = cards.get(args.get("card_id")) if isinstance(args.get("card_id"), str) else None
+            if card is None:
+                raise DemoError("That opportunity isn't open any more.")
+            self.dismiss_opportunity(slot, card["id"])
+        done.append(f"I let {card['view']['fields'].get('first_name') or 'that'}'s opportunity go.")
+        return "Dismissed."
+
+    def _main_set_info_visibility(self, slot, generation, args, done, refused, opened, typed) -> str:
+        if not isinstance(args.get("shown"), bool) or not isinstance(args.get("key"), str):
+            raise DemoError("Say which item, and shown or hidden.")
+        with self.lock:
+            self._main_check(slot, generation)
+            self.set_info_visibility(slot, args["key"], SHOWN if args["shown"] else HIDDEN)
+        done.append(f"{agent.label_for(args['key'])} in your info is now {'shown' if args['shown'] else 'hidden'}.")
+        return "Changed."
+
+    def _main_edit_info(self, slot, generation, args, done, refused, opened, typed) -> str:
+        values = args.get("values")
+        if not isinstance(args.get("shown"), bool) or not isinstance(args.get("key"), str) or not isinstance(values, list):
+            raise DemoError("Say which item, which side and its values.")
+        with self.lock:
+            self._main_check(slot, generation)
+            self.edit_info(slot, args["key"], SHOWN if args["shown"] else HIDDEN, values)
+        done.append(f"I changed {agent.label_for(args['key'])} in your info.")
+        return "Changed."
 
     def _main_answer_opportunity_question(self, slot, generation, args, done, refused, opened, typed) -> str:
         if not isinstance(args.get("yes"), bool):
@@ -5894,6 +7859,7 @@ class DemoSession:
                 item.update(deleted=True, view={"fields": {"first_name": DELETED_NAME}, "reason": DELETED_NOTE})
             if status == "connected":
                 item["thread"] = [{"mine": m["from"] == mine.id, "text": m["text"], "at": m["at"],
+                                   **({"agent": True} if m.get("agent") else {}),
                                    "reactions": [{"emoji": e, "mine": who == mine.id} for who, e in m["reactions"].items()]}
                                   for m in self.threads.get(intro_id, [])]
                 item["simulated"] = self._slot_of(other) is None  # their replies are written by the AI model
@@ -5905,11 +7871,16 @@ class DemoSession:
             l = self.board.listing(mine.id)
             hidden_keys = [{"key": f.key, "label": agent.label_for(f.key)} for f in l.fields if f.visibility == HIDDEN]
         title = self._live_title(self.board.listing(mine.id)) if listed else self._title(mine.draft)
+        own_title = self._live_own_title(self.board.listing(mine.id)) if listed else self._own_title(mine.draft)
         if mine.from_opportunity:  # named by what they offer, and where it came from
             offering = (self.board.listing(mine.id).shown() if listed else self._draft_values(mine.draft)).get("offering")
             offering = offering[0] if isinstance(offering, list) else offering
-            title = f"{offering}, from an opportunity" if isinstance(offering, str) and offering else title
+            if isinstance(offering, str) and offering:
+                title, own_title = f"{offering}, from an opportunity", True
         return {"id": mine.id, "n": mine.n, "title": title, "from_opportunity": bool(mine.from_opportunity),
+                # Whether that title is the listing's own words, not a stand-in like "New listing": the page names a
+                # listing in its suggestions only then.
+                "own_title": own_title,
                 "unsaved": self._unsaved(mine),
                 "active": self.board.listing(mine.id).active if listed else True,
                 "kind": (mine.draft or {}).get("kind"), "listed": listed, "draft": mine.draft, "choices": dict(mine.choices), "chat": mine.chat,
@@ -6015,6 +7986,8 @@ class DemoSession:
         for n, p in enumerate(self.account_pages[-1000:]):
             if p.get("person") is not None:
                 out.append({"person": p["person"], "reply": p.get("reply"), "where": f"account page {n}"})
+        for n, r in enumerate(self.talk_replies):  # a chat link's window (TRUST.md #166)
+            out.append({"person": r["person"], "reply": json.loads(r["text"]), "where": f"chat link window {n}"})
         return out
 
     def _agent_accounts(self) -> dict:
@@ -6092,6 +8065,7 @@ class DemoSession:
             l["intros"] = preferences.sort_intros(l["intros"], st.view["sort_matches"], self._my_place(l["id"]),
                                                   {i["intro_id"]: len(self.intro_reasons.get(i["intro_id"]) or ())
                                                    for i in l["intros"]})
+        badges_phone = self._badge_phone(st, slot)
         current = next((l for l in listings if l["id"] == st.current), None) or \
             {"id": None, "listed": False, "draft": None, "chat": [], "agent_busy": False, "entry": None,
              "followups": [], "intros": [], "hidden_keys": []}
@@ -6117,6 +8091,8 @@ class DemoSession:
                 # ref, an id or an address. None otherwise.
                 "pay": self._phone_pay(slot),
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
+                # Their own profile icon's style (set_avatar), one of AVATAR_STYLES: drawn only for themselves.
+                "avatar": st.avatar if st.avatar in AVATAR_STYLES else AVATAR_STYLES[0],
                 # Their own address for the message channel and its choices (channel.py), or None: theirs alone.
                 # Not there at all while the channel is off.
                 **({"channel": self.channel.state_for(slot)} if self.channel_on else {}),
@@ -6125,7 +8101,10 @@ class DemoSession:
                 "info": your_info.rows_for_phone(st.info),
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 # Their chat with their main agent (main_agent.py), theirs alone.
-                "main_chat": st.main_chat, "main_busy": st.main_busy,
+                # Each reply's cards kept only while they are still theirs to draw (main_agent.chat_cards_kept).
+                "main_chat": main_agent.chat_cards_kept(st.main_chat, listings, [c[0]["id"] for c in cards],
+                                                        [a["ref"] for a in badges_phone["applications"]]),
+                "main_busy": st.main_busy,
                 # When each entry of their chats was said (Chat.seq_of), beside the chats, never in them: the web app
                 # merges its Concierge log by it; the phone ignores it.
                 "chat_seq": {"main": st.main_chat.seqs(), "info": st.info_chat.seqs(),
@@ -6149,7 +8128,7 @@ class DemoSession:
                 # which Matchmaker runs: matching internals are only for the presenter's panel.
                 "agent_kind": "model" if self.llm is not None else "rules",
                 # Their own badges (SPEC §2, "Badges"): theirs alone, never anyone else's, never a token.
-                "badges": self._badge_phone(st, slot),
+                "badges": badges_phone,
                 "listings": listings, "current": st.current, "receipts": st.receipts[-60:],
                 # The current listing, for clients that show one at a time.
                 "chat": current["chat"], "draft": current["draft"], "entry": current["entry"],
@@ -6284,12 +8263,13 @@ class DemoSession:
                              admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
                              ai_calls=self.ai_calls, stripe=self.stripe_audit(),
                              account_pages=self.account_pages[-1000:],
-                             received=self._received(), own_words=self._own_words(),
+                             received=self._received(), own_words=self._own_words(), chat_links=self.chat_links_out,
                              agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,
-                             birthdays=self._birthday_audit(),
+                             birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
                              real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
+                                   "test_people": set(self.test_people),
                                    "seated": {self.slots[s].person.id for s in self.account_of
                                               if s in self.slots and self.slots[s].person}} if self.real else None)
         if current or not self.last_proposals:
@@ -6300,6 +8280,61 @@ class DemoSession:
         run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
+
+    def public_admin_applications(self, floor) -> tuple:
+        """Call with the lock held: application counts for Belong's admin panel, floored (floor: the server's floored),
+        as the Warden lets them out (exit_admin_applications): (counts by state in all, {ref: counts by state}), each
+        kept for the audit (A30). Never who applied, never a proof, and nothing there to decide one."""
+        total = self.warden.exit_admin_applications(floor(self.badges.public_app_counts()))
+        per = {r["ref"]: self.warden.exit_admin_applications(floor(r["applications"]))
+               for r in self.badges.public_rows()}
+        self.public_admin_replies.append({"applications": total, "rows": list(per.values())})
+        del self.public_admin_replies[:-200]
+        return total, per
+
+    def _public_badge_audit(self):
+        """What the audit's public badge checks read (leaks A29): the badge store (its own SQL and its own keyed
+        hashes), who each seated person is to it, every list of a person's own asks let out, every request Belong's
+        review was sent, and the account ids it must never hold. None while the badge book has no store yet (then
+        nobody asked)."""
+        if self.badges._store is None:
+            return None
+        people = {st.person_id: self._badge_account(slot, st) for slot, st in self.slots.items()
+                  if st.person is not None and self._badge_account(slot, st) is not None}
+        return {"db": self.badges.store._db, "lock": self.badges.store._lock, "key": self.badges._key,
+                "people": people, "replies": list(self.public_badge_replies),
+                "made_lists": list(self.public_badge_lists),
+                "made_found": list(self.public_badge_list_found),
+                "counts": list(self.public_badge_counts),
+                "choices": list(self.public_badge_choices),
+                "review_requests": list(self.review_requests),
+                "review_found": list(self.review_found),
+                "proof_requests": list(self.proof_requests),
+                "proof_found": list(self.proof_found),
+                "held_proofs": self.badges.held_proofs(self._real_now()),
+                "proof_accepted": {k: list(v) for k, v in self.proof_accepted.items()},
+                "research_digests": list(self.research_digests),
+                "audit_key": self._proof_audit_key,
+                "countries": self._kyc_audit(people),
+                "verify": self.verify_on,
+                "decided_receipts": list(self.public_decided_receipts),
+                "held_at_start": sorted(getattr(self, "public_held_at_start", ()) or ()),
+                "admin": list(self.public_admin_replies),
+                "shown_places": self._shown_places_audit(),
+                "accounts": sorted({a for a in people.values() if isinstance(a, str)} | set(self.seats))}
+
+    def _kyc_audit(self, people: dict) -> dict:
+        """For the audit A30: what each seated person's slot holds about an identity document's country, raw, for the
+        audit to apply its own rule to (not _kyc_country's answer): {account: {"country", "verified", "by"}} for each
+        one whose slot holds a country. With an account store the audit reads every account's country with its own SQL,
+        and whether the ID check is on comes beside it ("verify")."""
+        out = {}
+        for slot, st in self.slots.items():
+            account = people.get(st.person_id) if st.person is not None else None
+            if account is not None and (st.id_country is not None or st.id_name is not None):
+                out[account] = {"country": st.id_country, "name": st.id_name, "verified": st.person.verified,
+                                "by": st.verified_by}
+        return out
 
     def stripe_audit(self, hosts=None):
         """What the audit's Stripe checks read (leaks A21, A22): the Stripe client's own record of what it sent, every

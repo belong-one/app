@@ -478,8 +478,9 @@ class IssuingBadges(Site):
         b, *_ = self.sign_up()
         me = self.page(b.jar)
         page = (server.WEB.parent.parent / "site" / "account.html").read_text()  # on the website now
-        self.assertIn('href="#issued"', page)
-        self.assertIn('href="{{app}}/badges"', page)  # the badge dashboard stays the account site's
+        # The account page itself has no "Issue badges" section (the owner's choice); the dashboard stays at /badges.
+        self.assertNotIn('href="#issued"', page)
+        self.assertNotIn("Issue badges", page)
         status, html = me.get("/badges")
         self.assertEqual(status, 200)
         csp = me.last_headers["Content-Security-Policy"]

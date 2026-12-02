@@ -254,6 +254,20 @@ UPDATE_LISTING_TOOL = {
 }
 
 
+def said_once(replies) -> str:
+    """A turn's words, round by round as the model wrote them (text beside a tool call, then its last answer), as one
+    reply in which each paragraph is said once: a paragraph already said earlier in the turn, spaces and case aside, is
+    left out, so a question asked before a tool call and again after it shows once."""
+    seen, kept = set(), []
+    for r in replies:
+        for para in re.split(r"\n\s*\n", str(r).strip()):
+            key = " ".join(para.split()).casefold()
+            if key and key not in seen:
+                seen.add(key)
+                kept.append(para.strip())
+    return "\n\n".join(kept)
+
+
 class AgentUnavailable(Exception):
     """Claude can't be reached (no SDK, no credentials, network, rate limit...)."""
 
@@ -487,7 +501,9 @@ scale: write the whole scale, lowest first, two to seven short steps ("quiet", "
 the person or both, give the one step that applies; about them, every neighboring step they'd accept.
 - values: each in its plainest common form, lower case unless it's a name, a word or two. "any" on its own \
 only in a wish (about them), when they're open to anything; about the person or the request, give the value \
-that applies.
+that applies. When something about the request is open to them (any value would do), leave that detail out: a \
+detail they don't state is read as open to any value, while a value that only says they're open, in any words, \
+is read as one value like any other and misses everyone who states theirs.
 - required: true only when they said it must be met; otherwise false. A must stays one only if one of its \
 values is in their own words, so give a must at least one value as they wrote it for what must be met, next to \
 any common form; else it is saved as ideally and you're told. Then ask them whether it must be met: if they say \
@@ -1826,7 +1842,7 @@ class ClaudeAgent:
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = "\n\n".join(replies).strip() or quiet_reply(draft, bool(edit))
+        reply = said_once(replies) or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
@@ -1858,7 +1874,7 @@ class ClaudeAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def main_respond(self, conversation: list, user_text: str, first_name: str, context: str, run) -> str:
         """The person's chat with their main agent (main_agent.py, SPEC §6.2): append their message, let the model reply
@@ -1895,7 +1911,7 @@ class ClaudeAgent:
         except AgentUnavailable:
             del conversation[start:]
             raise
-        return "\n\n".join(replies).strip()
+        return said_once(replies)
 
     def chat_json(self, system: str, messages: list, schema: dict) -> dict:
         """One plain reply as JSON (used for simulated people's chat replies). Claude answers in text

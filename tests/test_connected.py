@@ -288,7 +288,8 @@ class Rules(unittest.TestCase):
         anyone's slots, the presenter's view or matching from it fails here."""
         tree = ast.parse((ROOT / "connected.py").read_text())
         allowed = {"lock", "seat", "phone_state", "warden", "doors", "oauth", "ai_save_listing", "ai_request_shown",
-                   "ai_recent_shown", "ai_now", "ai_blocked", "changes", "persist_accounts"}
+                   "ai_recent_shown", "ai_now", "ai_blocked", "changes", "persist_accounts",
+                   "chat_link_issue", "chat_link_drop", "chat_link_record"}  # chat links (TRUST.md #166)
         used = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "s":

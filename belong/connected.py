@@ -178,6 +178,11 @@ TABLE = [
           "their hidden details." + ASK + NEVER_BY_OTHERS,
           {"match_id": _ID, "text": {"type": "string", "minLength": 1, "maxLength": MESSAGE_MAX}},
           ("match_id", "text"), _OTHERS),
+    _tool("chat_link", "messages:send", "A link that opens a chat window with someone the person is connected with, for "
+          "the person to type in themselves: give it to them as it is, and to no one else. It opens once, in one "
+          "browser, without signing in, and works only while that window stays open; until then whoever holds it can "
+          "chat as them." + ASK + NEVER_BY_OTHERS,
+          {"match_id": _ID}, ("match_id",), _OTHERS),
     _tool("react_to_message", "messages:send", "React to one of the other person's messages." + ASK,
           {"match_id": _ID, "index": {"type": "integer", "minimum": 0},
            "emoji": {"type": "string", "enum": list(REACTIONS)}}, ("match_id", "index", "emoji"), _OTHERS),
@@ -596,6 +601,8 @@ class Tools:
             return None
         if tool == "save_listing":
             return self._save(slot, account_id, grant, args, view, label)
+        if tool == "chat_link":
+            return self._chat_link(slot, account_id, grant, args, view)
         if tool == "set_visibility":
             waiting = s.ai_request_shown(slot, args["listing_id"], args["visibility"], label)
             return [CONFIRM] if waiting else None
@@ -673,6 +680,23 @@ class Tools:
             return {"content": [{"type": "text", "text": t} for t in texts], "isError": True}
         args["listing_id"] = out["listing_id"]  # the reply is that listing (a new one's id)
         return None
+
+    def _chat_link(self, slot, account_id, grant, args, view) -> dict:
+        """chat_link (TRUST.md #166): a new link's secret for one of the account's own connections, tied to this AI
+        connection (DemoSession.chat_link_issue), this server's /talk/ link to it through the Warden's exit_chat_link,
+        and a record of what went for the audit (chat_link_record, leaks A31). The reply is the link alone."""
+        s = self.session
+        secret, digest = s.chat_link_issue(slot, args["match_id"], grant.get("id"))
+        out = s.warden.exit_chat_link(account_id, view, args["match_id"], f"{self.issuer.rstrip('/')}/talk/{secret}",
+                                      self.issuer, digest)
+        if out is None:
+            s.chat_link_drop(digest)
+            s.ai_blocked(None, "A chat link outside its shape.")
+            return {"content": [{"type": "text", "text": NOT_SAFE}], "isError": True}
+        connected = [i["intro_id"] for l in view.get("listings") or [] for i in l.get("intros") or []
+                     if i.get("status") == "connected"]
+        s.chat_link_record(slot, args["match_id"], connected, digest, out, self.issuer)
+        return {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "structuredContent": out}
 
     @staticmethod
     def _start_needs(listing: dict) -> list:

@@ -168,7 +168,8 @@ function makeEnv(cfg) {
     calls.push({ method, url, body });
     const path = url.split("?")[0];
     if (path.startsWith("/tour/")) return path === "/tour/tour.json" ? respond(200, JSON.parse(cfg.tourJson)) : respond(404, {});
-    if (path === "/me/phone") return respond(200, env.view());
+    if (path === "/me/phone") { const out = env.onPhone(); return out ? respond(out.status, out.body) : respond(200, env.view()); }
+    if (path === "/me/proof") { const out = env.onProof(body); return out ? respond(out.status, out.body) : respond(404, { error: "not here" }); }
     if (path === "/me/state") return respond(200, { account: { username: "ada.test" } });
     if (path === "/me/logout") return respond(200, { account: null, next: "https://belong.one/signin.html" });
     if (path === "/me/tour/concierge") {
@@ -217,6 +218,8 @@ function makeEnv(cfg) {
     ctx, calls, audios, audioEls, replaced, storage, timers,
     view: () => ({ phone: cfg.phone, version: cfg.version || "v1" }),
     onAct: () => ({}),
+    onProof: () => null,  // a test's own answer to POST /me/proof ({status, body})
+    onPhone: () => null,  // a test's own answer to GET /me/phone ({status, body}), else the view
     onTour: () => null,   // the tour's Concierge on the server: none unless a test answers for it
     rectOf: () => null,
     // A resize or a rotation: the window's new size, then the event.

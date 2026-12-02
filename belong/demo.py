@@ -1065,7 +1065,7 @@ class DemoSession:
         self._event("inside", "Matching service started",
                     "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
-        # A local test server's simulated test people (add_test_people), back on every fresh board.
+        # The simulated test people (add_test_people; pre-alpha, server.PRE_ALPHA_TEST_PEOPLE), back on every fresh board.
         self.test_people = {}
         self.test_people_refused = []
         if getattr(self, "_test_people_spec", None):
@@ -4637,15 +4637,15 @@ class DemoSession:
         return self.matchmaker_status
 
     def add_test_people(self, people) -> tuple:
-        """Call with the lock held. A local test server's simulated test people (server.load_test_people, only on a
-        server bound to this computer, BELONG_TEST_PEOPLE; TRUST.md #162), in a session of real accounts only: each
+        """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
+        pre-alpha testing, the packaged file on every server; TRUST.md #162), in a session of real accounts only: each
         {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
         no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
         (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
         demo's do. Kept for the session, so every reset (a fresh board) adds them again. (added, [(name, why)
         refused])."""
         if not self.real:
-            raise DemoError("Test people are for a local server of real accounts.")
+            raise DemoError("Test people are for a session of real accounts.")
         self._test_people_spec = [p for p in people] if isinstance(people, list) else []
         self._admit_test_people()
         return len(self.test_people), list(self.test_people_refused)
@@ -4664,6 +4664,10 @@ class DemoSession:
                                 door=self.sign_up_doors[0])
                 mine = _Listing("test", n, listing_id=pid)
                 body = _without_invisible(entry["listing"])
+                if isinstance(body.get("fields"), list):  # the age band as of today, from the birthday, like an account's
+                    body = {**body, "fields": [f for f in body["fields"] if not (isinstance(f, dict) and
+                                                                                   f.get("key") == "age_band")]
+                            + [{"key": "age_band", "value": band, "visibility": SHOWN}]}
                 mine.draft = {"fields": [f for f in body.get("fields", []) if isinstance(f, dict)]
                               if isinstance(body.get("fields"), list) else []}
                 listing = self._listing_from_json(SimpleNamespace(person=person, person_id=pid), mine, body)
@@ -4686,7 +4690,7 @@ class DemoSession:
             return True
         slots, owners = getattr(self, "slots", {}), getattr(self, "account_of", {})
         seated = {slots[s].person.id for s in owners if s in slots and slots[s].person}
-        seated |= set(getattr(self, "test_people", {}))  # a local test server's simulated test people (add_test_people)
+        seated |= set(getattr(self, "test_people", {}))  # the simulated test people (add_test_people)
         stray = sum(1 for l in self.board.listings() if self.board.person(l.person_id).id not in seated)
         if stray or self.personas or getattr(self, "take_overs", {}):
             print(f"Matching stopped: {stray} listing(s) on the real board belong to no account here.", file=sys.stderr,
@@ -5245,7 +5249,7 @@ class DemoSession:
             llm, rng = self.llm, random.Random(f"{intro_id}:{len(thread)}")
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
-                # real accounts never get simulated replies, but a local test server's simulated test people do
+                # real accounts never get simulated replies, but the simulated test people do
                 # (add_test_people; TRUST.md #162)
                 text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng,
                                                  real=self.real and me not in self.test_people)

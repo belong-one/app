@@ -4201,7 +4201,7 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     return store
 
 
-# The addresses a server on this computer alone listens on: the only ones a local test server's test people are added on.
+# The addresses a server on this computer alone listens on: the only ones the local Matchmaker AI switch works on.
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 # What a hosted server sets (deploy/setup.sh, deploy/belong.service), whatever address it listens on: the hosted VM
 # listens on loopback behind its proxy, so the address alone never says a server is on this computer alone.
@@ -4214,22 +4214,34 @@ def local_only(host: str, environ=os.environ) -> bool:
     return host in LOOPBACK_HOSTS and not any((environ.get(k) or "").strip() for k in HOSTED_SETTINGS)
 
 
+# Pre-alpha testing (the owner's choice; TRUST.md #162): this many simulated test people in San Francisco, every last
+# name a color ("Sam Fuchsia") so anyone can tell them apart, are added to the real accounts' session on every server,
+# the live one included, each time it starts. They are never written to the accounts' database, so they're gone on the
+# next start without them. To remove all of them: set this to "" (or delete the file) and deploy; or, without a
+# deploy, set BELONG_TEST_PEOPLE=off in the server's .env and restart it. Built by tools/make_test_people.py.
+PRE_ALPHA_TEST_PEOPLE = "test_people_sf.json.gz"
+
+
 def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
-    """A local test server's simulated test people (TRUST.md #162): BELONG_TEST_PEOPLE names a JSON file
-    {"people": [{"name", "gender", "birthday", "listing": the body DemoSession.submit takes}]}, added to the real
-    accounts' session (DemoSession.add_test_people) and back after every reset. Off unless set; honored only when the
-    server is on this computer alone (local_only: a loopback host and none of HOSTED_SETTINGS set), refused with a printed
-    line otherwise. How many were added."""
-    path = environ.get("BELONG_TEST_PEOPLE")
+    """The simulated test people (TRUST.md #162): BELONG_TEST_PEOPLE names a JSON file (.gz too)
+    {"people": [{"name", "gender", "birthday", "listing": the body DemoSession.submit takes}]}, "off" turns them off,
+    and unset it is the packaged pre-alpha file (PRE_ALPHA_TEST_PEOPLE) while there is one. Added to the real accounts'
+    session (DemoSession.add_test_people) and back after every reset, on any server (the owner's choice for pre-alpha
+    testing). How many were added."""
+    import gzip
+    path = (environ.get("BELONG_TEST_PEOPLE") or "").strip()
+    if path.lower() == "off":
+        print("Test people: off (BELONG_TEST_PEOPLE=off).", flush=True)
+        return 0
     if not path:
-        return 0
-    if not local_only(host, environ):
-        print("BELONG_TEST_PEOPLE is ignored: test people are added only on a server on this computer alone.",
-              flush=True)
-        return 0
+        packaged = Path(__file__).resolve().parent / PRE_ALPHA_TEST_PEOPLE if PRE_ALPHA_TEST_PEOPLE else None
+        if not packaged or not packaged.is_file():
+            return 0
+        path = str(packaged)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        raw = Path(path).read_bytes()
+        data = json.loads((gzip.decompress(raw) if path.endswith(".gz") else raw).decode("utf-8"))
+    except (OSError, ValueError, EOFError) as e:
         print(f"Test people: none added, {path} can't be read ({e.__class__.__name__}).", flush=True)
         return 0
     people = data.get("people") if isinstance(data, dict) else None
@@ -4237,7 +4249,7 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
         added, refused = app.add_test_people(people if isinstance(people, list) else [])
     for name, why in refused:
         print(f"Test person {name} skipped: {why}", flush=True)
-    print(f"Test people: {added} added from {path} (simulated, on this computer only)", flush=True)
+    print(f"Test people: {added} simulated people added from {Path(path).name}", flush=True)
     return added
 
 
@@ -4270,8 +4282,6 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
               (app._judge is None or (app.local_ai and local_only(_bound_host)),
                "real accounts have a Matchmaker AI's judge"),
               (app.clock is app.wall, "real accounts don't run on real time"),
-              (not getattr(app, "test_people", None) or local_only(_bound_host),
-               "test people on a server that isn't on this computer alone"),
               (app is not demo, "the account site and the demo are one session"),
               (app.store is None or app.store is not demo.store, "the account site and the demo share a store"),
               (not demo.real, "the demo is a session of real accounts")]

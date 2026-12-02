@@ -58,45 +58,69 @@ class LoadingTheFile(unittest.TestCase):
         os.unlink(self.path)
         self.s.store.close()
 
-    def test_loaded_on_a_loopback_host(self):
-        for host in server.LOOPBACK_HOSTS:
-            n, said = quiet(server.load_test_people, self.s, host, {"BELONG_TEST_PEOPLE": self.path})
+    def test_loaded_on_any_host_hosted_included(self):
+        for host, env in [("127.0.0.1", {}), ("0.0.0.0", {}), ("127.0.0.1", {"BELONG_HOSTS": "belong.one", "BELONG_DB": "x"})]:
+            s = probe._real_world(5)
+            n, said = quiet(server.load_test_people, s, host, {"BELONG_TEST_PEOPLE": self.path, **env})
+            self.assertEqual(n, 1, (host, env))
+            self.assertIn("Test people: 1 simulated people added", said)
+            self.assertEqual(list(s.test_people.values()), ["Noor"])
+            self.assertIn("test1", s.board)
+            s.store.close()
+
+    def test_a_gzipped_file_is_read(self):
+        import gzip
+        with open(self.path, "rb") as f:
+            raw = f.read()
+        gz = self.path + ".gz"
+        with open(gz, "wb") as f:
+            f.write(gzip.compress(raw))
+        try:
+            n, _ = quiet(server.load_test_people, self.s, "0.0.0.0", {"BELONG_TEST_PEOPLE": gz})
             self.assertEqual(n, 1)
-            self.assertIn("Test people: 1 added", said)
-            self.assertEqual(list(self.s.test_people.values()), ["Noor"])
-            self.assertIn("test1", self.s.board)
+        finally:
+            os.unlink(gz)
 
-    def test_refused_on_loopback_when_a_hosted_servers_setting_is_set(self):
-        for key in server.HOSTED_SETTINGS:
-            env = {"BELONG_TEST_PEOPLE": self.path, key: "belong.one" if key == "BELONG_HOSTS" else "1"}
-            n, said = quiet(server.load_test_people, self.s, "127.0.0.1", env)
-            self.assertEqual((n, self.s.test_people, self.s.board.listings()), (0, {}, []), key)
-            self.assertIn("ignored", said)
-
-    def test_refused_on_every_other_host(self):
-        n, said = quiet(server.load_test_people, self.s, "0.0.0.0", {"BELONG_TEST_PEOPLE": self.path})
+    def test_off_turns_them_all_off_even_the_packaged_file(self):
+        n, said = quiet(server.load_test_people, self.s, "0.0.0.0", {"BELONG_TEST_PEOPLE": "off"})
         self.assertEqual((n, self.s.test_people, self.s.board.listings()), (0, {}, []))
-        self.assertIn("ignored", said)
+        self.assertIn("off", said)
 
-    def test_nothing_without_the_setting(self):
-        n, said = quiet(server.load_test_people, self.s, "127.0.0.1", {})
-        self.assertEqual((n, said, self.s.test_people, self.s.board.listings()), (0, "", {}, []))
+    def test_unset_reads_the_packaged_file_and_nothing_once_it_is_removed(self):
+        packaged = os.path.join(os.path.dirname(server.__file__), "_test_people_check.json")
+        with open(self.path, "rb") as f, open(packaged, "wb") as g:
+            g.write(f.read())
+        try:
+            with mock.patch.object(server, "PRE_ALPHA_TEST_PEOPLE", "_test_people_check.json"):
+                n, _ = quiet(server.load_test_people, self.s, "0.0.0.0", {})
+            self.assertEqual(n, 1)
+        finally:
+            os.unlink(packaged)
+        fresh = probe._real_world(7)
+        for setting in ("", "_no_such_file.json"):
+            with mock.patch.object(server, "PRE_ALPHA_TEST_PEOPLE", setting):
+                n, said = quiet(server.load_test_people, fresh, "0.0.0.0", {})
+            self.assertEqual((n, said, fresh.test_people, fresh.board.listings()), (0, "", {}, []), setting)
+        fresh.store.close()
+
+    def test_a_session_never_reads_a_file_by_itself(self):
         with mock.patch.dict(os.environ, {"BELONG_TEST_PEOPLE": self.path}):
-            fresh = probe._real_world(6)  # a session never reads the file by itself
+            fresh = probe._real_world(6)
         self.assertEqual((fresh.test_people, fresh.board.listings()), ({}, []))
         fresh.store.close()
 
-    def test_the_server_refuses_to_start_with_test_people_off_this_computer(self):
+    def test_the_packaged_people_all_pass_the_wardens_entry_check_with_color_last_names(self):
+        import gzip
+        path = os.path.join(os.path.dirname(server.__file__), server.PRE_ALPHA_TEST_PEOPLE)
+        if not server.PRE_ALPHA_TEST_PEOPLE or not os.path.isfile(path):
+            self.skipTest("no packaged test people")
+        with open(path, "rb") as f:
+            people = json.loads(gzip.decompress(f.read()))["people"]
         with self.s.lock:
-            self.s.add_test_people([person()])
-        with mock.patch.object(server, "_bound_host", "0.0.0.0"):
-            self.assertTrue(any("test people" in p for p in server.separation_problems(self.s, SimpleNamespace(store=None, real=False))))
-        clear = {k: "" for k in server.HOSTED_SETTINGS}
-        with mock.patch.object(server, "_bound_host", "127.0.0.1"), mock.patch.dict(os.environ, clear):
-            self.assertFalse(any("test people" in p for p in server.separation_problems(self.s, SimpleNamespace(store=None, real=False))))
-        for key in server.HOSTED_SETTINGS:  # the hosted VM listens on loopback behind its proxy
-            with mock.patch.object(server, "_bound_host", "127.0.0.1"), mock.patch.dict(os.environ, {**clear, key: "1"}):
-                self.assertTrue(any("test people" in p for p in server.separation_problems(self.s, SimpleNamespace(store=None, real=False))), key)
+            added, refused = self.s.add_test_people(people)
+        self.assertEqual((added, refused), (len(people), []))
+        self.assertTrue(all(len(p["name"].split()) == 2 for p in people))
+        self.assertEqual(len({p["name"] for p in people}), len(people))
 
 
 class TestPeople(unittest.TestCase):

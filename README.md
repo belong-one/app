@@ -429,10 +429,12 @@ A local server (`python3 -m belong serve`) keeps its own throwaway database, `ou
 `out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
 a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
 open them from the presenter's own browser, or sign in on another device with a passkey.
-To test matching and chat against someone who stays through restarts, set `BELONG_TEST_PEOPLE=out/test_people.json`
-(a file of simulated test people, each with a name, gender, birthday and listing): a server on this computer alone adds
-them at every start, and they answer matches and messages by themselves (TRUST.md #162; ignored on any other host, and
-whenever `BELONG_HOSTS`, `BELONG_DB`, `BELONG_REQUIRE_PASSWORD` or `BELONG_PASSWORD` is set, as on the hosted server).
+**Test people (pre-alpha).** Every server, the live one included, adds 5,000 simulated people in San Francisco at
+every start (`belong/test_people_sf.json.gz`, built by `python3 tools/make_test_people.py` from
+`tools/test_people_seeds.json`). Each has a color for a last name ("Sam Fuchsia") so they're easy to tell apart, and they
+answer matches and messages by themselves (TRUST.md #162). `BELONG_TEST_PEOPLE=<file>` uses another file (a local
+`out/test_people.json`, say), and `BELONG_TEST_PEOPLE=off` turns them off. They're never kept in the accounts' database,
+so to remove all of them, set `PRE_ALPHA_TEST_PEOPLE` in `belong/server.py` to `""` (or delete the file) and deploy.
 
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
 ([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:

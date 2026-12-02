@@ -2706,10 +2706,11 @@ AGAIN = {"not_shown": "That proof didn't clearly show you hold this badge. Pleas
          "unreadable": "That proof couldn't be read. Please send a clearer one.",
          "wrong_kind": "That isn't a kind of proof this badge accepts. Please send one that is.",
          "expired": "That proof has expired. Please send one that's still current.",
+         ANSWERS_SHORT: "Some answers fell short. Please send new answers to those.",
          NAMES_DIFFER: "The name on your ID doesn't match the name on your other document. Please send photos where "
                        "they match.",
-         PAGE_UNREACHABLE: "Belong couldn't open that page. Please check it's public and send the link again.",
-         CODE_MISSING: "Your code wasn't on that page. Please put it on your profile and send the link again.",
+         PAGE_UNREACHABLE: "Belong couldn't open that page. Please send the link again once the page is public.",
+         CODE_MISSING: "Your code wasn't on that page. Please send the link again once your code is on your profile.",
          BADGE_CHANGED: "Belong changed what this badge asks for. Please send what its card asks for."}
 # Which part of what was sent a proof sent back is about (proof_check.read_verdict reads it strictly, offered only the
 # parts that were sent), so the applicant knows which to send again: the credential document's photo, or the one photo

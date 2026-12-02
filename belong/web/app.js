@@ -1495,8 +1495,9 @@ const AGAIN_WORDS = {not_shown: "That proof didn't clearly show you hold this ba
   wrong_kind: "That isn't a kind of proof this badge accepts. Please send one that is.",
   expired: "That proof has expired. Please send one that's still current.",
   names_differ: "The name on your ID doesn't match the name on your other document. Please send photos where they match.",
-  page_unreachable: "Belong couldn't open that page. Please check it's public and send the link again.",
-  code_missing: "Your code wasn't on that page. Please put it on your profile and send the link again.",
+  answers_short: "Some answers fell short. Please send new answers to those.",
+  page_unreachable: "Belong couldn't open that page. Please send the link again once the page is public.",
+  code_missing: "Your code wasn't on that page. Please send the link again once your code is on your profile.",
   badge_changed: "Belong changed what this badge asks for. Please send what its card asks for."};
 // Why it waits for proof again when the check named which part of what was sent it was about (badges.AGAIN_PART,
 // the same fixed words, by code and part), in place of AGAIN_WORDS' own line.

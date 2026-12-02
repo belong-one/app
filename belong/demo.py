@@ -4679,8 +4679,10 @@ class DemoSession:
                 self.test_people_refused.append((first, "; ".join(result.problems)))
                 continue
             self.test_people[pid] = first
-            self._event("in", f"Test person {first}'s listing accepted",
-                        "A simulated test person on this computer's server, through the Warden's entry check.")
+        if self.test_people:  # one line for all of them, not one per person
+            self._event("in", "Test people's listings accepted",
+                        f"{len(self.test_people)} simulated test people (pre-alpha testing), each through the Warden's "
+                        "entry check.", slots=[])
 
     def _board_is_real(self) -> bool:
         """In a session of real accounts: every listing on the board belongs to an account seated here, so a listing

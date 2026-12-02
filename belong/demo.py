@@ -4638,7 +4638,7 @@ class DemoSession:
 
     def add_test_people(self, people) -> tuple:
         """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
-        pre-alpha testing, the packaged file on every server; TRUST.md #162), in a session of real accounts only: each
+        pre-alpha testing, the packaged file on every server), in a session of real accounts only: each
         {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
         no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
         (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
@@ -5252,7 +5252,7 @@ class DemoSession:
         try:
             with usage.metering():  # a simulated person's words: on nobody's allowance, whoever's turn this runs in
                 # real accounts never get simulated replies, but the simulated test people do
-                # (add_test_people; TRUST.md #162)
+                # (add_test_people)
                 text, react = persona_chat.reply(llm, ctx, thread, me, REACTIONS, rng,
                                                  real=self.real and me not in self.test_people)
         except Exception:  # the model is unavailable: answer simply rather than not at all

@@ -3369,7 +3369,7 @@ def _real_board_problems(board, real: dict) -> list:
     out = []
     if real.get("personas"):
         out.append("synthetic people in a session of real accounts")
-    # A local test server's declared simulated test people own their listings too (TRUST.md #162); nobody else does.
+    # A local test server's declared simulated test people own their listings too; nobody else does.
     seated = set(real.get("seated") or ()) | set(real.get("test_people") or ())
     stray = [l.person_id for l in board.listings() if board.person(l.person_id).id not in seated]
     if stray:

@@ -197,13 +197,6 @@ verified or not, plan, settings and confirmed channel address, with the number a
 keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
 matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
-A local server can also have **simulated test people** on its real accounts' session (`BELONG_TEST_PEOPLE`, a JSON
-file of people, each with a name, gender, birthday and a listing in the shape Start matching sends;
-`server.load_test_people`, `DemoSession.add_test_people`; TRUST.md #162): added on every start and after every reset,
-only on a server listening on this computer alone with none of a hosted server's settings (`server.HOSTED_SETTINGS`)
-set, never on Belong's hosted servers. Each listing passes the Warden's
-entry check like any other, and they answer matches and chat as the demo's synthetic people do, saying they're simulated
-if asked.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
 and c1, c2, ... for accounts made through the message channel; `__Host-` and Secure over https), of which only the SHA-256 is kept, for

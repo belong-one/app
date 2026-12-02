@@ -4209,12 +4209,12 @@ HOSTED_SETTINGS = ("BELONG_HOSTS", "BELONG_DB", "BELONG_REQUIRE_PASSWORD", "BELO
 
 
 def local_only(host: str, environ=os.environ) -> bool:
-    """Whether a server is on this computer alone (TRUST.md #162): it listens on loopback and none of a hosted
+    """Whether a server is on this computer alone: it listens on loopback and none of a hosted
     server's settings (HOSTED_SETTINGS) is set to anything."""
     return host in LOOPBACK_HOSTS and not any((environ.get(k) or "").strip() for k in HOSTED_SETTINGS)
 
 
-# Pre-alpha testing (the owner's choice; TRUST.md #162): this many simulated test people in San Francisco, every last
+# Pre-alpha testing (the owner's choice): this many simulated test people in San Francisco, every last
 # name a color ("Sam Fuchsia") so anyone can tell them apart, are added to the real accounts' session on every server,
 # the live one included, each time it starts. They are never written to the accounts' database, so they're gone on the
 # next start without them. To remove all of them: set this to "" (or delete the file) and deploy; or, without a
@@ -4223,7 +4223,7 @@ PRE_ALPHA_TEST_PEOPLE = "test_people_sf.json.gz"
 
 
 def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
-    """The simulated test people (TRUST.md #162): BELONG_TEST_PEOPLE names a JSON file (.gz too)
+    """The simulated test people: BELONG_TEST_PEOPLE names a JSON file (.gz too)
     {"people": [{"name", "gender", "birthday", "listing": the body DemoSession.submit takes}]}, "off" turns them off,
     and unset it is the packaged pre-alpha file (PRE_ALPHA_TEST_PEOPLE) while there is one. Added to the real accounts'
     session (DemoSession.add_test_people) and back after every reset, on any server (the owner's choice for pre-alpha

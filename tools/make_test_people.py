@@ -1,4 +1,4 @@
-"""Build the pre-alpha simulated test people (server.PRE_ALPHA_TEST_PEOPLE; TRUST.md #162): 5,000 people in San
+"""Build the pre-alpha simulated test people (server.PRE_ALPHA_TEST_PEOPLE): 5,000 people in San
 Francisco, each with a color for a last name ("Sam Fuchsia") so anyone can tell them apart, from the listing templates
 in tools/test_people_seeds.json. Deterministic: the same templates and seed give the same file. Every person is put
 through the Warden's entry check here first, and a template any of whose people would be refused is left out (said).

@@ -1,4 +1,4 @@
-"""A local test server's simulated test people (server.load_test_people, DemoSession.add_test_people; TRUST.md #162):
+"""A local test server's simulated test people (server.load_test_people, DemoSession.add_test_people):
 read from BELONG_TEST_PEOPLE only on a loopback host with no hosted server's setting, refused otherwise, nothing without it; each listing through the
 Warden's entry check (a refused one skipped), matched with real accounts by the same rules, answering a match and chat
 the way the demo's synthetic people do, and back after every reset. Sessions over stores in memory; no network."""

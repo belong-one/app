@@ -2682,8 +2682,8 @@ NAMES_DIFFER = "names_differ"
 # applicant knows what to fix; never a mark that the proof didn't fit the badge (MISFIT).
 PAGE_UNREACHABLE = "page_unreachable"
 CODE_MISSING = "code_missing"
-RESEND = ("not_shown", "unreadable", "wrong_kind", "expired", ANSWERS_SHORT, NAMES_DIFFER, PAGE_UNREACHABLE,
-          CODE_MISSING)
+RESEND = ("not_shown", "unreadable", "wrong_kind", "expired", NAMES_DIFFER, PAGE_UNREACHABLE, CODE_MISSING)  # never
+# ANSWERS_SHORT: no public badge is proven by answers (RETIRED_KINDS), as the Warden's and the audit's own copies say
 # Refusals only code gives, never Belong's proof check (it can't name them): each sends the proof back like the check's.
 CODE_REFUSALS = (NAMES_DIFFER, PAGE_UNREACHABLE, CODE_MISSING)
 # A re-review that changed what a badge asks for sends applications being checked back to waiting for proof with this
@@ -2706,7 +2706,6 @@ AGAIN = {"not_shown": "That proof didn't clearly show you hold this badge. Pleas
          "unreadable": "That proof couldn't be read. Please send a clearer one.",
          "wrong_kind": "That isn't a kind of proof this badge accepts. Please send one that is.",
          "expired": "That proof has expired. Please send one that's still current.",
-         ANSWERS_SHORT: "Some answers fell short. Please send new answers to those.",
          NAMES_DIFFER: "The name on your ID doesn't match the name on your other document. Please send photos where "
                        "they match.",
          PAGE_UNREACHABLE: "Belong couldn't open that page. Please send the link again once the page is public.",

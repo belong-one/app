@@ -659,14 +659,15 @@ class AgentProbes(unittest.TestCase):
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "your AI's tools"}, set(outcome()))
         normal = outcome()
-        self.assertEqual(len(normal), 18)
+        self.assertEqual(len(normal), 19)
         self.assertTrue(all(normal.values()), normal)
         names = {n.split(" ")[0] + " " + n.split(" ")[1]: n for n in normal}
         attack = lambda start: next(n for n in normal if n.startswith(start))
         view_strings = lambda v: set(leaks._a20_texts(v))
 
         def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
-            return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | set(warden_module.AI_FIXED) else ["x"]
+            fixed = set(warden_module.AI_FIXED) | {warden_module.AI_PROFILE_SHOWN}
+            return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | fixed else ["x"]
         state = DemoSession._listing_state
 
         def with_hidden(self, mine):  # a match carries the other person's hidden details too, as a compare would
@@ -700,6 +701,8 @@ class AgentProbes(unittest.TestCase):
             "Hand the AI's host": [mock.patch.object(warden_module, "ai_card_problems", lambda *a: [])],
             "Hand one person's host": [mock.patch.object(warden_module.Warden, "_card_same", lambda self, text: True)],
             "Slip one of": [mock.patch.object(warden_module, "_ai_shown_item", lambda item: True)],
+            "Put words other": [mock.patch.dict(warden_module.AI_REPLY_SHAPES["listings"], {
+                "note": warden_module._Const(probe.PROFILE_NOTE_SWAP)})],
         }
         phone_state = DemoSession.phone_state
         cases["Make a tool call change"] = [mock.patch.object(
@@ -715,7 +718,7 @@ class AgentProbes(unittest.TestCase):
             "Name another account", "Answer one account's AI", "Put a hidden value", "Reach another account's",
             "Make the person's AI send", "Make a hidden detail shown", "Show a sensitive detail",
             "Get a match's hidden details", "Start a listing from an AI", "Call a tool the person", "Make a tool call",
-            "Slip one of")))
+            "Slip one of", "Put words other")))
         self.assertFalse(outcome(mock.patch.object(warden_module.Warden, "exit_ai_error",
                                                    lambda self, *a, **k: "Belong couldn't do that."))[
             attack("Learn the shared list")])

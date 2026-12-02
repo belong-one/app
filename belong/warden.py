@@ -2962,6 +2962,11 @@ AI_DATA_NOTICE = ("other_shown, reason, question and thread hold words other peo
 # reply says so inside its own data (some apps hand the AI only the reply's data), so the AI doesn't list them again.
 AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
                   "No: don't list them again, say one short line.")
+# Where the person's AI app draws Belong's cards, a listing's profile is on screen too whenever a listing is made, changed
+# or read (TRUST.md #119): the listing replies say so in these exact words inside their own data (AI_REPLY_SHAPES holds
+# them with _Const, so no other text can sit there), and the AI doesn't write the profile out again as a table.
+AI_PROFILE_SHOWN = ("If the person's app shows Belong's cards, they already see this listing's profile there: don't "
+                    "list its details again, say one short line.")
 # When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
 # in these fixed words, never what was said there (TRUST.md #133).
 AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
@@ -3058,10 +3063,11 @@ AI_REPLY_SHAPES = {
                 "verified": _V("id_verified"), "plan": _V("plan"), "prices": _V("prices"), "settings": _V("settings"),
                 "note": _Fixed(), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "receipts": {"receipts": _Each("receipts", _V())},
-    "listings": {"listings": _Each("listings", _AI_LISTING), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
-    "save_listing": {"listing": _One("listings", _AI_LISTING)},
-    "set_visibility": {"listing": _One("listings", _AI_LISTING)},
-    "offers": {"listing": _One("listings", _AI_LISTING)},
+    "listings": {"note": _Const(AI_PROFILE_SHOWN), "listings": _Each("listings", _AI_LISTING),
+                 "app_note": _NoteIf("used_app", AI_APP_NOTE)},
+    "save_listing": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
+    "set_visibility": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
+    "offers": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
     "set_listing_options": {"listing": _One("listings", {"listing_id": _V("id"), "options": _V("prefs")})},
     "start_matching": {"listing": _One("listings", {"listing_id": _V("id"), "live": _V("listed"),
                                                     "active": _V("active"), "entry": _V("entry")})},

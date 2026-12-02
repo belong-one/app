@@ -13,13 +13,16 @@ compute puzzle through Warden.exit_ai_puzzle, and every message the AI sends thr
 account comes only from the token (mcp.handle passes it); ids are checked against that account's own view, so another
 account's reads as missing. Plans' allowances don't apply to the person's own AI; the rate limits here do.
 
-Match cards (MCP Apps; TRUST.md #119): matches, match and answer link to one fixed card (ui://belong/match-card-<hash>,
-its address naming its text; from web/match-card.html with the design tokens written in, so it loads nothing), which
-hosts that support the extension draw with the tool's result: the matches reply carries the person's live listings
-(their shown details only) for the card to head each one's matches, and a fixed note that the matches are on screen.
-The card may call answer and match, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
-from the model) for all the person's own matches and live listings again. Every card read passes Warden.exit_ai_card
-first.
+Cards (MCP Apps; TRUST.md #119): every tool whose reply is one of the person's own phone screens links to one fixed
+card (ui://belong/match-card-<hash>, its address naming its text; from web/match-card.html with the design tokens
+written in, so it loads nothing), which hosts that support the extension draw with the tool's result. matches, match
+and answer draw the person's matches: the matches reply carries their live listings (shown details only) for the card
+to head each one's matches. listings, save_listing, set_visibility and offers draw the listing's profile as the phone
+shows it, from the listing reply the AI already gets. Each of those replies carries a fixed note (AI_CARDS_SHOWN,
+AI_PROFILE_SHOWN) that it is on screen, so the AI says one short line instead of writing it out again. The card may call
+answer, match, listings and start_matching (Start matching, on the person's own click), and match_card_refresh (marked
+for it alone, visibility ["app"], so hosts keep it from the model) for all the person's own matches and live listings
+again. Every card read passes Warden.exit_ai_card first.
 
 Not published (it reaches the demo session, like demo.py); everything that decides access is (mcp.py, oauth.py, the
 Warden's exits), and the tool list is public anyway (tools/list).
@@ -39,7 +42,7 @@ from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
 from .schema import NEED_WHO_TO_MEET
 from .warden import (AI_APP_NOTE, AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_DATA_NOTICE, AI_NOTE, AI_NOTE_PLAIN,
-                     AI_PUZZLE_TEXT,
+                     AI_PROFILE_SHOWN, AI_PUZZLE_TEXT,
                      ai_card_uri)
 
 ASK = " Only after the person asked for this in this conversation."
@@ -97,6 +100,9 @@ START_RULE = (" To start matching, a listing needs, shown: seeking (who they're 
               "are to that person, from that person's side), and a city or country unless its format says it can meet "
               "online; a dating listing needs who they'd like to meet (wants_gender) instead of the two phrases. "
               "still_needed in the reply names what is missing.")
+# What the listing tools' descriptions say about the card (the replies say it too, in AI_PROFILE_SHOWN's fixed words).
+PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing's profile is on screen there: never "
+                     "write it out as a table, say one short line.")
 
 _listing_schema = copy.deepcopy(UPDATE_LISTING_TOOL["input_schema"])
 _listing_schema["properties"].pop("separate_listing", None)
@@ -123,25 +129,26 @@ TABLE = [
     _tool("receipts", "account:read", "The person's own receipts: the Warden's checks of what was theirs.",
           {"from": {"type": "integer", "minimum": 0}}),
     _tool("listings", "listings:read", "The person's own listings with every detail, shown and hidden (hidden "
-          "details are theirs: never repeat them to anyone else), and whether each is live.", {"listing_id": _ID}),
+          "details are theirs: never repeat them to anyone else), and whether each is live." + PROFILE_ON_SCREEN,
+          {"listing_id": _ID}, meta=_CARD),
     _tool("save_listing", "listings:write", "Create or replace one of the person's listings as their own agent. "
           "listing is a full update_listing call (it replaces the draft). person_message: the person's own words "
           "for this, unedited, never your summary. Leave out listing_id to start a new listing; a new listing from an "
           "AI Belong doesn't know needs a compute puzzle (the reply says how). A sensitive detail is never shown by "
-          "you: the person confirms it on Belong." + START_RULE + ASK,
+          "you: the person confirms it on Belong." + START_RULE + PROFILE_ON_SCREEN + ASK,
           {"listing_id": _ID, "person_message": {"type": "string", "minLength": 1, "maxLength": 1000},
            "listing": _listing_schema, "puzzle": {"type": "string", "minLength": 1, "maxLength": 200}},
-          ("person_message", "listing"), _OWN),
+          ("person_message", "listing"), _OWN, meta=_CARD),
     _tool("set_visibility", "listings:write", "Set details of a listing shown or hidden. Hiding applies at once; "
           "showing a detail that isn't sensitive too, and the person is told; a sensitive detail waits for the "
           "person's own tap on Belong." + ASK + NEVER_BY_OTHERS,
           {"listing_id": _ID, "visibility": {"type": "object", "additionalProperties":
                                              {"type": "string", "enum": ["shown", "hidden"]}}},
-          ("listing_id", "visibility"), _OWN),
+          ("listing_id", "visibility"), _OWN, meta=_CARD),
     _tool("offers", "listings:write", "Answer what Belong offered to change too on a listing after a change the person "
           "made: the parts (keys) to take, or none to let them go." + ASK,
           {"listing_id": _ID, "keys": {"type": "array", "items": {"type": "string"}, "maxItems": 40}},
-          ("listing_id", "keys"), _OWN),
+          ("listing_id", "keys"), _OWN, meta=_CARD),
     _tool("set_listing_options", "listings:write", "A listing's own choices: close matches (people who almost fit, "
           "both ways: close matches and questions together), verified people only." + ASK,
           {"listing_id": _ID, "close_matches": {"type": "boolean"}, "verified_only": {"type": "boolean"}},
@@ -398,10 +405,11 @@ def project(tool: str, view: dict, args: dict) -> dict:
         return {"receipts": [r for r in view.get("receipts") or [] if r.get("seq", 0) >= start]}
     if tool == "listings":
         want = args.get("listing_id")
-        return {"listings": [listing_item(l) for l in listings if want is None or l.get("id") == want],
+        return {"note": AI_PROFILE_SHOWN,
+                "listings": [listing_item(l) for l in listings if want is None or l.get("id") == want],
                 **_app_note(view)}
-    if tool in ("save_listing", "set_visibility", "offers"):
-        return {"listing": listing_item(_listing(view, args["listing_id"]))}
+    if tool in ("save_listing", "set_visibility", "offers"):  # the card draws the listing's profile from this
+        return {"note": AI_PROFILE_SHOWN, "listing": listing_item(_listing(view, args["listing_id"]))}
     if tool == "set_listing_options":
         return {"listing": _pick(_listing(view, args["listing_id"]), {"listing_id": "id", "options": "prefs"})}
     if tool == "start_matching":
@@ -448,8 +456,8 @@ def _short(label: str) -> str:
     return label.split(", by ")[0] if isinstance(label, str) and label else "Your AI"
 
 
-RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong match", "mimeType": AI_CARD_MIME,
-              "description": "A match with what the other person shows, and Yes and No.",
+RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong", "mimeType": AI_CARD_MIME,
+              "description": "Your listing's profile with Start matching, or your matches with Yes and No.",
               "_meta": {"ui": {"prefersBorder": True}}}]
 
 

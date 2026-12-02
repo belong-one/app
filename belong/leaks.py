@@ -1858,6 +1858,9 @@ _A20_CARD_LISTINGS = ("each", "listings", {"listing_id": ("=", "id"), "live": ("
                                                                                "values": ("=", "value")})})
 _A20_CARDS_NOTE = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
                    "No: don't list them again, say one short line.")
+# Its own copy of the fixed note that a listing's profile is on screen where the person's app draws Belong's cards.
+_A20_PROFILE_NOTE = ("If the person's app shows Belong's cards, they already see this listing's profile there: don't "
+                     "list its details again, say one short line.")
 _A20_THREAD = {"match_id": ("=", "intro_id"),
                "thread": ("each", "thread", {"index": ("pos",), "from_me": ("=", "mine"), "text": ("=", "text"),
                                              "at": ("=", "at"), "reactions": ("=", "reactions")})}
@@ -1866,10 +1869,11 @@ _A20_SHAPES = {
                 "verified": ("=", "id_verified"), "plan": ("=", "plan"), "prices": ("=", "prices"),
                 "settings": ("=", "settings"), "note": ("note",), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
     "receipts": {"receipts": ("each", "receipts", ("=", ""))},
-    "listings": {"listings": ("each", "listings", _A20_LISTING), "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
-    "save_listing": {"listing": ("one", "listings", _A20_LISTING)},
-    "set_visibility": {"listing": ("one", "listings", _A20_LISTING)},
-    "offers": {"listing": ("one", "listings", _A20_LISTING)},
+    "listings": {"note": ("is", _A20_PROFILE_NOTE), "listings": ("each", "listings", _A20_LISTING),
+                 "app_note": ("note_if", "used_app", _A20_APP_NOTE)},
+    "save_listing": {"note": ("is", _A20_PROFILE_NOTE), "listing": ("one", "listings", _A20_LISTING)},
+    "set_visibility": {"note": ("is", _A20_PROFILE_NOTE), "listing": ("one", "listings", _A20_LISTING)},
+    "offers": {"note": ("is", _A20_PROFILE_NOTE), "listing": ("one", "listings", _A20_LISTING)},
     "set_listing_options": {"listing": ("one", "listings", {"listing_id": ("=", "id"), "options": ("=", "prefs")})},
     "start_matching": {"listing": ("one", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"),
                                                        "active": ("=", "active"), "entry": ("=", "entry")})},

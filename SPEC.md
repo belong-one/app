@@ -1273,6 +1273,25 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   read passes `Warden.exit_ai_card` (an address that names its text, the same text for everyone, nothing of the
   reader's view, no way to reach out); leaks.py audits it again (A20f). Hosts without the extension read the tools' own
   text, complete on its own.
+- **The listing's profile as a card.** `listings`, `save_listing`, `set_visibility` and `offers` link to the same one
+  card, so a host that supports the extension draws the listing's profile on its own whenever a listing is made,
+  changed or read, from that tool's own reply (`start_matching` and `pause_listing` don't: their replies hold no
+  profile). The card tells the two screens apart only by the result it is handed (a `listing` or `listings` alone is a
+  profile; `matches` or a `match` is the matches screen), else by the tool that opened it (`hostContext.toolInfo`),
+  else by that call's input, and keeps to the screen it began with. The profile is the phone's: "Hi, I'm" and the first
+  name, the age band, the shown details as first-person sentences (dating: whom they'd like to meet; else a shown
+  headline, else what they're looking for and, when it differs, what they are to that person; how they'd meet; each
+  open detail by its name and whose it is), every other shown detail as a labeled fact, hidden details only in their
+  own red band ("Other people never see this", the Hidden badge, "Used for matching, never shown"), and where it
+  stands ("Ready to start matching", "Still needed: ...", "Matching", "Paused"). Its one primary button, Start matching,
+  shows while `can_start_matching` and not live, and calls `start_matching` through the host on the person's click (off
+  while the call is out); Belong refusing it shows "Matching didn't start. Ask your AI why." and the button stays; a host
+  that refuses the call gets "Start matching listing <id>." as the person's own message (`ui/message`). A profile card
+  never refreshes; with no result within 2 seconds it calls `listings` once (the listing its call named, else all).
+  Each of these replies carries a fixed `note` (`Warden.AI_PROFILE_SHOWN`, held exactly by `AI_REPLY_SHAPES`, its own
+  copy in leaks A20), and the tools' descriptions and the server's instructions say the same, so the AI says one short
+  line instead of writing the profile out as a table. The card follows the MCP Apps standard alone (`_meta.ui`,
+  `text/html;profile=mcp-app`), which ChatGPT draws too, with no Apps SDK `openai/outputTemplate` alias beside it.
 - **Matching while only an AI is connected.** Every tool call runs the demo's matching as an open page's check-in does
   (`server._match_if_due`, handed to `connected.Tools` as its `tick`, with the session's lock held).
 - **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that

@@ -501,8 +501,9 @@ account and its connected AIs stay.
 - **Gemini, Grok and others:** any client that supports remote MCP servers with OAuth can add `https://NAME/mcp` the same
   way; each is an AI Belong doesn't know and solves a compute puzzle for each new listing (untested).
 - **Match cards.** Where the AI app supports MCP Apps (Claude and ChatGPT say they do), a match shows as Belong's card
-  with what the other person shows and Yes and No, checking for changes while it is on screen; elsewhere the same reply
-  arrives as text. The Belong app always updates too.
+  with what the other person shows and Yes and No, checking for changes while it is on screen; a listing's profile shows
+  as the same card whenever a listing is made, changed or read, with Start matching; elsewhere the same reply arrives
+  as text. The Belong app always updates too.
 - **Disconnect** from Belong itself: the account page, Connected AIs.
 
 **Which AIs are known.** A known AI (Belong's list in `belong/clients.py`, from each company's own documents) skips
